@@ -17,6 +17,7 @@ threads = ["dep:console-concurrency"]
 
 [dependencies]
 console-core-application-programming-interface-compatibility.workspace = true
+console-core-computer-concepts.workspace = true
 console-core-geometry.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true

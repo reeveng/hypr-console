@@ -19,17 +19,12 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub use console_core_computer_concepts::{BitPosition, BytePosition};
 use console_core_never::Never;
 
 mod tables;
 
 use tables::{NEXT_STATE, RANGE_TAB_LPS};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BytePosition(pub u64);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BitPosition(pub u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Exhaustion {

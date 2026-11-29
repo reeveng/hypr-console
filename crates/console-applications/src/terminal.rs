@@ -1,0 +1,380 @@
+//! Choose an explicitly preferred XDG terminal and prepare its launch command.
+
+use std::ffi::OsString;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use console_core_external_programs::{Program, provide};
+use console_core_initialization_files::{Key, Under, field};
+use console_core_never::Never;
+
+use crate::entry::{self, DesktopEntry};
+use crate::{launch, words};
+
+const PREFERENCES: &str = "xdg-terminals.list";
+const DESKTOP_ENTRY: Under<'_> = Under("Desktop Entry");
+const DIRECTORY: Key<'_> = Key("X-TerminalArgDir");
+const ALACRITTY_DIRECTORY: &str = "--working-directory";
+
+struct ApplicationId<'a>(&'a str);
+
+struct PreferenceName(String);
+
+impl PreferenceName {
+  fn for_desktop(desktop: &str) -> Result<Option<Self>, Never> {
+    let valid = !desktop.is_empty()
+      && desktop
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
+
+    Ok(valid.then(|| Self(format!("{}-{PREFERENCES}", desktop.to_ascii_lowercase()))))
+  }
+}
+
+impl AsRef<Path> for PreferenceName {
+  fn as_ref(&self) -> &Path {
+    Path::new(&self.0)
+  }
+}
+
+pub struct Terminal {
+  executable: PathBuf,
+  arguments: Vec<String>,
+  directory_flag: Option<String>,
+  application_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Matches {
+  Yes,
+  No,
+}
+
+impl Terminal {
+  pub fn preferred() -> Result<Self, Never> {
+    let Ok(configuration) = console_core_places::configuration();
+    let Ok(shared) = console_core_places::shared_data();
+    let Ok(user) = console_core_places::Base::Share.user();
+    let data: Vec<_> = user.into_iter().chain(shared.iter().cloned()).collect();
+    let Ok(applications) = console_core_places::applications_under(&data);
+    let Ok(desktop) = console_core_places::current_desktop();
+    let Ok(preference_names) = preference_names(desktop.as_deref());
+    let directories = configuration
+      .into_iter()
+      .chain(shared.into_iter().map(|at| at.join("xdg-terminal-exec")));
+    let Ok(terminal) = preferred_in(directories, &preference_names, &applications);
+
+    match terminal {
+      Some(selected) => Ok(selected),
+      None => Self::alacritty(),
+    }
+  }
+
+  fn alacritty() -> Result<Self, Never> {
+    let Ok(program) = Program::Alacritty.name();
+
+    Ok(Self {
+      executable: PathBuf::from(program),
+      arguments: Vec::new(),
+      directory_flag: Some(ALACRITTY_DIRECTORY.to_owned()),
+      application_id: None,
+    })
+  }
+
+  pub fn command(&self, directory: Option<&Path>) -> Result<Command, Never> {
+    let mut command = Command::new(&self.executable);
+    command.args(&self.arguments);
+
+    match directory {
+      Some(at) => {
+        command.current_dir(at);
+
+        match self.directory_flag.as_deref() {
+          Some(flag) => match flag.ends_with('=').then_some(()) {
+            Some(()) => {
+              let mut argument = OsString::from(flag);
+              argument.push(at);
+              command.arg(argument);
+            }
+            None => {
+              command.arg(flag).arg(at);
+            }
+          },
+          None => {}
+        }
+      }
+      None => {}
+    }
+
+    Ok(command)
+  }
+
+  pub fn matches(&self, executable: &Path, class: &str) -> Result<Matches, Never> {
+    let same = executable.file_name() == self.executable.file_name()
+      || self
+        .application_id
+        .as_ref()
+        .is_some_and(|id| id.eq_ignore_ascii_case(class));
+
+    Ok(match same.then_some(()) {
+      Some(()) => Matches::Yes,
+      None => Matches::No,
+    })
+  }
+}
+
+fn preference_names(desktop: Option<&str>) -> Result<Vec<PreferenceName>, Never> {
+  Ok(
+    desktop
+      .into_iter()
+      .flat_map(|names| names.split(':'))
+      .filter_map(|name| {
+        let Ok(preference) = PreferenceName::for_desktop(name);
+
+        preference
+      })
+      .chain(std::iter::once(PreferenceName(PREFERENCES.to_owned())))
+      .collect(),
+  )
+}
+
+fn preferred_in(
+  directories: impl IntoIterator<Item = PathBuf>,
+  preference_names: &[PreferenceName],
+  applications: &[PathBuf],
+) -> Result<Option<Terminal>, Never> {
+  let paths = directories
+    .into_iter()
+    .flat_map(|at| preference_names.iter().map(move |name| at.join(name)));
+
+  Ok(
+    paths
+      .filter_map(|at| {
+        let Ok(said) = read(&at);
+
+        said
+      })
+      .find_map(|list| {
+        list.lines().find_map(|line| {
+          let Ok(terminal) = configured(line.trim(), applications);
+
+          terminal
+        })
+      }),
+  )
+}
+
+fn read(path: &Path) -> Result<Option<String>, Never> {
+  Ok(match std::fs::read_to_string(path) {
+    Ok(said) => Some(said),
+    Err(fault) => {
+      match (fault.kind() != ErrorKind::NotFound).then_some(()) {
+        Some(()) => console_core_logging::debug!("reading {}: {fault}", path.display()),
+        None => {}
+      }
+
+      None
+    }
+  })
+}
+
+fn configured(preference: &str, roots: &[PathBuf]) -> Result<Option<Terminal>, Never> {
+  let (desktop, action) = match preference.split_once(':') {
+    Some((id, action)) => (id, Some(action)),
+    None => (preference, None),
+  };
+  let id = match desktop
+    .strip_suffix(".desktop")
+    .filter(|id| !id.is_empty() && !id.starts_with(['#', '+', '-']) && !id.contains('/'))
+  {
+    Some(id) => ApplicationId(id),
+    None => return Ok(None),
+  };
+  let at = match roots.iter().find_map(|root| {
+    let Ok(at) = find(root, desktop);
+
+    at
+  }) {
+    Some(at) => at,
+    None => return Ok(None),
+  };
+  let Ok(contents) = read(&at);
+  let said = match contents {
+    Some(said) => said,
+    None => return Ok(None),
+  };
+
+  from_entry(&said, id, action)
+}
+
+fn find(root: &PathBuf, desktop: &str) -> Result<Option<PathBuf>, Never> {
+  let Ok(direct) = launch::find_desktop_file(desktop, std::slice::from_ref(root));
+
+  match (direct, desktop.contains('-').then_some(())) {
+    (Some(at), _) => Ok(Some(at)),
+    (None, None) => Ok(None),
+    (None, Some(())) => {
+      let Ok(entries) = entry::under(root);
+
+      Ok(entries.into_iter().find_map(|at| {
+        let relative = match at.strip_prefix(root) {
+          Ok(relative) => relative,
+          Err(_entry_outside_root) => return None,
+        };
+        let matches = relative
+          .to_str()
+          .is_some_and(|name| name.replace('/', "-") == desktop);
+
+        matches.then_some(at)
+      }))
+    }
+  }
+}
+
+fn from_entry(
+  said: &str,
+  id: ApplicationId<'_>,
+  action: Option<&str>,
+) -> Result<Option<Terminal>, Never> {
+  let Ok(entry) = DesktopEntry::read(said);
+  let usable = entry.kind == Some("Application")
+    && entry.hidden != Some("true")
+    && entry.categories.is_some_and(|categories| {
+      categories
+        .split(';')
+        .any(|category| category == "TerminalEmulator")
+    });
+
+  match usable.then_some(()) {
+    Some(()) => {}
+    None => return Ok(None),
+  }
+
+  let command = match action {
+    Some(action_id) => {
+      let Ok(actions) = field(said, DESKTOP_ENTRY, Key("Actions"));
+
+      match actions
+        .is_some_and(|ids| ids.split(';').any(|name| name == action_id))
+        .then_some(())
+      {
+        Some(()) => {}
+        None => return Ok(None),
+      }
+
+      let group = format!("Desktop Action {action_id}");
+      let Ok(exec) = field(said, Under(&group), Key("Exec"));
+
+      exec
+    }
+    None => entry.command,
+  };
+  let Ok(directory_flag) = field(said, DESKTOP_ENTRY, DIRECTORY);
+  let Ok(standard_flag) = field(said, DESKTOP_ENTRY, Key("TerminalArgDir"));
+
+  command_for(
+    id.0,
+    command,
+    entry.try_exec,
+    directory_flag.or(standard_flag),
+  )
+}
+
+fn command_for(
+  id: &str,
+  command: Option<&str>,
+  try_exec: Option<&str>,
+  directory_flag: Option<&str>,
+) -> Result<Option<Terminal>, Never> {
+  let exec = match command {
+    Some(exec) => exec,
+    None => return Ok(None),
+  };
+  let Ok(stripped) = words::without_field_codes(exec);
+  let Ok(parsed) = words::split(&stripped);
+  let (program, arguments) = match parsed.as_deref().and_then(<[String]>::split_first) {
+    Some(words) => words,
+    None => return Ok(None),
+  };
+  let Ok(alacritty) = Program::Alacritty.name();
+  let directory = match directory_flag.filter(|flag| !flag.is_empty()) {
+    Some(flag) => Some(flag),
+    None => {
+      (Path::new(program).file_name() == Some(alacritty.as_ref())).then_some(ALACRITTY_DIRECTORY)
+    }
+  };
+
+  match try_exec.map(provide).transpose() {
+    Ok(_) => {}
+    Err(fault) => {
+      console_core_logging::debug!("terminal {id}: {fault}");
+      return Ok(None);
+    }
+  }
+
+  Ok(match provide(program) {
+    Ok(executable) => Some(Terminal {
+      executable,
+      arguments: arguments.to_vec(),
+      directory_flag: directory.map(str::to_owned),
+      application_id: Some(id.to_owned()),
+    }),
+    Err(fault) => {
+      console_core_logging::debug!("terminal {id}: {fault}");
+      None
+    }
+  })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_preferred_desktop_action_keeps_its_arguments_and_directory() -> Result<(), String> {
+    let entry = "[Desktop Entry]
+Type=Application
+Categories=System;TerminalEmulator;
+Exec=/bin/sh --ordinary
+Actions=New;
+X-TerminalArgDir=--directory=
+[Desktop Action New]
+Exec=/bin/sh --new-window %U
+";
+    let Ok(terminal) = from_entry(entry, ApplicationId("org.example.Terminal"), Some("New"));
+    let selected = terminal.ok_or("the configured terminal was unavailable")?;
+    let directory = Path::new("/home/ada/project files");
+    let Ok(command) = selected.command(Some(directory));
+
+    assert_eq!(command.get_current_dir(), Some(directory));
+    assert_eq!(
+      command.get_args().collect::<Vec<_>>(),
+      ["--new-window", "--directory=/home/ada/project files"],
+    );
+    assert_eq!(
+      selected.matches(Path::new("terminal-server"), "org.example.Terminal"),
+      Ok(Matches::Yes),
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn an_entry_without_a_directory_flag_inherits_the_working_directory() -> Result<(), String> {
+    let entry = "[Desktop Entry]
+Type=Application
+Categories=TerminalEmulator;
+Exec=/bin/sh
+";
+    let Ok(terminal) = from_entry(entry, ApplicationId("org.example.Terminal"), None);
+    let selected = terminal.ok_or("the configured terminal was unavailable")?;
+    let directory = Path::new("/home/ada/project files");
+    let Ok(command) = selected.command(Some(directory));
+    let Ok(usual) = selected.command(None);
+
+    assert_eq!(command.get_current_dir(), Some(directory));
+    assert_eq!(command.get_args().next(), None);
+    assert_eq!(usual.get_current_dir(), None);
+    Ok(())
+  }
+}

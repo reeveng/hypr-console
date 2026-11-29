@@ -5,6 +5,7 @@ use std::io::{Read, Seek};
 use std::time::Duration;
 
 use console_core_base_media_boxes::{BoxHeader, Children};
+use console_core_computer_concepts::ByteOrder;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 
@@ -299,7 +300,7 @@ fn item_list(bytes: &[u8]) -> Result<Tag, Malformed> {
         (_, Some(key_2), 1 | 2) => {
           let text = match kind {
             1 => crate::text::utf8(content),
-            2 => crate::text::utf16(content, crate::text::ByteOrder::Big),
+            2 => crate::text::utf16(content, ByteOrder::Big),
             _other => continue 'values,
           };
           let text_2 = text?;

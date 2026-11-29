@@ -151,6 +151,7 @@ fn encode_queue(queue: &SavedQueue) -> Result<String, Never> {
   let mode = match queue.context {
     Context::Library => "",
     Context::Album => " album",
+    Context::OrderedTracks => " tracks",
   };
   let mut text = format!("{shuffle} {repeat}{mode}\n");
   let mut ranks = vec![0_u32; queue.songs.len()];
@@ -191,7 +192,10 @@ fn decode_queue(text: &str) -> Result<Option<SavedQueue>, Never> {
   };
   let (repeat, context) = match repeat_and_context.strip_suffix(" album") {
     Some(mode) => (mode, Context::Album),
-    None => (repeat_and_context, Context::Library),
+    None => match repeat_and_context.strip_suffix(" tracks") {
+      Some(mode) => (mode, Context::OrderedTracks),
+      None => (repeat_and_context, Context::Library),
+    },
   };
   let over = match repeat {
     "none" => Over::On,

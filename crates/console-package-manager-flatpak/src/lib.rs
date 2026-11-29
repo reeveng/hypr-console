@@ -132,6 +132,51 @@ fn invoke(mut command: Command) -> io::Result<String> {
 }
 
 impl Reference {
+  pub fn estimate(&self) -> io::Result<Option<PackageSizes>> {
+    let mut flatpak = Program::Flatpak.provide()?;
+    let Ok(scope) = self.installation.option();
+    flatpak.args([
+      "remote-ls",
+      scope,
+      "--app",
+      "--cached",
+      "--columns=ref:f,installed-size:f,download-size:f",
+      "--",
+      &self.remote,
+    ]);
+    let lines = invoke(flatpak)?;
+    let prefix = format!("app/{}/", self.id);
+    let suffix = format!("/{}", self.branch);
+    Ok(lines.lines().find_map(|line| {
+      let mut columns = line.split('\t');
+      let reference = columns.next()?;
+      let size_column = columns.next()?;
+      let download_column = columns.next()?;
+      let installed = size_column.trim();
+      let download = download_column.trim();
+
+      (reference.starts_with(&prefix) && reference.ends_with(&suffix) && !installed.is_empty())
+        .then(|| PackageSizes {
+          installed: installed.to_owned(),
+          download: (!download.is_empty()).then(|| download.to_owned()),
+        })
+    }))
+  }
+
+  pub fn installed_size(&self) -> io::Result<String> {
+    let mut flatpak = Program::Flatpak.provide()?;
+    let Ok(scope) = self.installation.option();
+    flatpak.args(["info", scope, "--show-size", "--", &self.id, &self.branch]);
+    let text = invoke(flatpak)?;
+
+    match text.trim() {
+      "" => Err(io::Error::other(
+        "Flatpak did not report the installed size",
+      )),
+      size => Ok(size.to_owned()),
+    }
+  }
+
   pub fn install(&self) -> io::Result<()> {
     let mut flatpak = Program::Flatpak.provide()?;
     let Ok(scope) = self.installation.option();
@@ -167,6 +212,11 @@ impl Reference {
 
     Ok(flatpak)
   }
+}
+
+pub struct PackageSizes {
+  pub installed: String,
+  pub download: Option<String>,
 }
 
 #[cfg(test)]

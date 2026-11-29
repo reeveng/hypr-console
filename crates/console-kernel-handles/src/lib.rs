@@ -144,7 +144,7 @@ pub use rights::{Contains, Right, Rights};
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
-pub use console_core_bytes::ByteCount;
+pub use console_core_computer_concepts::ByteCount;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
 use core::fmt;

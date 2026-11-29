@@ -4,7 +4,7 @@ mod dialog;
 mod listing;
 
 pub use dialog::{DetailActions, Dialog, DialogBody, dialog};
-pub use listing::{Catalogue, Entry, Filters, Introduction, Search, catalogue};
+pub use listing::{Catalogue, Entry, Introduction, Search, catalogue};
 
 use console_core_color::palette::Wearing;
 use console_core_geometry::{Point, Size};

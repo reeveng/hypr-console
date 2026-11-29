@@ -8,7 +8,8 @@ use crate::mbtypes::*;
 use crate::picture::MacroblockPrediction;
 use crate::picture::{ChromaPlane, MbKind, MbState, TransformSize};
 use crate::slice::SliceType;
-use console_core_adaptive_arithmetic_decoding::{BitPosition, BytePosition, Exhaustion};
+use console_core_adaptive_arithmetic_decoding::Exhaustion;
+use console_core_computer_concepts::{BitPosition, BytePosition};
 use console_core_geometry::{Point, Rectangle};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
@@ -368,7 +369,8 @@ impl SliceDecoder<'_> {
       SliceType::P | SliceType::Sp | SliceType::B => self.sh.cabac_init_idc,
     };
     let Ok(qp) = self.sh.qp(self.pps);
-    let mut cabac = Cabac::new(rbsp, BytePosition(header_bits.div_ceil(8)), qp, init)?;
+    let Ok(start) = BitPosition(header_bits).byte_position_rounded_up();
+    let mut cabac = Cabac::new(rbsp, start, qp, init)?;
     let count = self.pic.mb_w.wrapping_mul(self.pic.mb_h);
     let first = self.sh.first_mb_in_slice;
 
@@ -1308,8 +1310,8 @@ impl SliceDecoder<'_> {
   }
 
   fn decode_pcm_cabac(&mut self, cabac: &mut Cabac) -> Result<()> {
-    let Ok(BitPosition(bit_position)) = cabac.bit_pos();
-    let byte_position = bit_position.div_ceil(8);
+    let Ok(bit_position) = cabac.bit_pos();
+    let Ok(BytePosition(byte_position)) = bit_position.byte_position_rounded_up();
     let Ok(position) = index(byte_position);
     let Ok(data) = cabac.data();
     let samples = match data

@@ -8,13 +8,14 @@
 
 use std::cmp::Ordering;
 
+use console_core_computer_concepts::Bit;
 use console_core_never::Never;
 use console_core_number_conversion::{index, narrow_f32};
 
 use super::Layout;
 use super::rate::{MAX_FINE_BITS, of};
 use super::tables::{BANDS, BETA_COEF, BETA_INTRA, E_PROB_MODEL, PRED_COEF, SMALL_ENERGY};
-use crate::range::{Bit, RangeDecoder, Span};
+use crate::range::{RangeDecoder, Span};
 
 const LAPLACE_MINP: u32 = 1;
 const LAPLACE_NMIN: u32 = 16;

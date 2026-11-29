@@ -9,6 +9,7 @@ description = "Buffered byte and bit reading over seekable or forward-only sourc
 [dependencies]
 console-core-bytes.workspace = true
 console-core-checksums.workspace = true
+console-core-computer-concepts.workspace = true
 console-core-iteration.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true

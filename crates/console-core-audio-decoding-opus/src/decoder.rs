@@ -13,13 +13,14 @@
 
 use std::cmp::Ordering;
 
+use console_core_computer_concepts::Bit;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
 use crate::Error;
 use crate::celt::{CeltDecoder, Mixing};
 use crate::packet::{Bandwidth, Channels, Mode, Packet, stretch};
-use crate::range::{Bit, RangeDecoder};
+use crate::range::RangeDecoder;
 use crate::silk::{SilkDecoder, Start};
 
 const F20: u32 = 960;

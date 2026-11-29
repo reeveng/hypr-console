@@ -572,6 +572,7 @@ fn text_input_state(state: &State, card: &Card) -> Result<Option<TextInputState>
   let Ok(cursor) = crate::field::Field {
     area,
     trailing: 0,
+    shortcut: crate::field::FocusShortcut::Slash,
     content: crate::field::Content::Value(""),
     editing: typed,
   }
@@ -701,6 +702,22 @@ pub(crate) struct Panelled {
   shapes: Vec<Shape>,
   touching: Vec<HitRegion>,
   moving: Option<Moving>,
+  scrollbar: Option<crate::ui::list::scrollbar::Scrollbar>,
+}
+
+impl Panelled {
+  fn row(
+    shapes: Vec<Shape>,
+    touching: Vec<HitRegion>,
+    moving: Option<Moving>,
+  ) -> Result<Self, Never> {
+    Ok(Self {
+      shapes,
+      touching,
+      moving,
+      scrollbar: None,
+    })
+  }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1744,11 +1761,7 @@ fn row_shapes(
   match (standing.stacked, &row.buttons) {
     (Some(stacked), None) => {
       let Ok(()) = stacked.draw(row, text, &mut shapes);
-      return Ok(Panelled {
-        shapes,
-        touching,
-        moving,
-      });
+      return Panelled::row(shapes, touching, moving);
     }
     (Some(_), Some(_)) | (None, _) => {}
   }
@@ -1779,11 +1792,7 @@ fn row_shapes(
       shapes.extend(drawn);
       touching.extend(reached);
 
-      return Ok(Panelled {
-        shapes,
-        touching,
-        moving,
-      });
+      return Panelled::row(shapes, touching, moving);
     }
     None => {}
   }
@@ -1800,11 +1809,7 @@ fn row_shapes(
     },
   );
 
-  Ok(Panelled {
-    shapes,
-    touching,
-    moving,
-  })
+  Panelled::row(shapes, touching, moving)
 }
 
 fn cached_measurement<'a>(
@@ -2457,6 +2462,7 @@ fn headline_shapes(
     shapes,
     touching: Vec::new(),
     moving,
+    scrollbar: None,
   })
 }
 
@@ -2688,6 +2694,7 @@ fn trailing_headline_shapes(
     shapes: vec![title, big, Shape::Panel(rule)],
     touching: Vec::new(),
     moving: None,
+    scrollbar: None,
   })
 }
 
@@ -3589,6 +3596,7 @@ fn line_shapes(
   let Ok(_cursor) = crate::field::Field {
     area,
     trailing: 0,
+    shortcut: crate::field::FocusShortcut::Slash,
     content,
     editing: typed,
   }
@@ -3633,6 +3641,7 @@ pub(crate) struct State {
   loading: bool,
   navigation: Navigation,
   wheel: scrolling::Position,
+  scrollbar_drag: crate::ui::list::scrollbar::Drag,
   clipboard: clipboard::Clipboard,
   edit_menu: menu::Menu,
   selection: gesture::Gesture,
@@ -4061,6 +4070,7 @@ pub(crate) fn shapes(
         shapes,
         touching,
         moving: None,
+        scrollbar: None,
       });
     }
     (None, Some(sure)) => {
@@ -4074,6 +4084,7 @@ pub(crate) fn shapes(
         shapes,
         touching,
         moving: None,
+        scrollbar: None,
       });
     }
     (None, None) => {}
@@ -4263,12 +4274,52 @@ pub(crate) fn shapes(
 
   shapes.push(Shape::Clip(Clip::Lifted));
   shapes.extend(over_the_rows);
+  let Ok(scrollbar) = list_scrollbar(state, card, &mut shapes, wearing);
 
   Ok(Panelled {
     shapes,
     touching,
     moving,
+    scrollbar,
   })
+}
+
+fn list_scrollbar(
+  state: &State,
+  card: &Card,
+  shapes: &mut Vec<Shape>,
+  wearing: &Wearing,
+) -> Result<Option<crate::ui::list::scrollbar::Scrollbar>, Never> {
+  use crate::ui::list::scrollbar::{Scrollbar, Viewport};
+
+  let Ok(room) = scroll_room(state, card);
+  let Ok(count) = fitted::<_, u64>(state.rows.len());
+  let Ok(layout) = state.layout();
+  let Ok(maximum) = scroll_limit(layout, room, count);
+  let area = crate::canvas::Area {
+    origin: Point {
+      x: card.x,
+      y: card.y.saturating_add(card.height).saturating_sub(room),
+    },
+    size: Size {
+      width: card.width,
+      height: room,
+    },
+  };
+  let Ok(bar) = Scrollbar::new(Viewport {
+    area,
+    scroll: state.scroll,
+    maximum,
+  });
+
+  match bar {
+    Some(scrollbar) => {
+      let Ok(()) = scrollbar.paint(shapes, wearing);
+    }
+    None => {}
+  }
+
+  Ok(bar)
 }
 
 pub(crate) fn asked_about(page: &Page) -> Result<i32, Never> {
@@ -4915,7 +4966,7 @@ fn search_key(state: &mut CardModel, rows: &[Row], press: KeyPress) -> Result<()
       };
       state.focus_search(next)
     }
-    (SearchFocus::Rows, Keysym::slash, KeyPressKind::Initial, _) => {
+    (SearchFocus::Rows, Keysym::slash, KeyPressKind::Initial, 0) => {
       state.focus_search(SearchFocus::Input)
     }
     (SearchFocus::Input, _, _, _) => {
@@ -5715,6 +5766,7 @@ fn opened_on(
     loading: false,
     navigation: Navigation::Ready,
     wheel: scrolling::Position::default(),
+    scrollbar_drag: crate::ui::list::scrollbar::Drag::Idle,
     clipboard: clipboard::Clipboard::default(),
     edit_menu: menu::Menu::default(),
     selection: gesture::Gesture::default(),
@@ -6722,6 +6774,7 @@ fn serving(
         shapes: Vec::new(),
         touching: Vec::new(),
         moving: None,
+        scrollbar: None,
       },
     ),
   };
@@ -7858,6 +7911,7 @@ impl PanelInput<'_> {
     let Ok(position) = field::Field {
       area,
       trailing: 0,
+      shortcut: crate::field::FocusShortcut::Slash,
       content: field::Content::Value(said),
       editing,
     }
@@ -8094,6 +8148,13 @@ impl PanelInput<'_> {
 
         let Ok(()) = self.state.clipboard.cancel();
         let Ok(()) = self.state.cancel_navigation();
+        let Ok(grabbed) = self.press_scrollbar(at);
+
+        match grabbed {
+          Some(()) => return Ok(ActionOutcome::Stay),
+          None => {}
+        }
+
         let Ok(selected) = self.begin_selection(point);
 
         match selected {
@@ -8119,6 +8180,13 @@ impl PanelInput<'_> {
         };
       }
       PointerEvent::Moved { at } => {
+        let Ok(grabbed) = self.move_scrollbar(at);
+
+        match grabbed {
+          Some(()) => return Ok(ActionOutcome::Stay),
+          None => {}
+        }
+
         let Ok(point) = pointer_position(at);
         let Ok(gesture) = self.state.selection.moved(point);
         let Ok(editor) = self.editor_area();
@@ -8138,6 +8206,8 @@ impl PanelInput<'_> {
         let Ok(()) = self.wheel(LogicalPixels(by * f64::from(fitting::ROW) / A_NOTCH));
       }
       PointerEvent::Pinched { by } => {
+        self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Idle;
+
         match self.finger.as_mut() {
           Some(held) => {
             held.dragged = Dragged::Yes;
@@ -8154,6 +8224,13 @@ impl PanelInput<'_> {
         *self.dirty = Dirty::Yes;
       }
       PointerEvent::Up => {
+        use crate::ui::list::scrollbar::Drag;
+
+        match std::mem::take(&mut self.state.scrollbar_drag) {
+          Drag::Holding(_) => return Ok(ActionOutcome::Stay),
+          Drag::Idle => {}
+        }
+
         let Ok(held) = self.state.selection.release_now();
 
         match held {
@@ -8169,12 +8246,55 @@ impl PanelInput<'_> {
         return self.lifted();
       }
       PointerEvent::Left => {
+        self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Idle;
         let Ok(()) = self.state.selection.cancel();
         *self.finger = None;
       }
     }
 
     Ok(ActionOutcome::Stay)
+  }
+
+  fn press_scrollbar(&mut self, at: (f64, f64)) -> Result<Option<()>, Never> {
+    self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Idle;
+    let press = self.view.scrollbar.and_then(|bar| {
+      let Ok(hit) = bar.press(Point { x: at.0, y: at.1 });
+      hit
+    });
+    let pressed = match press {
+      Some(pressed) => pressed,
+      None => return Ok(None),
+    };
+    *self.finger = None;
+    let Ok(()) = self.state.selection.cancel();
+    self.state.wheel = scrolling::Position::default();
+    self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Holding(pressed.grab);
+
+    match pressed.scroll {
+      Some(y) => {
+        let Ok(()) = self.scroll(y);
+      }
+      None => {}
+    }
+
+    Ok(Some(()))
+  }
+
+  fn move_scrollbar(&mut self, at: (f64, f64)) -> Result<Option<()>, Never> {
+    use crate::ui::list::scrollbar::Drag;
+
+    Ok(match (self.view.scrollbar, self.state.scrollbar_drag) {
+      (Some(bar), Drag::Holding(grab)) => {
+        let Ok(y) = bar.position(Point { x: at.0, y: at.1 }, grab);
+        let Ok(()) = self.scroll(y);
+        Some(())
+      }
+      (None, Drag::Holding(_)) => {
+        self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Idle;
+        Some(())
+      }
+      (_, Drag::Idle) => None,
+    })
   }
 
   fn wheel(&mut self, by: LogicalPixels) -> Result<(), Never> {
@@ -9052,6 +9172,7 @@ mod tests {
       rows,
       row_layout: super::LayoutCache::Unmeasured,
       wheel: super::scrolling::Position::default(),
+      scrollbar_drag: crate::ui::list::scrollbar::Drag::Idle,
       clipboard: super::clipboard::Clipboard::default(),
       edit_menu: super::menu::Menu::default(),
       selection: super::gesture::Gesture::default(),
@@ -10835,6 +10956,7 @@ mod tests {
       shapes: Vec::new(),
       touching: Vec::new(),
       moving: None,
+      scrollbar: None,
     };
     let asleep_2 = state_of(vec![asleep])?;
     let awake_state = state_of(vec![awake])?;

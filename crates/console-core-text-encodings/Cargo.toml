@@ -10,6 +10,7 @@ name = "console_core_text_encodings"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-core-never.workspace = true
 
 [lints]

@@ -1,4 +1,4 @@
-{ lib, rustPlatform, rustc, pkg-config
+{ lib, rustPlatform, rustc, pkg-config, hyprlandPlugins
 , wayland, pam, libxcrypt, isocodes, xkeyboard_config, shared-mime-info
 , tzdata, runtimeShell, src }:
 let
@@ -6,6 +6,24 @@ let
   manifest = import ./manifest.nix (src + "/desktop.conf");
   minimum = (builtins.fromTOML (builtins.readFile (src + "/Cargo.toml")))
     .workspace.package.rust-version;
+  cursor = hyprlandPlugins.mkHyprlandPlugin {
+    pluginName = "console-cursor";
+    version = "0.1.0";
+    src = src + "/crates/console-compositor/cursor";
+    dontUseCmakeConfigure = true;
+    buildPhase = ''
+      runHook preBuild
+      $CXX -std=c++26 -O2 -shared -fPIC -fno-access-control -fvisibility=hidden \
+        $(pkg-config --cflags hyprland) plugin.cpp -o console-cursor.so
+      runHook postBuild
+    '';
+    installPhase = ''
+      runHook preInstall
+      install -Dm644 console-cursor.so "$out/lib/console-cursor.so"
+      runHook postInstall
+    '';
+    meta = { description = "Console cursor magnification for Hyprland"; };
+  };
 in
 rustPlatform.buildRustPackage {
   pname = "legion-console";
@@ -15,6 +33,7 @@ rustPlatform.buildRustPackage {
 
   nativeBuildInputs = [ pkg-config ];
   buildInputs = [ wayland pam libxcrypt ];
+  CONSOLE_CURSOR_NATIVE_PLUGIN = "${cursor}/lib/console-cursor.so";
   cargoBuildFlags = lib.concatMap (name: [ "--bin" name ]) manifest.build;
   # `just ready` runs the test suites in disposable NixOS guests.
   doCheck = false;

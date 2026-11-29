@@ -9,6 +9,7 @@
 //! UTF-16 is not a character, and a terminated text that is empty is empty
 //! whatever its encoding says it should have begun with.
 
+use console_core_computer_concepts::ByteOrder;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -27,12 +28,6 @@ pub(crate) enum Encoding {
 pub(crate) enum Ending {
   Terminated,
   Rest,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ByteOrder {
-  Big,
-  Little,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

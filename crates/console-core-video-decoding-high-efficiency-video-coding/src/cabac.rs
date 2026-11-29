@@ -1,6 +1,7 @@
 //! Codec-owned context initialization and position conversion for the shared CABAC engine.
 
-use console_core_adaptive_arithmetic_decoding::{BytePosition, Decoder, Exhaustion};
+use console_core_adaptive_arithmetic_decoding::{Decoder, Exhaustion};
+use console_core_computer_concepts::{BitPosition, BytePosition};
 use console_core_never::Never;
 use console_core_number_conversion::{index, wrapped};
 
@@ -91,9 +92,8 @@ impl<'a> Cabac<'a> {
     Ok(())
   }
 
-  pub fn bit_pos(&self) -> std::result::Result<u64, Never> {
-    let Ok(position) = self.engine.bit_position();
-    Ok(position.0)
+  pub fn bit_pos(&self) -> std::result::Result<BitPosition, Never> {
+    self.engine.bit_position()
   }
 
   pub fn set_byte_pos(&mut self, position: BytePosition) -> std::result::Result<(), Never> {
@@ -161,7 +161,7 @@ mod tests {
     let mut coder = Cabac::new(&data, BytePosition(2), INITIAL)?;
     let Ok(position) = coder.bit_pos();
     let Ok(contents) = coder.data();
-    assert_eq!(position, 25);
+    assert_eq!(position, BitPosition(25));
     assert_eq!(contents, data.as_slice());
     let Ok(_decision) = coder.decode_decision(0);
     let Ok(contexts) = coder.contexts();
@@ -169,7 +169,7 @@ mod tests {
     coder.init_engine()?;
     let Ok(restarted) = coder.bit_pos();
     let Ok(retained) = coder.contexts();
-    assert_eq!(restarted, 41);
+    assert_eq!(restarted, BitPosition(41));
     assert_eq!(retained, contexts);
     Ok(())
   }

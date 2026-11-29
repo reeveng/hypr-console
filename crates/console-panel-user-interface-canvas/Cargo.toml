@@ -11,6 +11,7 @@ console-core-fonts.workspace = true
 console-core-geometry.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
+console-core-number-conversion.workspace = true
 console-core-shapes.workspace = true
 console-draw-painting.workspace = true
 console-draw-surface.workspace = true

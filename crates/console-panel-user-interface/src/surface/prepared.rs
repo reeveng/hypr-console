@@ -99,6 +99,7 @@ impl Preparing {
           shapes: shapes.clone(),
           touching: Vec::new(),
           moving: None,
+          scrollbar: None,
         };
 
         match prepared {

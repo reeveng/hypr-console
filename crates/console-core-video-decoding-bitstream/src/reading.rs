@@ -8,6 +8,7 @@
 
 use core::cmp::Ordering;
 
+use console_core_computer_concepts::{Bit, BitPosition, BytePosition};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -20,12 +21,6 @@ const WORD: u32 = 64;
 const WIDEST: u32 = 32;
 
 const LONGEST_CODE: u32 = 32;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FlagBit {
-  Zero,
-  One,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Remaining {
@@ -64,13 +59,16 @@ impl<'a> BitReader<'a> {
   }
 
   pub fn byte_align(&mut self) -> Result<(), Never> {
-    self.at = self.at.div_ceil(BYTE).saturating_mul(BYTE);
+    let Ok(BitPosition(aligned)) = BitPosition(self.at).saturating_align_to_byte();
+    self.at = aligned;
 
     Ok(())
   }
 
   pub fn byte_pos(&self) -> Result<u64, Never> {
-    Ok(self.at.div_euclid(BYTE))
+    let Ok(BytePosition(byte)) = BitPosition(self.at).byte_position_rounded_down();
+
+    Ok(byte)
   }
 
   pub fn seek_bits(&mut self, at: u64) -> Result<(), Never> {
@@ -82,7 +80,9 @@ impl<'a> BitReader<'a> {
   #[inline]
   pub fn peek(&self, width: u32) -> Result<u32, Never> {
     let wanted = width.min(WIDEST);
-    let Ok(first) = index(self.at.div_euclid(BYTE));
+    let position = BitPosition(self.at);
+    let Ok(BytePosition(first_byte)) = position.byte_position_rounded_down();
+    let Ok(first) = index(first_byte);
     let mut window = [0u8; 8];
 
     let ahead = match self.data.get(first..) {
@@ -94,7 +94,8 @@ impl<'a> BitReader<'a> {
       *slot = *byte;
     }
 
-    let Ok(into) = fitted::<u64, u32>(self.at.rem_euclid(BYTE));
+    let Ok(offset) = position.bit_offset_in_byte();
+    let Ok(into) = fitted::<u64, u32>(offset);
     let lined_up = u64::from_be_bytes(window).wrapping_shl(into);
 
     let field = match lined_up.checked_shr(WORD.saturating_sub(wanted)) {
@@ -140,13 +141,10 @@ impl<'a> BitReader<'a> {
     Ok(value)
   }
 
-  pub fn read_flag(&mut self) -> Result<FlagBit, BitError> {
+  pub fn read_flag(&mut self) -> Result<Bit, BitError> {
     let bit = self.read_bits(1)?;
 
-    Ok(match bit {
-      0 => FlagBit::Zero,
-      _ => FlagBit::One,
-    })
+    Ok(Bit::from(bit != 0))
   }
 
   pub fn skip(&mut self, count: u64) -> Result<(), BitError> {
@@ -223,8 +221,8 @@ impl<'a> BitReader<'a> {
       let bit = self.read_flag()?;
 
       match bit {
-        FlagBit::One => return Ok(zeros),
-        FlagBit::Zero => {}
+        Bit::One => return Ok(zeros),
+        Bit::Zero => {}
       }
     }
 

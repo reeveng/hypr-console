@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-core-never.workspace = true
 
 [dev-dependencies]

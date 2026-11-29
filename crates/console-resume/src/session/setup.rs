@@ -396,15 +396,49 @@ pub(super) enum RecallMode {
 #[derive(Default)]
 pub(super) struct Watcher {
   last_sample: Option<Instant>,
-  seen: Option<Topology>,
-  active: Option<Topology>,
+  setup: SetupState,
   notifications: Vec<Detached>,
+}
+
+#[derive(Default)]
+enum SetupState {
+  #[default]
+  Waiting,
+  Settling(Topology),
+  Active(Topology),
+  RecallFailed(Topology),
+}
+
+enum Observation {
+  Wait,
+  Activate(Topology),
+  Save,
+}
+
+impl SetupState {
+  fn observe(&mut self, topology: Topology) -> Result<Observation, Never> {
+    let same = match &*self {
+      Self::Waiting => None,
+      Self::Settling(previous) | Self::Active(previous) | Self::RecallFailed(previous) => {
+        (*previous == topology).then_some(())
+      }
+    };
+
+    Ok(match (&*self, same) {
+      (Self::Settling(_), Some(())) => Observation::Activate(topology),
+      (Self::Active(_), Some(())) => Observation::Save,
+      (Self::RecallFailed(_), Some(())) => Observation::Wait,
+      (Self::Waiting, _) | (_, None) => {
+        *self = Self::Settling(topology);
+        Observation::Wait
+      }
+    })
+  }
 }
 
 impl Watcher {
   pub(super) fn changed(&mut self) -> Result<(), Never> {
-    self.seen = None;
-    self.active = None;
+    self.setup = SetupState::Waiting;
     Ok(())
   }
 
@@ -445,56 +479,66 @@ impl Watcher {
       Displays::Connected => {}
     }
 
-    let Ok(topology) = live.topology();
+    let Ok(current_topology) = live.topology();
+    let Ok(observed) = self.setup.observe(current_topology);
 
-    match bool::then_some(self.seen.as_ref() == Some(&topology), ()) {
-      Some(()) => {}
-      None => {
-        self.seen = Some(topology);
-        return Ok(());
-      }
-    }
-
-    let settled = self.active.as_ref() == Some(&topology);
-
-    match (bool::then_some(settled, ()), recall) {
-      (None, RecallMode::Recall) => {
+    match (observed, recall) {
+      (Observation::Wait, _) => return Ok(()),
+      (Observation::Activate(topology), RecallMode::Recall) => {
         let profiles = read(at)?;
-        let Ok(profile) = matching(&profiles, &live);
+        let recalled = self.activate(at, really, &profiles, live, editing);
 
-        match profile {
-          Some(saved) => {
-            saved.recall(&live, really)?;
-            self.active = Some(topology);
-            return Ok(());
-          }
-          None => {}
-        }
+        return match recalled {
+          Ok(()) => {
+            self.setup = SetupState::Active(topology);
 
-        match really {
-          Really::Truly => {
-            let (current, notices) = first_connection::prepare(&profiles, live)?;
-            save(at, &current)?;
-            self.active = Some(topology);
-            drop(editing);
-            self
-              .notifications
-              .extend(notices.into_iter().filter_map(|notice| {
-                let Ok(child) = first_connection::notify(notice);
-                child
-              }));
-            return Ok(());
+            Ok(())
           }
-          Really::Simulated => self.active = Some(topology),
-        }
+          Err(fault) => {
+            self.setup = SetupState::RecallFailed(topology);
+
+            Err(fault)
+          }
+        };
       }
-      (None, RecallMode::Remember) => self.active = Some(topology),
-      (Some(()), _) => {}
+      (Observation::Activate(topology), RecallMode::Remember) => {
+        self.setup = SetupState::Active(topology);
+      }
+      (Observation::Save, _) => {}
     }
 
     match really {
       Really::Truly => save(at, &live),
       Really::Simulated => Ok(()),
+    }
+  }
+
+  fn activate(
+    &mut self,
+    at: &Path,
+    really: Really,
+    profiles: &[Profile],
+    live: Live,
+    editing: std::fs::File,
+  ) -> Result<(), Unresumed> {
+    let Ok(profile) = matching(profiles, &live);
+
+    match (profile, really) {
+      (Some(saved), _) => saved.recall(&live, really),
+      (None, Really::Simulated) => Ok(()),
+      (None, Really::Truly) => {
+        let (current, notices) = first_connection::prepare(profiles, live)?;
+        save(at, &current)?;
+        drop(editing);
+        self
+          .notifications
+          .extend(notices.into_iter().filter_map(|notice| {
+            let Ok(child) = first_connection::notify(notice);
+            child
+          }));
+
+        Ok(())
+      }
     }
   }
 }
@@ -587,10 +631,10 @@ impl Profile {
   }
 
   pub(super) fn recall(&self, live: &Live, really: Really) -> Result<(), Unresumed> {
-    let displays = self.apply_displays(live, really);
-    let workspaces = Live::read().and_then(|current| self.apply_workspaces(&current, really));
+    self.apply_displays(live, really)?;
+    let current = Live::read()?;
 
-    displays.and(workspaces)
+    self.apply_workspaces(&current, really)
   }
 
   pub(super) fn apply_displays(&self, live: &Live, really: Really) -> Result<(), Unresumed> {
@@ -883,5 +927,30 @@ fn apply(script: &Script, really: Really) -> Result<(), Unresumed> {
   match result {
     DispatchResult::Success => Ok(()),
     DispatchResult::Failure(fault) => Err(Unresumed::ApplyingSetup(fault)),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_failed_recall_waits_for_an_output_change_before_trying_again() {
+    let mut watcher = Watcher::default();
+    let Ok(first) = watcher.setup.observe(Topology(Vec::new()));
+    let Ok(stable) = watcher.setup.observe(Topology(Vec::new()));
+
+    assert!(matches!(first, Observation::Wait));
+    assert!(matches!(stable, Observation::Activate(_)));
+
+    watcher.setup = SetupState::RecallFailed(Topology(Vec::new()));
+    let Ok(unchanged) = watcher.setup.observe(Topology(Vec::new()));
+    assert!(matches!(unchanged, Observation::Wait));
+
+    let Ok(()) = watcher.changed();
+    let Ok(changed) = watcher.setup.observe(Topology(Vec::new()));
+    let Ok(stable_again) = watcher.setup.observe(Topology(Vec::new()));
+    assert!(matches!(changed, Observation::Wait));
+    assert!(matches!(stable_again, Observation::Activate(_)));
   }
 }

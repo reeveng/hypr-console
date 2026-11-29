@@ -2,7 +2,8 @@
 
 use crate::cabac_tables::CABAC_INIT_MN;
 use crate::error::{Error, Result, invalid};
-use console_core_adaptive_arithmetic_decoding::{BitPosition, BytePosition, Decoder, Exhaustion};
+use console_core_adaptive_arithmetic_decoding::{Decoder, Exhaustion};
+use console_core_computer_concepts::{BitPosition, BytePosition};
 use console_core_never::Never;
 use console_core_number_conversion::{index, wrapped};
 

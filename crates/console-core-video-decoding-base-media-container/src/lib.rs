@@ -27,12 +27,13 @@ mod error;
 
 pub use bytes::FourCharacterCode;
 pub use codec::{
-  AacConfig, ApvConfig, AudioParams, Av1Config, AvcConfig, BitRate, ByteOrder, CleanAperture,
-  CodecConfig, ColorInfo, Counting, FieldInfo, FlacConfig, Flavour, HevcConfig, HevcNalArray,
+  AacConfig, ApvConfig, AudioParams, Av1Config, AvcConfig, BitRate, CleanAperture, CodecConfig,
+  ColorInfo, Counting, FieldInfo, FlacConfig, Flavour, HevcConfig, HevcNalArray,
   MasteringDisplay, OpusConfig, PcmConfig, PcmSamples, SampleEntry, SampleRateHertz,
   TimecodeConfig, VideoParams, VpcConfig, parse_asc,
 };
 pub use console_core_byte_sources::ByteSource;
+pub use console_core_computer_concepts::ByteOrder;
 pub use demux::{
   Chunking, Edit, Enabled, Fragmented, Metadata, Mp4File, Sample, SampleGroup, Track, TrackKind,
   open,

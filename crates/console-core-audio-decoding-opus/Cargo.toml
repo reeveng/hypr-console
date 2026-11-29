@@ -12,6 +12,7 @@ path = "src/lib.rs"
 
 [dependencies]
 console-core-audio-windows.workspace = true
+console-core-computer-concepts.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 

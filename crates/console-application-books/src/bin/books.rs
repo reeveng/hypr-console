@@ -986,6 +986,15 @@ impl App {
     let key = press.key;
     let Ok(text) = self.library.search.text();
     let editing = matches!(self.library.search_focus, SearchFocus::Field(_));
+    let Ok(shortcut) = field::FocusShortcut::slash(press);
+
+    match (editing, shortcut) {
+      (false, Some(())) => {
+        self.library.search_focus = SearchFocus::Field(None);
+        return Ok(Update::Redraw);
+      }
+      (true, _) | (_, None) => {}
+    }
 
     match (key, text.is_empty(), editing, press.kind) {
       (Keysym::Return | Keysym::KP_Enter, _, _, _) => {
@@ -2604,6 +2613,7 @@ impl Library {
     let Ok(_caret) = field::Field {
       area,
       trailing: 0,
+      shortcut: field::FocusShortcut::Slash,
       content,
       editing,
     }
@@ -2621,6 +2631,7 @@ impl Library {
     let Ok(caret) = field::Field {
       area,
       trailing: 0,
+      shortcut: field::FocusShortcut::Slash,
       content: field::Content::Value(&draft.text),
       editing: draft.editing,
     }

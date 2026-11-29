@@ -16,6 +16,7 @@ console-core-audio-decoding-advanced-audio-coding = { path = "../console-core-au
 console-core-audio-decoding-interfaces = { path = "../console-core-audio-decoding-interfaces" }
 console-core-moving-picture-experts-group-audio-frames.workspace = true
 console-core-base-media-boxes.workspace = true
+console-core-computer-concepts.workspace = true
 console-core-deflate.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true

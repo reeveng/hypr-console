@@ -17,7 +17,7 @@ use crate::spec_tables::*;
 use crate::tables::qpc_420;
 
 mod residual;
-use console_core_adaptive_arithmetic_decoding::BytePosition;
+use console_core_computer_concepts::{BitCount, ByteCount, BytePosition};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
@@ -1442,7 +1442,8 @@ impl<'a> SliceDecoder<'a> {
         let Ok(end) = self.c.decode_terminate();
         ensure(end == 1, || "end_of_subset_one_bit is 0")?;
         let Ok(position) = self.c.bit_pos();
-        let Ok(()) = self.c.set_byte_pos(BytePosition(position.div_ceil(8)));
+        let Ok(byte) = position.byte_position_rounded_up();
+        let Ok(()) = self.c.set_byte_pos(byte);
         self.c.init_engine()?;
       }
       _ => {}
@@ -2185,7 +2186,7 @@ impl<'a> SliceDecoder<'a> {
 
   fn pcm_sample(&mut self, node: CodingNode) -> Result<()> {
     let Ok(position) = self.c.bit_pos();
-    let start = position.div_ceil(8);
+    let Ok(BytePosition(start)) = position.byte_position_rounded_up();
     let Ok(data) = self.c.data();
     let side = 1u64.wrapping_shl(node.log2);
     let cside = side.wrapping_div(2);
@@ -2197,10 +2198,8 @@ impl<'a> SliceDecoder<'a> {
       .wrapping_mul(cside)
       .wrapping_mul(u64::from(chroma_depth));
     let Ok(length) = fixed_index(data.len());
-    ensure(
-      start.wrapping_add(luma_bits.wrapping_add(chroma_bits).div_ceil(8)) <= length,
-      || "PCM samples truncated",
-    )?;
+    let Ok(ByteCount(needed)) = BitCount(luma_bits.wrapping_add(chroma_bits)).bytes_rounded_up();
+    ensure(start.wrapping_add(needed) <= length, || "PCM samples truncated")?;
     let Ok(payload) = tail(data, start);
     let Ok(mut reader) = BitReader::new(payload);
 
@@ -2234,9 +2233,10 @@ impl<'a> SliceDecoder<'a> {
     read_pcm(&mut reader, cr, chroma)?;
 
     let Ok(read) = reader.position();
+    let Ok(ByteCount(consumed)) = BitCount(read).bytes_rounded_up();
     let Ok(()) = self
       .c
-      .set_byte_pos(BytePosition(start.wrapping_add(read.div_ceil(8))));
+      .set_byte_pos(BytePosition(start.wrapping_add(consumed)));
     self.c.init_engine()
   }
 

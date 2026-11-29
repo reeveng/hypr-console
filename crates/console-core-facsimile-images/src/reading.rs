@@ -6,6 +6,7 @@
 //! front are held to twenty-four, which is what the fork held them to: past
 //! that a picture is a run of zeros, not a line ending.
 
+use console_core_computer_concepts::{BitPosition, BytePosition};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -32,14 +33,17 @@ impl<'a> BitReader<'a> {
 
   #[inline(always)]
   pub(crate) fn read_bit(&mut self) -> Result<u32, DecodeError> {
-    let Ok(at) = index(self.at.div_euclid(BYTE));
+    let position = BitPosition(self.at);
+    let Ok(BytePosition(byte_position)) = position.byte_position_rounded_down();
+    let Ok(at) = index(byte_position);
 
     let byte = match self.data.get(at) {
       Some(byte) => *byte,
       None => return Err(DecodeError::UnexpectedEof),
     };
 
-    let Ok(within) = fitted::<u64, u32>(self.at.rem_euclid(BYTE));
+    let Ok(offset) = position.bit_offset_in_byte();
+    let Ok(within) = fitted::<u64, u32>(offset);
 
     self.at = self.at.saturating_add(1);
 
@@ -63,7 +67,8 @@ impl<'a> BitReader<'a> {
   }
 
   pub(crate) fn align(&mut self) -> Result<(), Never> {
-    self.at = self.at.div_ceil(BYTE).saturating_mul(BYTE);
+    let Ok(BitPosition(aligned)) = BitPosition(self.at).saturating_align_to_byte();
+    self.at = aligned;
 
     Ok(())
   }
@@ -75,7 +80,9 @@ impl<'a> BitReader<'a> {
   }
 
   pub(crate) fn byte_pos(&self) -> Result<u64, Never> {
-    Ok(self.at.div_euclid(BYTE))
+    let Ok(BytePosition(byte)) = BitPosition(self.at).byte_position_rounded_down();
+
+    Ok(byte)
   }
 
   pub(crate) fn read_eols(&mut self) -> Result<u32, Never> {

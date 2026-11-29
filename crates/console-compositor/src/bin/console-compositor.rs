@@ -9,6 +9,8 @@ use console_compositor::{
 };
 use console_core_never::Never;
 
+#[path = "console-compositor/cursor_effect.rs"]
+mod cursor_effect;
 #[path = "console-compositor/session_input.rs"]
 mod session_input;
 
@@ -20,9 +22,26 @@ fn main() -> ExitCode {
   let power = match command {
     Some(("start", [config])) => {
       let Ok(mut start) = session::start_command(Path::new(config));
+
+      match cursor_effect::prepare(&mut start) {
+        Ok(()) => {}
+        Err(fault) => {
+          console_core_logging::warn!("console-cursor: preparing the plugin: {fault}")
+        }
+      }
+
       console_core_logging::warn!("console-compositor: {}", start.exec());
 
       return ExitCode::FAILURE;
+    }
+    Some(("cursor-effect", [])) => {
+      return match cursor_effect::run(std::io::stdin()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(fault) => {
+          console_core_logging::warn!("console-cursor: {fault}");
+          ExitCode::FAILURE
+        }
+      };
     }
     Some(("quick-workspace", [])) => {
       let Ok(outcome) = quick_workspace::toggle();

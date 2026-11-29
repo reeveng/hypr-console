@@ -7,7 +7,7 @@ use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_shapes::{Clip, Edge, Panel, Round, Shape, Text, Weight};
 use console_draw_painting::{Run, measure_text};
-use console_draw_surface::{Composition, Part};
+use console_draw_surface::{Composition, KeyPress, KeyPressKind, Keysym, Part};
 pub use console_input_text::{Row, TextArea, TextField, Typed, Way};
 
 use console_panel_user_interface_canvas::canvas::{Area, AreaLayout};
@@ -16,6 +16,30 @@ use console_panel_user_interface_strip::strip;
 pub const HEIGHT: i32 = strip::HEIGHT;
 const PADDING: i32 = 16;
 const CARET_WIDTH: u32 = 2;
+
+#[derive(Clone, Copy)]
+pub enum FocusShortcut {
+  Slash,
+  Location,
+}
+
+impl FocusShortcut {
+  pub fn slash(press: KeyPress) -> Result<Option<()>, Never> {
+    const COMMANDS: u32 = KeyPress::CONTROL | (1 << 3) | (1 << 6);
+
+    Ok(match (press.key, press.kind, press.modifiers & COMMANDS) {
+      (Keysym::slash, KeyPressKind::Initial, 0) => Some(()),
+      _ => None,
+    })
+  }
+
+  fn badge(self) -> Result<(&'static str, i32), Never> {
+    Ok(match self {
+      Self::Slash => ("/", 28),
+      Self::Location => ("Ctrl+L", 54),
+    })
+  }
+}
 
 pub enum Content<'a> {
   Value(&'a str),
@@ -165,6 +189,7 @@ impl Draft {
 pub struct Field<'a> {
   pub area: Area,
   pub trailing: i32,
+  pub shortcut: FocusShortcut,
   pub content: Content<'a>,
   pub editing: Editing,
 }
@@ -209,6 +234,7 @@ impl Field<'_> {
   fn layout(&self) -> Result<Line, Never> {
     let Ok(metrics) = measure("M");
     let Ok(height) = fitted::<u32, i32>(metrics.height);
+    let Ok((_, badge)) = self.shortcut.badge();
     let line = Area {
       origin: Point {
         x: self.area.origin.x.saturating_add(PADDING),
@@ -221,6 +247,7 @@ impl Field<'_> {
           .width
           .saturating_sub(PADDING.saturating_mul(2))
           .saturating_sub(self.trailing)
+          .saturating_sub(badge)
           .max(0),
         height: self.area.size.height,
       },
@@ -383,6 +410,68 @@ impl Field<'_> {
     }
 
     shapes.push(Shape::Clip(Clip::Lifted));
+    let Ok(()) = self.paint_shortcut(shapes, colors);
     Ok(cursor)
+  }
+
+  fn paint_shortcut(&self, shapes: &mut Vec<Shape>, colors: &Wearing) -> Result<(), Never> {
+    let Ok((label, badge_width)) = self.shortcut.badge();
+    let Ok(right) = self.area.right();
+    let gap = 8;
+    let height = 26_i32.min(self.area.size.height);
+    let at = Point {
+      x: right
+        .saturating_sub(self.trailing)
+        .saturating_sub(gap)
+        .saturating_sub(badge_width),
+      y: self.area.origin.y.saturating_add(
+        self
+          .area
+          .size
+          .height
+          .saturating_sub(height)
+          .saturating_div(2),
+      ),
+    };
+
+    match (at.x >= self.area.origin.x && height > 0).then_some(()) {
+      Some(()) => {}
+      None => return Ok(()),
+    }
+
+    let size = Size {
+      width: badge_width.unsigned_abs(),
+      height: height.unsigned_abs(),
+    };
+    shapes.push(Shape::Panel(Panel {
+      at,
+      size,
+      round: Round(6),
+      fill: colors.ground,
+      edge: Edge::None,
+    }));
+    let Ok(font) = TextStyle::Caption.font();
+    let Ok(metrics) = measure_text(
+      Run {
+        said: label,
+        weight: Weight::Plain,
+        width: size.width,
+      },
+      &font,
+    );
+    let Ok(x) = fitted::<u32, i32>(size.width.saturating_sub(metrics.width).saturating_div(2));
+    let Ok(y) = fitted::<u32, i32>(size.height.saturating_sub(metrics.height).saturating_div(2));
+    shapes.push(Shape::Text(Text {
+      at: Point {
+        x: at.x.saturating_add(x),
+        y: at.y.saturating_add(y),
+      },
+      width: size.width,
+      said: label.to_owned(),
+      weight: Weight::Plain,
+      font,
+      ink: colors.soft,
+    }));
+    Ok(())
   }
 }

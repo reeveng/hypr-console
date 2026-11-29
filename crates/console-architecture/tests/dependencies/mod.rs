@@ -301,6 +301,10 @@ const CRATE_FACADES: &[(&str, &str)] = &[
     "console-panel-user-interface",
   ),
   ("console-core-geometry-", "console-core-geometry"),
+  (
+    "console-core-computer-concepts-",
+    "console-core-computer-concepts",
+  ),
   ("console-core-effect-", "console-core-effect"),
   (
     "console-operating-system-linux-",

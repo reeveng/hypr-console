@@ -228,41 +228,20 @@ pub fn draw(
   scene.canvas.frame.max_scroll = overflow;
   scene.canvas.frame.shapes.push(Shape::Clip(Clip::Lifted));
 
-  match bool::then_some(overflow > 0, ()) {
-    Some(()) => {
-      let rail = page.size.height.max(1);
-      let thumb = match rail
-        .saturating_mul(rail)
-        .checked_div(rail.saturating_add(overflow))
-      {
-        Some(length) => length.clamp(18.min(rail), rail),
-        None => rail,
-      };
-      let travel = rail.saturating_sub(thumb);
-      let scroll = travel.saturating_mul(app.scroll.min(overflow));
-      let offset = match scroll.checked_div(overflow) {
-        Some(offset) => offset,
-        None => 0,
-      };
-      let y = page.origin.y.saturating_add(offset);
-      let Ok(()) = scene.canvas.panel(
-        Area {
-          origin: Point {
-            x: i32::wrapping_sub(width, 7),
-            y,
-          },
-          size: Size {
-            width: 2,
-            height: thumb,
-          },
-        },
-        colors.rule,
-        1,
-        None,
-      );
-    }
-    None => {}
-  }
+  let scroll_area = Area {
+    origin: Point {
+      x: 0,
+      y: page.origin.y,
+    },
+    size: Size {
+      width,
+      height: page.size.height,
+    },
+  };
+  let Ok(()) = scene
+    .canvas
+    .frame
+    .add_scrollbar(scroll_area, app.scroll, &colors.chrome);
 
   match problem {
     Some(message) => {

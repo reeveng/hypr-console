@@ -1,0 +1,13 @@
+[package]
+name = "console-core-computer-concepts"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-computer-concepts-bit = { path = "../console-core-computer-concepts-bit" }
+console-core-computer-concepts-byte = { path = "../console-core-computer-concepts-byte" }
+
+[lints]
+workspace = true

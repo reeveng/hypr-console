@@ -177,7 +177,7 @@ pub fn files(roots: &[PathBuf]) -> Result<Vec<PathBuf>, Never> {
   Ok(found.into_values().collect())
 }
 
-fn under(root: &Path) -> Result<Vec<PathBuf>, Never> {
+pub(crate) fn under(root: &Path) -> Result<Vec<PathBuf>, Never> {
   let Ok(listing) = console_core_directory_listing::recursive(root, |_| Descend::Into);
   let mut found: Vec<PathBuf> = listing
     .filter_map(|entry| match entry {

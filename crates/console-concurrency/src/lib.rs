@@ -51,7 +51,7 @@ use console_core_parallel_execution::{Failed, Worker, Workers};
 mod fifo;
 mod latest;
 pub use fifo::FifoPool;
-pub use latest::{Latest, WorkerStopped};
+pub use latest::{Latest, LatestValue, WorkerStopped};
 
 pub struct HostWorkers;
 

@@ -17,10 +17,7 @@ pub mod hex;
 #[cfg(feature = "alloc")]
 mod owned;
 
+pub use console_core_computer_concepts::ByteCount;
 pub use cursor::{Cursor, Truncated};
 #[cfg(feature = "alloc")]
 pub use owned::Bytes;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[repr(transparent)]
-pub struct ByteCount(pub u64);

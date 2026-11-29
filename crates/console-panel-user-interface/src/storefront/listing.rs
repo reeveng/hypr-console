@@ -1,15 +1,12 @@
 //! Layout for a searchable catalogue and its scrolling entries.
 
-use std::num::NonZeroI32;
-
 use console_core_color::palette::Wearing;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
-use console_core_shapes::Pixels;
 use console_draw_painting::Lines;
 use console_draw_surface::{Composition, Part};
 
-use crate::canvas::{Align, Area, AreaLayout, Face, Interaction, ROW_RADIUS, RowTone};
+use crate::canvas::{Area, AreaLayout, Face, Interaction, ROW_RADIUS, RowTone};
 use crate::ui::list;
 use crate::{field, fitting, marks, strip};
 
@@ -29,7 +26,6 @@ pub struct Search<'a, A> {
   pub edit: A,
   pub clear: A,
   pub placeholder: &'a str,
-  pub shortcut: &'a str,
   pub before_caret: &'a str,
   pub after_caret: &'a str,
   pub preedit: Option<&'a Composition>,
@@ -43,16 +39,9 @@ pub enum Introduction<'a, A> {
   None,
 }
 
-pub struct Filters<'a, A> {
-  pub options: &'a [(Link<'a, A>, i32)],
-  pub selected: A,
-}
-
 pub struct Entry<'a, A> {
   pub title: &'a str,
   pub detail: &'a str,
-  pub icon: &'a str,
-  pub art: Option<&'a Pixels>,
   pub indicator: &'a str,
   pub action: A,
 }
@@ -60,7 +49,6 @@ pub struct Entry<'a, A> {
 pub struct Catalogue<'a, A> {
   pub header: strip::Header<'a, A>,
   pub search: Search<'a, A>,
-  pub filters: Option<Filters<'a, A>>,
   pub notice: Option<Notice<'a, A>>,
   pub status: &'a str,
   pub advisory: Option<Message<'a>>,
@@ -122,20 +110,9 @@ impl<A: Copy + PartialEq> Components<A> {
       },
     };
     let Ok(caret) = self.search(search_area, &view.search);
-    let filters_y = search_y
+    let list_y = search_y
       .saturating_add(strip::HEIGHT)
       .saturating_add(strip::GAP);
-    let list_y = match &view.filters {
-      Some(filters) => {
-        let area = Area {
-          origin: Point { x, y: filters_y },
-          size: search_area.size,
-        };
-        let Ok(bottom) = self.filters(area, filters);
-        bottom
-      }
-      None => filters_y,
-    };
     let top = match &view.notice {
       Some(notice) => {
         let area = Area {
@@ -185,10 +162,14 @@ impl<A: Copy + PartialEq> Components<A> {
       Some(()) => draft.editing,
       None => field::Editing::Inactive,
     };
-    let button_width = area.size.width.min(58);
+    let button_width = match empty.then_some(()) {
+      Some(()) => 0,
+      None => area.size.width.min(58),
+    };
     let Ok(cursor) = field::Field {
       area,
       trailing: button_width,
+      shortcut: field::FocusShortcut::Slash,
       content,
       editing,
     }
@@ -207,14 +188,6 @@ impl<A: Copy + PartialEq> Components<A> {
 
     match empty.then_some(()) {
       Some(()) => {
-        let Ok(()) = self.canvas.text(
-          button,
-          search.shortcut,
-          12,
-          Face::Mono,
-          self.colors.soft,
-          Align::Center,
-        );
         let Ok(()) = self.canvas.hit(area, search.edit);
       }
       None => {
@@ -433,51 +406,6 @@ impl<A: Copy + PartialEq> Components<A> {
     }
   }
 
-  fn filters(&mut self, mut area: Area, filters: &Filters<'_, A>) -> Result<i32, Never> {
-    let mut left = area.origin.x;
-    let Ok(right) = area.right();
-    let advance = strip::HEIGHT.saturating_add(strip::GAP);
-
-    for &(link, preferred) in filters.options {
-      let width = preferred.min(area.size.width);
-
-      match (left.saturating_add(width) > right && left != area.origin.x).then_some(()) {
-        Some(()) => {
-          left = area.origin.x;
-          area.origin.y = area.origin.y.saturating_add(advance);
-        }
-        None => {}
-      }
-
-      let face = match (
-        (link.action == filters.selected).then_some(()),
-        (self.canvas.interaction.focus == Some(link.action)).then_some(()),
-      ) {
-        (Some(()), _) => strip::TabFace::Selected,
-        (None, Some(())) => strip::TabFace::Focused,
-        (None, None) => strip::TabFace::Other,
-      };
-      let button = Area {
-        origin: Point {
-          x: left,
-          y: area.origin.y,
-        },
-        size: Size { width, ..area.size },
-      };
-      let Ok(()) = strip::paint_tab(
-        &mut self.canvas.frame.shapes,
-        button,
-        link.label,
-        face,
-        &self.colors,
-      );
-      let Ok(()) = self.canvas.hit(button, link.action);
-      left = left.saturating_add(width).saturating_add(strip::GAP);
-    }
-
-    Ok(area.origin.y.saturating_add(advance))
-  }
-
   fn empty(
     &mut self,
     mut area: Area,
@@ -588,38 +516,8 @@ impl<A: Copy + PartialEq> Components<A> {
     let Ok(row) = tone.colors(&colors);
     let Ok(()) = self.canvas.panel(area, row.fill, ROW_RADIUS, None);
     let (x, y) = (area.origin.x, area.origin.y);
-    let icon = Area {
-      origin: Point {
-        x: x.saturating_add(9),
-        y: y.saturating_add(6),
-      },
-      size: Size {
-        width: 46,
-        height: area.size.height.saturating_sub(12),
-      },
-    };
-
-    match entry.art {
-      Some(art) => {
-        let Ok(()) = self.canvas.cover(icon, art);
-      }
-      None => {
-        let Ok(()) = self.canvas.paragraph(
-          icon,
-          entry.icon,
-          18,
-          Face::Medium,
-          row.ink,
-          crate::canvas::TextLayout {
-            align: crate::canvas::Align::Center,
-            lines: Lines(1),
-          },
-        );
-      }
-    }
-
-    let left = x.saturating_add(65);
-    let width = area.size.width.saturating_sub(113);
+    let left = x.saturating_add(16);
+    let width = area.size.width.saturating_sub(64);
     let label_area = Area {
       origin: Point {
         x: left,
@@ -657,43 +555,16 @@ impl<A: Copy + PartialEq> Components<A> {
   fn scrollbar(&mut self, root: Area, viewport: Area, scroll: Scroll) -> Result<(), Never> {
     let overflow = scroll
       .bottom
-      .wrapping_add(scroll.offset)
-      .wrapping_add(14)
-      .wrapping_sub(root.size.height)
+      .saturating_add(scroll.offset)
+      .saturating_add(14)
+      .saturating_sub(root.size.height)
       .max(0);
     self.canvas.frame.max_scroll = overflow;
     let Ok(()) = self.canvas.lift_clip(root);
-    let maximum = match NonZeroI32::new(overflow).filter(|_| viewport.size.height > 0) {
-      Some(range) => range,
-      None => return Ok(()),
-    };
 
-    let Ok(()) = self.canvas.clip(root);
-    let track = viewport.size.height.saturating_sub(12).max(1);
-    let extent = match NonZeroI32::new(track.saturating_add(maximum.get())) {
-      Some(extent) => extent,
-      None => return Ok(()),
-    };
-    let visible = track
-      .wrapping_mul(track)
-      .wrapping_div(extent.get())
-      .max(22)
-      .min(track);
-    let offset = track
-      .wrapping_sub(visible)
-      .wrapping_mul(scroll.offset.min(maximum.get()))
-      .wrapping_div(maximum.get());
-    let Ok(right) = root.right();
-    let thumb = Area {
-      origin: Point {
-        x: right.wrapping_sub(8),
-        y: viewport.origin.y.wrapping_add(6).wrapping_add(offset),
-      },
-      size: Size {
-        width: 3,
-        height: visible,
-      },
-    };
-    self.canvas.panel(thumb, self.colors.edge, 1, None)
+    self
+      .canvas
+      .frame
+      .add_scrollbar(viewport, scroll.offset, &self.colors)
   }
 }

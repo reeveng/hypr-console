@@ -56,6 +56,18 @@ fn command(bind: &KeyBinding) -> Result<&str, Failure> {
 }
 
 #[test]
+fn super_enter_invokes_the_directory_aware_terminal_launcher() -> Result<(), Failure> {
+  let Ok(every) = unmoved();
+  let Ok(program) = console_core_internal_programs::InternalProgram::Resume.path();
+  let bind = on(&every, &["super"], "enter")?;
+  let installed = command(bind)?;
+
+  assert_eq!(installed, format!("{program} open-terminal"));
+  assert_eq!(bind.repeats, RepeatMode::Once);
+  Ok(())
+}
+
+#[test]
 fn a_named_special_workspace_uses_the_same_action_for_keys_and_the_controller()
 -> Result<(), Failure> {
   let read = Tasks::read(
@@ -253,10 +265,10 @@ fn tiled_windows_use_physical_keys_for_swapping_resizing_and_stacking() -> Resul
       "window.resize({ x = 0, y = -32, relative = true })",
       RepeatMode::WhileHeld,
     ),
-    (above_left, ")('left', 'u')", RepeatMode::Once),
-    (above_right, ")('right', 'u')", RepeatMode::Once),
-    (below_left, ")('left', 'd')", RepeatMode::Once),
-    (below_right, ")('right', 'd')", RepeatMode::Once),
+    (above_left, "console-compositor tile-place left above", RepeatMode::Once),
+    (above_right, "console-compositor tile-place right above", RepeatMode::Once),
+    (below_left, "console-compositor tile-place left below", RepeatMode::Once),
+    (below_right, "console-compositor tile-place right below", RepeatMode::Once),
     (root, "layout('movetoroot')", RepeatMode::Once),
     (split, "layout('togglesplit')", RepeatMode::Once),
   ] {

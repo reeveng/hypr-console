@@ -1,4 +1,4 @@
-//! Dialog layouts for details, confirmation, and reports.
+//! Standalone layouts for package details, confirmation, and reports.
 
 use console_core_color::palette::Wearing;
 use console_core_geometry::{Insets, Point, Size};
@@ -7,10 +7,10 @@ use console_draw_painting::Lines;
 
 use crate::canvas::{Area, AreaLayout, Face, Interaction};
 
-use super::{Button, Components, Frame, Link, window};
+use super::{Button, Components, Frame, Link, Message, window};
 
 pub struct Dialog<'a, A> {
-  pub back: A,
+  pub close: A,
   pub body: DialogBody<'a, A>,
 }
 
@@ -32,7 +32,9 @@ pub enum DialogBody<'a, A> {
     title: &'a str,
     subtitle: &'a str,
     description: &'a str,
+    footprint: &'a str,
     actions: DetailActions<'a, A>,
+    feedback: Option<Message<'a>>,
   },
   Confirmation {
     title: &'a str,
@@ -56,26 +58,9 @@ pub fn dialog<A: Copy + PartialEq>(
   let Ok(root) = window(room);
   let Ok(mut components) = Components::new(root, colors, interaction);
   let Ok(()) = components.canvas.clip(root);
-  let Ok(()) = components.canvas.panel(root, colors.night, 0, None);
-  let (wide, tall) = (root.size.width, root.size.height);
-  let width = wide.wrapping_sub(38).clamp(240, 630);
-  let preferred = match &view.body {
-    DialogBody::Details { .. } | DialogBody::Confirmation { .. } => 267_i32,
-    DialogBody::Report { .. } => 335,
-  };
-  let height = preferred.min(tall.wrapping_sub(24));
-  let panel = Area {
-    origin: Point {
-      x: wide.wrapping_sub(width).wrapping_div(2),
-      y: tall.wrapping_sub(height).wrapping_div(2),
-    },
-    size: Size { width, height },
-  };
-  let Ok(()) = components
-    .canvas
-    .panel(panel, colors.ground, 15, Some(colors.panel));
-  let Ok(padding) = Insets::uniform(24);
-  let Ok(content) = panel.inset(padding);
+  let Ok(()) = components.canvas.panel(root, colors.panel, 0, None);
+  let Ok(padding) = Insets::uniform(20);
+  let Ok(content) = root.inset(padding);
   let Ok(right) = content.right();
   let Ok(()) = crate::strip::header_control(
     &mut components.canvas,
@@ -84,7 +69,7 @@ pub fn dialog<A: Copy + PartialEq>(
       y: content.origin.y,
     },
     crate::marks::SHUT,
-    Some(view.back),
+    Some(view.close),
     &colors,
   );
   let Ok(()) = components.dialog_body(content, &view.body);
@@ -107,8 +92,7 @@ impl<A: Copy + PartialEq> Components<A> {
         height: 42,
       },
     };
-    let Ok(bottom) = content.bottom();
-    let controls = bottom.wrapping_sub(40);
+    let controls = y.saturating_add(157);
     let colors = self.colors;
 
     match body {
@@ -116,30 +100,48 @@ impl<A: Copy + PartialEq> Components<A> {
         title,
         subtitle,
         description,
+        footprint,
         actions,
+        feedback,
       } => {
         let Ok(()) = self.text(heading, title, 26, Face::Medium, colors.text, Lines(1));
         let version = Area {
           origin: Point {
             x,
-            y: y.wrapping_add(46),
+            y: y.saturating_add(44),
           },
           size: Size { width, height: 22 },
         };
-        let Ok(()) = self.text(version, subtitle, 13, Face::Mono, colors.soft, Lines(1));
+        let Ok(()) = self.text(version, subtitle, 13, Face::Body, colors.soft, Lines(1));
         let detail = Area {
           origin: Point {
             x,
-            y: y.wrapping_add(83),
+            y: y.saturating_add(76),
           },
           size: Size { width, height: 74 },
         };
         let Ok(()) = self.text(detail, description, 16, Face::Body, colors.text, Lines(3));
+        let size = Area {
+          origin: Point {
+            x,
+            y: y.saturating_add(150),
+          },
+          size: Size { width, height: 32 },
+        };
+        let Ok(()) = self.text(size, footprint, 14, Face::Body, colors.soft, Lines(2));
         let buttons = Area {
-          origin: Point { x, y: controls },
+          origin: Point {
+            x,
+            y: y.saturating_add(190),
+          },
           size: Size { width, height: 41 },
         };
-        self.detail_actions(buttons, actions)
+        let Ok(()) = self.detail_actions(buttons, actions);
+
+        match feedback {
+          Some(message) => self.detail_feedback(content, *message),
+          None => Ok(()),
+        }
       }
       DialogBody::Confirmation {
         title,
@@ -193,8 +195,46 @@ impl<A: Copy + PartialEq> Components<A> {
         let Ok(padding) = Insets::uniform(11);
         let Ok(room) = surface.inset(padding);
         let lines = i32::cast_unsigned(room.size.height.wrapping_div(17).max(1));
-        self.text(room, report, 12, Face::Mono, colors.soft, Lines(lines))
+        self.text(room, report, 12, Face::Body, colors.soft, Lines(lines))
       }
+    }
+  }
+
+  fn detail_feedback(&mut self, area: Area, message: Message<'_>) -> Result<(), Never> {
+    let title = Area {
+      origin: Point {
+        y: area.origin.y.saturating_add(240),
+        ..area.origin
+      },
+      size: Size {
+        height: 22,
+        ..area.size
+      },
+    };
+    let Ok(()) = self.text(
+      title,
+      message.title,
+      15,
+      Face::Medium,
+      self.colors.text,
+      Lines(1),
+    );
+
+    match message.detail {
+      Some(detail) => {
+        let text = Area {
+          origin: Point {
+            y: title.origin.y.saturating_add(25),
+            ..title.origin
+          },
+          size: Size {
+            height: 41,
+            ..title.size
+          },
+        };
+        self.text(text, detail, 14, Face::Body, self.colors.soft, Lines(2))
+      }
+      None => Ok(()),
     }
   }
 

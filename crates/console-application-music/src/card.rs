@@ -172,12 +172,6 @@ fn play_track(path: &Path, showing: &dyn Showing) -> Result<(), Never> {
   let Ok(start) = running::words_of(&command);
   showing.leave_running(start);
 
-  let onward = player::onward_for(path)?;
-  let args_2: Vec<_> = onward.iter().skip(1).map(String::as_str).collect();
-  let Ok(command_2) = console_program_contract::Command::internal(crate::update::ONWARD, &args_2);
-  let Ok(task) = console_panel_user_interface::tasks::Task::of(command_2);
-  showing.run(task);
-
   Ok(())
 }
 

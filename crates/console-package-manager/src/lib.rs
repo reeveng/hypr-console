@@ -8,7 +8,8 @@ pub mod user {
   //! Search and transactions for an application profile using Nix.
 
   pub use console_package_manager_nix::{
-    Activation, Installable, Profile, ProfileEntry, SearchMatch, availability, search,
+    Activation, Estimate, Installable, Profile, ProfileEntry, SearchMatch, availability,
+    installed_size, search,
   };
 }
 

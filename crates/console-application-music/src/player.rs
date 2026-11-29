@@ -368,18 +368,16 @@ pub fn shuffle(any_order: Order) -> Result<(), Never> {
 
 pub fn repeat(wanted: Over) -> Result<(), Never> {
   let over = over()?;
-  let presses = presses(over, wanted)?;
   let name = wanted.said()?;
 
-  for _ in 0..presses {
-    press(Property {
+  match (over == wanted).then_some(()) {
+    Some(()) => Ok(()),
+    None => press(Property {
       name: "LoopStatus",
       kind: "s",
       value: name,
-    })?;
+    }),
   }
-
-  Ok(())
 }
 
 const COMES_UP: std::time::Duration = std::time::Duration::from_secs(6);
@@ -387,28 +385,33 @@ const COMES_UP: std::time::Duration = std::time::Duration::from_secs(6);
 const BREATH: std::time::Duration = std::time::Duration::from_millis(150);
 
 pub fn onward(song: &std::path::Path) -> Result<(), Never> {
-  let about = onward_only()?;
+  let about = waited_for()?;
 
   match about {
-    About::No => return Ok(()),
-    About::Yes => {}
+    About::No => Ok(()),
+    About::Yes => {
+      open(song)?;
+      continue_playing()
+    }
   }
-
-  open(song)
 }
 
 pub fn onward_only() -> Result<About, Never> {
   let about = waited_for()?;
 
   match about {
-    About::No => return Ok(About::No),
-    About::Yes => {}
+    About::No => Ok(About::No),
+    About::Yes => {
+      continue_playing()?;
+
+      Ok(About::Yes)
+    }
   }
+}
 
+fn continue_playing() -> Result<(), Never> {
   shuffle(Order::Any)?;
-  repeat(Over::Round)?;
-
-  Ok(About::Yes)
+  repeat(Over::Round)
 }
 
 pub fn open(song: &std::path::Path) -> Result<(), Never> {

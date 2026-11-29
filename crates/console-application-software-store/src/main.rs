@@ -3,6 +3,9 @@
 #![forbid(unsafe_code)]
 
 mod catalogue;
+mod detail_window;
+mod footprint;
+mod maintenance;
 mod packages;
 mod search;
 mod view;
@@ -15,7 +18,7 @@ use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
-use catalogue::{Category, Package, Source};
+use catalogue::{Package, Source};
 use console_core_external_programs::Installed;
 use console_core_geometry::{Containment, Point, Size};
 use console_core_iteration::{Step, iterate};
@@ -30,12 +33,15 @@ use console_panel_user_interface::keys::{
 };
 use console_panel_user_interface::scrolling::{self, LogicalPixels};
 use console_panel_user_interface::strip::{self, Stop};
+use console_panel_user_interface::ui::list::scrollbar::Grab;
 use console_panel_user_interface::ui::surface::{
   Closed, Composition, Hover, InputContent, KeyPress, KeyPressKind, KeyboardFocus, Keysym,
   PhysicalKeyPress, PointerEvent, RepaintHover, Scale, Surface, Surrounding, TextInputChange,
   TextInputState, Window,
 };
 use console_program_lifetime::threads::let_go;
+use detail_window::DetailWindow;
+use maintenance::{Change, Maintenance, Operation};
 use packages::{Local, sources};
 use view::{Frame, Theme};
 
@@ -45,6 +51,7 @@ const WINDOW: Size<u32> = Size {
   height: 740,
 };
 const DEBOUNCE: Duration = Duration::from_millis(300);
+const UI_WAIT: Duration = Duration::from_millis(80);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
@@ -67,11 +74,11 @@ enum Action {
   SelectTab(u32),
   PreviousTab,
   NextTab,
-  Category(Category),
   Search,
   ClearSearch,
   Details(u32),
   Back,
+  DismissDetails,
   Install,
   Open,
   Remove,
@@ -83,10 +90,20 @@ enum Action {
 }
 
 #[derive(Clone, Debug)]
-enum Overlay {
+enum DetailPage {
   Package(Package),
   Remove(Local),
   Error { summary: String, text: String },
+}
+
+impl DetailPage {
+  fn title(&self) -> Result<&str, Infallible> {
+    Ok(match self {
+      Self::Package(package) => &package.title,
+      Self::Remove(local) => &local.package.title,
+      Self::Error { summary, .. } => summary,
+    })
+  }
 }
 
 struct Notice {
@@ -106,22 +123,20 @@ enum ProfileAvailability {
   Unavailable,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ProfileStatus {
-  Unavailable,
+enum Availability {
   Ready,
-  Reading(ProfileAvailability),
-  Changing,
+  Busy,
+  Missing,
 }
 
-impl ProfileStatus {
-  fn availability(self) -> Result<ProfileAvailability, Infallible> {
-    Ok(match self {
-      Self::Unavailable => ProfileAvailability::Unavailable,
-      Self::Ready | Self::Changing => ProfileAvailability::Ready,
-      Self::Reading(previous) => previous,
-    })
-  }
+struct ChangeFeedback {
+  source: Source,
+  status: ChangeStatus,
+}
+
+enum ChangeStatus {
+  Synchronizing(Operation),
+  Failed(Notice),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -145,37 +160,19 @@ enum Editing {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WindowFlow {
   Stay,
+  ShowDetails,
   Close,
-}
-
-enum PackageChange {
-  Install(Package),
-  Remove(Local),
-}
-
-#[derive(Clone, Copy)]
-enum Operation {
-  Install,
-  Remove,
-}
-
-struct ChangedPackage {
-  name: String,
-  operation: Operation,
-  outcome: io::Result<()>,
-  inventory: sources::Inventory,
 }
 
 enum Reply {
   Search(Manager, search::SearchId, io::Result<Matches>),
-  Profile(sources::Inventory),
-  Change(ChangedPackage),
+  Maintenance(maintenance::Request),
+  Footprint(footprint::Ticket, io::Result<Option<String>>),
   Open(io::Result<()>),
 }
 
 struct Shop {
   page: Page,
-  category: Category,
   query: TextField,
   preedit: Option<Composition>,
   search: search::Schedule,
@@ -188,7 +185,9 @@ struct Shop {
   terminal: Installed,
   installed: Vec<Local>,
   profile: Profile,
-  profile_status: ProfileStatus,
+  profile_available: ProfileAvailability,
+  maintenance: maintenance::State,
+  change_feedback: Option<ChangeFeedback>,
   launching: LaunchStatus,
   nix_available: Installed,
   scroll: ScrollPositions,
@@ -196,7 +195,8 @@ struct Shop {
   focus: Option<Action>,
   navigation: Navigation,
   hover: Hover<(Area, Action)>,
-  overlay: Option<Overlay>,
+  detail: Option<DetailPage>,
+  footprint: footprint::State,
   send: SyncSender<Reply>,
   replies: Receiver<Reply>,
 }
@@ -224,9 +224,10 @@ impl Shop {
     let profile = packages::profile()?;
     let Ok(nix_available) = Manager::Nix.availability();
     let Ok(catalogue) = Catalogue::detecting();
+    let Ok(pacman_changes) = console_package_manager::system::applications::can_change();
+    let Ok(terminal) = packages::has(console_core_external_programs::Program::Alacritty);
     let mut shop = Self {
       page: Page::Browse,
-      category: Category::All,
       query: TextField::default(),
       preedit: None,
       search: search::Schedule::default(),
@@ -235,11 +236,13 @@ impl Shop {
       results: BTreeMap::new(),
       catalogue,
       cached_results: Matches::default(),
-      pacman_changes: Installed::No,
-      terminal: Installed::No,
+      pacman_changes,
+      terminal,
       installed: Vec::new(),
       profile,
-      profile_status: ProfileStatus::Unavailable,
+      profile_available: ProfileAvailability::Unavailable,
+      maintenance: maintenance::State::default(),
+      change_feedback: None,
       launching: LaunchStatus::Idle,
       nix_available,
       scroll: ScrollPositions::default(),
@@ -247,11 +250,12 @@ impl Shop {
       focus: None,
       navigation: Navigation::Ready,
       hover: Hover::default(),
-      overlay: None,
+      detail: None,
+      footprint: footprint::State::default(),
       send,
       replies,
     };
-    let Ok(()) = shop.refresh();
+    let Ok(()) = shop.maintain(maintenance::Request::Refresh);
     Ok(shop)
   }
 
@@ -281,7 +285,7 @@ impl Shop {
 
     Ok(match self.page {
       Page::Browse => {
-        let Ok(explicit_value) = catalogue::featured(self.category);
+        let Ok(explicit_value) = catalogue::featured();
         explicit_value
       }
       Page::Installed => self
@@ -346,35 +350,34 @@ impl Shop {
       self
         .installed
         .iter()
-        .find(|row| row.package.source == package.source),
+        .find(|row| match (&package.source, &row.package.source) {
+          (Source::Aur(requested), Source::Pacman(installed)) => requested == installed,
+          (requested, installed) => requested == installed,
+        }),
     )
   }
 
-  #[must_use]
-  fn availability(&self) -> Result<ProfileAvailability, Infallible> {
-    self.profile_status.availability()
-  }
+  fn can_change(&self, source: &Source) -> Result<Availability, Infallible> {
+    let Ok(pending) = self.maintenance.pending();
+    let synchronizing = self.change_feedback.as_ref().is_some_and(|feedback| {
+      feedback.source == *source && matches!(feedback.status, ChangeStatus::Synchronizing(_))
+    });
 
-  fn can_change(&self, source: &Source) -> Result<ProfileAvailability, Infallible> {
-    match self.profile_status {
-      ProfileStatus::Reading(_) | ProfileStatus::Changing => {
-        return Ok(ProfileAvailability::Unavailable);
-      }
-      ProfileStatus::Unavailable | ProfileStatus::Ready => {}
+    match (pending, synchronizing) {
+      (None, false) => {}
+      (Some(_), _) | (None, true) => return Ok(Availability::Busy),
     }
 
     let supported = match source {
-      Source::Nix(_) => {
-        self.nix_available == Installed::Yes && self.profile_status == ProfileStatus::Ready
-      }
+      Source::Nix(_) => self.nix_available == Installed::Yes,
       Source::Pacman(_) => self.pacman_changes == Installed::Yes,
       Source::Aur(_) => self.terminal == Installed::Yes,
       Source::Flatpak(_) | Source::Mise { .. } => true,
     };
 
     Ok(match supported.then_some(()) {
-      Some(()) => ProfileAvailability::Ready,
-      None => ProfileAvailability::Unavailable,
+      Some(()) => Availability::Ready,
+      None => Availability::Missing,
     })
   }
 
@@ -454,28 +457,103 @@ impl Shop {
     })
   }
 
-  fn refresh(&mut self) -> Result<(), Infallible> {
-    match self.profile_status {
-      ProfileStatus::Ready | ProfileStatus::Unavailable => {}
-      ProfileStatus::Reading(_) | ProfileStatus::Changing => return Ok(()),
+  fn maintain(&mut self, request: maintenance::Request) -> Result<(), Infallible> {
+    let handled = iterate((self, request), |(shop, next_request)| {
+      let Ok(turn) = Maintenance::transition(std::mem::take(&mut shop.maintenance), next_request);
+      shop.maintenance = turn.state;
+      let mut failure = None;
+
+      for effect in turn.effects {
+        let Ok(next) = shop.maintenance_effect(effect);
+
+        match next {
+          Some(failed) => failure = Some(failed),
+          None => {}
+        }
+      }
+
+      Ok(match failure {
+        Some(failed) => Step::Again((shop, failed)),
+        None => Step::Halt(()),
+      })
+    });
+
+    match handled {
+      Ok(()) => {}
+      Err(fault) => {
+        console_core_logging::warn!("Console Store could not apply a worker reply: {fault:?}")
+      }
     }
 
-    let Ok(previous) = self.availability();
-    let profile = self.profile.clone();
+    Ok(())
+  }
 
-    match spawn_reply(&self.send, "store-profile", move || {
-      let Ok(inventory) = sources::inventory(&profile);
+  fn maintenance_effect(
+    &mut self,
+    effect: maintenance::Effect,
+  ) -> Result<Option<maintenance::Request>, Infallible> {
+    use maintenance::{Effect, Failure, Request};
 
-      Reply::Profile(inventory)
-    }) {
-      Ok(()) => self.profile_status = ProfileStatus::Reading(previous),
-      Err(fault) => {
+    Ok(match effect {
+      Effect::Read(ticket) => {
+        let profile = self.profile.clone();
+        let started = spawn_reply(&self.send, "store-profile", move || {
+          let Ok(inventory) = sources::inventory(&profile);
+          Reply::Maintenance(Request::ReadFinished(ticket, Ok(inventory)))
+        });
+
+        match started {
+          Ok(()) => None,
+          Err(fault) => Some(Request::ReadFinished(ticket, Err(fault))),
+        }
+      }
+      Effect::Change(ticket, change) => {
+        self.change_feedback = None;
+        let profile = self.profile.clone();
+        let started = spawn_reply(&self.send, "store-change", move || {
+          let outcome = match change {
+            Change::Install(package) => sources::install(&package, &profile),
+            Change::Remove(package) => package.remove(&profile),
+          };
+          Reply::Maintenance(Request::ChangeFinished(
+            ticket,
+            outcome.map_err(Failure::Command),
+          ))
+        });
+
+        match started {
+          Ok(()) => None,
+          Err(fault) => Some(Request::ChangeFinished(ticket, Err(Failure::Start(fault)))),
+        }
+      }
+      Effect::PresentInventory(Ok(inventory)) => {
+        let Ok(()) = self.update_profile(inventory);
+        None
+      }
+      Effect::PresentInventory(Err(fault)) => {
         let Ok(_notice) = Self::failure(
           String::from("Reading installed packages could not start."),
           &fault,
           FailureSource::Application,
         );
+        let Ok(()) = self.inventory_finished();
+        None
       }
+      Effect::PresentChange(pending, result) => {
+        let Ok(()) = self.changed_package(pending, result);
+        None
+      }
+    })
+  }
+
+  fn inventory_finished(&mut self) -> Result<(), Infallible> {
+    match self
+      .change_feedback
+      .as_ref()
+      .map(|feedback| &feedback.status)
+    {
+      Some(ChangeStatus::Synchronizing(_)) => self.change_feedback = None,
+      Some(ChangeStatus::Failed(_)) | None => {}
     }
 
     Ok(())
@@ -489,16 +567,17 @@ impl Shop {
     self.terminal = inventory.terminal;
     self.catalogue = inventory.catalogue;
 
+    self
+      .installed
+      .retain(|local| matches!(&local.package.source, Source::Nix(_)));
+
     match inventory.profile {
       Ok(rows) => {
-        self.profile_status = ProfileStatus::Ready;
+        self.profile_available = ProfileAvailability::Ready;
         self.installed = rows;
       }
       Err(fault) => {
-        self.profile_status = ProfileStatus::Unavailable;
-        self
-          .installed
-          .retain(|local| matches!(&local.package.source, Source::Nix(_)));
+        self.profile_available = ProfileAvailability::Unavailable;
         let Ok(_notice) = Self::failure(
           String::from("Installed packages could not be read."),
           &fault,
@@ -528,7 +607,8 @@ impl Shop {
       now: Instant::now(),
     });
 
-    Ok(())
+    let Ok(()) = self.inventory_finished();
+    self.refresh_footprint()
   }
 
   fn advance(&mut self) -> Result<Editing, Infallible> {
@@ -629,8 +709,17 @@ impl Shop {
         });
         Ok(())
       }
-      Reply::Profile(result) => self.update_profile(result),
-      Reply::Change(changed) => self.changed_package(changed),
+      Reply::Maintenance(request) => self.maintain(request),
+      Reply::Footprint(ticket, result) => {
+        let outcome = match result {
+          Ok(value) => value,
+          Err(fault) => {
+            console_core_logging::debug!("Console Store could not read package size: {fault}");
+            None
+          }
+        };
+        self.footprint_event(footprint::Request::Finished(ticket, outcome))
+      }
       Reply::Open(result) => {
         self.launching = LaunchStatus::Idle;
 
@@ -650,19 +739,17 @@ impl Shop {
     }
   }
 
-  fn changed_package(&mut self, changed: ChangedPackage) -> Result<(), Infallible> {
-    let ChangedPackage {
-      name,
-      operation,
-      outcome,
-      inventory,
-    } = changed;
-    let Ok(()) = self.update_profile(inventory);
-
-    match outcome {
+  fn changed_package(
+    &mut self,
+    pending: maintenance::Pending,
+    result: Result<(), maintenance::Failure>,
+  ) -> Result<(), Infallible> {
+    let maintenance::Pending { package, operation } = pending;
+    let name = package.title;
+    let status = match result {
       Ok(()) => {
         let title = match operation {
-          Operation::Install => format!("{name} is installed. Find it under Installed."),
+          Operation::Install => format!("{name} is installed."),
           Operation::Remove => format!("{name} was removed."),
         };
         let Ok(()) = console_notifications::notify(
@@ -670,8 +757,14 @@ impl Shop {
           &title,
           None,
         );
+        ChangeStatus::Synchronizing(operation)
       }
-      Err(fault) => {
+      Err(failure) => {
+        let (fault, origin) = match failure {
+          maintenance::Failure::Start(fault) => (fault, FailureSource::Application),
+          maintenance::Failure::Command(fault) => (fault, FailureSource::PackageManager),
+        };
+
         match (fault.kind() == io::ErrorKind::Interrupted).then_some(()) {
           Some(()) => {
             console_core_logging::debug!("Store transaction canceled: {fault}");
@@ -684,10 +777,14 @@ impl Shop {
           Operation::Install => format!("{name} could not be installed."),
           Operation::Remove => format!("{name} could not be removed."),
         };
-        let Ok(_notice) = Self::failure(title, &fault, FailureSource::PackageManager);
+        let Ok(notice) = Self::failure(title, &fault, origin);
+        ChangeStatus::Failed(notice)
       }
-    }
-
+    };
+    self.change_feedback = Some(ChangeFeedback {
+      source: package.source,
+      status,
+    });
     Ok(())
   }
 
@@ -721,85 +818,23 @@ impl Shop {
     Ok(())
   }
 
-  fn change(&mut self, change: PackageChange) -> Result<(), Infallible> {
-    let source = match &change {
-      PackageChange::Install(package) => &package.source,
-      PackageChange::Remove(local) => &local.package.source,
-    };
+  fn change(&mut self, change: Change) -> Result<(), Infallible> {
+    let Ok(source) = change.source();
+    let Ok(availability) = self.can_change(source);
 
-    match self.can_change(source) {
-      Ok(ProfileAvailability::Ready) => {}
-      Ok(ProfileAvailability::Unavailable) => return Ok(()),
+    match availability {
+      Availability::Ready => self.maintain(maintenance::Request::Apply(change)),
+      Availability::Busy | Availability::Missing => Ok(()),
     }
-
-    let (name, operation, progress) = match &change {
-      PackageChange::Install(package) => (
-        package.title.clone(),
-        Operation::Install,
-        Notice {
-          title: format!("Installing {}…", package.title),
-          detail: Some(String::from(
-            "The package manager may need to download or build some files.",
-          )),
-          error: None,
-        },
-      ),
-      PackageChange::Remove(package) => (
-        package.package.title.clone(),
-        Operation::Remove,
-        Notice {
-          title: format!("Removing {}…", package.package.title),
-          detail: None,
-          error: None,
-        },
-      ),
-    };
-    let profile = self.profile.clone();
-    let started = spawn_reply(&self.send, "store-change", move || {
-      let outcome = match change {
-        PackageChange::Install(package) => sources::install(&package, &profile),
-        PackageChange::Remove(package) => package.remove(&profile),
-      };
-      let Ok(inventory) = sources::inventory(&profile);
-
-      Reply::Change(ChangedPackage {
-        name,
-        operation,
-        outcome,
-        inventory,
-      })
-    });
-
-    match started {
-      Ok(()) => {
-        self.profile_status = ProfileStatus::Changing;
-        self.overlay = None;
-        self.focus = None;
-        let Ok(()) = console_notifications::notify(
-          console_notifications::Application("Console Store"),
-          &progress.title,
-          progress.detail.as_deref(),
-        );
-      }
-      Err(fault) => {
-        let Ok(_notice) = Self::failure(
-          String::from("The package change could not start."),
-          &fault,
-          FailureSource::Application,
-        );
-      }
-    }
-
-    Ok(())
   }
 
   fn selected_local(&self) -> Result<Option<Local>, Infallible> {
-    Ok(match self.overlay.as_ref() {
-      Some(Overlay::Package(package)) => {
+    Ok(match self.detail.as_ref() {
+      Some(DetailPage::Package(package)) => {
         let Ok(local) = self.local(package);
         local.cloned()
       }
-      Some(Overlay::Remove(_) | Overlay::Error { .. }) | None => None,
+      Some(DetailPage::Remove(_) | DetailPage::Error { .. }) | None => None,
     })
   }
 
@@ -815,8 +850,6 @@ impl Shop {
     }) {
       Ok(()) => {
         self.launching = LaunchStatus::Opening;
-        self.overlay = None;
-        self.focus = None;
       }
       Err(fault) => {
         let Ok(()) = self.receive(Reply::Open(Err(fault)));
@@ -826,27 +859,77 @@ impl Shop {
     Ok(())
   }
 
-  fn show(&mut self, overlay: Overlay) -> core::result::Result<(), core::convert::Infallible> {
-    {
-      self.overlay = Some(overlay);
-      self.focus = None;
-      let Ok(_redrawn_for_overlay) = self.hover.observe(None);
-      self.preedit = None;
+  fn show(&mut self, detail: DetailPage) -> Result<(), Infallible> {
+    self.detail = Some(detail);
+    self.refresh_footprint()
+  }
+
+  fn dismiss_details(&mut self) -> Result<(), Infallible> {
+    self.detail = None;
+    self.refresh_footprint()
+  }
+
+  fn refresh_footprint(&mut self) -> Result<(), Infallible> {
+    let selection = match self.detail.as_ref() {
+      Some(DetailPage::Package(package)) => {
+        let Ok(local) = self.local(package);
+        Some(match local {
+          Some(installed) => {
+            let Ok(query) = installed.footprint();
+            query
+          }
+          None => {
+            let Ok(reading) = self.maintenance.reading();
+
+            match (&package.source, self.profile_available, reading) {
+              (Source::Nix(_), ProfileAvailability::Unavailable, Some(())) => return Ok(()),
+              _ => footprint::Query::Estimate(package.source.clone()),
+            }
+          }
+        })
+      }
+      Some(DetailPage::Remove(_)) => return Ok(()),
+      Some(DetailPage::Error { .. }) | None => None,
     };
+    self.footprint_event(footprint::Request::Select(selection))
+  }
+
+  fn footprint_event(&mut self, request: footprint::Request) -> Result<(), Infallible> {
+    let Ok(turn) = footprint::Footprint::handle(std::mem::take(&mut self.footprint), request);
+    self.footprint = turn.state;
+    let footprint::Read { ticket, query } = match turn.effect {
+      Some(read) => read,
+      None => return Ok(()),
+    };
+
+    match spawn_reply(&self.send, "store-size", move || {
+      Reply::Footprint(ticket, query.measure())
+    }) {
+      Ok(()) => {}
+      Err(fault) => {
+        console_core_logging::debug!(
+          "Console Store could not start reading package size: {fault}"
+        );
+        let event = footprint::Request::Finished(ticket, None);
+        let Ok(completed) =
+          footprint::Footprint::handle(std::mem::take(&mut self.footprint), event);
+        self.footprint = completed.state;
+      }
+    }
 
     Ok(())
   }
 
   fn install_selected(&mut self) -> Result<(), Infallible> {
-    let package = match self.overlay.clone() {
-      Some(Overlay::Package(package)) => package,
-      None | Some(Overlay::Remove(_) | Overlay::Error { .. }) => return Ok(()),
+    let package = match self.detail.clone() {
+      Some(DetailPage::Package(package)) => package,
+      None | Some(DetailPage::Remove(_) | DetailPage::Error { .. }) => return Ok(()),
     };
     let Ok(local) = self.local(&package);
 
     match local {
       Some(_) => Ok(()),
-      None => self.change(PackageChange::Install(package)),
+      None => self.change(Change::Install(package)),
     }
   }
 
@@ -859,8 +942,25 @@ impl Shop {
     let Ok(removable) = local.removable();
 
     match removable {
-      packages::Removal::Optional => self.show(Overlay::Remove(local)),
+      packages::Removal::Optional => self.show(DetailPage::Remove(local)),
       packages::Removal::Required => Ok(()),
+    }
+  }
+
+  fn remove_selected(&mut self) -> Result<(), Infallible> {
+    let local = match self.detail.as_ref() {
+      Some(DetailPage::Remove(local)) => local,
+      None | Some(DetailPage::Package(_) | DetailPage::Error { .. }) => return Ok(()),
+    };
+    let Ok(availability) = self.can_change(&local.package.source);
+
+    match availability {
+      Availability::Ready => {
+        let removal = local.clone();
+        let Ok(()) = self.show(DetailPage::Package(removal.package.clone()));
+        self.maintain(maintenance::Request::Apply(Change::Remove(removal)))
+      }
+      Availability::Busy | Availability::Missing => Ok(()),
     }
   }
 
@@ -874,12 +974,6 @@ impl Shop {
       Action::Page(page) => {
         let Ok(()) = self.show_page(page);
       }
-      Action::Category(category) => {
-        self.category = category;
-        self.focus = Some(Action::Category(category));
-        self.scroll.browse = 0;
-        self.wheel = scrolling::Position::default();
-      }
       Action::Search => self.focus = Some(Action::Search),
       Action::ClearSearch => {
         let Ok(()) = self.clear_query();
@@ -892,17 +986,23 @@ impl Shop {
 
         match rows.into_iter().nth(position) {
           Some(package) => {
-            let Ok(()) = self.show(Overlay::Package(package));
+            self.focus = Some(action);
+            let Ok(()) = self.show(DetailPage::Package(package));
+            return Ok(WindowFlow::ShowDetails);
           }
           None => {}
         };
       }
       Action::Back => {
-        self.overlay = match self.overlay.take() {
-          Some(Overlay::Remove(local)) => Some(Overlay::Package(local.package)),
-          None | Some(Overlay::Package(_) | Overlay::Error { .. }) => None,
+        let Ok(()) = match self.detail.take() {
+          Some(DetailPage::Remove(local)) => self.show(DetailPage::Package(local.package)),
+          None | Some(DetailPage::Package(_) | DetailPage::Error { .. }) => {
+            self.dismiss_details()
+          }
         };
-        self.focus = None;
+      }
+      Action::DismissDetails => {
+        let Ok(()) = self.dismiss_details();
       }
       Action::Install => {
         let Ok(()) = self.install_selected();
@@ -914,27 +1014,23 @@ impl Shop {
         let Ok(()) = self.confirm_removal();
       }
       Action::ConfirmRemove => {
-        match self.overlay.clone() {
-          Some(Overlay::Remove(local)) => {
-            let Ok(()) = self.change(PackageChange::Remove(local));
-          }
-          None | Some(Overlay::Package(_) | Overlay::Error { .. }) => {}
-        };
+        let Ok(()) = self.remove_selected();
       }
       Action::SearchDetails => {
         let notice = self.search_problem.as_ref();
 
         let details = notice.and_then(|entry| {
           let text = entry.error.as_ref()?;
-          Some(Overlay::Error {
+          Some(DetailPage::Error {
             summary: entry.title.clone(),
             text: text.clone(),
           })
         });
 
         match details {
-          Some(overlay) => {
-            let Ok(()) = self.show(overlay);
+          Some(detail) => {
+            let Ok(()) = self.show(detail);
+            return Ok(WindowFlow::ShowDetails);
           }
           None => {}
         }
@@ -944,16 +1040,15 @@ impl Shop {
         let Ok(_) = self.search_event(search::Request::Expedite(Instant::now()));
       }
       Action::Refresh => {
-        let Ok(refresh) = self.refresh();
+        let Ok(refresh) = self.maintain(maintenance::Request::Refresh);
 
         refresh
       }
       Action::Close => {
-        return Ok(match self.profile_status {
-          ProfileStatus::Changing => WindowFlow::Stay,
-          ProfileStatus::Unavailable | ProfileStatus::Ready | ProfileStatus::Reading(_) => {
-            WindowFlow::Close
-          }
+        let Ok(pending) = self.maintenance.pending();
+        return Ok(match pending {
+          Some(_) => WindowFlow::Stay,
+          None => WindowFlow::Close,
         });
       }
     }
@@ -977,7 +1072,7 @@ impl Shop {
 
     match page {
       Page::Browse => Ok(()),
-      Page::Installed => self.refresh(),
+      Page::Installed => self.maintain(maintenance::Request::Refresh),
     }
   }
 
@@ -1022,34 +1117,33 @@ impl Shop {
       modifiers,
       kind,
     } = press.translated;
-    let control = modifiers & KeyPress::CONTROL != 0;
-    let driving = match (&self.overlay, self.focus) {
-      (Some(Overlay::Remove(_)), _) => Driving::Sure,
-      (None, Some(Action::Search)) => Driving::Search,
-      (Some(Overlay::Package(_) | Overlay::Error { .. }), _) | (None, _) => Driving::Panel,
+    let control = modifiers & KeyPress::CONTROL;
+    let Ok(slash) = console_panel_user_interface::field::FocusShortcut::slash(press.translated);
+    let driving = match (self.focus == Some(Action::Search)).then_some(()) {
+      Some(()) => Driving::Search,
+      None => Driving::Panel,
     };
 
-    match (key, kind, self.overlay.as_ref(), self.focus) {
-      (Keysym::Escape, KeyPressKind::Repeated, _, _) => return Ok(WindowFlow::Stay),
-      (Keysym::Escape, KeyPressKind::Initial, None, Some(Action::Search)) => {
+    match (key, kind, self.focus) {
+      (Keysym::Escape, KeyPressKind::Repeated, _) => return Ok(WindowFlow::Stay),
+      (Keysym::Escape, KeyPressKind::Initial, Some(Action::Search)) => {
         self.focus = None;
         self.preedit = None;
         return Ok(WindowFlow::Stay);
       }
-      (Keysym::Escape, KeyPressKind::Initial, None, _) => return self.action(Action::Close),
+      (Keysym::Escape, KeyPressKind::Initial, _) => return self.action(Action::Close),
       _ => {}
     }
 
-    match (key, self.overlay.as_ref(), control, driving) {
-      (Keysym::k | Keysym::f, None, true, _) | (Keysym::slash, None, false, Driving::Panel) => {
+    match (key, control, driving, slash) {
+      (_, _, Driving::Panel, Some(())) | (Keysym::k | Keysym::f, KeyPress::CONTROL, _, _) => {
         return self.action(Action::Search);
       }
-      (Keysym::u, None, true, Driving::Search) => return self.action(Action::ClearSearch),
+      (Keysym::u, KeyPress::CONTROL, Driving::Search, _) => {
+        return self.action(Action::ClearSearch);
+      }
       (Keysym::Tab | Keysym::ISO_Left_Tab, _, _, _) => {
-        let direction = match (key == Keysym::ISO_Left_Tab || modifiers & 1 != 0).then_some(()) {
-          Some(()) => FocusDirection::Previous,
-          None => FocusDirection::Next,
-        };
+        let Ok(direction) = tab_direction(key, modifiers);
         let Ok(tab) = frame.canvas.targets.tab(self.focus, direction);
         self.focus = tab;
         return Ok(WindowFlow::Stay);
@@ -1071,24 +1165,16 @@ impl Shop {
       None => return Ok(WindowFlow::Stay),
     };
 
-    match (meaning, self.overlay.as_ref()) {
-      (Meaning::Close | Meaning::Abandon, _) => return self.escape(),
-      (Meaning::Tab(step), None) => return self.step_tab(step),
-      (Meaning::Step(step), None) => {
+    match meaning {
+      Meaning::Close | Meaning::Abandon => return self.escape(),
+      Meaning::Tab(step) => return self.step_tab(step),
+      Meaning::Step(step) => {
         let Ok(()) = self.step_row(step, frame);
         return Ok(WindowFlow::Stay);
       }
-      (Meaning::Step(step) | Meaning::Nudge(step), Some(_)) => {
-        let Ok(()) = self.walk_controls(step, frame);
-        return Ok(WindowFlow::Stay);
-      }
-      (Meaning::Nudge(step), None) => {
-        let Ok(()) = self.nudge_category(step);
-        return Ok(WindowFlow::Stay);
-      }
-      (Meaning::Choose, _) => return self.choose(frame),
-      (Meaning::None | Meaning::More, None)
-      | (Meaning::None | Meaning::More | Meaning::Tab(_), Some(_)) => {}
+      Meaning::Nudge(_) => return Ok(WindowFlow::Stay),
+      Meaning::Choose => return self.choose(frame),
+      Meaning::None | Meaning::More => {}
     }
 
     let Ok(()) = self.type_search(press.translated);
@@ -1096,11 +1182,6 @@ impl Shop {
   }
 
   fn switch_tab(&mut self, motion: TabMotion) -> Result<WindowFlow, Infallible> {
-    match self.overlay {
-      Some(_) => return Ok(WindowFlow::Stay),
-      None => {}
-    }
-
     let Ok(from) = self.tab_stop();
     let Ok(next) = strip::switched(2, from, motion);
 
@@ -1121,38 +1202,6 @@ impl Shop {
     };
     let Ok(target) = frame.canvas.targets.tab(self.focus, direction);
     self.focus = target;
-    Ok(())
-  }
-
-  fn nudge_category(&mut self, step: i32) -> Result<(), Infallible> {
-    let Ok(query) = self.query();
-
-    match (self.page, query.trim(), self.focus) {
-      (Page::Browse, "", None | Some(Action::Category(_) | Action::Details(_))) => {}
-      (Page::Browse | Page::Installed, _, _) => return Ok(()),
-    }
-
-    let position = match (0_i32..)
-      .zip(Category::EVERY)
-      .find_map(|(position, category)| (category == self.category).then_some(position))
-    {
-      Some(position) => position,
-      None => return Ok(()),
-    };
-    let Ok(last) =
-      console_core_number_conversion::fitted::<_, i32>(Category::EVERY.len().saturating_sub(1));
-    let Ok(next) = console_core_number_conversion::fitted::<_, u32>(
-      position.saturating_add(step).clamp(0, last),
-    );
-    let Ok(index) = console_core_number_conversion::index(next);
-
-    match Category::EVERY.get(index) {
-      Some(category) => {
-        let Ok(_) = self.action(Action::Category(*category));
-      }
-      None => {}
-    }
-
     Ok(())
   }
 
@@ -1193,15 +1242,14 @@ impl Shop {
   }
 
   fn choose(&mut self, frame: &Frame) -> Result<WindowFlow, Infallible> {
-    match (self.focus, self.overlay.as_ref()) {
-      (Some(Action::Search), _) => {
+    match self.focus {
+      Some(Action::Search) => {
         let Ok(_) = self.search_event(search::Request::Expedite(Instant::now()));
         let Ok(()) = self.step_row(1, frame);
         Ok(WindowFlow::Stay)
       }
-      (Some(action), _) => self.action(action),
-      (None, Some(_)) => Ok(WindowFlow::Stay),
-      (None, None) => {
+      Some(action) => self.action(action),
+      None => {
         let Ok(()) = self.step_row(1, frame);
         Ok(WindowFlow::Stay)
       }
@@ -1211,31 +1259,26 @@ impl Shop {
   fn escape(&mut self) -> Result<WindowFlow, Infallible> {
     let Ok(query) = self.query();
 
-    match (self.overlay.is_some(), query.is_empty(), self.focus) {
-      (true, _, _) => self.action(Action::Back),
-      (false, false, _) => {
+    match (query.is_empty(), self.focus) {
+      (false, _) => {
         let Ok(()) = self.clear_query();
         self.focus = None;
         Ok(WindowFlow::Stay)
       }
-      (false, true, Some(Action::Search)) => {
+      (true, Some(Action::Search)) => {
         self.focus = None;
         self.preedit = None;
         Ok(WindowFlow::Stay)
       }
-      (false, true, _) => self.action(Action::Close),
+      (true, _) => self.action(Action::Close),
     }
   }
 
   fn type_search(&mut self, press: KeyPress) -> Result<(), Infallible> {
     const COMMAND_MODIFIERS: u32 = KeyPress::CONTROL | (1 << 3) | (1 << 6);
 
-    match (
-      self.overlay.as_ref(),
-      press.modifiers & COMMAND_MODIFIERS,
-      press.key,
-    ) {
-      (None, 0, _) | (None, KeyPress::CONTROL, Keysym::BackSpace) => {}
+    match (press.modifiers & COMMAND_MODIFIERS, press.key) {
+      (0, _) | (KeyPress::CONTROL, Keysym::BackSpace) => {}
       _ => return Ok(()),
     }
 
@@ -1299,7 +1342,14 @@ impl Shop {
   ) -> core::result::Result<(), core::convert::Infallible> {
     let Ok(page) = view::PageView::current(self);
     let Ok(scroll) = self.scroll.current(page);
-    *scroll = scroll.saturating_add(by).clamp(0, frame.canvas.max_scroll);
+    let next = scroll.saturating_add(by);
+    self.scroll_to(next, frame)
+  }
+
+  fn scroll_to(&mut self, position: i32, frame: &Frame) -> Result<(), Infallible> {
+    let Ok(page) = view::PageView::current(self);
+    let Ok(scroll) = self.scroll.current(page);
+    *scroll = position.clamp(0, frame.canvas.max_scroll);
     self.wheel = scrolling::Position::default();
 
     Ok(())
@@ -1316,11 +1366,6 @@ impl Shop {
   }
 
   fn fit_scroll(&mut self, maximum: i32) -> Result<Editing, Infallible> {
-    match self.overlay.as_ref() {
-      Some(_) => return Ok(Editing::Unchanged),
-      None => {}
-    }
-
     let Ok(page) = view::PageView::current(self);
     let Ok(scroll) = self.scroll.current(page);
     let limit = maximum.max(0);
@@ -1361,10 +1406,7 @@ impl Shop {
     &self,
     frame: &Frame,
   ) -> core::result::Result<Option<TextInputState>, core::convert::Infallible> {
-    match bool::then_some(
-      self.focus != Some(Action::Search) || self.overlay.is_some(),
-      (),
-    ) {
+    match bool::then_some(self.focus != Some(Action::Search), ()) {
       Some(()) => {
         return Ok(None);
       }
@@ -1389,6 +1431,15 @@ impl Shop {
   }
 }
 
+fn tab_direction(key: Keysym, modifiers: u32) -> Result<FocusDirection, Infallible> {
+  Ok(
+    match (key == Keysym::ISO_Left_Tab || modifiers & 1 != 0).then_some(()) {
+      Some(()) => FocusDirection::Previous,
+      None => FocusDirection::Next,
+    },
+  )
+}
+
 fn spawn_reply(
   sender: &SyncSender<Reply>,
   job: &str,
@@ -1407,10 +1458,7 @@ fn spawn_reply(
   Ok(())
 }
 
-fn open() -> Result<(), Box<dyn std::error::Error>> {
-  let shop = Shop::new()?;
-  let theme = Theme::new()?;
-  let mut surface = Surface::connect()?;
+fn show_catalogue(surface: &mut Surface) -> Result<(), Box<dyn std::error::Error>> {
   surface.show_window_sized(
     &Window {
       app_id: APP_ID.to_owned(),
@@ -1418,6 +1466,14 @@ fn open() -> Result<(), Box<dyn std::error::Error>> {
     },
     WINDOW,
   )?;
+  Ok(())
+}
+
+fn open() -> Result<(), Box<dyn std::error::Error>> {
+  let shop = Shop::new()?;
+  let theme = Theme::new()?;
+  let mut surface = Surface::connect()?;
+  show_catalogue(&mut surface)?;
   let initial = StoreWindow {
     shop,
     theme,
@@ -1425,11 +1481,16 @@ fn open() -> Result<(), Box<dyn std::error::Error>> {
     frame: Frame::default(),
     drawing: Drawing::Pending,
     gesture: None,
+    details: None,
     closed: Closed::No,
   };
   let outcome = iterate(initial, |mut window| {
     Ok(match window.turn() {
       Ok(WindowFlow::Stay) => Step::Again(window),
+      Ok(WindowFlow::ShowDetails) => {
+        let Ok(()) = window.show_details();
+        Step::Again(window)
+      }
       Ok(WindowFlow::Close) => Step::Halt(Ok(())),
       Err(fault) => Step::Halt(Err(fault)),
     })
@@ -1447,6 +1508,7 @@ enum Drawing {
 enum Drag {
   Click,
   Scroll,
+  Scrollbar(Grab),
 }
 
 struct Gesture {
@@ -1463,6 +1525,7 @@ struct StoreWindow {
   frame: Frame,
   drawing: Drawing,
   gesture: Option<Gesture>,
+  details: Option<DetailWindow>,
   closed: Closed,
 }
 
@@ -1472,31 +1535,47 @@ impl StoreWindow {
 
     match advance {
       Editing::Updated => {
-        self.gesture = None;
+        self.gesture = self
+          .gesture
+          .take()
+          .filter(|gesture| matches!(gesture.drag, Drag::Scrollbar(_)));
         self.drawing = Drawing::Pending;
       }
       Editing::Unchanged => {}
     }
 
-    match (self.closed, self.shop.profile_status) {
-      (Closed::Yes, ProfileStatus::Changing) => {}
-      (
-        Closed::Yes,
-        ProfileStatus::Unavailable | ProfileStatus::Ready | ProfileStatus::Reading(_),
-      ) => {
-        return Ok(WindowFlow::Close);
+    match self.details.as_mut() {
+      Some(_) => return self.update_details(advance),
+      None => {}
+    }
+
+    let Ok(pending) = self.shop.maintenance.pending();
+
+    match (self.closed, pending) {
+      (Closed::Yes, None) => return Ok(WindowFlow::Close),
+      (Closed::Yes, Some(_)) => {
+        self.surface.wait(&[], Some(UI_WAIT))?;
+        return Ok(WindowFlow::Stay);
       }
       (Closed::No, _) => self.paint()?,
     }
 
-    self.surface.wait(&[], Some(Duration::from_millis(80)))?;
-    let closed = self.surface.closed()?;
+    self.surface.wait(&[], Some(UI_WAIT))?;
+    let Ok(closed) = self.surface.closed();
 
     match closed {
-      Closed::Yes => self.closed = Closed::Yes,
+      Closed::Yes => {
+        self.closed = Closed::Yes;
+        self.details = None;
+        return Ok(WindowFlow::Stay);
+      }
       Closed::No => {}
     }
 
+    self.catalogue_events()
+  }
+
+  fn catalogue_events(&mut self) -> Result<WindowFlow, Box<dyn std::error::Error>> {
     let keys = self.surface.physical_key_presses()?;
 
     for (position, key) in (0_u32..).zip(keys) {
@@ -1517,7 +1596,7 @@ impl StoreWindow {
       let Ok(result) = self.shop.keyboard(key, &self.frame);
 
       match result {
-        WindowFlow::Close => return Ok(WindowFlow::Close),
+        WindowFlow::Close | WindowFlow::ShowDetails => return Ok(result),
         WindowFlow::Stay => self.drawing = Drawing::Pending,
       }
     }
@@ -1542,7 +1621,7 @@ impl StoreWindow {
       let result = self.pointer(event)?;
 
       match result {
-        WindowFlow::Close => return Ok(WindowFlow::Close),
+        WindowFlow::Close | WindowFlow::ShowDetails => return Ok(result),
         WindowFlow::Stay => {}
       }
     }
@@ -1555,6 +1634,60 @@ impl StoreWindow {
       None => {}
     }
 
+    Ok(WindowFlow::Stay)
+  }
+
+  fn show_details(&mut self) -> Result<(), Infallible> {
+    let detail = match self.shop.detail.as_ref() {
+      Some(detail) => detail,
+      None => return Ok(()),
+    };
+
+    let Ok(layout) = self.surface.logical();
+    let room = match layout {
+      Some(size) => size,
+      None => WINDOW,
+    };
+
+    match DetailWindow::open(detail, room) {
+      Ok(window) => {
+        let Ok(()) = self.surface.hide();
+        self.gesture = None;
+        self.details = Some(window);
+      }
+      Err(fault) => {
+        self.details = None;
+        let Ok(()) = self.shop.dismiss_details();
+        let Ok(_notice) = Shop::failure(
+          String::from("Package details could not open."),
+          &io::Error::other(fault.to_string()),
+          FailureSource::Application,
+        );
+      }
+    }
+
+    Ok(())
+  }
+
+  fn update_details(
+    &mut self,
+    advance: Editing,
+  ) -> Result<WindowFlow, Box<dyn std::error::Error>> {
+    let window = match self.details.as_mut() {
+      Some(window) => window,
+      None => return Ok(WindowFlow::Stay),
+    };
+
+    match window.turn(&mut self.shop, &self.theme, advance) {
+      Ok(Closed::No) => return Ok(WindowFlow::Stay),
+      Ok(Closed::Yes) => {}
+      Err(fault) => console_core_logging::warn!("Console Store details window: {fault}"),
+    }
+
+    self.details = None;
+    let Ok(()) = self.shop.dismiss_details();
+    show_catalogue(&mut self.surface)?;
+    self.drawing = Drawing::Pending;
     Ok(WindowFlow::Stay)
   }
 
@@ -1618,19 +1751,16 @@ impl StoreWindow {
         let Ok(next) = self.pointer_up();
         return Ok(next);
       }
-      PointerEvent::Scrolled { by } => match self.shop.overlay.as_ref() {
-        Some(_) => {}
-        None => {
-          let Ok(changed) = self
-            .shop
-            .wheel(LogicalPixels(by), self.frame.canvas.max_scroll);
+      PointerEvent::Scrolled { by } => {
+        let Ok(changed) = self
+          .shop
+          .wheel(LogicalPixels(by), self.frame.canvas.max_scroll);
 
-          match changed {
-            Editing::Updated => self.drawing = Drawing::Pending,
-            Editing::Unchanged => {}
-          }
+        match changed {
+          Editing::Updated => self.drawing = Drawing::Pending,
+          Editing::Unchanged => {}
         }
-      },
+      }
       PointerEvent::Left => {
         self.gesture = None;
       }
@@ -1641,17 +1771,43 @@ impl StoreWindow {
   }
 
   fn pointer_down(&mut self, point: Point<f64>) -> Result<(), Box<dyn std::error::Error>> {
-    let Ok(target) = self.frame.canvas.targets.action(point);
     self.shop.navigation = Navigation::Ready;
+    let press = self.frame.canvas.scrollbar.and_then(|bar| {
+      let Ok(hit) = bar.press(point);
+      hit
+    });
+
+    match press {
+      Some(scrollbar) => {
+        self.gesture = Some(Gesture {
+          start: point,
+          last: point,
+          target: None,
+          drag: Drag::Scrollbar(scrollbar.grab),
+        });
+
+        match scrollbar.scroll {
+          Some(next) => {
+            let Ok(()) = self.shop.scroll_to(next, &self.frame);
+            self.drawing = Drawing::Pending;
+          }
+          None => {}
+        }
+
+        return Ok(());
+      }
+      None => {}
+    }
+
+    let Ok(target) = self.frame.canvas.targets.action(point);
     self.gesture = Some(Gesture {
       start: point,
       last: point,
       target,
       drag: Drag::Click,
     });
-    let move_window = target.is_none()
-      && self.shop.overlay.is_none()
-      && point.y < f64::from(strip::MARGIN.saturating_add(strip::HEIGHT));
+    let move_window =
+      target.is_none() && point.y < f64::from(strip::MARGIN.saturating_add(strip::HEIGHT));
 
     match move_window.then_some(()) {
       Some(()) => self.surface.move_window()?,
@@ -1666,8 +1822,14 @@ impl StoreWindow {
       Some(gesture) => gesture,
       None => return Ok(()),
     };
-    let scrollable = self.shop.overlay.is_none()
-      && self.frame.scroll_area.contains_point(gesture.start) == Ok(Containment::Inside);
+
+    match gesture.drag {
+      Drag::Scrollbar(held) => return self.drag_scrollbar(point, held),
+      Drag::Click | Drag::Scroll => {}
+    }
+
+    let scrollable =
+      self.frame.scroll_area.contains_point(gesture.start) == Ok(Containment::Inside);
     let distant = (gesture.start.y - point.y).abs() > 10.0;
 
     match (scrollable, gesture.drag, distant) {
@@ -1678,10 +1840,23 @@ impl StoreWindow {
         gesture.drag = Drag::Scroll;
         self.drawing = Drawing::Pending;
       }
-      (false, _, _) | (true, Drag::Click, false) => {}
+      (false, _, _) | (true, Drag::Click, false) | (true, Drag::Scrollbar(_), _) => {}
     }
 
     gesture.last = point;
+    Ok(())
+  }
+
+  fn drag_scrollbar(&mut self, point: Point<f64>, grab: Grab) -> Result<(), Infallible> {
+    match self.frame.canvas.scrollbar {
+      Some(bar) => {
+        let Ok(next) = bar.position(point, grab);
+        let Ok(()) = self.shop.scroll_to(next, &self.frame);
+        self.drawing = Drawing::Pending;
+      }
+      None => self.gesture = None,
+    }
+
     Ok(())
   }
 
@@ -1695,7 +1870,8 @@ impl StoreWindow {
       }) => (target, last),
       Some(
         Gesture {
-          drag: Drag::Scroll, ..
+          drag: Drag::Scroll | Drag::Scrollbar(_),
+          ..
         }
         | Gesture { target: None, .. },
       )
@@ -1800,8 +1976,8 @@ mod tests {
     let mut shop = Shop::new()?;
     let Ok(_) = shop.wheel(LogicalPixels(128.5), 500);
     let Ok(_) = shop.action(Action::Details(0));
-    assert!(matches!(shop.overlay, Some(Overlay::Package(_))));
-    assert!(shop.fit_scroll(0) == Ok(Editing::Unchanged));
+    assert!(matches!(shop.detail, Some(DetailPage::Package(_))));
+    assert!(shop.fit_scroll(500) == Ok(Editing::Unchanged));
     let Ok(_) = shop.action(Action::Back);
     assert_eq!(shop.scroll_position(), Ok(128));
 
@@ -1854,39 +2030,21 @@ mod tests {
   }
 
   #[test]
-  fn browse_filters_stay_above_the_scrolling_results() -> Result<(), Box<dyn std::error::Error>> {
+  fn browse_results_start_directly_below_search() -> Result<(), Box<dyn std::error::Error>> {
     let mut shop = Shop::new()?;
+    shop.nix_available = Installed::Yes;
     let theme = Theme::new()?;
-    let Ok(before) = view::draw(&shop, WINDOW, &theme);
-    let y = strip::CONTENT_TOP
+    let Ok(frame) = view::draw(&shop, WINDOW, &theme);
+    let (action, area) = frame.entries.first().ok_or("Missing first package")?;
+    let expected = strip::CONTENT_TOP
       .saturating_add(strip::HEIGHT)
-      .saturating_add(strip::GAP);
-    let at = Point {
-      x: 40.0,
-      y: f64::from(y.saturating_add(16)),
-    };
-    assert_eq!(
-      before.canvas.targets.action(at),
-      Ok(Some(Action::Category(Category::All)))
-    );
-    assert!(at.y < f64::from(before.scroll_area.origin.y));
-
-    let Ok(_) = shop.wheel(LogicalPixels(128.0), 500);
-    let Ok(after) = view::draw(&shop, WINDOW, &theme);
-    assert_eq!(
-      after.canvas.targets.action(at),
-      before.canvas.targets.action(at)
-    );
-    let Ok(_) = shop.action(Action::Category(Category::Creative));
-    assert_eq!(shop.category, Category::Creative);
-    assert_eq!(shop.scroll_position(), Ok(0));
-
-    let Ok(_) = shop.action(Action::Page(Page::Installed));
-    let Ok(installed) = view::draw(&shop, WINDOW, &theme);
-    assert!(!matches!(
-      installed.canvas.targets.action(at),
-      Ok(Some(Action::Category(_)))
-    ));
+      .saturating_add(strip::GAP)
+      .saturating_add(4);
+    assert_eq!(area.origin.y, expected);
+    assert_eq!(*action, Action::Details(0));
+    assert!(!frame.canvas.shapes.iter().any(|shape| matches!(shape,
+      Shape::Text(label) if matches!(label.said.as_str(), "▶" | "✦" | "▦" | "›_")
+    )));
     Ok(())
   }
 
@@ -1943,7 +2101,7 @@ mod tests {
     assert!(!shows("No featured matches"));
 
     let Ok(_) = shop.action(Action::SearchDetails);
-    assert!(matches!(&shop.overlay, Some(Overlay::Error { text, .. }) if text == diagnostic));
+    assert!(matches!(&shop.detail, Some(DetailPage::Error { text, .. }) if text == diagnostic));
 
     Ok(())
   }
@@ -1954,7 +2112,7 @@ mod tests {
     let mut shop = Shop::new()?;
     shop.nix_available = Installed::No;
     shop.pacman_changes = Installed::Yes;
-    shop.profile_status = ProfileStatus::Ready;
+    shop.profile_available = ProfileAvailability::Ready;
     shop.page = Page::Installed;
     let source = Source::Pacman(String::from("zen-browser-bin"));
     let zen = Package {
@@ -1977,7 +2135,7 @@ mod tests {
 
     let theme = Theme::new()?;
     let Ok(_) = shop.action(Action::Details(0));
-    let Ok(installed) = view::draw(&shop, WINDOW, &theme);
+    let installed = details(&shop, &theme)?;
     assert!(
       installed
         .canvas
@@ -1987,12 +2145,12 @@ mod tests {
     );
     let Ok(_) = shop.action(Action::Remove);
     assert!(
-      matches!(&shop.overlay, Some(Overlay::Remove(selected)) if selected.package.source == source)
+      matches!(&shop.detail, Some(DetailPage::Remove(selected)) if selected.package.source == source)
     );
 
     shop.installed.clear();
     let Ok(_) = shop.action(Action::Back);
-    let Ok(available) = view::draw(&shop, WINDOW, &theme);
+    let available = details(&shop, &theme)?;
     assert!(
       available
         .canvas
@@ -2049,14 +2207,37 @@ mod tests {
     let Ok(_flow) = shop.keyboard(press, &frame);
     assert_eq!(shop.focus, Some(featured));
     let Ok(enter) = key(Keysym::Return);
-    let Ok(_flow) = shop.keyboard(enter, &frame);
+    assert!(matches!(
+      shop.keyboard(enter, &frame),
+      Ok(WindowFlow::ShowDetails)
+    ));
     assert!(
-      matches!(&shop.overlay, Some(Overlay::Package(row)) if row.source.name() == Ok("obs-studio"))
+      matches!(&shop.detail, Some(DetailPage::Package(row)) if row.source.name() == Ok("obs-studio"))
     );
-    let Ok(dialog) = view::draw(&shop, WINDOW, &theme);
-    let Ok(back) = dialog.canvas.targets.action(Point { x: 790.0, y: 280.0 });
-    assert_eq!(back, Some(Action::Back));
+    let Ok(catalogue) = view::draw(&shop, WINDOW, &theme);
+    assert_eq!(catalogue.entries.len(), frame.entries.len());
+    let detail = details(&shop, &theme)?;
+    let Ok(close) = detail.canvas.targets.action(Point { x: 617.0, y: 44.0 });
+    assert_eq!(close, Some(Action::DismissDetails));
     Ok(())
+  }
+
+  fn details(shop: &Shop, theme: &Theme) -> Result<Frame, Box<dyn std::error::Error>> {
+    let detail = shop.detail.as_ref().ok_or("No details selected")?;
+    let Ok(frame) = view::draw_details(
+      shop,
+      detail,
+      Size {
+        width: 660,
+        height: 310,
+      },
+      theme,
+      console_panel_user_interface::canvas::Interaction {
+        focus: None,
+        hover: None,
+      },
+    );
+    Ok(frame)
   }
 
   #[test]
@@ -2083,6 +2264,12 @@ mod tests {
     assert!(frame.canvas.shapes.iter().any(|shape| matches!(shape,
       Shape::Text(label) if label.said == console_panel_user_interface::marks::SHUT && label.at.y >= 64
     )));
+    assert!(frame.canvas.shapes.iter().any(|shape| matches!(shape,
+      Shape::Text(label) if label.said == "/"
+    )));
+    let Ok(slash) = key(Keysym::slash);
+    let Ok(_) = shop.keyboard(slash, &frame);
+    assert_eq!(shop.query(), Ok("obs/"));
     Ok(())
   }
 
@@ -2188,41 +2375,48 @@ mod tests {
     let mut shop = Shop::new()?;
     assert_eq!(shop.nix_available, Installed::Yes);
     wait_for(&mut shop, FixtureWait::Profile)?;
-    assert!(shop.availability() == Ok(ProfileAvailability::Ready));
-    assert!(shop.installed.is_empty());
+    assert!(shop.profile_available == ProfileAvailability::Ready);
+    let Ok(featured) = catalogue::featured();
+    let studio = featured
+      .into_iter()
+      .next()
+      .ok_or("Missing featured OBS Studio")?;
+    assert!(shop.local(&studio).is_ok_and(|local| local.is_none()));
 
     let Ok(query) = TextField::holding("obs");
     shop.query = query;
     let Ok(()) = shop.edit_query();
     wait_for(&mut shop, FixtureWait::Search)?;
-    assert!(shop.search_problem.is_none());
     assert_eq!(
       shop.results.get(&Manager::Nix).map(|matches| matches.total),
       Some(1)
     );
 
-    let Ok(_details) = shop.action(Action::Details(0));
+    let Ok(results) = shop.rows();
+    let search_result = results
+      .into_iter()
+      .find(|package| package.source == studio.source)
+      .ok_or("Missing OBS Studio search result")?;
+    let Ok(()) = shop.show(DetailPage::Package(search_result.clone()));
     let Ok(_install) = shop.action(Action::Install);
     wait_for(&mut shop, FixtureWait::Change)?;
-    let installed = shop
-      .installed
-      .first()
-      .ok_or("OBS Studio was not installed")?;
+    let Ok(observed) = shop.local(&search_result);
+    let installed = observed.ok_or("OBS Studio was not installed")?;
     assert_eq!(installed.package.title, "OBS Studio");
+    assert!(shop.change_feedback.is_none());
     let Ok(launch_label) = installed.launch_label();
     assert_eq!(launch_label, Some("Open"));
 
     let Ok(_installed_page) = shop.action(Action::Page(Page::Installed));
     wait_for(&mut shop, FixtureWait::Profile)?;
-    let Ok(_installed_details) = shop.action(Action::Details(0));
     let Ok(_open) = shop.action(Action::Open);
     wait_for(&mut shop, FixtureWait::Launch)?;
 
-    let Ok(_removal_details) = shop.action(Action::Details(0));
     let Ok(_remove) = shop.action(Action::Remove);
     let Ok(_confirm) = shop.action(Action::ConfirmRemove);
     wait_for(&mut shop, FixtureWait::Change)?;
-    assert!(shop.availability() == Ok(ProfileAvailability::Ready) && shop.installed.is_empty());
+    assert!(shop.profile_available == ProfileAvailability::Ready);
+    assert!(shop.local(&studio).is_ok_and(|local| local.is_none()));
     Ok(())
   }
 
@@ -2239,9 +2433,15 @@ mod tests {
     let Ok(outcome) = until_handed(patience, shop, |fixture| {
       let Ok(_advance) = fixture.advance();
       let settled = match event {
-        FixtureWait::Profile => !matches!(fixture.profile_status, ProfileStatus::Reading(_)),
+        FixtureWait::Profile => fixture.maintenance.reading() == Ok(None),
         FixtureWait::Search => fixture.searching() == Ok(SearchStatus::Settled),
-        FixtureWait::Change => fixture.profile_status != ProfileStatus::Changing,
+        FixtureWait::Change => {
+          fixture
+            .maintenance
+            .pending()
+            .is_ok_and(|pending| pending.is_none())
+            && fixture.maintenance.reading() == Ok(None)
+        }
         FixtureWait::Launch => fixture.launching == LaunchStatus::Idle,
       };
       Ok(match settled.then_some(()) {

@@ -35,9 +35,17 @@ mod units;
 pub mod video_usability_information;
 mod writing;
 
-pub use crate::reading::{BitReader, FlagBit, Remaining};
+pub use crate::reading::{BitReader, Remaining};
 pub use crate::units::{annexb_nals, length_prefixed_nals, unescape_rbsp};
 pub use crate::writing::{BitWriter, Field};
+#[cfg_attr(
+  dylint_lib = "explicit106_no_import_alias",
+  expect(
+    explicit106_no_import_alias,
+    reason = "preserves the public FlagBit name for the shared Bit type"
+  )
+)]
+pub use console_core_computer_concepts::Bit as FlagBit;
 
 use std::fmt;
 

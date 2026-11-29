@@ -1187,7 +1187,7 @@ impl Action {
         &[console_input_language::BACK.spelling],
       ),
       Action::Language(_) => run_by_name(InternalProgram::LanguageSwitch, &[]),
-      Action::Terminal => terminal(),
+      Action::Terminal => run_by_path(InternalProgram::Resume, &["open-terminal"]),
       Action::Files => run_by_path(InternalProgram::Files, &[]),
       Action::Music => {
         let Ok(library) = InternalProgram::Music.path();
@@ -1258,12 +1258,6 @@ fn run_by_path(program: InternalProgram, arguments: &[&str]) -> Result<Option<Ef
     .collect();
 
   started(&words)
-}
-
-fn terminal() -> Result<Option<Effect>, Never> {
-  let Ok(alacritty) = console_core_external_programs::Program::Alacritty.name();
-
-  started(&[alacritty])
 }
 
 fn moved(step: i32, carrying: Payload) -> Result<Option<Effect>, Never> {

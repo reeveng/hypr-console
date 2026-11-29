@@ -84,6 +84,11 @@ hl.env("XCURSOR_SIZE", "48")
 hl.env("HYPRCURSOR_SIZE", "48")
 hl.env("MOZ_ENABLE_WAYLAND", "1")
 
+local cursor_plugin = os.getenv("CONSOLE_CURSOR_PLUGIN")
+if cursor_plugin then
+    hl.plugin.load(cursor_plugin)
+end
+
 -- A browser of the Firefox family makes itself a fresh profile per installation
 -- and records it in profiles.ini under an [Install<hash>] heading, which then
 -- outranks the Default=1 this desktop ships. So the profile named `console` --

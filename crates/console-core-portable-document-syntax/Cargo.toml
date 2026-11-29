@@ -76,6 +76,9 @@ workspace = true
 [dependencies.console-core-postscript-tokens]
 path = "../console-core-postscript-tokens"
 
+[dependencies.console-core-computer-concepts]
+workspace = true
+
 [dependencies.console-core-never]
 path = "../console-core-never"
 

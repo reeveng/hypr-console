@@ -23,6 +23,7 @@ use std::num::FpCategory;
 
 use std::cell::Cell;
 
+use console_core_computer_concepts::Bit;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, narrow_f32};
 
@@ -41,7 +42,7 @@ use tables::{
 use crate::Error;
 use crate::packet::Channels;
 use crate::quantities::{BandGain, LossFade};
-use crate::range::{BITRES, Bit, RangeDecoder};
+use crate::range::{BITRES, RangeDecoder};
 
 const DECODE_BUFFER_SIZE: u32 = 2048;
 const MEMORY: u32 = DECODE_BUFFER_SIZE + OVERLAP;

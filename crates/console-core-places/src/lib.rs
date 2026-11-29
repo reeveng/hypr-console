@@ -439,31 +439,53 @@ pub fn data_under(
 
   let mut every: Vec<PathBuf> = mine_2.into_iter().collect();
 
-  let shared_2 = match shared.filter(|said| !said.is_empty()) {
-    Some(said) => said,
-    None => DATA,
-  };
-
-  every.extend(
-    shared_2
-      .split(':')
-      .filter(|at| !at.is_empty())
-      .map(PathBuf::from),
-  );
+  let Ok(directories) = shared_directories(shared, DATA);
+  every.extend(directories);
 
   Ok(every)
 }
 
-pub fn data() -> Result<Vec<PathBuf>, Never> {
-  let home = home()?;
+fn shared_directories<'a>(
+  configured: Option<&'a str>,
+  default: &'a str,
+) -> Result<impl Iterator<Item = PathBuf> + 'a, Never> {
+  let said = match configured.filter(|value| !value.is_empty()) {
+    Some(said) => said,
+    None => default,
+  };
 
-  let Ok(called) = Base::Share.called();
+  Ok(
+    said
+      .split(':')
+      .filter(|at| !at.is_empty())
+      .map(PathBuf::from),
+  )
+}
 
-  let mine = env_var(called)?;
-
+pub fn shared_data() -> Result<Vec<PathBuf>, Never> {
   let shared = env_var("XDG_DATA_DIRS")?;
+  let Ok(directories) = shared_directories(shared.as_deref(), DATA);
 
-  data_under(home.as_deref(), mine.as_deref(), shared.as_deref())
+  Ok(directories.collect())
+}
+
+pub fn data() -> Result<Vec<PathBuf>, Never> {
+  let Ok(user) = Base::Share.user();
+  let Ok(shared) = shared_data();
+
+  Ok(user.into_iter().chain(shared).collect())
+}
+
+pub fn configuration() -> Result<Vec<PathBuf>, Never> {
+  let Ok(user) = Base::Configuration.user();
+  let shared = env_var("XDG_CONFIG_DIRS")?;
+  let Ok(directories) = shared_directories(shared.as_deref(), "/etc/xdg");
+
+  Ok(user.into_iter().chain(directories).collect())
+}
+
+pub fn current_desktop() -> Result<Option<String>, Never> {
+  env_var("XDG_CURRENT_DESKTOP")
 }
 
 pub fn applications_under(data: &[PathBuf]) -> Result<Vec<PathBuf>, Never> {

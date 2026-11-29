@@ -10,6 +10,7 @@ name = "console_core_video_decoding_bitstream"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-core-iteration.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true

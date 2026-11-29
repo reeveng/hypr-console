@@ -32,6 +32,13 @@ pub enum Removal {
 }
 
 impl Local {
+  pub fn footprint(&self) -> Result<crate::footprint::Query, Infallible> {
+    Ok(match &self.entry {
+      Some(entry) => crate::footprint::Query::NixOutputs(entry.outputs.clone()),
+      None => crate::footprint::Query::Installed(self.package.source.clone()),
+    })
+  }
+
   pub fn packaged(package: Package, launcher: Option<PathBuf>) -> Result<Self, Infallible> {
     Ok(Self {
       package,
@@ -196,7 +203,7 @@ pub fn list(profile: &Profile) -> io::Result<Vec<Local>> {
 }
 
 #[must_use]
-fn has(program: Program) -> Result<Installed, core::convert::Infallible> {
+pub fn has(program: Program) -> Result<Installed, core::convert::Infallible> {
   let Ok(name) = program.name();
   let Ok(found) = installed(name);
 

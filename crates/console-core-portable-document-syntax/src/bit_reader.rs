@@ -2,6 +2,7 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_computer_concepts::{BitCount, BitPosition, ByteCount, BytePosition};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use core::fmt::Debug;
@@ -34,9 +35,8 @@ impl<'a> BitReader<'a> {
 
   #[inline]
   pub fn align(&mut self) -> Result<(), Never> {
-    let remainder = self.cur_pos.wrapping_rem(8);
-    let padding = 8_u64.wrapping_sub(remainder).wrapping_rem(8);
-    self.cur_pos = self.cur_pos.wrapping_add(padding);
+    let Ok(BitPosition(aligned)) = BitPosition(self.cur_pos).wrapping_align_to_byte();
+    self.cur_pos = aligned;
 
     Ok(())
   }
@@ -88,7 +88,8 @@ impl<'a> BitReader<'a> {
         ::core::result::Result::Ok(native_position) => native_position,
       },
     );
-    let covered = bit_offset.saturating_add(width).div_ceil(8);
+    let Ok(ByteCount(covered)) =
+      BitCount(u64::from(bit_offset.saturating_add(width))).bytes_rounded_up();
     let Ok(byte_count) = index(covered);
     let source = match self.data.get(
       match ::console_core_number_conversion::index(position) {
@@ -151,7 +152,9 @@ impl<'a> BitReader<'a> {
     ::console_core_application_programming_interface_compatibility::NativeSize,
     console_core_never::Never,
   > {
-    index(self.cur_pos.wrapping_div(8))
+    let Ok(BytePosition(byte)) = BitPosition(self.cur_pos).byte_position_rounded_down();
+
+    index(byte)
   }
 
   #[inline]
@@ -161,7 +164,9 @@ impl<'a> BitReader<'a> {
     ::console_core_application_programming_interface_compatibility::NativeSize,
     console_core_never::Never,
   > {
-    index(self.cur_pos.wrapping_rem(8))
+    let Ok(offset) = BitPosition(self.cur_pos).bit_offset_in_byte();
+
+    index(offset)
   }
 
   #[inline]
@@ -248,7 +253,8 @@ impl<'a> BitWriter<'a> {
 
   #[inline]
   pub fn split_off(self) -> core::result::Result<(&'a [u8], Self), console_core_never::Never> {
-    let Ok(position) = index(self.cur_pos.wrapping_div(8));
+    let Ok(BytePosition(byte)) = BitPosition(self.cur_pos).byte_position_rounded_down();
+    let Ok(position) = index(byte);
     let (left, right) = self.data.split_at_mut(position);
 
     Ok((
@@ -263,9 +269,8 @@ impl<'a> BitWriter<'a> {
 
   #[inline]
   pub fn align(&mut self) -> Result<(), Never> {
-    let remainder = self.cur_pos.wrapping_rem(8);
-    let padding = 8_u64.wrapping_sub(remainder).wrapping_rem(8);
-    self.cur_pos = self.cur_pos.wrapping_add(padding);
+    let Ok(BitPosition(aligned)) = BitPosition(self.cur_pos).wrapping_align_to_byte();
+    self.cur_pos = aligned;
 
     Ok(())
   }

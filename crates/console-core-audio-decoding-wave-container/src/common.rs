@@ -19,15 +19,10 @@ use console_core_audio_decoding_interfaces::errors::{
 use console_core_audio_decoding_interfaces::formats::prelude::*;
 use console_core_audio_decoding_interfaces::meta::MetadataLog;
 use console_core_byte_streams::{MediaSource, MediaSourceStream, ReadBytes, Seeking};
+use console_core_computer_concepts::ByteOrder;
 use console_core_never::Never;
 
 const MAX_FRAMES_PER_PACKET: u64 = 1152;
-
-#[derive(Clone, Copy)]
-pub enum ByteOrder {
-  Little,
-  Big,
-}
 
 pub struct Chunk<T> {
   pub kind: T,

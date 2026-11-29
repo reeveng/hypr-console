@@ -15,6 +15,7 @@ console-core-geometry.workspace = true
 console-core-bytes.workspace = true
 console-core-byte-sources.workspace = true
 console-core-base-media-boxes.workspace = true
+console-core-computer-concepts.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-video-decoding-bitstream = { path = "../console-core-video-decoding-bitstream" }

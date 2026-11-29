@@ -1,3 +1,4 @@
+use console_core_computer_concepts::{BitPosition, BytePosition};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -25,11 +26,14 @@ impl<'a> Reader<'a> {
   }
 
   pub(crate) fn byte_position(&self) -> Result<u64, Never> {
-    Ok(self.at.div_euclid(BYTE))
+    let Ok(BytePosition(byte)) = BitPosition(self.at).byte_position_rounded_down();
+
+    Ok(byte)
   }
 
   pub(crate) fn align(&mut self) -> Result<(), Never> {
-    self.at = self.at.div_ceil(BYTE).saturating_mul(BYTE);
+    let Ok(BitPosition(aligned)) = BitPosition(self.at).saturating_align_to_byte();
+    self.at = aligned;
 
     Ok(())
   }
@@ -109,9 +113,11 @@ impl<'a> Reader<'a> {
   }
 
   pub(crate) fn bit(&mut self) -> Result<u32, DecodeError> {
-    let Ok(at) = index(self.at.div_euclid(BYTE));
+    let Ok(byte) = self.byte_position();
+    let Ok(at) = index(byte);
     let held = self.data.get(at).copied().ok_or(DecodeError::EndOfData)?;
-    let Ok(within) = fitted::<_, u32>(self.at.rem_euclid(BYTE));
+    let Ok(offset) = BitPosition(self.at).bit_offset_in_byte();
+    let Ok(within) = fitted::<_, u32>(offset);
 
     self.at = self.at.saturating_add(1);
 

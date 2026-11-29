@@ -13,6 +13,7 @@ console-core-tracing = { path = "crates/console-core-tracing" }
 console-core-interprocess-communication = { path = "crates/console-core-interprocess-communication" }
 console-core-failures = { path = "crates/console-core-failures" }
 console-core-effect = { path = "crates/console-core-effect", default-features = false }
+console-core-motion = { path = "crates/console-core-motion" }
 console-core-curve-geometry = { path = "forks/console-core-curve-geometry", default-features = false }
 console-core-fixed-capacity-vectors = { path = "crates/console-core-fixed-capacity-vectors" }
 console-core-synchronization = { path = "crates/console-core-synchronization" }
@@ -27,6 +28,7 @@ console-core-perfect-hash = { path = "crates/console-core-perfect-hash" }
 console-input-key-symbols = { path = "crates/console-input-key-symbols" }
 console-core-bytes = { path = "crates/console-core-bytes" }
 console-core-byte-streams = { path = "crates/console-core-byte-streams" }
+console-core-computer-concepts = { path = "crates/console-core-computer-concepts" }
 console-core-frequency-transforms = { path = "crates/console-core-frequency-transforms" }
 console-core-audio-samples = { path = "crates/console-core-audio-samples" }
 console-audio-streams = { path = "crates/console-audio-streams" }

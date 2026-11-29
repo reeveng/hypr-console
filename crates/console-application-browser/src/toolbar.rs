@@ -1462,6 +1462,7 @@ impl Toolbar {
         size: place.size,
       },
       trailing: 0,
+      shortcut: field::FocusShortcut::Location,
       content,
       editing,
     })

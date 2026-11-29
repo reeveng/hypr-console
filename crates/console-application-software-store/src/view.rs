@@ -8,15 +8,15 @@ use console_core_external_programs::Installed;
 use console_core_geometry::Size;
 use console_core_number_conversion::fitted;
 use console_panel_user_interface::storefront::{
-  self, Catalogue, DetailActions, Dialog, DialogBody, Entry, Filters, Introduction, Link,
-  Message, Search,
+  self, Catalogue, DetailActions, Dialog, DialogBody, Entry, Introduction, Link, Message, Search,
 };
 use console_panel_user_interface::ui::canvas::Interaction;
 use console_panel_user_interface::ui::theme;
 
-use crate::catalogue::{Category, Package, Source};
+use crate::catalogue::{Package, Source};
 use crate::{
-  Action, LaunchStatus, Overlay, Page, ProfileAvailability, ProfileStatus, SearchStatus, Shop,
+  Action, Availability, ChangeStatus, DetailPage, LaunchStatus, Operation, Page,
+  ProfileAvailability, SearchStatus, Shop,
 };
 
 pub type Frame = storefront::Frame<Action>;
@@ -60,10 +60,7 @@ pub fn draw(shop: &Shop, room: Size<u32>, theme: &Theme) -> Result<Frame, Infall
     hover: hover.map(|(_, action)| action),
   };
 
-  match &shop.overlay {
-    Some(overlay) => draw_dialog(shop, room, theme.colors, interaction, overlay),
-    None => draw_catalogue(shop, room, theme, interaction),
-  }
+  draw_catalogue(shop, room, theme, interaction)
 }
 
 fn draw_catalogue(
@@ -98,11 +95,6 @@ fn draw_catalogue(
     PageView::Browse | PageView::Installed => String::new(),
   };
   let Ok(search) = search(shop);
-  let Ok(options) = category_links();
-  let filters = (page == PageView::Browse).then_some(Filters {
-    options: &options,
-    selected: Action::Category(shop.category),
-  });
   let Ok(introduction) = introduction(shop, page, &rows);
   let Ok(problem) = search_notice(shop, page);
   let advisory = (shop.nix_available == Installed::No).then_some(Message {
@@ -122,7 +114,6 @@ fn draw_catalogue(
       close: Action::Close,
     },
     search,
-    filters,
     notice: None,
     status: &status,
     advisory,
@@ -155,7 +146,6 @@ fn search(shop: &Shop) -> Result<Search<'_, Action>, Infallible> {
   Ok(Search {
     edit: Action::Search,
     clear: Action::ClearSearch,
-    shortcut: "/",
     placeholder: "Search for an app or package",
     before_caret: before,
     after_caret: after,
@@ -214,23 +204,6 @@ fn search_subtitle(shop: &Shop, rows: &[Package]) -> Result<String, Infallible> 
   })
 }
 
-fn category_links() -> Result<[(Link<'static, Action>, i32); 5], Infallible> {
-  let [all, media, creative, everyday, developer] = Category::EVERY.map(|category| {
-    let Ok(label) = category.title();
-    Link {
-      label,
-      action: Action::Category(category),
-    }
-  });
-  Ok([
-    (all, 70),
-    (media, 90),
-    (creative, 112),
-    (everyday, 120),
-    (developer, 128),
-  ])
-}
-
 fn introduction(
   shop: &Shop,
   page: PageView,
@@ -246,7 +219,7 @@ fn introduction(
 
 fn empty(shop: &Shop, page: PageView) -> Result<Introduction<'static, Action>, Infallible> {
   let Ok(search) = shop.searching();
-  let Ok(profile) = shop.availability();
+  let Ok(reading) = shop.maintenance.reading();
   let (title, detail, link) = match (page, search, shop.nix_available, &shop.search_problem) {
     (PageView::Search, SearchStatus::Searching, _, _) => (
       "Looking for packages",
@@ -262,8 +235,8 @@ fn empty(shop: &Shop, page: PageView) -> Result<Introduction<'static, Action>, I
       None,
     ),
     (PageView::Installed | PageView::Browse, _, _, _) => {
-      match (shop.profile_status, shop.nix_available, profile) {
-        (ProfileStatus::Reading(_), _, _) => (
+      match (reading, shop.nix_available, shop.profile_available) {
+        (Some(()), _, _) => (
           "Reading installed packages",
           "The store is loading your library.",
           None,
@@ -303,8 +276,6 @@ fn entry<'a>(
   action: Action,
 ) -> Result<Entry<'a, Action>, Infallible> {
   let Ok(local) = shop.local(item);
-  let Ok(category) = crate::catalogue::category(item);
-  let Ok(icon) = category.mark();
   let indicator = match local {
     Some(_) => "✓",
     None => console_panel_user_interface::marks::INTO,
@@ -312,38 +283,39 @@ fn entry<'a>(
   Ok(Entry {
     title: &item.title,
     detail,
-    icon,
-    art: None,
     indicator,
     action,
   })
 }
 
-fn draw_dialog(
+pub fn draw_details(
   shop: &Shop,
+  detail: &DetailPage,
   room: Size<u32>,
-  colors: Wearing,
+  theme: &Theme,
   interaction: Interaction<Action>,
-  overlay: &Overlay,
 ) -> Result<Frame, Infallible> {
   let text;
-  let body = match overlay {
-    Overlay::Package(item) => {
+  let body = match detail {
+    DetailPage::Package(item) => {
       let Ok(source) = item.source.label();
       let Ok(name) = item.source.name();
       text = match item.version.as_str() {
         "" => format!("{source} · {name}"),
         version => format!("{source} · {name} · {version}"),
       };
-      let Ok(actions) = package_actions(shop, item);
+      let Ok((actions, feedback)) = package_actions(shop, item);
+      let Ok(footprint) = shop.footprint.text();
       DialogBody::Details {
         title: &item.title,
         subtitle: &text,
         description: &item.description,
+        footprint,
         actions,
+        feedback,
       }
     }
-    Overlay::Remove(item) => {
+    DetailPage::Remove(item) => {
       text = format!("Remove {}?", item.package.title);
       DialogBody::Confirmation {
         title: &text,
@@ -367,7 +339,7 @@ fn draw_dialog(
         },
       }
     }
-    Overlay::Error {
+    DetailPage::Error {
       summary,
       text: report,
     } => DialogBody::Report {
@@ -376,14 +348,54 @@ fn draw_dialog(
     },
   };
   let view = Dialog {
-    back: Action::Back,
+    close: Action::DismissDetails,
     body,
   };
-  let Ok(frame) = storefront::dialog(&view, room, colors, interaction);
+  let Ok(frame) = storefront::dialog(&view, room, theme.colors, interaction);
   Ok(frame)
 }
 
-fn package_actions(
+fn package_actions<'a>(
+  shop: &'a Shop,
+  item: &Package,
+) -> Result<(DetailActions<'a, Action>, Option<Message<'a>>), Infallible> {
+  let Ok(pending) = shop.maintenance.pending();
+  let current = pending.filter(|change| change.package.source == item.source);
+
+  match current {
+    Some(change) => {
+      let message = match change.operation {
+        Operation::Install => "Installing…",
+        Operation::Remove => "Removing…",
+      };
+      return Ok((DetailActions::Message(message), None));
+    }
+    None => {}
+  }
+
+  let feedback = shop
+    .change_feedback
+    .as_ref()
+    .filter(|feedback| feedback.source == item.source);
+  let message = match feedback.map(|entry| &entry.status) {
+    Some(ChangeStatus::Synchronizing(operation)) => {
+      let message = match operation {
+        Operation::Install => "Installed. Updating your library…",
+        Operation::Remove => "Removed. Updating your library…",
+      };
+      return Ok((DetailActions::Message(message), None));
+    }
+    Some(ChangeStatus::Failed(notice)) => Some(Message {
+      title: &notice.title,
+      detail: notice.detail.as_deref().or(notice.error.as_deref()),
+    }),
+    None => None,
+  };
+  let Ok(actions) = available_actions(shop, item);
+  Ok((actions, message))
+}
+
+fn available_actions(
   shop: &Shop,
   item: &Package,
 ) -> Result<DetailActions<'static, Action>, Infallible> {
@@ -400,9 +412,10 @@ fn package_actions(
           action: Action::Open,
         });
       let Ok(removable) = local.removable();
-      let secondary = (permission == ProfileAvailability::Ready
-        && removable == crate::packages::Removal::Optional)
-        .then_some(Link {
+      let secondary = matches!(permission, Availability::Ready)
+        .then_some(removable)
+        .filter(|removal| *removal == crate::packages::Removal::Optional)
+        .map(|_| Link {
           label: "Remove",
           action: Action::Remove,
         });
@@ -415,7 +428,7 @@ fn package_actions(
         secondary,
       }
     }
-    (None, ProfileAvailability::Ready) => DetailActions::WithHint {
+    (None, Availability::Ready) => DetailActions::WithHint {
       primary: Link {
         label: "Install",
         action: Action::Install,
@@ -428,11 +441,16 @@ fn package_actions(
         Source::Mise { .. } => "Installs the latest version with mise",
       },
     },
-    (None, ProfileAvailability::Unavailable) => {
-      DetailActions::Message(match (&item.source, shop.nix_available) {
-        (Source::Nix(_), Installed::No) => "Install Nix to use this catalogue.",
-        _ => "Install is unavailable while the store is busy or this source needs attention.",
-      })
+    (None, Availability::Busy) => {
+      DetailActions::Message("Another package change is in progress.")
     }
+    (None, Availability::Missing) => DetailActions::Message(match &item.source {
+      Source::Nix(_) => "Install Nix to use this catalogue.",
+      Source::Pacman(_) => {
+        "Installing system packages requires a PolicyKit authentication agent."
+      }
+      Source::Aur(_) => "Install Alacritty to review and install this AUR package.",
+      Source::Flatpak(_) | Source::Mise { .. } => "This package source is unavailable.",
+    }),
   })
 }

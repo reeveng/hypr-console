@@ -128,6 +128,7 @@ dependencies = [
  "console-core-audio-decoding-advanced-audio-coding",
  "console-core-audio-decoding-interfaces",
  "console-core-bytes",
+ "console-core-computer-concepts",
  "console-core-deflate",
  "console-core-base-media-boxes",
  "console-core-moving-picture-experts-group-audio-frames",
@@ -157,6 +158,7 @@ dependencies = [
 name = "console-core-black-and-white-images"
 version = "0.3.0"
 dependencies = [
+ "console-core-computer-concepts",
  "console-core-facsimile-images",
  "console-core-geometry",
  "console-core-mq-decoding",
@@ -195,6 +197,7 @@ version = "0.1.0"
 dependencies = [
  "console-core-bytes",
  "console-core-checksums",
+ "console-core-computer-concepts",
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
@@ -204,6 +207,7 @@ dependencies = [
 name = "console-core-bytes"
 version = "0.1.0"
 dependencies = [
+ "console-core-computer-concepts",
  "console-core-never",
  "console-core-number-conversion",
 ]
@@ -236,6 +240,26 @@ dependencies = [
  "console-core-never",
  "console-core-number-conversion",
 ]
+
+[[package]]
+name = "console-core-computer-concepts"
+version = "0.1.0"
+dependencies = [
+ "console-core-computer-concepts-bit",
+ "console-core-computer-concepts-byte",
+]
+
+[[package]]
+name = "console-core-computer-concepts-bit"
+version = "0.1.0"
+dependencies = [
+ "console-core-computer-concepts-byte",
+ "console-core-never",
+]
+
+[[package]]
+name = "console-core-computer-concepts-byte"
+version = "0.1.0"
 
 [[package]]
 name = "console-core-curve-geometry"
@@ -299,6 +323,7 @@ dependencies = [
 name = "console-core-facsimile-images"
 version = "0.4.0"
 dependencies = [
+ "console-core-computer-concepts",
  "console-core-never",
  "console-core-number-conversion",
 ]
@@ -328,6 +353,7 @@ name = "console-core-font-database"
 version = "0.1.0"
 dependencies = [
  "console-concurrency",
+ "console-core-atomic-writes",
  "console-core-font-configuration",
  "console-core-font-reading",
  "console-core-iteration",
@@ -337,6 +363,8 @@ dependencies = [
  "console-core-number-conversion",
  "console-core-operation-slots",
  "console-core-places",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -588,6 +616,7 @@ dependencies = [
 name = "console-core-lempel-ziv-welch"
 version = "0.1.0"
 dependencies = [
+ "console-core-computer-concepts",
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
@@ -707,6 +736,7 @@ dependencies = [
  "console-core-geometry",
  "console-core-never",
  "console-core-number-conversion",
+ "console-core-single-instruction-multiple-data",
 ]
 
 [[package]]
@@ -838,6 +868,7 @@ dependencies = [
  "console-core-black-and-white-images",
  "console-core-bytes",
  "console-core-checksums",
+ "console-core-computer-concepts",
  "console-core-facsimile-images",
  "console-core-geometry",
  "console-core-joint-photographic-experts-group-2000-files",
@@ -947,6 +978,7 @@ dependencies = [
 name = "console-core-single-instruction-multiple-data"
 version = "0.1.0"
 dependencies = [
+ "console-core-never",
  "console-core-number-conversion",
  "console-core-single-instruction-multiple-data-aarch64",
  "console-core-single-instruction-multiple-data-x86",
@@ -988,6 +1020,7 @@ dependencies = [
 name = "console-core-text-encodings"
 version = "0.1.0"
 dependencies = [
+ "console-core-computer-concepts",
  "console-core-never",
 ]
 
@@ -1025,6 +1058,7 @@ dependencies = [
 name = "console-core-video-decoding-bitstream"
 version = "0.4.0"
 dependencies = [
+ "console-core-computer-concepts",
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
@@ -1049,6 +1083,7 @@ version = "0.4.0"
 dependencies = [
  "console-core-byte-sources",
  "console-core-bytes",
+ "console-core-computer-concepts",
  "console-core-geometry",
  "console-core-base-media-boxes",
  "console-core-never",
@@ -1671,6 +1706,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
 dependencies = [
  "serde_core",
+ "serde_derive",
 ]
 
 [[package]]

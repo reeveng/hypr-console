@@ -15,4 +15,5 @@ pub mod found;
 pub mod icons;
 pub mod launch;
 pub mod narrow;
+pub mod terminal;
 pub mod words;

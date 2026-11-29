@@ -22,6 +22,7 @@ use std::cmp::Ordering;
 use std::cell::Cell;
 use std::num::NonZeroU32;
 
+use console_core_computer_concepts::Bit;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, narrow_f32, toward_zero_i32};
 
@@ -41,7 +42,7 @@ use tables::{
 
 use crate::packet::Channels;
 use crate::quantities::LossFade;
-use crate::range::{Bit, RangeDecoder};
+use crate::range::RangeDecoder;
 
 const VOICED: u32 = 2;
 const LTP_ORDER: u32 = 5;

@@ -87,6 +87,45 @@ pub fn install(tool: &str) -> io::Result<()> {
 
 pub struct Version<'a>(pub &'a str);
 
+pub fn installed_size(tool: &str, Version(version): Version<'_>) -> io::Result<u64> {
+  let spec = format!("{tool}@{version}");
+  let location = invoke(&["where", "--", &spec])?;
+  let directory = std::path::Path::new(location.trim());
+
+  match directory.is_absolute().then_some(()) {
+    Some(()) => {}
+    None => {
+      return Err(io::Error::other(
+        "mise did not report an absolute install directory",
+      ));
+    }
+  }
+
+  let mut usage = Program::Du.provide()?;
+  let response = usage
+    .args(["--summarize", "--block-size=1", "--dereference-args", "--"])
+    .arg(directory)
+    .output()?;
+
+  match response.status.success().then_some(()) {
+    Some(()) => {
+      let text = std::str::from_utf8(&response.stdout).map_err(io::Error::other)?;
+      let (size, _) = text
+        .split_once('\t')
+        .ok_or_else(|| io::Error::other("du did not report a size"))?;
+      size.parse::<u64>().map_err(io::Error::other)
+    }
+    None => {
+      let diagnostic = std::str::from_utf8(&response.stderr).map_err(io::Error::other)?;
+      Err(io::Error::other(format!(
+        "du exited with {}. {}",
+        response.status,
+        diagnostic.trim()
+      )))
+    }
+  }
+}
+
 pub fn remove(tool: &str, Version(version): Version<'_>) -> io::Result<()> {
   let spec = format!("{tool}@{version}");
   let _diagnostics = invoke(&["uninstall", "--", &spec])?;

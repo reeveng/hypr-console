@@ -5,6 +5,8 @@
 //! compositor, and then keep saving what is on the screen. The other modes are
 //! here because someone with a broken session needs a way to look at one and to
 //! throw one away, and because `save` once is what a check presses.
+//! The terminal shortcut calls `open-terminal` to reuse the focused shell's
+//! working directory.
 //!
 //! ## No words does not mean `load`
 //!
@@ -48,10 +50,12 @@
 
 use std::env;
 use std::fs::create_dir_all;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use console_applications::terminal::Terminal;
 use console_core_arguments::{
   Command, CommandLine, Flag, Operands, Presence, Reason, Subcommand, Takes, ValidationError,
   read_with,
@@ -69,6 +73,7 @@ const SAVE_INTERVAL: Duration = Duration::from_secs(60);
 const ADJUSTING_FOR: Duration = Duration::from_secs(60);
 
 const WHERE: &str = "CONSOLE_RESUME_PATH";
+const OPEN_TERMINAL: &str = "open-terminal";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
 enum Mode {
@@ -438,11 +443,8 @@ fn main() -> ExitCode {
   let mut arguments = env::args_os().skip(1);
   let first = arguments.next();
 
-  match first
-    .as_deref()
-    .filter(|word| *word == ending::CAPTURE_WORKER)
-  {
-    Some(_) => {
+  match first.as_deref().and_then(std::ffi::OsStr::to_str) {
+    Some(ending::CAPTURE_WORKER) => {
       return match ending::capture_worker(&arguments.collect::<Vec<_>>()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(fault) => {
@@ -451,7 +453,20 @@ fn main() -> ExitCode {
         }
       };
     }
-    None => {}
+    Some(OPEN_TERMINAL) => {
+      return match arguments.next() {
+        None => {
+          let Ok(status) = open_terminal();
+
+          status
+        }
+        Some(_) => {
+          console_core_logging::warn!("usage: console-resume {OPEN_TERMINAL}");
+          ExitCode::from(2)
+        }
+      };
+    }
+    Some(_) | None => {}
   }
 
   let decoded = first
@@ -482,6 +497,37 @@ fn main() -> ExitCode {
       ExitCode::FAILURE
     }
   }
+}
+
+fn open_terminal() -> Result<ExitCode, Never> {
+  let active = match console_compositor::ask(console_compositor::ActiveWindow) {
+    Ok(window) => window,
+    Err(fault) => {
+      console_core_logging::debug!("console-resume: {fault}");
+      None
+    }
+  };
+  let Ok(terminal) = Terminal::preferred();
+  let directory = active.as_ref().and_then(|window| {
+    let Ok(directory) = console_resume::terminal::shell_directory(window, &terminal);
+
+    directory
+  });
+
+  match directory {
+    Some(at) => {
+      let Ok(mut in_directory) = terminal.command(Some(&at));
+      let fault = in_directory.exec();
+      console_core_logging::debug!("opening the terminal in {}: {fault}", at.display());
+    }
+    None => {}
+  }
+
+  let Ok(mut command) = terminal.command(None);
+  let fault = command.exec();
+  console_core_logging::warn!("opening the terminal: {fault}");
+
+  Ok(ExitCode::FAILURE)
 }
 
 #[cfg(test)]

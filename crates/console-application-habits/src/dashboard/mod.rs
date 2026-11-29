@@ -15,6 +15,7 @@ use console_panel_user_interface::activity::{
   Refresh, Scope, Source, Theme, View, duration,
 };
 use console_panel_user_interface::canvas::Area;
+use console_panel_user_interface::ui::list::scrollbar::Grab;
 use console_panel_user_interface::ui::surface::{
   Closed, Hover, Keysym, PointerEvent, RepaintHover, Scale, Surface, Window,
 };
@@ -343,6 +344,7 @@ pub fn open(paths: &Paths) -> Result<()> {
     history,
     surface,
     frame: Frame::default(),
+    scrollbar_grab: None,
     drawing: Drawing::Needed,
     last_refresh: Instant::now(),
     last_problem: None,
@@ -369,6 +371,7 @@ struct WindowSession {
   surface: Surface,
   history: RefreshHistory,
   frame: Frame,
+  scrollbar_grab: Option<Grab>,
   drawing: Drawing,
   last_refresh: Instant,
   last_problem: Option<String>,
@@ -511,16 +514,47 @@ impl WindowSession {
 
         self.app.scroll = scroll;
       }
-      PointerEvent::Up
-      | PointerEvent::Moved { .. }
-      | PointerEvent::Left
-      | PointerEvent::Pinched { .. } => {}
+      PointerEvent::Moved { at: (x, y) } => match (self.frame.scrollbar, self.scrollbar_grab) {
+        (Some(bar), Some(grab)) => {
+          let Ok(scroll) = bar.position(Point { x, y }, grab);
+          self.app.scroll = scroll;
+          self.drawing = Drawing::Needed;
+        }
+        (_, None) => {}
+        (None, Some(_)) => self.scrollbar_grab = None,
+      },
+      PointerEvent::Up | PointerEvent::Left | PointerEvent::Pinched { .. } => {
+        self.scrollbar_grab = None;
+      }
     }
 
     Ok(WindowChange::StayOpen)
   }
 
   fn press(&mut self, at: Point<f64>) -> Result<WindowChange> {
+    self.scrollbar_grab = None;
+    let scrollbar = self.frame.scrollbar.and_then(|bar| {
+      let Ok(press) = bar.press(at);
+      press
+    });
+
+    match scrollbar {
+      Some(press) => {
+        self.scrollbar_grab = Some(press.grab);
+
+        match press.scroll {
+          Some(scroll) => {
+            self.app.scroll = scroll;
+            self.drawing = Drawing::Needed;
+          }
+          None => {}
+        }
+
+        return Ok(WindowChange::StayOpen);
+      }
+      None => {}
+    }
+
     self.app.focus = None;
     let Ok(press) = activity::press(&self.frame, at);
     let change = match press {

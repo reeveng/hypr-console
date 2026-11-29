@@ -17,7 +17,6 @@ path = "src/bin/console-compositor.rs"
 color-transform = ["dep:console-wayland", "dep:wayland-scanner"]
 lock-notify = ["dep:console-wayland", "dep:wayland-scanner"]
 toplevel-mapping = [
-  "dep:console-core-iteration",
   "dep:console-core-shapes",
   "dep:console-wayland",
   "dep:wayland-scanner",
@@ -29,10 +28,12 @@ console-concurrency.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-bounded-reads.workspace = true
 console-core-color.workspace = true
+console-core-effect = { workspace = true, features = ["host"] }
 console-core-external-programs.workspace = true
 console-core-geometry.workspace = true
-console-core-iteration = { workspace = true, optional = true }
+console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
+console-core-motion.workspace = true
 console-core-places.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true

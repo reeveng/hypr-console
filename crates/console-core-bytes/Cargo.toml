@@ -9,6 +9,7 @@ license.workspace = true
 alloc = []
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
 

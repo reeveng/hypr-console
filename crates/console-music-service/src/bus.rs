@@ -186,10 +186,9 @@ enum Restored {
 
 impl PlayerState {
   pub fn new(sounding: Sounding, folder: Option<PathBuf>) -> Result<PlayerState, Never> {
-    let Ok(list) = Playlist::of(Vec::new());
     let Ok(seed) = seed();
     let mut held = PlayerState {
-      list,
+      list: Playlist::default(),
       sounding,
       playing: Song::default(),
       folder: folder.map(|supplied| match std::path::absolute(&supplied) {
@@ -252,7 +251,8 @@ impl PlayerState {
 
     let Ok(()) = waiting.mark("walked");
     let Ok(many) = fitted::<_, u64>(songs.len());
-    let Ok(list) = Playlist::opened(songs, &kept_3.song);
+    let Ok(seed) = seed();
+    let Ok(list) = self.list.open_library(songs, &kept_3.song, seed);
 
     self.list = list;
 
@@ -285,7 +285,7 @@ impl PlayerState {
     let Ok(checkpoint) = self.list.checkpoint();
     let Ok(context) = self.list.context();
     self.album = match context {
-      Context::Library => None,
+      Context::Library | Context::OrderedTracks => None,
       Context::Album => {
         let Ok(gain) = crate::loudness::album_gain(&checkpoint.songs);
 
@@ -333,7 +333,7 @@ impl PlayerState {
     let Ok(context) = self.list.context();
 
     match context {
-      Context::Library => self.album = None,
+      Context::Library | Context::OrderedTracks => self.album = None,
       Context::Album => {}
     }
 
@@ -364,7 +364,7 @@ impl PlayerState {
   }
 
   pub fn opened_tracks(&mut self, argument: &str) -> Result<(), Never> {
-    self.opened_sequence(argument, Context::Library)
+    self.opened_sequence(argument, Context::OrderedTracks)
   }
 
   fn opened_sequence(&mut self, argument: &str, context: Context) -> Result<(), Never> {
@@ -386,7 +386,7 @@ impl PlayerState {
     }
 
     let gain = match context {
-      Context::Library => None,
+      Context::Library | Context::OrderedTracks => None,
       Context::Album => {
         let Ok(gain) = crate::loudness::album_gain(&tracks);
 
@@ -439,7 +439,8 @@ impl PlayerState {
 
     let Ok(()) = waiting.mark("walked");
     let Ok(many) = fitted::<_, u64>(songs.len());
-    let Ok(list) = Playlist::opened(songs, &at_2);
+    let Ok(seed) = seed();
+    let Ok(list) = self.list.open_library(songs, &at_2, seed);
 
     self.list = list;
 

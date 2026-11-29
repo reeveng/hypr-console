@@ -13,12 +13,13 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
+use console_core_computer_concepts::Bit;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
 use super::mdct::Imdct;
 use super::tables::{ALLOC, BANDS, EDGES, LOG2_FRAC_TABLE, MAX_LM, Place, entry};
-use crate::range::{BITRES, Bit, RangeDecoder, significant_bits};
+use crate::range::{BITRES, RangeDecoder, significant_bits};
 
 const MAX_PSEUDO: i32 = 40;
 const LOG_MAX_PSEUDO: u32 = 6;

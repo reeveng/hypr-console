@@ -21,6 +21,7 @@ use std::cmp::Ordering;
 
 use std::cell::Cell;
 
+use console_core_computer_concepts::Bit;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, narrow_f32};
 
@@ -28,7 +29,7 @@ use super::Layout;
 use super::rate::{Mode, QTHETA_OFFSET, QTHETA_OFFSET_TWOPHASE, edge, get_pulses, of, width};
 use super::tables::{BANDS, E_MEANS, ORDERY, SHORT_MDCT};
 use crate::quantities::{BandGain, MidGain, SideGain};
-use crate::range::{BITRES, Bit, RangeDecoder, Span};
+use crate::range::{BITRES, RangeDecoder, Span};
 
 const ONE_BIT: i32 = 1 << BITRES;
 const PARTITION_STEPS: u32 = 64;

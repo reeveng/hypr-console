@@ -13,9 +13,10 @@ abbreviations in first-party package names when they have an established
 long form.
 
 Import settings components through `console-application-settings`, reusable
-UI components through `console-panel-user-interface`, and geometry through
-`console-core-geometry`. Register new facade families in `CRATE_FACADES`
-in the architecture dependency tests.
+UI components through `console-panel-user-interface`, geometry through
+`console-core-geometry`, and shared bit and byte types through
+`console-core-computer-concepts`. Register new facade families in
+`CRATE_FACADES` in the architecture dependency tests.
 
 ## Rust changes
 

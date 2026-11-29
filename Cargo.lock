@@ -1608,10 +1608,12 @@ dependencies = [
  "console-core-atomic-writes",
  "console-core-bounded-reads",
  "console-core-color",
+ "console-core-effect",
  "console-core-external-programs",
  "console-core-geometry",
  "console-core-iteration",
  "console-core-logging",
+ "console-core-motion",
  "console-core-never",
  "console-core-number-conversion",
  "console-core-places",
@@ -1678,6 +1680,7 @@ dependencies = [
 name = "console-core-adaptive-arithmetic-decoding"
 version = "0.1.0"
 dependencies = [
+ "console-core-computer-concepts",
  "console-core-never",
  "console-core-number-conversion",
 ]
@@ -1888,6 +1891,7 @@ version = "0.4.0"
 dependencies = [
  "console-core-audio-windows",
  "console-core-checksums",
+ "console-core-computer-concepts",
  "console-core-never",
  "console-core-number-conversion",
 ]
@@ -1939,6 +1943,7 @@ dependencies = [
  "console-core-audio-decoding-interfaces",
  "console-core-audio-decoding-tags",
  "console-core-byte-streams",
+ "console-core-computer-concepts",
  "console-core-never",
  "console-core-number-conversion",
  "extended",
@@ -1953,6 +1958,7 @@ dependencies = [
  "console-core-audio-decoding-interfaces",
  "console-core-base-media-boxes",
  "console-core-bytes",
+ "console-core-computer-concepts",
  "console-core-deflate",
  "console-core-moving-picture-experts-group-audio-frames",
  "console-core-never",
@@ -1995,6 +2001,7 @@ version = "0.3.1"
 name = "console-core-black-and-white-images"
 version = "0.3.0"
 dependencies = [
+ "console-core-computer-concepts",
  "console-core-facsimile-images",
  "console-core-geometry",
  "console-core-mq-decoding",
@@ -2035,6 +2042,7 @@ version = "0.1.0"
 dependencies = [
  "console-core-bytes",
  "console-core-checksums",
+ "console-core-computer-concepts",
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
@@ -2044,6 +2052,7 @@ dependencies = [
 name = "console-core-bytes"
 version = "0.1.0"
 dependencies = [
+ "console-core-computer-concepts",
  "console-core-never",
  "console-core-number-conversion",
 ]
@@ -2091,6 +2100,26 @@ dependencies = [
  "console-core-number-conversion",
  "console-core-places",
 ]
+
+[[package]]
+name = "console-core-computer-concepts"
+version = "0.1.0"
+dependencies = [
+ "console-core-computer-concepts-bit",
+ "console-core-computer-concepts-byte",
+]
+
+[[package]]
+name = "console-core-computer-concepts-bit"
+version = "0.1.0"
+dependencies = [
+ "console-core-computer-concepts-byte",
+ "console-core-never",
+]
+
+[[package]]
+name = "console-core-computer-concepts-byte"
+version = "0.1.0"
 
 [[package]]
 name = "console-core-controls"
@@ -2201,6 +2230,7 @@ dependencies = [
 name = "console-core-facsimile-images"
 version = "0.4.0"
 dependencies = [
+ "console-core-computer-concepts",
  "console-core-never",
  "console-core-number-conversion",
 ]
@@ -2554,6 +2584,7 @@ dependencies = [
 name = "console-core-lempel-ziv-welch"
 version = "0.1.0"
 dependencies = [
+ "console-core-computer-concepts",
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
@@ -2779,6 +2810,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-core-motion"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+]
+
+[[package]]
 name = "console-core-moving-picture-experts-group-audio-frames"
 version = "0.1.0"
 dependencies = [
@@ -2990,6 +3028,7 @@ dependencies = [
  "console-core-black-and-white-images",
  "console-core-bytes",
  "console-core-checksums",
+ "console-core-computer-concepts",
  "console-core-facsimile-images",
  "console-core-geometry",
  "console-core-joint-photographic-experts-group-2000-files",
@@ -3255,6 +3294,7 @@ dependencies = [
 name = "console-core-text-encodings"
 version = "0.1.0"
 dependencies = [
+ "console-core-computer-concepts",
  "console-core-never",
 ]
 
@@ -3360,6 +3400,7 @@ dependencies = [
  "console-concurrency",
  "console-core-adaptive-arithmetic-decoding",
  "console-core-application-programming-interface-compatibility",
+ "console-core-computer-concepts",
  "console-core-geometry",
  "console-core-never",
  "console-core-number-conversion",
@@ -3406,6 +3447,7 @@ dependencies = [
  "console-core-base-media-boxes",
  "console-core-byte-sources",
  "console-core-bytes",
+ "console-core-computer-concepts",
  "console-core-geometry",
  "console-core-never",
  "console-core-number-conversion",
@@ -3416,6 +3458,7 @@ dependencies = [
 name = "console-core-video-decoding-bitstream"
 version = "0.4.0"
 dependencies = [
+ "console-core-computer-concepts",
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
@@ -3428,6 +3471,7 @@ dependencies = [
  "console-concurrency",
  "console-core-adaptive-arithmetic-decoding",
  "console-core-application-programming-interface-compatibility",
+ "console-core-computer-concepts",
  "console-core-geometry",
  "console-core-never",
  "console-core-number-conversion",
@@ -4110,7 +4154,7 @@ dependencies = [
 name = "console-kernel-handles"
 version = "0.1.0"
 dependencies = [
- "console-core-bytes",
+ "console-core-computer-concepts",
  "console-core-never",
  "console-core-number-conversion",
 ]
@@ -4119,7 +4163,7 @@ dependencies = [
 name = "console-kernel-heap"
 version = "0.1.0"
 dependencies = [
- "console-core-bytes",
+ "console-core-computer-concepts",
  "console-core-never",
 ]
 
@@ -4583,6 +4627,7 @@ name = "console-package-manager-nix"
 version = "0.1.0"
 dependencies = [
  "console-core-external-programs",
+ "console-core-logging",
  "console-core-never",
  "console-core-number-conversion",
  "console-core-places",
@@ -4747,6 +4792,7 @@ dependencies = [
  "console-core-geometry",
  "console-core-logging",
  "console-core-never",
+ "console-core-number-conversion",
  "console-core-shapes",
  "console-draw-painting",
  "console-draw-surface",

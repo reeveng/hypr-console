@@ -15,6 +15,7 @@
 
 use core::num::{NonZeroU8, NonZeroU64};
 
+use console_core_computer_concepts::ByteOrder;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, wrapped};
 use console_core_video_decoding_bitstream::{BitError, BitReader};
@@ -136,12 +137,6 @@ pub struct BitRate {
   pub buffer_size: u32,
   pub max_bitrate: u32,
   pub avg_bitrate: u32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ByteOrder {
-  Big,
-  Little,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]

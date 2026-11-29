@@ -171,6 +171,7 @@ impl<A: Copy + PartialEq> Targets<A> {
 pub struct Frame<A> {
   pub shapes: Vec<Shape>,
   pub max_scroll: i32,
+  pub scrollbar: Option<crate::scrollbar::Scrollbar>,
   pub targets: Targets<A>,
   hover_colors: Option<(Oklch, Oklch)>,
 }
@@ -180,9 +181,37 @@ impl<A> Default for Frame<A> {
     Self {
       shapes: Vec::new(),
       max_scroll: 0,
+      scrollbar: None,
       targets: Targets::default(),
       hover_colors: None,
     }
+  }
+}
+
+impl<A> Frame<A> {
+  pub fn add_scrollbar(
+    &mut self,
+    area: Area,
+    scroll: i32,
+    colors: &Wearing,
+  ) -> Result<(), Never> {
+    use crate::scrollbar::{Scrollbar, Viewport};
+
+    let Ok(bar) = Scrollbar::new(Viewport {
+      area,
+      scroll,
+      maximum: self.max_scroll,
+    });
+
+    match bar {
+      Some(scrollbar) => {
+        let Ok(()) = scrollbar.paint(&mut self.shapes, colors);
+      }
+      None => {}
+    }
+
+    self.scrollbar = bar;
+    Ok(())
   }
 }
 

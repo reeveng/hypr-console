@@ -40,8 +40,8 @@ const NOTHING_TO_CHOOSE_FROM: u64 = 0;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Order {
-  Any,
   #[default]
+  Any,
   AsListed,
 }
 
@@ -64,6 +64,7 @@ pub(crate) enum Context {
   #[default]
   Library,
   Album,
+  OrderedTracks,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -105,6 +106,32 @@ impl Playlist {
     let Ok(at) = held.position_of(song);
 
     Ok(Playlist { at, ..held })
+  }
+
+  pub(crate) fn open_library(
+    &self,
+    songs: Vec<PathBuf>,
+    song: &Path,
+    seed: u64,
+  ) -> Result<Self, Never> {
+    let (ordered, over) = match self.context {
+      Context::Library => (self.ordered, self.over),
+      Context::Album | Context::OrderedTracks => (Order::default(), Over::default()),
+    };
+    let Ok(mut list) = Self::opened(songs, song);
+    let Ok(()) = list.shuffling(ordered, seed);
+    list.over = over;
+
+    match ordered {
+      Order::Any => {
+        let Ok(at) = index(list.at);
+        list.order.rotate_left(at);
+        list.at = THE_FRONT_OF_THE_LIST;
+      }
+      Order::AsListed => {}
+    }
+
+    Ok(list)
   }
 
   pub(crate) fn sequence(
@@ -306,7 +333,10 @@ impl Playlist {
     let songs = self.songs.split_off(insertion);
     self.songs.push(path);
     self.songs.extend(songs);
-    self.context = Context::Library;
+    self.context = match self.context {
+      Context::Library => Context::Library,
+      Context::Album | Context::OrderedTracks => Context::OrderedTracks,
+    };
 
     Ok(match current {
       Some(_) => Moved::No,
@@ -516,5 +546,55 @@ impl Rolling {
     };
 
     fitted::<u64, u32>(under)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_new_library_shuffles_after_the_selected_track_and_repeats_the_queue() {
+    let songs: Vec<_> = ["a", "b", "c", "d", "e", "f"]
+      .into_iter()
+      .map(PathBuf::from)
+      .collect();
+    let picked = Path::new("c");
+    let player = Playlist::default();
+    let Ok(mut first) = player.open_library(songs.clone(), picked, 7);
+    let Ok(second) = player.open_library(songs, picked, 99);
+
+    assert_eq!(first.ordering(), Ok(Order::Any));
+    assert_eq!(first.repeating(), Ok(Over::Round));
+    assert_eq!(first.song(), Ok(Some(picked)));
+    assert_ne!(first.order, second.order);
+    let mut played = Vec::new();
+
+    for _ in 0..6 {
+      let Ok(song) = first.song();
+      played.push(song.map(Path::to_path_buf));
+      assert_eq!(first.finished(), Ok(Moved::Yes));
+    }
+
+    played.sort();
+    assert_eq!(
+      played,
+      ["a", "b", "c", "d", "e", "f"].map(|name| Some(PathBuf::from(name)))
+    );
+    assert_eq!(first.song(), Ok(Some(picked)));
+  }
+
+  #[test]
+  fn reopening_a_library_respects_its_current_playback_modes() {
+    let songs = vec![PathBuf::from("a"), PathBuf::from("b")];
+    let mut player = Playlist::default();
+    let Ok(()) = player.shuffling(Order::AsListed, 7);
+    let Ok(()) = player.repeat(Over::On);
+    let Ok(mut list) = player.open_library(songs, Path::new("b"), 99);
+
+    assert_eq!(list.ordering(), Ok(Order::AsListed));
+    assert_eq!(list.repeating(), Ok(Over::On));
+    assert_eq!(list.song(), Ok(Some(Path::new("b"))));
+    assert_eq!(list.finished(), Ok(Moved::No));
   }
 }

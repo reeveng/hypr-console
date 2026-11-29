@@ -33,8 +33,10 @@
 //! someone who disagrees with the list does not have to agree with half of it.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use console_applications::terminal::{Matches, Terminal};
+use console_compositor::Window;
 use console_core_iteration::Step;
 use console_core_never::Never;
 
@@ -189,7 +191,7 @@ pub fn restore_command(arguments: &[String], pid: i32) -> Result<Option<Vec<Stri
 }
 
 pub fn inspect(pid: i32) -> Result<Occupant, Never> {
-  let Ok(within) = shell_within(pid);
+  let Ok(within) = shell_within(pid, ShellSelection::First);
 
   let shell = match within {
     Some(shell) => shell,
@@ -250,6 +252,44 @@ pub fn inspect(pid: i32) -> Result<Occupant, Never> {
     program,
     shell: named,
   })
+}
+
+pub fn shell_directory(window: &Window, terminal: &Terminal) -> Result<Option<PathBuf>, Never> {
+  let pid = match i32::try_from(window.pid) {
+    Ok(pid) => pid,
+    Err(_outside_linux_pid_range) => return Ok(None),
+  };
+  let executable = match std::fs::read_link(format!("/proc/{pid}/exe")) {
+    Ok(executable) => executable,
+    Err(_unavailable_process) => return Ok(None),
+  };
+  let name = match executable.file_name().and_then(std::ffi::OsStr::to_str) {
+    Some(name) => name,
+    None => return Ok(None),
+  };
+  let binary = match name
+    .strip_prefix('.')
+    .and_then(|unwrapped| unwrapped.strip_suffix("-wrapped"))
+  {
+    Some(wrapped) => wrapped,
+    None => name,
+  };
+
+  let Ok(configuration) = configuration(binary);
+  let Ok(selected) = terminal.matches(Path::new(binary), &window.first_class);
+
+  match (configuration, selected) {
+    (Some(_), _) | (None, Matches::Yes) => {}
+    (None, Matches::No) => return Ok(None),
+  }
+
+  let Ok(shell) = shell_within(pid, ShellSelection::Unique);
+
+  Ok(shell.and_then(|shell_pid| {
+    let Ok(at) = directory_path(shell_pid);
+
+    at
+  }))
 }
 
 fn running_command(pid: i32) -> Result<Option<Vec<String>>, Never> {
@@ -497,14 +537,21 @@ fn never_resume_path() -> Result<Option<PathBuf>, Never> {
   Ok(ours.map(|at| at.join(crate::APPLICATION).join(NEVER_RESUME_NAME)))
 }
 
-fn shell_within(pid: i32) -> Result<Option<i32>, Never> {
+#[derive(Clone, Copy)]
+enum ShellSelection {
+  First,
+  Unique,
+}
+
+fn shell_within(pid: i32, select: ShellSelection) -> Result<Option<i32>, Never> {
   let Ok(first) = children(pid);
 
-  let searched =
-    console_core_iteration::iterate((VecDeque::from(first), 0_u32), |(mut queue, examined)| {
+  let searched = console_core_iteration::iterate(
+    (VecDeque::from(first), 0_u32, None),
+    |(mut queue, examined, found)| {
       let candidate = match queue.pop_front() {
         Some(candidate) => candidate,
-        None => return Ok(Step::Halt(None)),
+        None => return Ok(Step::Halt(found)),
       };
 
       let examined_2 = examined.saturating_add(1);
@@ -526,7 +573,13 @@ fn shell_within(pid: i32) -> Result<Option<i32>, Never> {
       };
 
       match ::core::primitive::bool::then_some(is_shell, ()) {
-        ::core::option::Option::Some(()) => return Ok(Step::Halt(Some(candidate))),
+        ::core::option::Option::Some(()) => {
+          return Ok(match (select, found) {
+            (ShellSelection::First, _) => Step::Halt(Some(candidate)),
+            (ShellSelection::Unique, Some(_)) => Step::Halt(None),
+            (ShellSelection::Unique, None) => Step::Again((queue, examined_2, Some(candidate))),
+          });
+        }
         ::core::option::Option::None => {}
       }
 
@@ -534,8 +587,9 @@ fn shell_within(pid: i32) -> Result<Option<i32>, Never> {
 
       queue.extend(more);
 
-      Ok(Step::Again((queue, examined_2)))
-    });
+      Ok(Step::Again((queue, examined_2, found)))
+    },
+  );
 
   Ok(match searched {
     Ok(found) => found,
@@ -632,12 +686,16 @@ fn argv_of(pid: i32) -> Result<Option<Vec<String>>, Never> {
 }
 
 fn directory(pid: i32) -> Result<Option<String>, Never> {
-  let at = match std::fs::read_link(format!("/proc/{pid}/cwd")) {
-    Ok(at) => at,
-    Err(_it_is_gone) => return Ok(None),
-  };
+  let Ok(path) = directory_path(pid);
 
-  Ok(at.to_str().map(str::to_string))
+  Ok(path.and_then(|at| at.to_str().map(str::to_string)))
+}
+
+fn directory_path(pid: i32) -> Result<Option<PathBuf>, Never> {
+  Ok(match std::fs::read_link(format!("/proc/{pid}/cwd")) {
+    Ok(at) => Some(at),
+    Err(_it_is_gone) => None,
+  })
 }
 
 fn binary_path(word: &str) -> Result<&str, Never> {

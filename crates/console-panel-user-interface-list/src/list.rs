@@ -6,6 +6,8 @@ use console_core_never::Never;
 
 use console_panel_user_interface_canvas::canvas::{Align, Area, Canvas, Face, RowColors};
 
+pub use console_panel_user_interface_canvas::scrollbar;
+
 pub struct Label<'a> {
   pub title: &'a str,
   pub detail: &'a str,

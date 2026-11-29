@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -16,10 +17,30 @@ use rustix::fs::{FlockOperation, flock};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug)]
 pub struct Installable {
   pub attribute: String,
   reference: String,
+}
+
+impl PartialEq for Installable {
+  fn eq(&self, other: &Self) -> bool {
+    self.attribute == other.attribute
+  }
+}
+
+impl Eq for Installable {}
+
+impl PartialOrd for Installable {
+  fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+    Some(self.cmp(other))
+  }
+}
+
+impl Ord for Installable {
+  fn cmp(&self, other: &Self) -> Ordering {
+    self.attribute.cmp(&other.attribute)
+  }
 }
 
 impl Installable {
@@ -30,6 +51,66 @@ impl Installable {
       reference: format!("nixpkgs#{attribute}"),
     })
   }
+
+  pub fn estimate(&self) -> io::Result<Estimate> {
+    let Ok(mut command) = command();
+    let response = command
+      .args([
+        "--option",
+        "connect-timeout",
+        "5",
+        "--option",
+        "download-attempts",
+        "1",
+      ])
+      .args(["build", "--dry-run", "--no-link", "--", &self.reference])
+      .output()?;
+
+    match response.status.success().then_some(()) {
+      Some(()) => {
+        let diagnostic = std::str::from_utf8(&response.stderr).map_err(io::Error::other)?;
+        let Ok(estimate) = estimate_from(diagnostic);
+        Ok(estimate)
+      }
+      None => checked(response).map(|_| Estimate::Unavailable),
+    }
+  }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Estimate {
+  Present,
+  Fetch { download: String, unpacked: String },
+  RequiresBuild,
+  Unavailable,
+}
+
+fn estimate_from(diagnostic: &str) -> Result<Estimate, Never> {
+  match diagnostic
+    .lines()
+    .any(|line| line.ends_with("will be built:"))
+    .then_some(())
+  {
+    Some(()) => return Ok(Estimate::RequiresBuild),
+    None => {}
+  }
+
+  let sizes = diagnostic.lines().find_map(|line| {
+    let (_, totals) = line.split_once(" will be fetched (")?;
+    let sizes = totals.strip_suffix(" unpacked):")?;
+    sizes.split_once(" download, ")
+  });
+
+  Ok(match sizes {
+    Some((download, unpacked)) => Estimate::Fetch {
+      download: download.to_owned(),
+      unpacked: unpacked.to_owned(),
+    },
+    None => match diagnostic.trim() {
+      "" => Estimate::Present,
+      _ => Estimate::Unavailable,
+    },
+  })
 }
 
 pub struct SearchMatch {
@@ -45,6 +126,42 @@ pub struct ProfileEntry {
   pub attribute: String,
   pub outputs: Vec<PathBuf>,
   pub activation: Activation,
+}
+
+pub fn installed_size(outputs: &[PathBuf]) -> io::Result<u64> {
+  match outputs {
+    [] => return Err(io::Error::other("Nix profile entry has no store outputs")),
+    [_, ..] => {}
+  }
+
+  let Ok(mut query) = command();
+  let output = query
+    .args(["path-info", "--size", "--"])
+    .args(outputs)
+    .output()?;
+  let bytes = checked(output)?;
+  let sizes = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+  sum_sizes(sizes)
+}
+
+fn sum_sizes(sizes: &str) -> io::Result<u64> {
+  let sizes_by_path = sizes.lines().map(|line| {
+    let (_, bytes) = line
+      .rsplit_once('\t')
+      .ok_or_else(|| io::Error::other("Missing Nix store path size"))?;
+    bytes.trim().parse::<u64>().map_err(io::Error::other)
+  });
+  let mut rows = sizes_by_path.peekable();
+
+  match rows.peek() {
+    Some(_) => rows.try_fold(0_u64, |total, size| {
+      let bytes = size?;
+      total
+        .checked_add(bytes)
+        .ok_or_else(|| io::Error::other("Nix path sizes exceed the supported range"))
+    }),
+    None => Err(io::Error::other("Nix returned no store path sizes")),
+  }
 }
 
 #[derive(Clone)]
@@ -122,26 +239,39 @@ impl Profile {
 
   pub fn install(&self, package: &Installable) -> io::Result<()> {
     let _lock = self.lock()?;
+    let installed = self.installed(package)?;
 
-    let installed = self.list()?;
-
-    match installed
-      .iter()
-      .find(|row| row.attribute == package.attribute)
-    {
-      Some(_existing) => Ok(()),
-      None => {
-        let response = ({
-          let Ok(explicit_value) = self.command("install");
-          explicit_value
-        })
-        .arg("--")
-        .arg(&package.reference)
-        .output()?;
-        checked(response)?;
-        Ok(())
-      }
+    match installed {
+      Some(()) => return Ok(()),
+      None => {}
     }
+
+    let Ok(mut command) = self.command("install");
+    let response = command.arg("--").arg(&package.reference).output()?;
+
+    match checked(response) {
+      Ok(_) => Ok(()),
+      Err(fault) => match self.installed(package) {
+        Ok(Some(())) => {
+          console_core_logging::warn!(
+            "Nix reported an error after installing {}: {fault}",
+            package.attribute
+          );
+          Ok(())
+        }
+        Ok(None) | Err(_) => Err(fault),
+      },
+    }
+  }
+
+  fn installed(&self, package: &Installable) -> io::Result<Option<()>> {
+    let rows = self.list()?;
+    Ok(
+      rows
+        .iter()
+        .any(|row| row.attribute == package.attribute)
+        .then_some(()),
+    )
   }
 
   pub fn remove(&self, package: &ProfileEntry) -> io::Result<()> {
@@ -536,6 +666,29 @@ mod tests {
   use super::*;
 
   #[test]
+  fn installation_sizes_distinguish_cached_fetches_from_local_builds() -> io::Result<()> {
+    let fetch =
+      "these 2 paths will be fetched (17.62 MiB download, 81.25 MiB unpacked):\n  /nix/store/app";
+    assert_eq!(
+      estimate_from(fetch),
+      Ok(Estimate::Fetch {
+        download: String::from("17.62 MiB"),
+        unpacked: String::from("81.25 MiB"),
+      })
+    );
+    let build = format!("this derivation will be built:\n  /nix/store/app.drv\n{fetch}");
+    assert_eq!(estimate_from(&build), Ok(Estimate::RequiresBuild));
+    assert_eq!(estimate_from(""), Ok(Estimate::Present));
+    assert_eq!(
+      estimate_from("Unable to estimate the build"),
+      Ok(Estimate::Unavailable)
+    );
+    let installed = sum_sizes("/nix/store/app\t  67108864\n/nix/store/app-lib\t  1048576\n")?;
+    assert_eq!(installed, 68157440);
+    Ok(())
+  }
+
+  #[test]
   fn only_nix_store_access_failures_retry_with_a_private_search_store() {
     for diagnostic in [
       "error: opening lock file '/nix/var/nix/db/big-lock': Permission denied",
@@ -590,6 +743,9 @@ mod tests {
       studio.installable.reference,
       "nixpkgs#legacyPackages.x86_64-linux.obs-studio"
     );
+    let Ok(profile_package) = Installable::nixpkgs("obs-studio");
+    assert_eq!(studio.installable, profile_package);
+    assert_eq!(studio.installable.cmp(&profile_package), Ordering::Equal);
     let Ok(pattern) = literal("c++[x].");
     assert_eq!(pattern, r"c\+\+\[x\]\.");
     Ok(())

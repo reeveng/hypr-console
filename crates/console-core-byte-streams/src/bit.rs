@@ -12,6 +12,7 @@
 
 use std::{cmp::Ordering, io};
 
+use console_core_computer_concepts::{Bit, BitOrder};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -40,12 +41,6 @@ mod private {
 }
 
 use private::FetchBits;
-
-#[derive(Clone, Copy)]
-enum Order {
-  MostFirst,
-  LeastFirst,
-}
 
 enum BufferedBits {
   Sufficient,
@@ -85,17 +80,17 @@ fn taken_word(buf: &[u8], most: u64) -> Result<ReadBits<'_>, Never> {
   })
 }
 
-fn peeked(order: Order, bits: u64, width: u32) -> Result<u64, Never> {
+fn peeked(order: BitOrder, bits: u64, width: u32) -> Result<u64, Never> {
   Ok(match order {
-    Order::MostFirst => bits.wrapping_shr(u64::BITS.wrapping_sub(width)),
-    Order::LeastFirst => bits & 1_u64.wrapping_shl(width).wrapping_sub(1),
+    BitOrder::MostSignificantFirst => bits.wrapping_shr(u64::BITS.wrapping_sub(width)),
+    BitOrder::LeastSignificantFirst => bits & 1_u64.wrapping_shl(width).wrapping_sub(1),
   })
 }
 
-fn skipped(order: Order, bits: u64, width: u32) -> Result<u64, Never> {
+fn skipped(order: BitOrder, bits: u64, width: u32) -> Result<u64, Never> {
   Ok(match order {
-    Order::MostFirst => bits.wrapping_shl(width),
-    Order::LeastFirst => bits.wrapping_shr(width),
+    BitOrder::MostSignificantFirst => bits.wrapping_shl(width),
+    BitOrder::LeastSignificantFirst => bits.wrapping_shr(width),
   })
 }
 
@@ -113,7 +108,7 @@ fn entry_at<E: CodebookEntry>(codebook: &Codebook<E>, at: u64) -> io::Result<E> 
 
 fn decoded<E: CodebookEntry>(
   codebook: &Codebook<E>,
-  order: Order,
+  order: BitOrder,
   window: Window,
 ) -> io::Result<(E::ValueType, u32)> {
   let Ok(first) = peeked(order, window.bits, codebook.init_block_len);
@@ -173,7 +168,7 @@ fn topped<B: FetchBits + ?Sized>(reader: &mut B, wanted: u32) -> io::Result<()> 
 
 fn gather<B: FetchBits + ?Sized>(
   reader: &mut B,
-  order: Order,
+  order: BitOrder,
   width: u32,
   first: u64,
 ) -> io::Result<(u32, u64)> {
@@ -189,8 +184,8 @@ fn gather<B: FetchBits + ?Sized>(
               let word = reader_2.get_bits();
 
               let more = match order {
-                Order::MostFirst => word.wrapping_shr(u64::BITS.wrapping_sub(rest)),
-                Order::LeastFirst => word.wrapping_shl(width.wrapping_sub(rest)),
+                BitOrder::MostSignificantFirst => word.wrapping_shr(u64::BITS.wrapping_sub(rest)),
+                BitOrder::LeastSignificantFirst => word.wrapping_shl(width.wrapping_sub(rest)),
               };
 
               Step::Again((reader_2, rest, gathered | more))
@@ -268,21 +263,6 @@ pub trait FiniteBitStream {
   fn bits_left(&self) -> u64;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FlagBit {
-  Zero,
-  One,
-}
-
-impl From<bool> for FlagBit {
-  fn from(set: bool) -> Self {
-    match bool::then_some(set, ()) {
-      Some(()) => Self::One,
-      None => Self::Zero,
-    }
-  }
-}
-
 pub trait ReadBitsLtr: FetchBits {
   #[inline(always)]
   fn realign(&mut self) -> Result<(), Never> {
@@ -295,7 +275,7 @@ pub trait ReadBitsLtr: FetchBits {
 
   #[inline(always)]
   fn ignore_bits(&mut self, num_bits: u32) -> io::Result<()> {
-    let (rest, _gathered) = gather(self, Order::MostFirst, num_bits, 0)?;
+    let (rest, _gathered) = gather(self, BitOrder::MostSignificantFirst, num_bits, 0)?;
 
     self.consume_bits(rest.saturating_sub(1));
     self.consume_bits(rest.min(1));
@@ -309,8 +289,8 @@ pub trait ReadBitsLtr: FetchBits {
   }
 
   #[inline(always)]
-  fn read_flag(&mut self) -> io::Result<FlagBit> {
-    self.read_bit().map(|bit| FlagBit::from(bit == 1))
+  fn read_flag(&mut self) -> io::Result<Bit> {
+    self.read_bit().map(|bit| Bit::from(bit == 1))
   }
 
   #[inline(always)]
@@ -330,7 +310,7 @@ pub trait ReadBitsLtr: FetchBits {
       .get_bits()
       .wrapping_shr(u32::BITS)
       .wrapping_shr(u32::BITS.wrapping_sub(bit_width));
-    let (rest, gathered) = gather(self, Order::MostFirst, bit_width, first)?;
+    let (rest, gathered) = gather(self, BitOrder::MostSignificantFirst, bit_width, first)?;
 
     self.consume_bits(rest);
 
@@ -355,7 +335,7 @@ pub trait ReadBitsLtr: FetchBits {
         let first = self
           .get_bits()
           .wrapping_shr(u64::BITS.wrapping_sub(bit_width));
-        let (rest, gathered) = gather(self, Order::MostFirst, bit_width, first)?;
+        let (rest, gathered) = gather(self, BitOrder::MostSignificantFirst, bit_width, first)?;
 
         self.consume_bits(rest.saturating_sub(1));
         self.consume_bits(1);
@@ -391,7 +371,7 @@ pub trait ReadBitsLtr: FetchBits {
       bits: self.get_bits(),
       available: self.num_bits_left(),
     };
-    let (value, consumed) = decoded(codebook, Order::MostFirst, window)?;
+    let (value, consumed) = decoded(codebook, BitOrder::MostSignificantFirst, window)?;
 
     self.consume_bits(consumed);
 
@@ -402,7 +382,7 @@ pub trait ReadBitsLtr: FetchBits {
 pub trait ReadBitsRtl: FetchBits {
   #[inline(always)]
   fn ignore_bits(&mut self, num_bits: u32) -> io::Result<()> {
-    let (rest, _gathered) = gather(self, Order::LeastFirst, num_bits, 0)?;
+    let (rest, _gathered) = gather(self, BitOrder::LeastSignificantFirst, num_bits, 0)?;
 
     self.consume_bits(rest.saturating_sub(1));
     self.consume_bits(rest.min(1));
@@ -411,10 +391,10 @@ pub trait ReadBitsRtl: FetchBits {
   }
 
   #[inline(always)]
-  fn read_flag(&mut self) -> io::Result<FlagBit> {
+  fn read_flag(&mut self) -> io::Result<Bit> {
     ready(self)?;
 
-    let bit = FlagBit::from(self.get_bits() & 1 == 1);
+    let bit = Bit::from(self.get_bits() & 1 == 1);
 
     self.consume_bits(1);
 
@@ -424,7 +404,7 @@ pub trait ReadBitsRtl: FetchBits {
   #[inline(always)]
   fn read_bits_leq32(&mut self, bit_width: u32) -> io::Result<u32> {
     let first = self.get_bits();
-    let (rest, gathered) = gather(self, Order::LeastFirst, bit_width, first)?;
+    let (rest, gathered) = gather(self, BitOrder::LeastSignificantFirst, bit_width, first)?;
 
     self.consume_bits(rest);
 
@@ -440,7 +420,7 @@ pub trait ReadBitsRtl: FetchBits {
       0 => Ok(0),
       _ => {
         let first = self.get_bits();
-        let (rest, gathered) = gather(self, Order::LeastFirst, bit_width, first)?;
+        let (rest, gathered) = gather(self, BitOrder::LeastSignificantFirst, bit_width, first)?;
 
         self.consume_bits(rest.saturating_sub(1));
         self.consume_bits(1);
@@ -466,7 +446,7 @@ pub trait ReadBitsRtl: FetchBits {
       bits: self.get_bits(),
       available: self.num_bits_left(),
     };
-    let (value, consumed) = decoded(codebook, Order::LeastFirst, window)?;
+    let (value, consumed) = decoded(codebook, BitOrder::LeastSignificantFirst, window)?;
 
     self.consume_bits(consumed);
 

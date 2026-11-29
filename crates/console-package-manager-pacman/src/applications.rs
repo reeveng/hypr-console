@@ -52,6 +52,45 @@ fn query(arguments: &[&str]) -> io::Result<String> {
   checked(output)
 }
 
+pub struct PackageSizes {
+  pub installed: String,
+  pub download: Option<String>,
+}
+
+pub fn estimate(package: &str) -> io::Result<PackageSizes> {
+  let text = query(&["-Si", "--", package])?;
+  let installed = size_field(&text, SizeField::Installed)?;
+  let download = size_field(&text, SizeField::Download)?;
+  Ok(PackageSizes {
+    installed,
+    download: Some(download),
+  })
+}
+
+pub fn installed_size(package: &str) -> io::Result<String> {
+  let text = query(&["-Qi", "--", package])?;
+  size_field(&text, SizeField::Installed)
+}
+
+enum SizeField {
+  Installed,
+  Download,
+}
+
+fn size_field(text: &str, field: SizeField) -> io::Result<String> {
+  let label = match field {
+    SizeField::Installed => "Installed Size",
+    SizeField::Download => "Download Size",
+  };
+  text
+    .lines()
+    .filter_map(|line| line.split_once(':'))
+    .find_map(|(key, value)| (key.trim_end() == label).then_some(value.trim()))
+    .filter(|value| !value.is_empty())
+    .map(str::to_owned)
+    .ok_or_else(|| io::Error::other(format!("Pacman did not report {label}")))
+}
+
 pub fn installed_versions() -> io::Result<BTreeMap<String, String>> {
   let text = query(&["-Q"])?;
 

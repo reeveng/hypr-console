@@ -11,11 +11,8 @@
 //! thing to look up rather than a thing to read, so it goes to the journal line
 //! and not to the screen.
 //!
-//! The service still comes back on its own, because every one of them restarts.
-//! What this adds is that someone knows it happened. A daemon that dies and
-//! repairs itself every few minutes looks exactly like a daemon that is
-//! running, right up to `systemctl --user show -p NRestarts`, which no one
-//! thinks to ask for because nothing ever suggested it.
+//! Services normally restart on failure. The lock screen exits with 78 when
+//! it has no usable unlock method, and its unit leaves it stopped in that case.
 
 use std::process::ExitCode;
 
@@ -34,13 +31,18 @@ const DECLINED: &str = "exec-condition";
 pub struct Stopped<'a> {
   pub unit: &'a str,
   pub said: &'a str,
+  pub exit_status: Option<&'a str>,
 }
 
 pub fn crashed(
   stopped: Stopped<'_>,
   result: Option<&str>,
 ) -> Result<Option<(String, String, String)>, Never> {
-  let Stopped { unit, said } = stopped;
+  let Stopped {
+    unit,
+    said,
+    exit_status,
+  } = stopped;
   let how = match result {
     Some(how) => how,
     None => SUCCESS,
@@ -56,11 +58,16 @@ pub fn crashed(
     ::core::option::Option::None => said.trim().to_string(),
   };
 
-  Ok(Some((
-    format!("unit-{unit}"),
-    format!("{what} restarted"),
-    "It quit unexpectedly.".to_string(),
-  )))
+  let (summary, body) = match (unit, how, exit_status) {
+    ("console-lock.service", "exit-code", Some("78")) => (
+      format!("{what} unavailable"),
+      "There is no available unlock method. Check your unlock methods in Security settings."
+        .to_owned(),
+    ),
+    (_, _, _) => (format!("{what} restarted"), "It quit unexpectedly.".to_owned()),
+  };
+
+  Ok(Some((format!("unit-{unit}"), summary, body)))
 }
 
 fn described(unit: &str) -> Result<String, Never> {
@@ -114,12 +121,28 @@ fn report(unit: &str) -> Result<(), Never> {
     dylint_lib = "explicit026_env_read_once",
     allow(
       explicit026_env_read_once,
-      reason = "SERVICE_RESULT is what systemd hands an OnFailure unit, and this binary is that unit. Nothing else in this tree is started that way"
+      reason = "systemd supplies the stopped unit's result to ExecStopPost"
     )
   )]
   let result = match std::env::var("SERVICE_RESULT") {
     Ok(result) => result,
     Err(_unset) => return Ok(()),
+  };
+  #[cfg_attr(
+    dylint_lib = "explicit026_env_read_once",
+    allow(
+      explicit026_env_read_once,
+      reason = "systemd supplies the main process's exit status to ExecStopPost when available"
+    )
+  )]
+  let exit_status = match std::env::var("EXIT_STATUS") {
+    Ok(status) => Some(status),
+    Err(std::env::VarError::NotPresent) => None,
+    Err(std::env::VarError::NotUnicode(_)) => {
+      console_core_logging::warn!("systemd supplied a non-UTF-8 exit status");
+
+      None
+    }
   };
 
   let Ok(described) = described(unit);
@@ -127,6 +150,7 @@ fn report(unit: &str) -> Result<(), Never> {
     Stopped {
       unit,
       said: &described,
+      exit_status: exit_status.as_deref(),
     },
     Some(&result),
   );
@@ -174,6 +198,7 @@ mod tests {
   const BAR: Stopped<'static> = Stopped {
     unit: "console-bar.service",
     said: "Status bar",
+    exit_status: None,
   };
 
   #[test]
@@ -193,6 +218,7 @@ mod tests {
         Stopped {
           unit: "console-warm.service",
           said: "The color of the screen, on a clock",
+          exit_status: None,
         },
         Some("exec-condition")
       ),
@@ -221,11 +247,28 @@ mod tests {
     let untitled = Stopped {
       unit: "something-else.service",
       said: "",
+      exit_status: None,
     };
     let Ok(fell) = crashed(untitled, Some("exit-code"));
     let (_, summary, _) = fell.ok_or("it did not fall")?;
 
     assert!(summary.starts_with("something-else.service"), "{summary}");
+
+    Ok(())
+  }
+
+  #[test]
+  fn a_lock_without_an_unlock_method_reports_why_it_could_not_start() -> Result<(), &'static str> {
+    let stopped = Stopped {
+      unit: "console-lock.service",
+      said: "Lock Screen",
+      exit_status: Some("78"),
+    };
+    let Ok(report) = crashed(stopped, Some("exit-code"));
+    let (_, summary, body) = report.ok_or("the missing unlock method was not reported")?;
+
+    assert_eq!(summary, "Lock Screen unavailable");
+    assert!(body.contains("no available unlock method"));
 
     Ok(())
   }

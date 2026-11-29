@@ -90,6 +90,7 @@
 use std::borrow::Cow;
 use std::str::Utf8Error;
 
+use console_core_computer_concepts::ByteOrder;
 use console_core_never::Never;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,12 +115,6 @@ enum Evidence {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ByteOrder {
-  LittleEndian,
-  BigEndian,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LeftOver {
   None,
   TheRestOfTheLastLetter,
@@ -134,8 +129,8 @@ enum Mark {
 
 const MARKS: [(&[u8], Mark); 3] = [
   (b"\xEF\xBB\xBF", Mark::Utf8),
-  (b"\xFF\xFE", Mark::Utf16(ByteOrder::LittleEndian)),
-  (b"\xFE\xFF", Mark::Utf16(ByteOrder::BigEndian)),
+  (b"\xFF\xFE", Mark::Utf16(ByteOrder::Little)),
+  (b"\xFE\xFF", Mark::Utf16(ByteOrder::Big)),
 ];
 
 pub fn decode_file(file: &[u8]) -> Result<Decoded<'_>, Never> {
@@ -155,8 +150,8 @@ fn utf_16(after: &[u8], order: ByteOrder) -> Result<Decoded<'_>, Never> {
   let mut text = String::with_capacity(after.len());
 
   let unit_of = |pair: &[u8; 2]| match order {
-    ByteOrder::LittleEndian => u16::from_le_bytes(*pair),
-    ByteOrder::BigEndian => u16::from_be_bytes(*pair),
+    ByteOrder::Little => u16::from_le_bytes(*pair),
+    ByteOrder::Big => u16::from_be_bytes(*pair),
   };
 
   for unit in char::decode_utf16(pairs.iter().map(unit_of)) {
@@ -178,8 +173,8 @@ fn utf_16(after: &[u8], order: ByteOrder) -> Result<Decoded<'_>, Never> {
   }
 
   let encoding = match order {
-    ByteOrder::LittleEndian => Encoding::Utf16LittleEndian,
-    ByteOrder::BigEndian => Encoding::Utf16BigEndian,
+    ByteOrder::Little => Encoding::Utf16LittleEndian,
+    ByteOrder::Big => Encoding::Utf16BigEndian,
   };
 
   Ok(Decoded {

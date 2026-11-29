@@ -10,6 +10,7 @@ name = "console_core_black_and_white_images"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-core-mq-decoding.workspace = true
 console-core-never.workspace = true
 console-core-geometry.workspace = true

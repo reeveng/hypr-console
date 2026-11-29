@@ -12,11 +12,6 @@
 //! once per run of the panel and only when something is actually unread, which
 //! is two conditions that used to be one `||` inside a callback.
 //!
-//! The two toggles are here for the same reason. Repeat has three states and
-//! the button only ever moves between two of them: round-robin is what the
-//! player can be left in by something else, and pressing the button out of it
-//! means the same as pressing it out of off.
-
 use console_core_internal_programs::InternalProgram;
 use std::path::PathBuf;
 
@@ -37,8 +32,6 @@ pub const LINE: u32 = 1;
 pub const INDEX: InternalProgram = InternalProgram::MusicIndex;
 
 pub const FILES: InternalProgram = InternalProgram::Files;
-
-pub const ONWARD: InternalProgram = InternalProgram::MusicOnward;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Read {
@@ -255,8 +248,9 @@ fn decide(
     MusicEvent::Repeating(over) => Transition::new(
       state.clone(),
       vec![Effect::Custom(MusicEffect::Repeat(match over {
+        Over::On => Over::Round,
+        Over::Round => Over::Again,
         Over::Again => Over::On,
-        Over::On | Over::Round => Over::Again,
       }))],
     ),
 
@@ -459,10 +453,10 @@ mod tests {
   }
 
   #[test]
-  fn repeat_moves_between_two_of_its_three_states() {
+  fn repeat_cycles_through_off_queue_and_track() {
     assert_eq!(
       answered(&[MusicEvent::Repeating(Over::On)]),
-      Ok(vec![Effect::Custom(MusicEffect::Repeat(Over::Again))])
+      Ok(vec![Effect::Custom(MusicEffect::Repeat(Over::Round))])
     );
     assert_eq!(
       answered(&[MusicEvent::Repeating(Over::Again)]),

@@ -14,6 +14,7 @@
 //! writers swap the two. That is what the fork did, and a picture it read is
 //! a picture this reads.
 
+use console_core_computer_concepts::Bit;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -36,12 +37,6 @@ enum Branch {
   Nowhere,
   Next(u16),
   Ends(u16),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Bit {
-  Zero,
-  One,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,7 +124,7 @@ fn read_down(forks: &[Fork], reader: &mut BitReader<'_>) -> Result<u32, DecodeEr
 
   for _bit in 0..=left {
     let read = reader.read_bit()?;
-    let Ok(bit) = bit_of(read);
+    let bit = Bit::from(read != 0);
     let Ok(slot) = index(at);
 
     let taken = match forks.get(slot) {
@@ -171,7 +166,7 @@ fn grown(forks: &mut Vec<Fork>, (length, width, bits): Code) -> Result<(), Never
   let mut at = 0u16;
 
   for place in (0..width).rev() {
-    let Ok(bit) = bit_of(u32::from(bits.wrapping_shr(u32::from(place)) & 1));
+    let bit = Bit::from(bits.wrapping_shr(u32::from(place)) & 1 != 0);
     let Ok(fresh) = fitted::<_, u16>(forks.len());
     let Ok(slot) = index(at);
 
@@ -221,13 +216,6 @@ fn branched(forks: &mut [Fork], at: u16, bit: Bit, branch: Branch) -> Result<(),
   }
 
   Ok(())
-}
-
-fn bit_of(read: u32) -> Result<Bit, Never> {
-  Ok(match read {
-    0 => Bit::Zero,
-    _set => Bit::One,
-  })
 }
 
 const WHITE_TERMINATING: [Code; 64] = [

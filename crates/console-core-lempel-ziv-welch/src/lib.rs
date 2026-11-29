@@ -16,18 +16,13 @@ extern crate alloc;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
+pub use console_core_computer_concepts::BitOrder;
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, indices};
 
 const MAX_CODE_WIDTH: u32 = 12;
 const DICTIONARY_SIZE: u32 = 1 << MAX_CODE_WIDTH;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BitOrder {
-  LeastSignificantFirst,
-  MostSignificantFirst,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WidthGrowth {

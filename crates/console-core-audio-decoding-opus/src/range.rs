@@ -14,6 +14,7 @@
 
 use std::cmp::Ordering;
 
+use console_core_computer_concepts::Bit;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -31,12 +32,6 @@ const BYTES_IN_A_WORD: u32 = CODE_BITS / SYMBOL_BITS;
 const BITS_AT_START: i32 = 9;
 
 pub(crate) const BITRES: u32 = 3;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Bit {
-  Zero,
-  One,
-}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Span {

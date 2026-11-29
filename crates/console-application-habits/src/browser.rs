@@ -519,10 +519,18 @@ pub(crate) fn update_installed_launcher(
     }
   };
 
+  let local = paths.home.join(".local/bin");
+
   for previous in [
-    installed.with_file_name("habits"),
+    local.join("habits"),
+    local.join(env!("CARGO_BIN_NAME")),
     source.with_file_name("habits"),
   ] {
+    match (previous == installed).then_some(()) {
+      Some(()) => continue,
+      None => {}
+    }
+
     let script = launcher_script(&previous)?;
 
     match bool::then_some(contents == script.as_bytes(), ()) {

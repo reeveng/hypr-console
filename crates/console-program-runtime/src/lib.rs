@@ -31,6 +31,7 @@ pub mod commands;
 pub mod configuration;
 #[cfg(feature = "programs")]
 pub mod execution;
+pub mod installation;
 #[cfg(feature = "programs")]
 mod jobs;
 #[cfg(feature = "programs")]

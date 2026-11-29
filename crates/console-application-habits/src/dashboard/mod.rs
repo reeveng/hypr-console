@@ -22,7 +22,7 @@ use console_panel_user_interface::ui::surface::{
 use crate::activity::{Span, read_history};
 use crate::history::{Bounds, RefreshHistory};
 use crate::report::Recorder;
-use crate::{APP_ID, DEFAULT_INTERVAL, Paths, Result, now};
+use crate::{APP_ID, Paths, Result, now};
 use calendar::{CURRENT_DAY, Day, local_days, time_range};
 
 const WINDOW_TITLE: &str = "Habits";
@@ -62,23 +62,16 @@ impl Dashboard {
     &'a self,
     browser_history: BrowserHistory<'a>,
   ) -> std::result::Result<View<'a>, Never> {
-    let recorder = match (&self.recorder, self.recorder_state) {
-      (Some(value), RecorderState::Current) => activity::Recorder::Current {
-        status: &value.status,
-        interval: value.interval,
-      },
-      (Some(value), RecorderState::Stale) => activity::Recorder::Stale {
-        interval: value.interval,
-      },
-      (None, RecorderState::Current | RecorderState::Stale) => activity::Recorder::Waiting {
-        interval: DEFAULT_INTERVAL,
-      },
+    let problem = match (self.problem, &self.recorder, self.recorder_state) {
+      (Some(problem), _, _) => Some(problem),
+      (None, Some(_), RecorderState::Current) => None,
+      (None, Some(_), RecorderState::Stale) => Some("Recorder hasn’t updated"),
+      (None, None, RecorderState::Current | RecorderState::Stale) => Some("Waiting for recorder"),
     };
     let Ok(hover) = self.hover.target();
 
     Ok(View {
       source: self,
-      recorder,
       day: self.day,
       current_day: CURRENT_DAY,
       today_ticks: &self.today_ticks,
@@ -90,7 +83,7 @@ impl Dashboard {
       focus: self.focus,
       hover: hover.map(|(_, action)| action),
       details: self.details.as_ref(),
-      problem: self.problem,
+      problem,
       browser_history,
     })
   }

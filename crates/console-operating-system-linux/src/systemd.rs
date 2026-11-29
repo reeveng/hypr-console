@@ -1,5 +1,7 @@
 //! Child process trees owned by systemd user scopes.
 
+mod user_installation;
+
 use console_core_external_programs::{Installed, Program, installed};
 use console_core_never::Never;
 use std::ffi::{OsStr, OsString};
@@ -9,6 +11,8 @@ use std::process::Command;
 use std::process::Stdio;
 
 use rustix::process::Pid;
+
+pub use user_installation::install_user_service;
 
 #[doc = "The stop socket for one service invocation, in its systemd runtime directory."]
 pub fn stop_socket_path(process: Pid) -> io::Result<PathBuf> {

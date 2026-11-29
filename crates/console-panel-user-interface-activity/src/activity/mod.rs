@@ -23,12 +23,12 @@ use console_panel_user_interface_list::list::{self, Label};
 use console_panel_user_interface_strip::strip;
 
 pub use data::{
-  Action, BrowserHistory, Coverage, Day, Kind, Lane, LaneView, Page, Period, Recorder, Refresh,
-  Scope, Source, View, VisitedPage, duration,
+  Action, BrowserHistory, Coverage, Day, Kind, Lane, LaneView, Page, Period, Refresh, Scope, Source,
+  View, VisitedPage, duration,
 };
 pub use theme::Theme;
 
-const FOOTER: i32 = 36;
+const PROBLEM_HEIGHT: i32 = 36;
 const ROW: i32 = strip::HEIGHT;
 const FILTER_WIDTH: i32 = 86;
 const FILTER_STRIDE: i32 = FILTER_WIDTH.saturating_add(strip::GAP);
@@ -201,9 +201,13 @@ pub fn draw(
   }
 
   let padding = strip::WINDOW_INSET;
-  let footer_height = match app.page {
-    Page::Overview | Page::Timeline => FOOTER,
-    Page::BrowserHistory => 0,
+  let problem = match app.page {
+    Page::Overview | Page::Timeline => app.problem,
+    Page::BrowserHistory => None,
+  };
+  let problem_height = match problem {
+    Some(_) => PROBLEM_HEIGHT,
+    None => 0,
   };
   let content = i32::wrapping_sub(width, i32::wrapping_mul(2, padding)).min(1070);
   let x = i32::wrapping_div(i32::wrapping_sub(width, content), 2);
@@ -212,7 +216,7 @@ pub fn draw(
     origin: Point { x, y: top },
     size: Size {
       width: content,
-      height: i32::wrapping_sub(i32::wrapping_sub(height, top), footer_height),
+      height: i32::wrapping_sub(i32::wrapping_sub(height, top), problem_height),
     },
   };
   let Ok(end) = draw_page(&mut scene, page, whole);
@@ -260,23 +264,26 @@ pub fn draw(
     None => {}
   }
 
-  match app.page {
-    Page::Overview | Page::Timeline => {
-      let Ok(()) = footer(
-        &mut scene,
+  match problem {
+    Some(message) => {
+      let Ok(()) = scene.text(
         Area {
           origin: Point {
             x,
-            y: height.saturating_sub(FOOTER),
+            y: height.saturating_sub(problem_height),
           },
           size: Size {
             width: content,
-            height: FOOTER,
+            height: problem_height,
           },
         },
+        message,
+        TextStyle::Caption,
+        colors.quiet,
+        Align::Right,
       );
     }
-    Page::BrowserHistory => {}
+    None => {}
   }
 
   Ok(scene.canvas.frame)
@@ -338,77 +345,6 @@ fn header(scene: &mut Scene<'_>, area: Area) -> std::result::Result<(), Never> {
     },
     &scene.palette.chrome,
   )
-}
-
-fn footer(scene: &mut Scene<'_>, area: Area) -> std::result::Result<(), Never> {
-  let colors = scene.palette;
-  let Area {
-    origin: Point { x, .. },
-    size: Size { width, .. },
-  } = area;
-  let Ok(()) = scene.canvas.line(
-    Point {
-      x: area.origin.x,
-      y: area.origin.y,
-    },
-    area.size.width,
-  );
-  let (status, interval) = match scene.app.recorder {
-    Recorder::Stale { interval } => ("Recorder hasn’t updated", interval),
-    Recorder::Current { status, interval } => {
-      let message = match status {
-        "No tracked window in focus" => "Paused while viewing",
-        other => other,
-      };
-      (message, interval)
-    }
-    Recorder::Waiting { interval } => ("Waiting for recorder", interval),
-  };
-  let displayed_status = match scene.app.problem {
-    Some(problem) => problem,
-    None => status,
-  };
-  let label = match interval {
-    60 => "Sampled every minute".to_owned(),
-    seconds => {
-      let Ok(minutes) = duration(seconds);
-      format!("Sampled every {minutes}")
-    }
-  };
-  let half = i32::wrapping_div(width, 2);
-  let Ok(()) = scene.text(
-    Area {
-      origin: Point {
-        x,
-        y: area.origin.y,
-      },
-      size: Size {
-        width: half,
-        height: area.size.height,
-      },
-    },
-    &label,
-    TextStyle::Caption,
-    colors.quiet,
-    Align::Left,
-  );
-  let Ok(()) = scene.text(
-    Area {
-      origin: Point {
-        x: i32::wrapping_add(x, half),
-        y: area.origin.y,
-      },
-      size: Size {
-        width: i32::wrapping_sub(width, half),
-        height: area.size.height,
-      },
-    },
-    displayed_status,
-    TextStyle::Caption,
-    colors.quiet,
-    Align::Right,
-  );
-  Ok(())
 }
 
 fn kind_buttons(scene: &mut Scene<'_>, anchor: Point<i32>) -> Result<(), Never> {
@@ -1801,7 +1737,6 @@ mod tests {
     let theme = Theme::current()?;
     let mut view = View {
       source: &TwelveApps,
-      recorder: Recorder::Waiting { interval: 60 },
       day: 29,
       current_day: 29,
       today_ticks: &[],

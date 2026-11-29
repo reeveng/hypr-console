@@ -873,6 +873,7 @@ dependencies = [
  "console-core-parallel-execution",
  "console-core-places",
  "console-core-state-machine",
+ "console-operating-system-linux",
  "console-panel-user-interface",
  "console-wayland",
  "rustix",

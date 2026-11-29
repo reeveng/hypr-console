@@ -107,13 +107,6 @@ pub enum Refresh {
   Changed,
 }
 
-#[derive(Clone, Copy)]
-pub enum Recorder<'a> {
-  Current { status: &'a str, interval: u64 },
-  Stale { interval: u64 },
-  Waiting { interval: u64 },
-}
-
 pub struct VisitedPage {
   pub url: Box<str>,
   pub title: Box<str>,
@@ -138,7 +131,6 @@ pub enum BrowserHistory<'a> {
 
 pub struct View<'a> {
   pub source: &'a dyn Source,
-  pub recorder: Recorder<'a>,
   pub day: u32,
   pub current_day: u32,
   pub today_ticks: &'a [(u64, String)],

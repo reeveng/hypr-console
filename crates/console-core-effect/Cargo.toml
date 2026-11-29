@@ -1,0 +1,23 @@
+[package]
+name = "console-core-effect"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = ["host"]
+host = ["console-core-reconnect/host", "console-program-lifetime/host", "dep:console-core-iteration", "dep:console-core-synchronization", "dep:console-waiting"]
+
+[dependencies]
+console-core-failures.workspace = true
+console-core-iteration = { workspace = true, optional = true }
+console-core-never.workspace = true
+console-core-reconnect = { path = "../console-core-reconnect", default-features = false }
+console-core-schedules.workspace = true
+console-core-synchronization = { workspace = true, optional = true }
+console-program-lifetime = { path = "../console-program-lifetime", default-features = false }
+console-waiting = { workspace = true, optional = true }
+
+[lints]
+workspace = true

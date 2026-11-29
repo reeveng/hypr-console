@@ -28,7 +28,7 @@ use console_program_contract::{Command, Effect, Event, FileWrite, Notification};
 
 use crate::rows::{Part, question};
 
-pub const ASKING: InternalProgram = InternalProgram::Asking;
+pub const INPUT_BINDING_PROMPT: InternalProgram = InternalProgram::InputBindingPrompt;
 
 pub const NOWHERE: &str = "Can't identify this controller";
 pub const REGISTER_SPECIAL_WORKSPACE: Flag = Flag {
@@ -137,13 +137,13 @@ fn decide(
     (Setting::Set { .. }, Event::Custom(MappingEvent::Requested(part))) => {
       let Ok(asked) = question(part);
       let Ok(word) = part.on.word();
-      let Ok(asking) = Command::internal(ASKING, &[&part.slug, word]);
+      let Ok(prompt) = Command::internal(INPUT_BINDING_PROMPT, &[&part.slug, word]);
 
       Transition::new(
         state.clone(),
         vec![
           Effect::Custom(MappingEffect::Notify(asked)),
-          Effect::Run(asking),
+          Effect::Run(prompt),
         ],
       )
     }
@@ -170,8 +170,10 @@ fn decide(
       let Ok(workspace) = special_workspace_job(name);
       let effect = match workspace {
         Some(_job) => {
-          let Ok(register) =
-            Command::internal(ASKING, &[REGISTER_SPECIAL_WORKSPACE.spelling, name]);
+          let Ok(register) = Command::internal(
+            INPUT_BINDING_PROMPT,
+            &[REGISTER_SPECIAL_WORKSPACE.spelling, name],
+          );
 
           MappingEffect::RegisterSpecialWorkspace(register)
         }
@@ -272,7 +274,7 @@ mod tests {
       ],
     );
     let Ok(command) = Command::internal(
-      ASKING,
+      INPUT_BINDING_PROMPT,
       &[
         REGISTER_SPECIAL_WORKSPACE.spelling,
         "special:research notes",
@@ -360,7 +362,7 @@ mod tests {
     let Ok(part) = part();
     let Ok(somewhere) = table("/somewhere", Empty::Leave);
     let Ok(said) = pressing(&somewhere, &[MappingEvent::Requested(part)]);
-    let Ok(runs) = Command::internal(ASKING, &["open-the-menu", "pad"]);
+    let Ok(runs) = Command::internal(INPUT_BINDING_PROMPT, &["open-the-menu", "pad"]);
 
     assert_eq!(
       said,

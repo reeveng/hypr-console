@@ -49,7 +49,7 @@ use core::fmt;
 
 use console_core_geometry::Size;
 use console_core_never::Never;
-pub use console_kernel_handles::Bytes;
+pub use console_kernel_handles::ByteCount;
 use console_kernel_handles::HandleError;
 
 mod browser;
@@ -67,9 +67,9 @@ pub struct Run {
   pub exit: Exit,
 }
 
-pub const BROWSER_SHARE: Bytes = Bytes(1_048_576);
+pub const BROWSER_SHARE: ByteCount = ByteCount(1_048_576);
 
-pub const HOSTED_MEMORY: Bytes = Bytes(268_435_456);
+pub const HOSTED_MEMORY: ByteCount = ByteCount(268_435_456);
 
 #[cfg(not(target_os = "uefi"))]
 #[cfg_attr(
@@ -86,18 +86,21 @@ pub const HOSTED_MEMORY: Bytes = Bytes(268_435_456);
     reason = "the hosted transcript callback borrows only a local buffer synchronously for the duration of run_logging"
   )
 )]
-pub fn run(memory: Bytes) -> Result<Run, Never> {
+pub fn run(memory: ByteCount) -> Result<Run, Never> {
   let mut log = Vec::new();
   let Ok(exit) = run_logging(memory, |line| log.push(alloc::fmt::format(line)));
   Ok(Run { log, exit })
 }
 
-pub fn run_logging(memory: Bytes, log: impl FnMut(fmt::Arguments<'_>)) -> Result<Exit, Never> {
+pub fn run_logging(
+  memory: ByteCount,
+  log: impl FnMut(fmt::Arguments<'_>),
+) -> Result<Exit, Never> {
   run_with_frame(memory, log, |_, _| {})
 }
 
 pub fn run_with_frame(
-  memory: Bytes,
+  memory: ByteCount,
   mut log: impl FnMut(fmt::Arguments<'_>),
   mut present: impl FnMut(Size<u32>, &[[u8; 4]]),
 ) -> Result<Exit, Never> {

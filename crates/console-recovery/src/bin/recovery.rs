@@ -16,9 +16,9 @@ use std::process::ExitCode;
 
 use console_core_iteration::Step;
 use console_core_never::Never;
-use console_input_event_devices::device::INPUT;
-use console_input_event_devices::devices::Devices;
 use console_input_event_devices::presses::ButtonPress;
+use console_operating_system_linux::input::device::INPUT;
+use console_operating_system_linux::input::devices::Devices;
 use console_operating_system_linux::program_runtime::{
   Clock, Delivery, Interpreter, Subscribed, Tell, run,
 };

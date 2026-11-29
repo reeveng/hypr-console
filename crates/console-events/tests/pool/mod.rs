@@ -6,7 +6,7 @@
 
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, Instant};
 
 use console_core_iteration::{Endless, Step, iterate};
@@ -29,7 +29,7 @@ pub fn socket(named: &str) -> Result<PathBuf, Failure> {
   Ok(folder.join("pool.sock"))
 }
 
-pub fn serve_at(at: &Path) -> Result<Receiver<SyncSender<Change>>, Failure> {
+pub fn serve_at(at: &Path) -> Result<Receiver<serving::Publisher>, Failure> {
   let (handing, handed) = sync_channel(1);
 
   let serving = at.to_path_buf();

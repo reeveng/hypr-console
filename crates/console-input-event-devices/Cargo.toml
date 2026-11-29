@@ -5,17 +5,16 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+portable = true
+
 [lib]
 name = "console_input_event_devices"
 path = "src/lib.rs"
 
 [dependencies]
 console-core-geometry.workspace = true
-console-core-iteration.workspace = true
-console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
-console-core-number-conversion.workspace = true
-rustix.workspace = true
 
 [lints]
 workspace = true

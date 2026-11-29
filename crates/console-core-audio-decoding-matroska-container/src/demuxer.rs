@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use console_core_audio_decoding_interfaces::errors::{Error, Result as Decoded, SeekErrorKind};
+use console_core_audio_decoding_interfaces::errors::{Error, SeekErrorKind};
 use console_core_audio_decoding_interfaces::formats::{
   Cue, FormatOptions, FormatReader, Packet, SeekMode, SeekTo, SeekedTo, Track,
 };
@@ -18,7 +18,7 @@ use console_core_never::Never;
 
 use crate::ebml::{ElementHeader, Walker};
 use crate::fault::DecodeError;
-use crate::ids;
+use crate::identifiers;
 use crate::lacing::{Frame, extract_frames};
 use crate::scan::{ClusterIndex, ClusterState, open};
 use crate::segment::{read_block_group, read_tags};
@@ -124,7 +124,7 @@ impl MkvReader {
     let header_2 = header.ok_or(DecodeError::EndOfStream)?;
 
     match header_2.id {
-      ids::CLUSTER => {
+      identifiers::CLUSTER => {
         self.current_cluster = Some(ClusterState {
           timestamp: None,
           end: header_2.end,
@@ -132,11 +132,11 @@ impl MkvReader {
 
         Ok(())
       }
-      ids::TIMESTAMP => self.read_cluster_timestamp(&header_2),
-      ids::SIMPLE_BLOCK => self.read_simple_block(&header_2),
-      ids::BLOCK_GROUP => self.read_block_group(&header_2),
-      ids::TAGS => self.read_tags(&header_2),
-      ids::TRACKS | ids::CUES | ids::INFO | ids::SEEK_HEAD => {
+      identifiers::TIMESTAMP => self.read_cluster_timestamp(&header_2),
+      identifiers::SIMPLE_BLOCK => self.read_simple_block(&header_2),
+      identifiers::BLOCK_GROUP => self.read_block_group(&header_2),
+      identifiers::TAGS => self.read_tags(&header_2),
+      identifiers::TRACKS | identifiers::CUES | identifiers::INFO | identifiers::SEEK_HEAD => {
         self.current_cluster = None;
 
         Ok(())
@@ -223,7 +223,10 @@ impl MkvReader {
 }
 
 impl FormatReader for MkvReader {
-  fn try_new(reader: MediaSourceStream, _options: &FormatOptions) -> Decoded<Self> {
+  fn try_new(
+    reader: MediaSourceStream,
+    _options: &FormatOptions,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<Self> {
     let opened = open(reader)?;
 
     Ok(Self {
@@ -248,7 +251,11 @@ impl FormatReader for MkvReader {
     Ok(value_1)
   }
 
-  fn seek(&mut self, _mode: SeekMode, to: SeekTo) -> Decoded<SeekedTo> {
+  fn seek(
+    &mut self,
+    _mode: SeekMode,
+    to: SeekTo,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<SeekedTo> {
     match to {
       SeekTo::Time { time, track_id } => {
         let track = match track_id {
@@ -278,7 +285,7 @@ impl FormatReader for MkvReader {
     Ok(&self.tracks)
   }
 
-  fn next_packet(&mut self) -> Decoded<Packet> {
+  fn next_packet(&mut self) -> console_core_audio_decoding_interfaces::errors::Result<Packet> {
     let frame = self.next_frame()?;
 
     let Ok(value_3) =

@@ -8,7 +8,7 @@
 use std::error::Error;
 use std::io::Cursor;
 
-use console_core_audio_decoding_interfaces::errors::Error as DecodeFault;
+use console_core_audio_decoding_interfaces::errors;
 use console_core_audio_decoding_interfaces::formats::{
   FormatOptions, FormatReader, SeekMode, SeekTo,
 };
@@ -18,7 +18,7 @@ use console_core_byte_streams::{MediaSourceStream, MediaSourceStreamOptions, Rea
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 
-fn open(bytes: &[u8]) -> Result<MkvReader, DecodeFault> {
+fn open(bytes: &[u8]) -> Result<MkvReader, errors::Error> {
   let Ok(stream) = MediaSourceStream::new(
     Box::new(Cursor::new(bytes.to_vec())),
     MediaSourceStreamOptions::default(),

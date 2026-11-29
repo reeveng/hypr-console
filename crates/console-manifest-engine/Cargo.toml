@@ -24,7 +24,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 console-core-arguments.workspace = true
 console-core-words.workspace = true
-console-how-far.workspace = true
+console-terminal-progress.workspace = true
 console-awake.workspace = true
 console-core-external-programs.workspace = true
 console-core-internal-programs.workspace = true
@@ -32,7 +32,7 @@ console-core-directory-listing.workspace = true
 console-core-iteration.workspace = true
 console-core-state-machine.workspace = true
 console-manifest-migrations.workspace = true
-console-core-ini-files.workspace = true
+console-core-initialization-files.workspace = true
 console-battery.workspace = true
 console-defaults.workspace = true
 console-response-times.workspace = true
@@ -46,6 +46,7 @@ console-input-bindings.workspace = true
 console-input-gamepad.workspace = true
 console-core-atomic-writes.workspace = true
 console-boot-entries.workspace = true
+console-package-manager-nix.workspace = true
 console-package-manager = { workspace = true, features = ["system"] }
 
 [dev-dependencies]

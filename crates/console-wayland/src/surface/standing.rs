@@ -222,8 +222,8 @@ pub use console_input_key_symbols::Keysym;
 
 use super::fingers::{Fingers, Touch};
 use super::region::{self, Fit};
-use super::scale::Scale;
 use super::text_input::{Composition, Input, TextFocus, TextInputChange, TextInputState};
+use crate::scale::Scale;
 
 mod dmabuf;
 pub use dmabuf::{DmaBufSupport, DmaBufView};
@@ -1193,28 +1193,23 @@ fn layer_shell_for(
   )
 }
 
-impl Surface {
-  pub fn connect() -> Result<Surface, SurfaceError> {
-    let connection = crate::connect().map_err(SurfaceError::Compositor)?;
-    let (globals, queue) = registry::queue::<Bound>(&connection)
-      .map_err(|_| SurfaceError::Global("a list of globals"))?;
-    let hand = queue.handle();
-
+impl Bound {
+  fn bind(globals: &GlobalList, hand: &QueueHandle<Self>) -> Result<Self, SurfaceError> {
     let compositor =
-      registry::compositor(&globals, &hand).map_err(|_| SurfaceError::Global("wl_compositor"))?;
-    let Ok(subcompositor) = subcompositor_for(&globals, &hand);
+      registry::compositor(globals, hand).map_err(|_| SurfaceError::Global("wl_compositor"))?;
+    let Ok(subcompositor) = subcompositor_for(globals, hand);
     let shm =
-      registry::shared_memory(&globals, &hand).map_err(|_| SurfaceError::Global("wl_shm"))?;
-    let Ok(shell) = layer_shell_for(&globals, &hand);
+      registry::shared_memory(globals, hand).map_err(|_| SurfaceError::Global("wl_shm"))?;
+    let Ok(shell) = layer_shell_for(globals, hand);
     let viewporter = globals
-      .bind::<wp_viewporter::WpViewporter, _, _>(&hand, 1..=1, ())
+      .bind::<wp_viewporter::WpViewporter, _, _>(hand, 1..=1, ())
       .map_err(|_| SurfaceError::Global("wp_viewporter, which is the whole of drawing at 2.5"))?;
-    let Ok(extensions) = extensions(&globals, &hand);
-    let Ok(text_input) = text_input_for(&globals, &hand, extensions.seat.as_ref());
-    let Ok(dmabuf) = dmabuf::Import::bind(&globals, &hand);
-    let Ok(pointer) = SeatPointer::bind(&globals, &hand);
+    let Ok(extensions) = extensions(globals, hand);
+    let Ok(text_input) = text_input_for(globals, hand, extensions.seat.as_ref());
+    let Ok(dmabuf) = dmabuf::Import::bind(globals, hand);
+    let Ok(pointer) = SeatPointer::bind(globals, hand);
 
-    let bound = Bound {
+    Ok(Self {
       compositor,
       subcompositor,
       shm,
@@ -1242,10 +1237,7 @@ impl Surface {
       retained_geometry: None,
       logical: None,
       asked: None,
-      given: Size {
-        width: 0,
-        height: 0,
-      },
+      given: Size::default(),
       anchor: Anchor::Whole,
       room: Room::Over,
       scale: Scale::ONE,
@@ -1259,7 +1251,18 @@ impl Surface {
       keyboard_events: Vec::new(),
       shortcut_capture: None,
       focus: KeyboardFocus::Elsewhere,
-    };
+    })
+  }
+}
+
+impl Surface {
+  pub fn connect() -> Result<Surface, SurfaceError> {
+    let connection = crate::connect().map_err(SurfaceError::Compositor)?;
+    let (globals, queue) = registry::queue::<Bound>(&connection)
+      .map_err(|_| SurfaceError::Global("a list of globals"))?;
+    let hand = queue.handle();
+
+    let bound = Bound::bind(&globals, &hand)?;
 
     Ok(Surface {
       connection,
@@ -2442,7 +2445,7 @@ impl Surface {
   }
 
   #[cfg_attr(
-    dylint_lib = "explicit039_no_reading_the_clock",
+    all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
     expect(
       explicit039_no_reading_the_clock,
       reason = "this is the Wayland polling boundary that measures time for the repeat scheduler"
@@ -3464,6 +3467,24 @@ impl Dispatch<wl_seat::WlSeat, ()> for Bound {
   }
 }
 
+fn context_press(
+  context: &mut Vec<(f64, f64)>,
+  state: wayland_client::WEnum<wl_pointer::ButtonState>,
+  at: (f64, f64),
+) -> Result<(), Never> {
+  match state {
+    wayland_client::WEnum::Value(wl_pointer::ButtonState::Pressed) => context.push(at),
+    wayland_client::WEnum::Value(_) | wayland_client::WEnum::Unknown(_) => {}
+  }
+
+  Ok(())
+}
+
+struct PointerButton {
+  serial: u32,
+  button: u32,
+}
+
 impl Bound {
   fn pointer_capability(
     &mut self,
@@ -3504,6 +3525,44 @@ impl Bound {
     Ok(())
   }
 
+  fn pointer_button(
+    &mut self,
+    state: wayland_client::WEnum<wl_pointer::ButtonState>,
+    press: PointerButton,
+  ) -> Result<(), Never> {
+    let focus = match self.pointer.focus.as_mut() {
+      Some(focus) => focus,
+      None => return Ok(()),
+    };
+
+    match (press.button, self.context_presses.as_mut()) {
+      (0x111, Some(context)) => {
+        let Ok(()) = context_press(context, state, focus.at);
+
+        return Ok(());
+      }
+      _ => {}
+    }
+
+    let input = match state {
+      wayland_client::WEnum::Value(wl_pointer::ButtonState::Pressed) => {
+        focus.pressed = (press.button == 0x110).then_some(press.serial);
+
+        PointerEvent::Down { at: focus.at }
+      }
+      wayland_client::WEnum::Value(wl_pointer::ButtonState::Released)
+      | wayland_client::WEnum::Unknown(_)
+      | wayland_client::WEnum::Value(_) => {
+        focus.pressed = None;
+
+        PointerEvent::Up
+      }
+    };
+    self.pointer_events.push(input);
+
+    Ok(())
+  }
+
   fn pointer_left(&mut self) -> Result<(), Never> {
     match self.pointer.focus.take() {
       Some(_) => self.pointer_events.push(PointerEvent::Left),
@@ -3534,7 +3593,7 @@ impl Bound {
 
 impl Dispatch<wl_keyboard::WlKeyboard, ()> for Bound {
   #[cfg_attr(
-    dylint_lib = "explicit039_no_reading_the_clock",
+    all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
     expect(
       explicit039_no_reading_the_clock,
       reason = "the Wayland dispatch boundary timestamps receipt of the press for the repeat scheduler"
@@ -3834,37 +3893,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Bound {
         button,
         ..
       } => {
-        let focus = match bound.pointer.focus.as_mut() {
-          Some(focus) => focus,
-          None => return,
-        };
-        match (button, bound.context_presses.as_mut()) {
-          (0x111, Some(context)) => {
-            match state {
-              wayland_client::WEnum::Value(wl_pointer::ButtonState::Pressed) => {
-                context.push(focus.at)
-              }
-              wayland_client::WEnum::Value(_) | wayland_client::WEnum::Unknown(_) => {}
-            }
-            return;
-          }
-          _ => {}
-        }
-        let input = match state {
-          wayland_client::WEnum::Value(wl_pointer::ButtonState::Pressed) => {
-            focus.pressed = (button == 0x110).then_some(serial);
-
-            PointerEvent::Down { at: focus.at }
-          }
-          wayland_client::WEnum::Value(wl_pointer::ButtonState::Released)
-          | wayland_client::WEnum::Unknown(_)
-          | wayland_client::WEnum::Value(_) => {
-            focus.pressed = None;
-
-            PointerEvent::Up
-          }
-        };
-        bound.pointer_events.push(input);
+        let Ok(()) = bound.pointer_button(state, PointerButton { serial, button });
       }
       _ => {}
     }

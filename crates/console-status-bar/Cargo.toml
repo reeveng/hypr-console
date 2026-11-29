@@ -18,9 +18,10 @@ name = "status_bar"
 harness = false
 
 [dependencies]
+console-operating-system-linux.workspace = true
 console-concurrency.workspace = true
 console-applications.workspace = true
-console-bluetooth.workspace = true
+console-bluetooth-client.workspace = true
 console-bus.workspace = true
 console-core-fonts.workspace = true
 console-core-words.workspace = true
@@ -34,6 +35,7 @@ console-draw-painting.workspace = true
 console-application-music.workspace = true
 console-core-internal-programs.workspace = true
 console-program-lifetime.workspace = true
+console-core-effect = { workspace = true, features = ["host"] }
 console-core-external-programs.workspace = true
 console-core-iteration.workspace = true
 console-core-walking.workspace = true
@@ -47,7 +49,7 @@ console-core-reconnect.workspace = true
 console-default-applications.workspace = true
 console-notifications.workspace = true
 console-waiting.workspace = true
-console-panel.workspace = true
+console-panel-user-interface.workspace = true
 console-events.workspace = true
 console-response-times.workspace = true
 console-program-contract.workspace = true
@@ -64,7 +66,7 @@ rustix.workspace = true
 workspace = true
 
 [dev-dependencies]
-console-bluetooth = { workspace = true, features = ["written"] }
+console-bluetooth-client = { workspace = true, features = ["written"] }
 console-core-temporary-directories.workspace = true
-console-settings.workspace = true
+console-application-settings.workspace = true
 criterion.workspace = true

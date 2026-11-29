@@ -4,7 +4,7 @@ use crate::math::round_f32;
 use crate::object::stream::{ImageColorSpace, ImageData, ImageDecodeParams};
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
-use console_core_jpeg_2000_files::{
+use console_core_joint_photographic_experts_group_2000_files::{
   AlphaChannel, ColorSpace, DecodeSettings, PaletteMode, ValidationMode,
 };
 use console_core_never::Never;
@@ -33,13 +33,14 @@ pub(crate) fn decode(
     target_resolution: params.target_dimension,
   };
 
-  let image = match console_core_jpeg_2000_files::Image::new(data, &settings) {
-    Ok(image) => image,
-    Err(error) => {
-      warn!("invalid JPEG 2000 stream {:?}", error);
-      return Ok(None);
-    }
-  };
+  let image =
+    match console_core_joint_photographic_experts_group_2000_files::Image::new(data, &settings) {
+      Ok(image) => image,
+      Err(error) => {
+        warn!("invalid JPEG 2000 stream {:?}", error);
+        return Ok(None);
+      }
+    };
 
   let Ok(width) = image.width();
   let Ok(height) = image.height();

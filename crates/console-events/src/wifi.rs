@@ -1,25 +1,26 @@
 //! Wi-Fi scan completion signals from NetworkManager.
 
-use std::sync::mpsc::SyncSender;
+use std::{io, os::fd::OwnedFd};
+
+use crate::serving::Publisher;
 
 use console_bus::connection::{Bus, ConnectionError};
 use console_bus::messages::{Kind, Message};
 use console_bus::properties;
-use console_core_iteration::{Step, iterate};
+use console_core_effect::LiveClock;
 use console_core_never::Never;
-use console_core_reconnect::{Round, keep};
-use console_program_contract::{Change, EventGroup};
+use console_program_contract::EventGroup;
 
 use crate::again::Worth;
-use crate::sources::Outage;
+use crate::sources::{self, Worker};
 
 const SERVICE: &str = "org.freedesktop.NetworkManager";
 const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const LAST_SCAN: &str = "LastScan";
 pub(crate) const SCAN_COMPLETE: &str = "scan-complete";
 
-fn listen() -> Result<Bus, ConnectionError> {
-  let mut bus = Bus::system()?;
+fn listen(stop: &OwnedFd) -> Result<Bus, ConnectionError> {
+  let mut bus = Bus::system_until(stop)?;
   let interface = properties::INTERFACE;
   let member = properties::CHANGED;
   bus.subscribe(&format!(
@@ -63,47 +64,14 @@ fn scanned(message: &Message) -> Result<Worth, Never> {
   )
 }
 
-pub(crate) fn hold(say: SyncSender<Change>) -> Result<(), Never> {
-  let mut outage = Outage::Unreported;
+pub(crate) fn hold(clock: LiveClock, say: Publisher) -> io::Result<Worker> {
+  sources::bus(clock, EventGroup::Wifi, say, listen, |message| {
+    let Ok(worth) = scanned(message);
 
-  keep(move || {
-    let mut bus = match listen() {
-      Ok(bus) => bus,
-      Err(fault) => {
-        let Ok(round) = outage.retry(&EventGroup::Wifi, format_args!("{fault}"));
-
-        return round;
-      }
-    };
-
-    let round = iterate((&mut bus, &mut outage), |(bus_2, outage_2)| {
-      let message = match bus_2.receive() {
-        Ok(message) => message,
-        Err(fault) => {
-          let Ok(round) = outage_2.retry(&EventGroup::Wifi, format_args!("{fault}"));
-
-          return Ok(Step::Halt(round));
-        }
-      };
-      *outage_2 = Outage::Unreported;
-      let Ok(worth) = scanned(&message);
-
-      match worth {
-        Worth::Ignoring => Ok(Step::Again((bus_2, outage_2))),
-        Worth::Querying => match say.send(Change {
-          event_group: EventGroup::Wifi,
-          text: SCAN_COMPLETE.to_string(),
-        }) {
-          Ok(()) => Ok(Step::Again((bus_2, outage_2))),
-          Err(_listening_stopped) => Ok(Step::Halt(Round::Finished)),
-        },
-      }
-    });
-
-    match round {
-      Ok(outcome) => outcome,
-      Err(_receiver_never_settled) => Round::Another,
-    }
+    Ok(match worth {
+      Worth::Ignoring => None,
+      Worth::Querying => Some(SCAN_COMPLETE.to_string()),
+    })
   })
 }
 

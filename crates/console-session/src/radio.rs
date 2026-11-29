@@ -23,7 +23,7 @@
 //! The word `Powered` was bluez's and was spelled in three crates -- the
 //! settings tab, the bar and this one, each reading `bluetoothctl` or `busctl`
 //! for it a way of its own -- and this file said the fourth would be when it
-//! moved. It moved: whether the radio is on is `console_bluetooth::objects`,
+//! moved. It moved: whether the radio is on is `console_bluetooth_client::objects`,
 //! the one reading of what bluez knows, asked over the system bus, and
 //! putting it back is bluez's own property set on each radio rather than
 //! `bluetoothctl power on` run as a step. A program in the middle of a
@@ -33,9 +33,9 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use console_bluetooth::adapter::{self, Power};
-use console_bluetooth::errors::Error as Refusal;
-use console_bluetooth::objects::{self, Objects};
+use console_bluetooth_client::adapter::{self, Power};
+use console_bluetooth_client::errors::Error;
+use console_bluetooth_client::objects::{self, Objects};
 use console_bus::connection::{Bus, ConnectionError};
 use console_bus::properties::ObjectPath;
 use console_core_never::Never;
@@ -66,8 +66,8 @@ impl Radio {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unkept {
   Unreached(ConnectionError),
-  Unasked(Refusal),
-  Unpowered { power: Power, why: Refusal },
+  Unasked(Error),
+  Unpowered { power: Power, why: Error },
   Read(String),
   Unwritten(String),
 }
@@ -130,7 +130,7 @@ fn asked(bus: &mut Bus) -> Result<Objects, Unkept> {
 
   match &answer.fault {
     Some(_refused) => {
-      let Ok(refusal) = Refusal::of(&answer);
+      let Ok(refusal) = Error::of(&answer);
 
       Err(Unkept::Unasked(refusal))
     }
@@ -164,7 +164,7 @@ pub fn power_radio(power: Power) -> Result<(), Unkept> {
 
     match &answer.fault {
       Some(_refused) => {
-        let Ok(why) = Refusal::of(&answer);
+        let Ok(why) = Error::of(&answer);
 
         return Err(Unkept::Unpowered { power, why });
       }
@@ -223,7 +223,7 @@ pub fn forget(runtime: &Path) -> Result<(), Unkept> {
 mod tests {
   use super::*;
 
-  use console_bluetooth::adapter::{Adapter, Discovery};
+  use console_bluetooth_client::adapter::{Adapter, Discovery};
 
   fn radios(powers: &[Power]) -> Result<Objects, Never> {
     let adapters = (0_u8..)

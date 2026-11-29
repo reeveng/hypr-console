@@ -316,15 +316,19 @@ pub struct TextSpan {
 impl TextSpan {
   pub fn start(
     &self,
-  ) -> core::result::Result<::console_core_api_compatibility::NativeSize, console_core_never::Never>
-  {
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    console_core_never::Never,
+  > {
     console_core_number_conversion::wrapped_index(self.byte_range.start)
   }
 
   pub fn end(
     &self,
-  ) -> core::result::Result<::console_core_api_compatibility::NativeSize, console_core_never::Never>
-  {
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    console_core_never::Never,
+  > {
     console_core_number_conversion::wrapped_index(self.byte_range.end)
   }
 

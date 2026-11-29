@@ -1,0 +1,44 @@
+[package]
+name = "console-music-service"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "console_music_service"
+path = "src/lib.rs"
+
+[[bin]]
+name = "music-player"
+path = "src/bin/music-player.rs"
+
+[dependencies]
+console-core-bytes = { workspace = true, features = ["alloc"] }
+console-audio-streams.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-operating-system-linux.workspace = true
+console-core-arguments.workspace = true
+console-core-directory-listing.workspace = true
+console-core-file-uniform-resource-locators.workspace = true
+console-awake.workspace = true
+console-core-iteration.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-external-programs.workspace = true
+console-core-places.workspace = true
+console-core-atomic-writes.workspace = true
+console-core-initialization-files.workspace = true
+console-core-words.workspace = true
+console-response-times.workspace = true
+console-bus.workspace = true
+console-core-audio-metadata.workspace = true
+console-core-audio-decoding.workspace = true
+console-core-checksums.workspace = true
+console-core-state-machine.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+console-core-temporary-directories.workspace = true

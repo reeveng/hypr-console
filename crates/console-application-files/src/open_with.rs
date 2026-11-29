@@ -52,5 +52,5 @@ pub fn started(at: &Path, path: &Path) -> Result<(), Never> {
     }
   };
 
-  console_panel::running::left_running(&arguments)
+  console_panel_user_interface::running::left_running(&arguments)
 }

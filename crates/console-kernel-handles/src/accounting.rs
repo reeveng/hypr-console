@@ -4,7 +4,7 @@
 //! only the handle charge to the receiver.
 
 use super::{
-  Budget, Bytes, HandleError, MESSAGE_BYTES_LIMIT, MESSAGE_COST, MESSAGE_HANDLES_LIMIT,
+  Budget, ByteCount, HandleError, MESSAGE_BYTES_LIMIT, MESSAGE_COST, MESSAGE_HANDLES_LIMIT,
   WAITING_MESSAGES_LIMIT,
 };
 
@@ -53,7 +53,7 @@ pub(super) fn delivery_charges(
     DeliveryJobs::SameJob => {
       let after_release = Budget {
         share: sending.share,
-        charged: Bytes(left),
+        charged: ByteCount(left),
       };
 
       charge_within(after_release, handles).map(DeliveryCharges::SameJob)

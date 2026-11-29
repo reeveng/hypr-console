@@ -38,11 +38,11 @@ use console_core_number_conversion::{fitted, index};
 use std::os::fd::AsFd;
 use std::time::Instant;
 
+use client::QueueHandle;
+use client::protocol::wl_seat;
 use console_wayland::keyboard::{Stroke, VirtualKeyboard};
-use console_wayland::{client as wayland_client, protocols_misc as wayland_protocols_misc};
-use wayland_client::QueueHandle;
-use wayland_client::protocol::wl_seat;
-use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_manager_v1;
+use console_wayland::{client, protocols_misc};
+use protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_manager_v1;
 
 use crate::key_repeat::RepeatMode;
 use crate::keymap::{Keymap, Layer};

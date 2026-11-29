@@ -106,7 +106,6 @@ macro_rules! ours {
 }
 
 ours! {
-    Asking, "console-asking";
     Bluetooth, "console-bluetooth";
     Bar, "console-bar";
     Battery, "console-battery";
@@ -136,6 +135,7 @@ ours! {
     ForecastPanel, "forecast-panel";
     Habits, "console-application-habits";
     Hotkey, "console-hotkey";
+    InputBindingPrompt, "console-input-binding-prompt";
     KeyboardShow, "keyboard-show";
     KeyboardToggle, "keyboard-toggle";
     LanguageSwitch, "language-switch";

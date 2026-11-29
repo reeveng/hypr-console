@@ -110,14 +110,13 @@ math = [
 ]
 
 [dependencies]
-console-core-line = { path = "../../crates/console-core-line" }
-console-core-point = { path = "../../crates/console-core-point" }
+console-core-geometry = { path = "../../crates/console-core-geometry" }
 merman-markup = { package = "console-core-mermaid-markup", path = "../console-core-mermaid-markup", version = "=0.10.0-alpha.2", default-features = false, features = ["html", "url", "color"] }
 merman-model = { package = "console-core-mermaid-model", path = "../console-core-mermaid-model", version = "=0.10.0-alpha.2", default-features = false, features = ["presentation-data", "compat-json", "html-entities"] }
 data-encoding = "2.11.1"
 base64 = "0.23.1"
 cssparser = { version = "0.38.0", default-features = false, features = ["fast_match_byte"] }
-data-url = { package = "console-core-urls", path = "../../crates/console-core-urls" }
+data-url = { package = "console-core-uniform-resource-locators", path = "../../crates/console-core-uniform-resource-locators" }
 dugong = { package = "console-core-mermaid-dagre", path = "../console-core-mermaid-dagre", version = "=0.10.0-alpha.2" }
 euclid = "0.22.14"
 indexmap = { version = "2.14.2", features = ["serde"] }

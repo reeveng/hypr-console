@@ -2,7 +2,7 @@ use crate::object::Dict;
 use crate::object::dict::keys::COLOR_TRANSFORM;
 use crate::object::stream::{FilterResult, ImageColorSpace, ImageData, ImageDecodeParams};
 use alloc::borrow::Cow;
-use console_core_jpeg_files::{ColorSpace, decoded_components};
+use console_core_joint_photographic_experts_group_files::{ColorSpace, decoded_components};
 use console_core_never::Never;
 use console_core_number_conversion::index;
 
@@ -207,7 +207,9 @@ mod tests {
 
   #[test]
   fn color_transform_zero_leaves_the_jpeg_triples_in_scan_order() -> Result<(), TestFailure> {
-    let jpeg = include_bytes!("../../../console-core-jpeg-files/tests/pictures/full.jpg");
+    let jpeg = include_bytes!(
+      "../../../console-core-joint-photographic-experts-group-files/tests/pictures/full.jpg"
+    );
     let raw = samples(jpeg, b"<< /ColorTransform 0 >>", 3, (75, 53))?;
     let rgb = samples(jpeg, b"<< >>", 3, (75, 53))?;
     assert_eq!(raw.data.get(..3), Some([90, 77, 236].as_slice()));
@@ -219,7 +221,9 @@ mod tests {
   #[test]
   fn print_inks_and_unnamed_components_survive_dct_decoding() -> Result<(), TestFailure> {
     let cmyk = samples(
-      include_bytes!("../../../console-core-jpeg-files/tests/pictures/cmyk.jpg"),
+      include_bytes!(
+        "../../../console-core-joint-photographic-experts-group-files/tests/pictures/cmyk.jpg"
+      ),
       b"<< >>",
       4,
       (75, 53),
@@ -230,7 +234,9 @@ mod tests {
     ));
     assert_eq!(cmyk.data.get(..4), Some([255, 29, 0, 242].as_slice()));
     let ycck = samples(
-      include_bytes!("../../../console-core-jpeg-files/tests/pictures/ycck.jpg"),
+      include_bytes!(
+        "../../../console-core-joint-photographic-experts-group-files/tests/pictures/ycck.jpg"
+      ),
       b"<< >>",
       4,
       (75, 53),
@@ -241,7 +247,9 @@ mod tests {
     ));
     assert_eq!(ycck.data.get(..4), Some([255, 30, 0, 241].as_slice()));
     let two = samples(
-      include_bytes!("../../../console-core-jpeg-files/tests/pictures/two-component.jpg"),
+      include_bytes!(
+        "../../../console-core-joint-photographic-experts-group-files/tests/pictures/two-component.jpg"
+      ),
       b"<< >>",
       2,
       (1, 1),

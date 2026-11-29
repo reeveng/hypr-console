@@ -143,6 +143,7 @@ programs! {
     PwCat, "pw-cat", Origin::Package("pipewire-audio");
     PwMetadata, "pw-metadata", Origin::Package("pipewire");
     PwRecord, "pw-record", Origin::Package("pipewire-audio");
+    Python3, "python3", Origin::Developing;
     QemuX86_64, "qemu-system-x86_64", Origin::Developing;
     Rm, "rm", Origin::Arch;
     Runuser, "runuser", Origin::Arch;
@@ -156,6 +157,7 @@ programs! {
     Ss, "ss", Origin::Arch;
     Snapper, "snapper", Origin::Package("snapper");
     SpirvVal, "spirv-val", Origin::Developing;
+    Sqlite3, "sqlite3", Origin::Optional;
     Ssh, "ssh", Origin::Developing;
     StartHyprland, "start-hyprland", Origin::Package("hyprland");
     Stdbuf, "stdbuf", Origin::Arch;

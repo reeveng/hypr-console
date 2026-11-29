@@ -19,6 +19,7 @@
 //! key starts again from it. Each number is a `FiniteF64`, so that is asked
 //! once, where the answer is made, and never again by what shows it.
 
+use console_application_calculator_configuration::Format;
 use console_core_finite_numbers::FiniteF64;
 use console_core_never::Never;
 use console_core_words::Words;
@@ -88,6 +89,17 @@ impl Sum {
       Failed::Yes => ERROR.to_string(),
       Failed::No => self.entry.clone(),
     })
+  }
+
+  pub fn shown_in(&self, format: Format) -> Result<String, Never> {
+    match (format, self.typing, self.failed) {
+      (Format::Scientific, Typing::Fresh, Failed::No) => {
+        let Ok(value) = self.value();
+        let number = f64::from(value);
+        Ok(format!("{number:e}"))
+      }
+      (Format::Decimal, _, _) | (_, Typing::Along, _) | (_, _, Failed::Yes) => self.shown(),
+    }
   }
 
   pub fn above(&self) -> Result<String, Never> {
@@ -385,6 +397,16 @@ mod tests {
       shows(&[Digit(1), DIVIDE, Digit(4), Equals]),
       Ok(String::from("0.25"))
     );
+  }
+
+  #[test]
+  fn scientific_format_applies_to_finished_answers() {
+    let Ok(typing) = press_all(&[Digit(1), Digit(2)]);
+    let Ok(finished) = press_all(&[Digit(1), Digit(2), ADD, Digit(3), Digit(4), Equals]);
+
+    assert_eq!(typing.shown_in(Format::Scientific), Ok(String::from("12")));
+    assert_eq!(finished.shown_in(Format::Scientific), Ok(String::from("4.6e1")));
+    assert_eq!(finished.shown_in(Format::Decimal), Ok(String::from("46")));
   }
 
   #[test]

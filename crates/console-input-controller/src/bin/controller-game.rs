@@ -18,7 +18,8 @@ use console_input_controller::finding::{self, DeviceInfo};
 use console_input_controller::reading::From;
 use console_input_controller::returning::{Return, ReturningEvent};
 use console_input_controller::turning::HUNT_SECONDS;
-use console_input_event_devices::{Device, InputEvent};
+use console_input_event_devices::InputEvent;
+use console_operating_system_linux::input::Device;
 use console_operating_system_linux::program_runtime::{Clock, Interpreter};
 use console_program_contract::{Elapsed, Event, Timer};
 

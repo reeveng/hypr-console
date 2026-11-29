@@ -5,7 +5,7 @@ use console_core_number_conversion::{fitted, index};
 
 use super::{super::error::Error, blend::BlendState};
 use crate::{Emptiness, ps::cs::CharstringKind};
-use types::Fixed;
+use font_types::Fixed;
 
 type StackSlots<T> = [T; 513];
 
@@ -565,7 +565,7 @@ impl std::fmt::Display for Number {
 mod tests {
   use super::*;
   use crate::{FontData, FontRead, tables::variations::ItemVariationStore};
-  use types::{F2Dot14, Fixed};
+  use font_types::{F2Dot14, Fixed};
 
   #[test]
   fn push_pop() -> ::core::result::Result<(), crate::ps::error::Error> {

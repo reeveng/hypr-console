@@ -1,0 +1,21 @@
+[package]
+name = "console-central-processing-unit-boost"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-places = { workspace = true }
+console-core-atomic-writes.workspace = true
+console-core-never.workspace = true
+
+[lib]
+name = "console_central_processing_unit_boost"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+console-core-temporary-directories.workspace = true

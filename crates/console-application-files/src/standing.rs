@@ -26,7 +26,7 @@ use std::path::PathBuf;
 use crate::session::{Tab, View};
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
-use console_panel::page::PagePosition;
+use console_panel_user_interface::page::PagePosition;
 use console_program_contract::{Effect, Event};
 
 use crate::doing::{Holding, ProgramUse};

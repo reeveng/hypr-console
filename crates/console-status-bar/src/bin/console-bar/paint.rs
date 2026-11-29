@@ -10,6 +10,7 @@ use console_core_state_machine::{
 use console_draw_surface::{
   Hover, PointerCursor, RepaintHover, Scale, Surface, SurfaceError, Visible,
 };
+use console_operating_system_linux::latch;
 use console_status_bar::preferences::Preferences;
 use console_status_bar::reading::StatusItem;
 use console_status_bar::retained::{Scene, Volume, VolumeTiles, pixels};
@@ -18,7 +19,6 @@ use console_status_bar::showing::{
   BarAction, Filling, Fitting, HitRegion, Rendered, Slot, Wearing,
 };
 use console_status_bar::state::BarState;
-use console_waiting::latch;
 
 use super::waking;
 

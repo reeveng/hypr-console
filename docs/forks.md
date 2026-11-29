@@ -49,7 +49,7 @@ then a use-after-free in the shuffle restore, which freed the playing song under
 the thread that answers the bus. Fixing memory safety in someone else's C, for
 the panel this desktop uses most, is where carrying a binary stopped paying.
 
-What plays music now is `crates/console-music-player`, which is this
+What plays music now is `crates/console-music-service`, which is this
 repository's own and is in this copy like everything else. It links no codec.
 ffmpeg is asked for a song as plain samples and pw-cat is handed them, which is
 the arrangement kew could not have -- a terminal player that must build anywhere

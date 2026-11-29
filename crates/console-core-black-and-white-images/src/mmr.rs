@@ -1,4 +1,4 @@
-use console_core_fax_images::{
+use console_core_facsimile_images::{
   Color, DecodeSettings, Decoder, DecoderContext, EncodingMode, EndOfBlock, RowAlignment,
 };
 use console_core_geometry::Point;
@@ -58,7 +58,7 @@ pub(crate) fn decode(bitmap: &mut Bitmap, data: &[u8]) -> Result<u32, DecodeErro
     at: Point { x: 0, y: 0 },
   };
 
-  match console_core_fax_images::decode(data, &mut writer, &mut context) {
+  match console_core_facsimile_images::decode(data, &mut writer, &mut context) {
     Ok(read) => {
       let Ok(read_2) = fitted::<_, u32>(read);
 

@@ -41,8 +41,10 @@ use crate::standing::{
 use crate::store::{self, Kind};
 use console_actor::Actor;
 use console_core_never::Never;
-use console_panel::card::Card;
-use console_panel::page::{ActionOutcome, Aside, Handler, Page, Picture, Row, Rows, Showing};
+use console_panel_user_interface::card::Card;
+use console_panel_user_interface::page::{
+  ActionOutcome, Aside, Handler, Page, Picture, Row, Rows, Showing,
+};
 use console_program_contract::{Effect, Event};
 
 type Panel = Actor<Downloads>;
@@ -111,7 +113,7 @@ fn carry(effect: &Effect<DownloadsEffect>, showing: &dyn Showing) -> Result<(), 
     ) => {}
 
     Effect::Run(runs) => {
-      let Ok(task) = console_panel::tasks::Task::of(runs.clone());
+      let Ok(task) = console_panel_user_interface::tasks::Task::of(runs.clone());
 
       showing.run(task);
     }
@@ -323,7 +325,11 @@ fn ways(held: &Panel, tab: u32, kind: Kind, found: &Found) -> Result<Vec<Row>, N
 
     showing.select(vec![id.clone()]);
   });
-  let Ok(select) = Row::new(console_panel::page::SELECT, Aside(""), selects);
+  let Ok(select) = Row::new(
+    console_panel_user_interface::page::SELECT,
+    Aside(""),
+    selects,
+  );
 
   Ok([ways, vec![select]].concat())
 }

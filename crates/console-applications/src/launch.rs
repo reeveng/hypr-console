@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use console_core_external_programs::Program;
-use console_core_ini_files::{Key, Under, field};
+use console_core_initialization_files::{Key, Under, field};
 use console_core_never::Never;
 
 use crate::{entry::DesktopEntry, words};

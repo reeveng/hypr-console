@@ -40,11 +40,11 @@ use console_core_number_conversion::{Float, fixed_index, toward_zero_i64};
 use console_core_words::Words;
 use console_events::again::Worth;
 use console_events::bus;
-use console_music_player::answers;
+use console_music_service::answers;
 use console_waiting::{Outcome, Ready, Schedule, until};
 use std::path::{Path, PathBuf};
 
-use console_panel::running::run_command_output;
+use console_panel_user_interface::running::run_command_output;
 
 use serde_json::Value;
 
@@ -236,7 +236,7 @@ pub fn read(status: &Value, metadata: &Value) -> Result<Playing, Never> {
 }
 
 pub fn local(url: &str) -> Result<Option<PathBuf>, Never> {
-  let Ok(read) = console_core_file_urls::path(url);
+  let Ok(read) = console_core_file_uniform_resource_locators::path(url);
   let path = match read {
     Some(path) => path,
     None => return Ok(None),
@@ -423,11 +423,11 @@ pub fn open(song: &std::path::Path) -> Result<(), Never> {
 pub(crate) fn on_bus(path: &Path) -> Result<String, Never> {
   let plain = path
     .to_str()
-    .filter(|text| !text.starts_with(console_core_file_urls::SCHEME));
+    .filter(|text| !text.starts_with(console_core_file_uniform_resource_locators::SCHEME));
 
   match plain {
     Some(text) => Ok(text.to_owned()),
-    None => console_core_file_urls::url(path),
+    None => console_core_file_uniform_resource_locators::url(path),
   }
 }
 
@@ -437,7 +437,7 @@ pub fn onward_for(song: &Path) -> Result<Vec<String>, Never> {
   match song.to_str() {
     Some(text) => words.push(text.to_owned()),
     None => {
-      let url = console_core_file_urls::url(song)?;
+      let url = console_core_file_uniform_resource_locators::url(song)?;
 
       words.extend(["--song-uri".to_string(), url]);
     }
@@ -578,8 +578,8 @@ fn track(metadata: &Value) -> Result<String, Never> {
 }
 
 pub fn opening_words(path: &Path, under: &Path) -> Result<Vec<String>, Never> {
-  let song = console_core_file_urls::url(path)?;
-  let library = console_core_file_urls::url(under)?;
+  let song = console_core_file_uniform_resource_locators::url(path)?;
+  let library = console_core_file_uniform_resource_locators::url(under)?;
 
   Ok(vec![
     "--open-uri".to_owned(),
@@ -679,12 +679,12 @@ mod tests {
 
     assert_eq!(open, "--open-uri");
     assert_eq!(
-      console_core_file_urls::path(song_uri),
+      console_core_file_uniform_resource_locators::path(song_uri),
       Ok(Some(song.to_owned()))
     );
     assert_eq!(folder, "--folder-uri");
     assert_eq!(
-      console_core_file_urls::path(folder_uri),
+      console_core_file_uniform_resource_locators::path(folder_uri),
       Ok(Some(library.to_owned()))
     );
 

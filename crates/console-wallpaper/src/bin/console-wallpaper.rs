@@ -19,7 +19,7 @@ use console_wallpaper::keeping::{
   self, Chosen, Going, Input, Observation, Rendered, Sun, WallpaperEffect, WallpaperEvent,
 };
 use console_wallpaper::{covered, place, rules, scene};
-use console_weather::conditions::{self, Weather};
+use console_weather_client::conditions::{self, Weather};
 
 fn main() -> ExitCode {
   let words: Vec<String> = std::env::args().skip(1).collect();
@@ -228,8 +228,9 @@ impl Desktop {
   fn sync_scene(&mut self, desired: Option<PathBuf>) -> Result<(), Never> {
     let action = match (self.going, self.scene.as_deref(), desired.as_deref()) {
       (Going::Once, _, _) | (Going::KeepGoing, None, None) => return Ok(()),
+      (Going::KeepGoing, None, Some(_)) => "start",
       (Going::KeepGoing, Some(_), None) => "stop",
-      (Going::KeepGoing, previous, Some(next)) => match (previous == Some(next)).then_some(()) {
+      (Going::KeepGoing, Some(previous), Some(next)) => match (previous == next).then_some(()) {
         Some(()) => return Ok(()),
         None => "restart",
       },

@@ -6,9 +6,9 @@ use crate::reader::{Readable, ReaderContext, ReaderExt};
 
 use crate::reader::Reader;
 
-use console_core_point::Point;
+use console_core_geometry::Point;
 
-pub type Rectangle = console_core_rectangle::Bounds<f64>;
+pub type Rectangle = console_core_geometry::Bounds<f64>;
 
 impl<'a> Readable<'a> for Rectangle {
   fn read(r: &mut Reader<'a>, ctx: &ReaderContext<'a>) -> Option<Self> {

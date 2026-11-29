@@ -20,7 +20,7 @@
 //! plain outline: the only font here with colour in it holds pictures, and
 //! layers are a painter this does not have yet.
 
-use console_core_geometry::{Point, Rectangle, Size as Extent};
+use console_core_geometry::{Point, Rectangle};
 use console_core_never::Never;
 use console_core_number_conversion::{narrow_f32, toward_zero_i32, toward_zero_u32};
 use console_core_path_rasterizer::{FillRule, Mask, Path, PathBuilder, Transform};
@@ -76,8 +76,23 @@ pub struct GlyphImage {
 
 type Hinted = (fontdb::ID, fontdb::Weight, u32);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct GlyphStretch(u32);
+
+impl GlyphStretch {
+  pub const ONE: Self = Self(1.0_f32.to_bits());
+
+  #[must_use]
+  pub fn from_device_scale(
+    scale: console_core_geometry::Size<crate::ScaleFactor>,
+  ) -> Result<Self, Never> {
+    Ok(Self((scale.width.0 / scale.height.0).to_bits()))
+  }
+}
+
 pub struct GlyphCache {
   pub image_cache: HashMap<CacheKey, Option<GlyphImage>>,
+  stretched_images: HashMap<(CacheKey, GlyphStretch), Option<GlyphImage>>,
   hinting: HashMap<Hinted, Option<HintingInstance>>,
 }
 
@@ -209,15 +224,24 @@ fn hinting(face: &FontRef<'_>, key: CacheKey) -> Result<Option<HintingInstance>,
   )
 }
 
-fn filled(path: &Path, at: (f32, f32)) -> Result<Option<GlyphImage>, Never> {
+fn filled(
+  path: &Path,
+  at: (f32, f32),
+  stretch: GlyphStretch,
+) -> Result<Option<GlyphImage>, Never> {
   let (across, down) = at;
+  let across_scale = f32::from_bits(stretch.0);
   let Ok(bounds) = path.bounds();
   let Ok(bounds_left) = bounds.left();
-  let Ok(left) = whole(crate::SubpixelPosition((bounds_left + across).floor()));
+  let Ok(left) = whole(crate::SubpixelPosition(
+    bounds_left.mul_add(across_scale, across).floor(),
+  ));
   let Ok(bounds_top) = bounds.top();
   let Ok(top) = whole(crate::SubpixelPosition((bounds_top + down).floor()));
   let Ok(bounds_right) = bounds.right();
-  let Ok(right) = whole(crate::SubpixelPosition((bounds_right + across).ceil()));
+  let Ok(right) = whole(crate::SubpixelPosition(
+    bounds_right.mul_add(across_scale, across).ceil(),
+  ));
   let Ok(bounds_bottom) = bounds.bottom();
   let Ok(bottom) = whole(crate::SubpixelPosition((bounds_bottom + down).ceil()));
 
@@ -239,10 +263,12 @@ fn filled(path: &Path, at: (f32, f32)) -> Result<Option<GlyphImage>, Never> {
   let Ok(shift_across) = narrow_f32(f64::from(across) - f64::from(left));
   let Ok(shift_down) = narrow_f32(f64::from(down) - f64::from(top));
 
-  let Ok(transform) = Transform::from_translation(::console_core_path_rasterizer::Point {
-    x: shift_across,
-    y: shift_down,
-  });
+  let transform = Transform {
+    sx: across_scale,
+    tx: shift_across,
+    ty: shift_down,
+    ..Transform::default()
+  };
   let ::core::result::Result::Ok(()) = mask.fill_path(
     path,
     FillRule::Winding,
@@ -266,7 +292,11 @@ fn filled(path: &Path, at: (f32, f32)) -> Result<Option<GlyphImage>, Never> {
   }))
 }
 
-fn struck(face: &FontRef<'_>, key: CacheKey) -> Result<Option<GlyphImage>, Never> {
+fn struck(
+  face: &FontRef<'_>,
+  key: CacheKey,
+  stretch: GlyphStretch,
+) -> Result<Option<GlyphImage>, Never> {
   let size = f32::from_bits(key.font_size_bits);
   let strike = match BitmapStrikes::new(face).glyph_for_size(Size::new(size), {
     let Ok(converted_glyph) = GlyphId::new(u32::from(key.glyph_id));
@@ -281,20 +311,21 @@ fn struck(face: &FontRef<'_>, key: CacheKey) -> Result<Option<GlyphImage>, Never
     BitmapData::Bgra(_) | BitmapData::Mask(_) => return Ok(None),
   };
 
-  let picture = match console_core_png_files::decoded(encoded) {
+  let picture = match console_core_portable_network_graphics_files::decoded(encoded) {
     Ok(picture) => picture,
     Err(_unread) => return Ok(None),
   };
 
-  sized(&strike, &picture, (face, size))
+  sized(&strike, &picture, (face, key, stretch))
 }
 
 fn sized(
   strike: &BitmapGlyph<'_>,
-  picture: &console_core_png_files::Picture,
-  drawn: (&FontRef<'_>, f32),
+  picture: &console_core_portable_network_graphics_files::Picture,
+  drawn: (&FontRef<'_>, CacheKey, GlyphStretch),
 ) -> Result<Option<GlyphImage>, Never> {
-  let (face, size) = drawn;
+  let (face, key, stretch) = drawn;
+  let size = f32::from_bits(key.font_size_bits);
 
   match ::core::primitive::bool::then_some(strike.ppem_y > 0.0 && size > 0.0, ()) {
     ::core::option::Option::Some(()) => {}
@@ -302,9 +333,12 @@ fn sized(
   }
 
   let scale = size / strike.ppem_y;
+  let across_scale = f32::from_bits(stretch.0);
   let Ok(source_width) = narrow_f32(f64::from(picture.size.width));
   let Ok(source_height) = narrow_f32(f64::from(picture.size.height));
-  let Ok(width) = toward_zero_u32(f64::from((source_width * scale).round().max(1.0)));
+  let Ok(width) = toward_zero_u32(f64::from(
+    (source_width * scale * across_scale).round().max(1.0),
+  ));
   let Ok(height) = toward_zero_u32(f64::from((source_height * scale).round().max(1.0)));
   let whole_picture = Rectangle {
     origin: Point { x: 0, y: 0 },
@@ -316,7 +350,7 @@ fn sized(
       width: picture.size.width,
       region: whole_picture,
     },
-    Extent { width, height },
+    console_core_geometry::Size { width, height },
   );
 
   let units = f32::from(
@@ -325,11 +359,13 @@ fn sized(
       .units_per_em,
   )
   .max(1.0);
+  let Ok((across, down)) = offset(key);
+  let bearing_x = strike.bearing_x * size / units + strike.inner_bearing_x * scale;
   let Ok(left) = whole(crate::SubpixelPosition(
-    (strike.bearing_x * size / units + strike.inner_bearing_x * scale).round(),
+    (bearing_x.mul_add(across_scale, across) + 0.5).floor(),
   ));
   let Ok(above) = whole(crate::SubpixelPosition(
-    (strike.bearing_y * size / units + strike.inner_bearing_y * scale).round(),
+    (strike.bearing_y * size / units + strike.inner_bearing_y * scale - down).round(),
   ));
   let Ok(tall) = i32::try_from(height).map_or(Ok::<i32, Never>(i32::MAX), Ok);
 
@@ -354,6 +390,7 @@ impl GlyphCache {
   pub fn new() -> Result<Self, Never> {
     Ok(Self {
       image_cache: HashMap::default(),
+      stretched_images: HashMap::default(),
       hinting: HashMap::default(),
     })
   }
@@ -362,6 +399,15 @@ impl GlyphCache {
     &mut self,
     font_system: &mut FontSystem,
     cache_key: CacheKey,
+  ) -> Result<Option<GlyphImage>, Never> {
+    self.rasterize(font_system, cache_key, GlyphStretch::ONE)
+  }
+
+  fn rasterize(
+    &mut self,
+    font_system: &mut FontSystem,
+    cache_key: CacheKey,
+    stretch: GlyphStretch,
   ) -> Result<Option<GlyphImage>, Never> {
     let Ok(found) = font_system.get_font(cache_key.font_id, cache_key.font_weight);
     let font = match found {
@@ -378,7 +424,7 @@ impl GlyphCache {
       None => return Ok(None),
     };
 
-    let Ok(picture) = struck(&face, cache_key);
+    let Ok(picture) = struck(&face, cache_key, stretch);
 
     match picture {
       Some(image) => return Ok(Some(image)),
@@ -407,9 +453,36 @@ impl GlyphCache {
     let Ok(at) = offset(cache_key);
 
     match outline {
-      Some(outline_2) => filled(&outline_2, at),
+      Some(outline_2) => filled(&outline_2, at, stretch),
       None => Ok(None),
     }
+  }
+
+  pub fn get_stretched_image(
+    &mut self,
+    font_system: &mut FontSystem,
+    key: CacheKey,
+    stretch: GlyphStretch,
+  ) -> Result<&Option<GlyphImage>, Never> {
+    match (stretch == GlyphStretch::ONE).then_some(()) {
+      Some(()) => return self.get_image(font_system, key),
+      None => {}
+    }
+
+    let stretched = (key, stretch);
+
+    match self.stretched_images.contains_key(&stretched).then_some(()) {
+      Some(()) => {}
+      None => {
+        let Ok(image) = self.rasterize(font_system, key, stretch);
+        let _former = self.stretched_images.insert(stretched, image);
+      }
+    }
+
+    Ok(match self.stretched_images.get(&stretched) {
+      Some(image) => image,
+      None => &None,
+    })
   }
 
   pub fn get_image(

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use console_core_never::Never;
-use console_panel::activity::{Kind, Lane, LaneView, Period};
+use console_panel_user_interface::activity::{Kind, Lane, LaneView, Period};
 
 use crate::activity::Span;
 

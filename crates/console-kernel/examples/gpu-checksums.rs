@@ -2,104 +2,18 @@
 
 use std::ffi::OsString;
 use std::io::{self, Write};
-use std::marker::PhantomData;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use console_core_never::Never;
-use console_core_state_machine::{Machine, Queue};
-use console_kernel::compute::hosted::{CHECKSUM_KERNEL, Checksummed, Checksums, Output};
+use console_core_effect::{AsyncLayer, Effect, Exit, Runtime};
+use console_kernel::compute::hosted::{CHECKSUM_KERNEL, Checksummed, Output, checksums_effect};
 use console_kernel::compute::{BLOCK_BYTES, Block, MAX_BLOCKS, checksum_sum, checksums};
-use console_operating_system_linux::program_runtime::compute::{
-  MapKernel, Router, RoutingPolicy, Target, Vulkan, WRAPPING_SUM,
+use console_operating_system_linux::program_runtime::compute::effect::{
+  Compute, ComputeError, VulkanMode,
 };
-use console_operating_system_linux::program_runtime::{Clock, Interpreter, execute};
-use console_program_contract::{Effect, Event, Exit};
-
-struct ChecksumProgram<'blocks>(PhantomData<&'blocks [Block]>);
-
-impl<'blocks> Machine for ChecksumProgram<'blocks> {
-  type Input = Checksums<'blocks>;
-  type State = Option<Checksummed>;
-  type Request = Event<Checksummed>;
-  type Effect = Effect<Checksums<'blocks>>;
-
-  fn initialize(
-    input: &Checksums<'blocks>,
-    _previous: Option<Self::State>,
-    effects: &mut Queue<Self::Effect>,
-  ) -> Result<Self::State, Never> {
-    let Ok(()) = effects.offer(Effect::Custom(*input));
-    Ok(None)
-  }
-
-  fn handle(
-    state: Self::State,
-    request: Self::Request,
-    effects: &mut Queue<Self::Effect>,
-  ) -> Result<Self::State, Never> {
-    match request {
-      Event::Custom(reply) => {
-        let Ok(()) = effects.offer(Effect::Stop(Exit::Success));
-        Ok(Some(reply))
-      }
-      Event::Opened
-      | Event::Modified(_)
-      | Event::Tick(_, _)
-      | Event::Replied(_)
-      | Event::Written(_)
-      | Event::Chosen(_)
-      | Event::Stopping => Ok(state),
-    }
-  }
-}
-
-struct Driver<'a> {
-  placement: Placement<'a>,
-  shader: Option<&'a Path>,
-}
-
-enum Placement<'a> {
-  Fixed(Target<'a>),
-  Automatic(Router<'a>),
-}
-
-struct InterpreterScope<'call, 'device, 'blocks> {
-  driver: &'call mut Driver<'device>,
-  blocks: PhantomData<&'blocks [Block]>,
-}
-
-impl<'device> Driver<'device> {
-  fn scoped<'blocks>(&mut self) -> Result<InterpreterScope<'_, 'device, 'blocks>, Never> {
-    Ok(InterpreterScope {
-      driver: self,
-      blocks: PhantomData,
-    })
-  }
-}
-
-impl<'blocks> Interpreter for InterpreterScope<'_, '_, 'blocks> {
-  type Effect = Checksums<'blocks>;
-  type Event = Checksummed;
-  type Error = io::Error;
-
-  fn interpret(
-    &mut self,
-    effect: &Checksums<'blocks>,
-    _clock: &Clock,
-  ) -> io::Result<Vec<Event<Checksummed>>> {
-    let shader = self.driver.shader;
-    let checksum = match &mut self.driver.placement {
-      Placement::Fixed(target) => effect.calculate(*target, shader)?,
-      Placement::Automatic(router) => {
-        let Ok(workload) = effect.workload();
-        let run = router.run(workload, |target| effect.calculate(target, shader))?;
-
-        run.value
-      }
-    };
-    Ok(vec![Event::Custom(checksum)])
-  }
-}
+use console_operating_system_linux::program_runtime::compute::{
+  MapKernel, RoutingPolicy, WRAPPING_SUM,
+};
 
 fn input(count: u32) -> io::Result<Vec<Block>> {
   let bounded = count.min(MAX_BLOCKS);
@@ -133,13 +47,31 @@ fn input(count: u32) -> io::Result<Vec<Block>> {
   Ok(blocks)
 }
 
-fn compare(driver: &mut Driver<'_>, count: u32) -> io::Result<()> {
-  let blocks = input(count)?;
+#[derive(Clone, Copy)]
+enum Report {
+  Silent,
+  Stdout,
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "the two checksum recipes reuse one immutable input buffer. Sharing avoids duplicating every block for the comparison"
+  )
+)]
+fn compare(
+  count: u32,
+  shader: Option<PathBuf>,
+  report: Report,
+) -> io::Result<Effect<(), ComputeError, Compute>> {
+  let input = input(count)?;
+  let blocks: Arc<[Block]> = Arc::from(input);
   let reference_error = |fault| io::Error::other(format!("{fault:?}"));
   let mut words = vec![0; blocks.len()];
   checksums(&blocks, &mut words).map_err(reference_error)?;
   let serial = words.iter().copied().fold(0, u32::wrapping_add);
-  let block_results = Checksummed::Blocks(words.clone());
+  let block_results = Arc::new(Checksummed::Blocks(words.clone()));
   let tree = checksum_sum(&blocks, &mut words).map_err(reference_error)?;
 
   match bool::then_some(serial == tree, ()) {
@@ -151,51 +83,46 @@ fn compare(driver: &mut Driver<'_>, count: u32) -> io::Result<()> {
     }
   }
 
-  for (output, expected) in [
-    (Output::Blocks, block_results),
-    (Output::Sum, Checksummed::Sum(tree)),
-  ] {
-    let request = Checksums::new(&blocks, output).map_err(reference_error)?;
-    let mut cpu_driver = Driver {
-      placement: Placement::Fixed(Target::Cpu),
-      shader: None,
+  let mapped = checksums_effect(Arc::clone(&blocks), Output::Blocks, shader.clone())
+    .map_err(reference_error)?;
+  let reduced = checksums_effect(blocks, Output::Sum, shader).map_err(reference_error)?;
+  Ok(mapped.and_then(move |reply| {
+    let compared = match (reply == *block_results).then_some(()) {
+      Some(()) => reduced.clone(),
+      None => return mismatch(count, Output::Blocks),
     };
-    let Ok(mut cpu_scope) = cpu_driver.scoped();
-    let cpu = execute::<ChecksumProgram<'_>, _>("gpu-checksums", &request, &mut cpu_scope)
-      .map_err(io::Error::other)?;
-
-    match bool::then_some(cpu.state.as_ref() == Some(&expected), ()) {
-      Some(()) => {}
-      None => {
-        return Err(io::Error::other(format!(
-          "CPU reference mismatch for {count} blocks and {output:?}"
-        )));
+    compared.and_then(move |reduced_reply| {
+      match (
+        (reduced_reply == Checksummed::Sum(tree)).then_some(()),
+        report,
+      ) {
+        (Some(()), Report::Silent) => Effect::from_async(|_| async { Ok(()) }),
+        (Some(()), Report::Stdout) => Effect::from_async(move |_| async move {
+          writeln!(
+            io::stdout().lock(),
+            "Checksum effect matched the reference for {count} blocks and reduction {tree:08x}"
+          )
+          .map_err(ComputeError::from)
+        }),
+        (None, _) => mismatch(count, Output::Sum),
       }
-    }
+    })
+  }))
+}
 
-    match driver.placement {
-      Placement::Fixed(Target::Cpu) => {}
-      Placement::Fixed(_) | Placement::Automatic(_) => {
-        let Ok(mut scope) = driver.scoped();
-        let result = execute::<ChecksumProgram<'_>, _>("gpu-checksums", &request, &mut scope)
-          .map_err(io::Error::other)?;
-
-        match bool::then_some(cpu == result, ()) {
-          Some(()) => {}
-          None => {
-            return Err(io::Error::other(format!(
-              "effect reply mismatch for {count} blocks and {output:?}"
-            )));
-          }
-        }
-      }
-    }
-  }
-
-  writeln!(
-    io::stdout().lock(),
-    "Checksum effect matched the reference for {count} blocks and reduction {tree:08x}"
+#[cfg_attr(
+  dylint_lib = "explicit002_infallible_result",
+  expect(
+    explicit002_infallible_result,
+    reason = "constructing a failing recipe stages the typed error for execution"
   )
+)]
+fn mismatch<A: Send + 'static>(count: u32, output: Output) -> Effect<A, ComputeError, Compute> {
+  Effect::from_async(move |_| async move {
+    Err(ComputeError::from(io::Error::other(format!(
+      "effect reply mismatch for {count} blocks and {output:?}"
+    ))))
+  })
 }
 
 enum Route {
@@ -259,36 +186,43 @@ fn main() -> io::Result<()> {
       let glsl = kernel.glsl()?;
       io::stdout().lock().write_all(glsl.as_bytes())
     }
-    Command::Cpu => run(Driver {
-      placement: Placement::Fixed(Target::Cpu),
-      shader: None,
-    }),
+    Command::Cpu => run(Compute::cpu_layer(), None, Report::Stdout),
     Command::Vulkan {
       worker,
       shader,
       route,
     } => {
-      let Ok(device) = Vulkan::new(worker.to_path_buf());
-      let placement = match route {
-        Route::Require => Placement::Fixed(Target::RequireVulkan(&device)),
-        Route::Prefer => Placement::Fixed(Target::PreferVulkan(&device)),
-        Route::Automatic => {
-          let Ok(router) = Router::new(Some(&device), RoutingPolicy::default());
-          Placement::Automatic(router)
-        }
+      let mode = match route {
+        Route::Require => VulkanMode::Require,
+        Route::Prefer => VulkanMode::Prefer,
+        Route::Automatic => VulkanMode::Automatic(RoutingPolicy::default()),
       };
-      run(Driver {
-        placement,
-        shader: Some(shader),
-      })
+      run(Compute::cpu_layer(), None, Report::Silent)?;
+      run(
+        Compute::vulkan_layer(worker.to_path_buf(), mode),
+        Some(shader.to_path_buf()),
+        Report::Stdout,
+      )
     }
   }
 }
 
-fn run(mut driver: Driver<'_>) -> io::Result<()> {
+fn run(
+  layer: AsyncLayer<Compute, ComputeError>,
+  shader: Option<PathBuf>,
+  report: Report,
+) -> io::Result<()> {
+  let mut program = Effect::from_async(|_| async { Ok(()) });
+
   for count in [0, 1, 2, 3, 63, 64, 65, 127, 128, 129, 4097, MAX_BLOCKS] {
-    compare(&mut driver, count)?;
+    let check = compare(count, shader.clone(), report)?;
+    program = program.and_then(move |()| check.clone());
   }
 
-  Ok(())
+  let running = Runtime::default().start(layer.provide(program), ())?;
+
+  match running.wait() {
+    Exit::Success(()) => Ok(()),
+    Exit::Failure(cause) => Err(io::Error::other(cause.to_string())),
+  }
 }

@@ -97,14 +97,16 @@ mod test_support;
 pub use console_core_integer_sets::{Emptiness, Overlap, Presence};
 use font_data::Cursor;
 pub use font_data::FontData;
+use font_types::{GlyphId, Tag};
 pub use offset::{Offset, ResolveNullableOffset, ResolveOffset};
 pub use offset_array::{ArrayOfNullableOffsets, ArrayOfOffsets};
 pub use read::{ComputeSize, FontRead, FontReadWithArgs, ReadArgs, ReadError, VarSize};
 pub use table_provider::{TableProvider, TopLevelTable};
 pub use table_ref::MinByteRange;
-use types::{GlyphId, Tag};
 
-pub extern crate font_types as types;
+pub mod types {
+  pub use font_types::*;
+}
 
 #[doc(hidden)]
 pub(crate) mod codegen_prelude {
@@ -122,12 +124,14 @@ pub(crate) mod codegen_prelude {
   pub use console_core_never::Never;
   pub use std::ops::Range;
 
-  pub use types::*;
+  pub use font_types::*;
 
   #[cfg(feature = "experimental_traverse")]
   pub use crate::traversal::{self, Field, FieldType, RecordResolver, SomeRecord, SomeTable};
 
-  pub(crate) use crate::layout as transforms;
+  pub(crate) mod transforms {
+    pub(crate) use crate::layout::*;
+  }
 
   #[cfg_attr(
     dylint_lib = "explicit080_macro_budget",
@@ -167,7 +171,7 @@ pub use directory::{TTCHeader, TableDirectory, TableRecord};
 pub use font::{CollectionRef, FileRef, FontRef};
 
 impl<'a> TableProvider<'a> for FontRef<'a> {
-  fn data_for_tag(&self, tag: types::Tag) -> Result<Option<FontData<'a>>, ReadError> {
+  fn data_for_tag(&self, tag: font_types::Tag) -> Result<Option<FontData<'a>>, ReadError> {
     self.table_data(tag)
   }
 }

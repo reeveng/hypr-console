@@ -12,9 +12,8 @@ use console_compositor::{Clients, DispatchResult, Window, WindowAction};
 use console_core_arguments::{Command, Operands};
 use console_core_never::Never;
 use console_core_state_machine::{Machine, Queue};
-use console_events::again::Worth as Refresh;
-use console_panel::card::{Card, Door};
-use console_panel::page::{
+use console_panel_user_interface::card::{Card, Door};
+use console_panel_user_interface::page::{
   ActionOutcome, Aside, Handler, Page, Picture, Row, Rows, Showing, Subject,
 };
 use console_program_contract::EventGroup;
@@ -389,14 +388,14 @@ fn action_rows(task: &Task, selected: &Selection) -> Result<Vec<Row>, Never> {
   Ok(rows)
 }
 
-fn window_changed(line: &str) -> Result<Refresh, Never> {
+fn window_changed(line: &str) -> Result<console_events::again::Worth, Never> {
   let Ok(event) = events::read(line);
 
   Ok(match event {
     CompositorEvent::WindowOpened(_)
     | CompositorEvent::WindowClosed(_)
     | CompositorEvent::WindowRenamed(_)
-    | CompositorEvent::WindowMoved => Refresh::Querying,
+    | CompositorEvent::WindowMoved => console_events::again::Worth::Querying,
     CompositorEvent::WindowFloated
     | CompositorEvent::WindowPinned
     | CompositorEvent::WindowFilled
@@ -406,7 +405,7 @@ fn window_changed(line: &str) -> Result<Refresh, Never> {
     | CompositorEvent::WorkspaceChanged
     | CompositorEvent::ScreenFocused
     | CompositorEvent::ConfigurationReloaded
-    | CompositorEvent::Ignored => Refresh::Ignoring,
+    | CompositorEvent::Ignored => console_events::again::Worth::Ignoring,
   })
 }
 

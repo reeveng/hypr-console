@@ -12,5 +12,11 @@ mod font;
 pub use font::{
   Font, FontBlob, FontContainer, FontFeatureVariations, FontFormat, FontInstance,
   FontInstanceBuilder, FontKind, FontSource, FontTableFunction, FontTables, FontVariation,
-  NormalizedCoord, interop as _font_interop,
+  NormalizedCoord, interop,
 };
+
+#[cfg(feature = "experimental_font_api")]
+#[doc(hidden)]
+pub mod _font_interop {
+  pub use super::interop::*;
+}

@@ -1,6 +1,7 @@
 { pkgs, runVM, source, src }:
 
 let
+  testExecutables = pkgs.callPackage ./cargo-test-executables.nix { src = source; };
   build = name: buildCommands: pkgs.rustPlatform.buildRustPackage {
     pname = "console-${name}-test-binaries";
     version = "0.1.0";
@@ -9,7 +10,7 @@ let
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C target-cpu=x86-64";
     CARGO_PROFILE_DEV_DEBUG = "0";
     CARGO_PROFILE_TEST_DEBUG = "0";
-    RUSTC_BOOTSTRAP = "console_core_path_rasterizer,console_operating_system_linux";
+    RUSTC_BOOTSTRAP = "console_core_path_rasterizer,console_core_single_instruction_multiple_data,console_operating_system_linux";
     doCheck = false;
     auditable = false;
     buildPhase = ''
@@ -20,7 +21,7 @@ let
         local suite="$1"
         shift
         cargo test --offline --locked --no-run --message-format=json "$@" \
-          | ${pkgs.python3}/bin/python3 ${./test-executables.py} \
+          | ${testExecutables}/bin/console-cargo-test-executables \
           > test-executables
         test -s test-executables
         mkdir "$out/$suite"
@@ -78,10 +79,10 @@ in
     name = "night-light";
     command = [ (pkgs.writeShellScript "console-night-light-check" ''
       set -eu
+      export CONSOLE_WARM_TEST_BINARY=${nightLight}/bin/console-warm
       for test in ${nightLight}/rust/*; do
         "$test"
       done
-      exec ${pkgs.python3}/bin/python3 ${source}/nix/night-light-wayland.py ${nightLight}/bin/console-warm
     '') ];
   };
   rasterizer = runVM {

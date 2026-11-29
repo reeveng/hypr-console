@@ -1,6 +1,6 @@
 // run-rustfix
 // UI test for EXPLICIT034 — an answer no one is asked to take.
-
+// compile-flags: --edition=2024
 struct Held {
     named: String,
 }
@@ -59,5 +59,10 @@ fn main() {
     let _ = claimed(&held);
     let _ = asked("one");
     let _ = stepped(&mut more, "two");
+    drop(asynchronously());
     does(&Held::default());
+}
+
+async fn asynchronously() -> u32 {
+    std::future::ready(1_u32).await
 }

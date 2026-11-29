@@ -14,7 +14,7 @@ use console_core_audio_decoding_interfaces::codecs::{
   CODEC_TYPE_PCM_S32LE, CODEC_TYPE_PCM_U8, CodecType,
 };
 use console_core_audio_decoding_interfaces::errors::{
-  Error, Result as Fallible, decode_error, unsupported_error,
+  Error, Result, decode_error, unsupported_error,
 };
 use console_core_byte_streams::{MediaSourceStream, ReadBytes};
 
@@ -93,14 +93,14 @@ pub struct WaveFormat {
   fields: Fields,
 }
 
-fn at_least(len: u32, required: &Required) -> Fallible<()> {
+fn at_least(len: u32, required: &Required) -> Result<()> {
   match len.cmp(&required.bytes) {
     Ordering::Less => decode_error(required.fault),
     Ordering::Equal | Ordering::Greater => Ok(()),
   }
 }
 
-fn pcm(reader: &mut MediaSourceStream, fields: &Fields, len: u32) -> Fallible<Encoding> {
+fn pcm(reader: &mut MediaSourceStream, fields: &Fields, len: u32) -> Result<Encoding> {
   match len {
     16 => (),
     18 => {
@@ -137,7 +137,7 @@ fn adpcm(
   fields: &Fields,
   len: u32,
   codec: CodecType,
-) -> Fallible<Encoding> {
+) -> Result<Encoding> {
   match fields.bits {
     4 => (),
     _ => return decode_error("wav: bits per sample for fmt_adpcm must be 4 bits"),
@@ -170,7 +170,7 @@ fn adpcm(
   })
 }
 
-fn ieee_float(reader: &mut MediaSourceStream, fields: &Fields, len: u32) -> Fallible<Encoding> {
+fn ieee_float(reader: &mut MediaSourceStream, fields: &Fields, len: u32) -> Result<Encoding> {
   match len {
     16 => (),
     18 => {
@@ -207,7 +207,7 @@ fn companded(
   fields: &Fields,
   len: u32,
   codec: CodecType,
-) -> Fallible<Encoding> {
+) -> Result<Encoding> {
   match (len, codec) {
     (18, _) => (),
     (_, CODEC_TYPE_PCM_ALAW) => return decode_error("wav: malformed fmt_alaw chunk"),
@@ -227,7 +227,7 @@ fn companded(
   })
 }
 
-fn extensible_codec(guid: [u8; 16], bits: &Bits) -> Fallible<CodecType> {
+fn extensible_codec(guid: [u8; 16], bits: &Bits) -> Result<CodecType> {
   let (valid, coded) = (bits.sample, bits.coded);
 
   match guid {
@@ -255,7 +255,7 @@ fn extensible_codec(guid: [u8; 16], bits: &Bits) -> Fallible<CodecType> {
   }
 }
 
-fn extensible(reader: &mut MediaSourceStream, fields: &Fields, len: u32) -> Fallible<Encoding> {
+fn extensible(reader: &mut MediaSourceStream, fields: &Fields, len: u32) -> Result<Encoding> {
   at_least(len, &EXTENSIBLE_CHUNK)?;
 
   let extra_size = reader.read_u16()?;
@@ -304,7 +304,7 @@ fn extensible(reader: &mut MediaSourceStream, fields: &Fields, len: u32) -> Fall
 }
 
 impl WaveFormat {
-  pub fn parse(reader: &mut MediaSourceStream, len: u32) -> Fallible<Self> {
+  pub fn parse(reader: &mut MediaSourceStream, len: u32) -> Result<Self> {
     at_least(len, &FORMAT_CHUNK)?;
 
     let format = reader.read_u16()?;
@@ -340,7 +340,7 @@ impl WaveFormat {
     })
   }
 
-  fn adpcm_frames_per_block(&self, layout: &AdpcmLayout) -> Fallible<u64> {
+  fn adpcm_frames_per_block(&self, layout: &AdpcmLayout) -> Result<u64> {
     let channels = u64::from(self.fields.channels);
     let fault = Error::DecodeError("wav: block align is too small for its adpcm header");
     let payload = u64::from(self.fields.block_align)
@@ -354,7 +354,7 @@ impl WaveFormat {
       .ok_or(Error::DecodeError("wav: adpcm has no channels"))
   }
 
-  pub fn packet_info(&self) -> Fallible<Option<PacketInfo>> {
+  pub fn packet_info(&self) -> Result<Option<PacketInfo>> {
     match self.encoding.codec {
       CODEC_TYPE_ADPCM_MS => {
         let frames = self.adpcm_frames_per_block(&MICROSOFT_ADPCM)?;

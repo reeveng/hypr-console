@@ -459,10 +459,10 @@ fn a_run_drawn_in_the_width_it_measured_stays_on_one_line() -> Result<(), Box<dy
     ink: Oklch::WHITE,
   })];
 
-  for scale in [1_u32, 2, 3] {
+  for quarters in [3_u32, 4, 5, 6, 7, 8, 10, 12] {
     let device = Size {
-      width: points.width.saturating_mul(scale),
-      height: points.height.saturating_mul(scale),
+      width: points.width.saturating_mul(quarters).div_ceil(4),
+      height: points.height.saturating_mul(quarters).div_ceil(4),
     };
     let Ok(pixmap) = Pixmap::new(device.width, device.height);
     let frame = pixmap.ok_or("the test frame dimensions do not fit a pixmap")?;
@@ -471,7 +471,7 @@ fn a_run_drawn_in_the_width_it_measured_stays_on_one_line() -> Result<(), Box<dy
     onto(&mut pixels, Frame { device, points }, &shapes)?;
 
     let stride = device.width.saturating_mul(4);
-    let under = one.height.saturating_mul(scale);
+    let under = one.height.saturating_mul(quarters).div_ceil(4);
     let Ok(start) = index(under.saturating_mul(stride));
     let below = pixels
       .get(start..)
@@ -480,7 +480,7 @@ fn a_run_drawn_in_the_width_it_measured_stays_on_one_line() -> Result<(), Box<dy
     assert_eq!(
       inked_pixels(below),
       Ok(0),
-      "at {scale}x, {said} measure_text {one:?} and drew a second line under it, \
+      "at {quarters}/4x, {said} measure_text {one:?} and drew a second line under it, \
              so the width it was placed at is not the width it takes"
     );
   }

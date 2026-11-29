@@ -11,7 +11,8 @@
 use crate::devices::Has;
 use crate::targets::{Identity, Target};
 use console_core_never::Never;
-use console_input_event_devices::{AbsoluteAxisCode, Device, KeyCode};
+use console_input_event_devices::{AbsoluteAxisCode, KeyCode};
+use console_operating_system_linux::input::Device;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Made {

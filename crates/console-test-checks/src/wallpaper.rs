@@ -52,10 +52,10 @@ pub fn ground() -> Result<String, Unchecked> {
 
   let at = root.join("files/etc/systemd/user/console-paper.service");
   let said = std::fs::read_to_string(&at).map_err(Unchecked::Machine)?;
-  let Ok(after) = console_core_ini_files::field(
+  let Ok(after) = console_core_initialization_files::field(
     &said,
-    console_core_ini_files::Under("Service"),
-    console_core_ini_files::Key("ExecStart"),
+    console_core_initialization_files::Under("Service"),
+    console_core_initialization_files::Key("ExecStart"),
   );
 
   after

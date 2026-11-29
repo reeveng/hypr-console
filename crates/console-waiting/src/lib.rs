@@ -47,7 +47,7 @@
 //! seconds is then asked every time it would have been, in no time at all.
 
 pub mod clock;
-pub mod latch;
+pub mod control;
 
 pub use console_core_schedules::Schedule;
 

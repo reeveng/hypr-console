@@ -6,7 +6,7 @@ use std::mem::MaybeUninit;
 use std::ptr::NonNull;
 
 use console_core_never::Never;
-use console_kernel_heap::{Bytes, Heap, HeapError, Ownership};
+use console_kernel_heap::{ByteCount, Heap, HeapError, Ownership};
 
 #[repr(align(4096))]
 #[cfg_attr(
@@ -417,7 +417,7 @@ fn a_region_too_small_for_bookkeeping_is_refused_without_changing_the_heap()
 
   let Ok(statistics) = heap.statistics();
 
-  assert_eq!(statistics.capacity, Bytes(4080));
+  assert_eq!(statistics.capacity, ByteCount(4080));
   let entire = Layout::from_size_align(4080, 16)?;
 
   let _whole_region = heap.allocate(entire)?;

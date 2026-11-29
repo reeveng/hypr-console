@@ -573,7 +573,9 @@ fn source_range<T>(source: &[T], range: core::ops::Range<u64>) -> Result<&[T], N
 static PLANE_ALLOCATOR: std::sync::OnceLock<PlaneAllocator> = std::sync::OnceLock::new();
 
 pub fn set_plane_allocator(
-  alloc: fn(::console_core_api_compatibility::NativeSize) -> Vec<u8>,
+  alloc: fn(
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+  ) -> Vec<u8>,
 ) -> core::result::Result<(), console_core_never::Never> {
   let _registered = PLANE_ALLOCATOR.get_or_init(|| alloc);
 
@@ -587,7 +589,8 @@ pub fn set_plane_allocator(
     reason = "The existing public plane allocation callback accepts a native Vec capacity"
   )
 )]
-type PlaneAllocator = fn(console_core_api_compatibility::NativeSize) -> Vec<u8>;
+type PlaneAllocator =
+  fn(console_core_application_programming_interface_compatibility::NativeSize) -> Vec<u8>;
 
 fn plane_allocator() -> Result<PlaneAllocator, Never> {
   Ok(match PLANE_ALLOCATOR.get() {

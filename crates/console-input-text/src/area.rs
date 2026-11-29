@@ -233,7 +233,7 @@ pub fn rows(text: &str, wrap: Wrap<'_>) -> Result<Vec<Row>, Never> {
       },
       None => line,
     };
-    let Ok(long) = boundaries::count(said);
+    let Ok(long) = boundaries::grapheme_count(said);
     let Ok(starts) = starts(said, &wrap(paragraph, said), long);
     let ends = starts.iter().copied().skip(1).chain(std::iter::once(long));
 

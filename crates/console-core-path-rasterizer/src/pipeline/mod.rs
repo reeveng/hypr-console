@@ -55,6 +55,67 @@ use crate::pixmap::SubPixmapMut;
 use crate::wide::u32x8;
 
 mod blitter;
+
+#[cfg(all(test, feature = "simd"))]
+mod simd_tests {
+  use super::*;
+  use crate::geom::IntSizeExt;
+  use crate::test_support::{Required, TestFailure};
+  use crate::{Color, Pixmap};
+  use console_core_single_instruction_multiple_data::Simd;
+
+  fn source_over(width: u32, simd: Simd) -> Result<Vec<u8>, TestFailure> {
+    let Ok(created) = Pixmap::new(width, 3);
+    let mut picture = created.required()?;
+    let Ok(background) = Color::from_rgba8(50, 127, 150, 200);
+    let Ok(()) = picture.fill(background);
+
+    let Ok(blank_source) = Pixmap::new(width, 3);
+    let source = blank_source.required()?;
+    let Ok(source_view) = source.as_ref();
+    let Ok(foreground) = Color::from_rgba8(220, 140, 75, 180);
+    let Ok(premultiplied) = foreground.premultiply();
+
+    let Ok(mut pipeline) = RasterPipelineBuilder::new();
+    let Ok(()) = pipeline.push_uniform_color(premultiplied);
+    let Ok(()) = pipeline.push(Stage::SourceOverRgba);
+    let Ok(mut compiled) = pipeline.compile();
+    compiled.simd = simd;
+
+    let Ok(size) = picture.size();
+    let Ok(bounds) = size.at_origin();
+    let area = bounds.required()?;
+    let Ok(mut picture_view) = picture.as_mut();
+    let Ok(mut destination) = picture_view.as_subpixmap();
+    let Ok(()) = compiled.run(
+      &area,
+      AAMaskCtx::default(),
+      MaskCtx::default(),
+      source_view,
+      &mut destination,
+    );
+    let Ok(bytes) = picture.take();
+
+    Ok(bytes)
+  }
+
+  #[test]
+  fn source_over_matches_scalar_for_full_lanes_and_tails() -> Result<(), TestFailure> {
+    for width in [16, 17, 31, 32, 33] {
+      let expected = source_over(width, Simd::SCALAR)?;
+      let Ok(backends) = Simd::available();
+
+      for backend in backends {
+        let painted = source_over(width, backend)?;
+
+        assert_eq!(painted, expected, "width {width}, {backend:?}");
+      }
+    }
+
+    Ok(())
+  }
+}
+
 #[rustfmt::skip]
 mod highp;
 #[rustfmt::skip]
@@ -500,7 +561,7 @@ impl RasterPipelineBuilder {
       Some(()) => {
         return Ok(RasterPipeline {
           #[cfg(feature = "simd")]
-          simd: console_core_simd::Simd::SCALAR,
+          simd: console_core_single_instruction_multiple_data::Simd::SCALAR,
           kind: RasterPipelineKind::High {
             functions: StageList::new(),
             tail_functions: StageList::new(),
@@ -565,7 +626,7 @@ impl RasterPipelineBuilder {
     };
 
     #[cfg(feature = "simd")]
-    let Ok(simd) = console_core_simd::Simd::detected();
+    let Ok(simd) = console_core_single_instruction_multiple_data::Simd::detected();
 
     Ok(RasterPipeline {
       #[cfg(feature = "simd")]
@@ -608,7 +669,7 @@ pub enum RasterPipelineKind {
 
 pub struct RasterPipeline {
   #[cfg(feature = "simd")]
-  simd: console_core_simd::Simd,
+  simd: console_core_single_instruction_multiple_data::Simd,
   kind: RasterPipelineKind,
   pub ctx: Context,
 }

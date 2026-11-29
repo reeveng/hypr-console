@@ -1,0 +1,28 @@
+[package]
+name = "console-panel-user-interface-field"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-concurrency.workspace = true
+console-core-color.workspace = true
+console-core-fonts.workspace = true
+console-core-geometry.workspace = true
+console-core-internal-programs.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-shapes.workspace = true
+console-core-state-machine.workspace = true
+console-draw-painting.workspace = true
+console-draw-surface.workspace = true
+console-input-text.workspace = true
+console-panel-user-interface-canvas = { path = "../console-panel-user-interface-canvas" }
+console-panel-user-interface-strip = { path = "../console-panel-user-interface-strip" }
+console-program-lifetime.workspace = true
+rustix = { workspace = true, features = ["net"] }
+
+[lints]
+workspace = true

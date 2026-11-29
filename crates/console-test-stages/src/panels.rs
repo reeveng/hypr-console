@@ -8,7 +8,7 @@
 //!
 //! What it can answer is the question nothing here could answer before: not *is
 //! it drawn* but *could a hand use it*. The panel writes down every part of
-//! itself a hand could land on and where, `console_panel::description` reads it
+//! itself a hand could land on and where, `console_panel_user_interface::description` reads it
 //! back, and a check holds that against what the rows were built to offer. The
 //! two faults it was written for are the two it catches without pressing
 //! anything at all: a row that offers something behind Y and draws no mark for
@@ -57,7 +57,7 @@
 //! change has not reached fails in ways that read as the check being wrong.
 //! That is what `built_since_the_panel_code` refuses, and what it compares
 //! against is the library and the program's own file. The other programs under
-//! `console-panel/src/bin` are not in it: they are separate binaries that
+//! `console-panel-user-interface/src/bin` are not in it: they are separate binaries that
 //! cannot change what this one draws, and counting them meant that editing the
 //! bar's door stopped every panel check in the tree until someone rebuilt the
 //! world.
@@ -90,7 +90,9 @@ use std::process::Command;
 use console_core_directory_listing::Descend;
 use console_core_geometry::Point;
 use console_core_never::Never;
-use console_panel::description::{self, Bare, Description, Line, Offers, Reachable, Spot};
+use console_panel_user_interface::description::{
+  self, Bare, Description, Line, Offers, Reachable, Spot,
+};
 use console_repository::RelativePath;
 
 use crate::{Error, RuntimeName, missing_is_removed, remove_scratch};
@@ -179,7 +181,7 @@ fn built_since_the_panel_code(program: &Path) -> Result<(), Error> {
   };
 
   let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent();
-  let library = crates.map(|at| at.join("console-panel").join("src"));
+  let library = crates.map(|at| at.join("console-panel-user-interface").join("src"));
 
   let library_3 = match library {
     Some(library_2) => library_2,
@@ -590,8 +592,8 @@ mod tests {
       aside: String::new(),
       offers,
       bare,
-      heading: console_panel::description::Heading::No,
-      standing: console_panel::description::Standing::No,
+      heading: console_panel_user_interface::description::Heading::No,
+      standing: console_panel_user_interface::description::Standing::No,
       spots,
       cells: Vec::new(),
       drew: Vec::new(),

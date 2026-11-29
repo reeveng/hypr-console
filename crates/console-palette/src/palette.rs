@@ -7,7 +7,7 @@
 //! others, and a value that never changes after it is written cannot be read
 //! at the wrong moment.
 
-use console_core_color::{self as color, Floor, Short};
+use console_core_color::{Floor, Short};
 use console_core_iteration::Step;
 use console_core_never::Never;
 use indexmap::IndexMap;
@@ -146,7 +146,7 @@ fn waits_on(color: &Color) -> Result<impl Iterator<Item = &str>, Never> {
 }
 
 fn solve(color: &Color, known: &Palette) -> Result<String, Short> {
-  let asked = color::Oklch {
+  let asked = console_core_color::Oklch {
     lightness: color.lightness,
     chroma: color.chroma,
     hue: color.hue.0,
@@ -155,7 +155,7 @@ fn solve(color: &Color, known: &Palette) -> Result<String, Short> {
   let least = match &color.least {
     Some(least) => least,
     None => {
-      let Ok(code) = color::hexcode(asked);
+      let Ok(code) = console_core_color::hexcode(asked);
 
       return Ok(code);
     }
@@ -171,7 +171,7 @@ fn solve(color: &Color, known: &Palette) -> Result<String, Short> {
     ::core::option::Option::None => {
       let floor = both(least.ratio, least.lightness_contrast, "it is read on")?;
       let Ok(from) = asked.at(0.0);
-      let clearing = color::lightest_clearing(from, &grounds, floor)?;
+      let clearing = console_core_color::lightest_clearing(from, &grounds, floor)?;
 
       color.lightness.max(clearing)
     }
@@ -194,7 +194,7 @@ fn solve(color: &Color, known: &Palette) -> Result<String, Short> {
     })?;
 
   let Ok(shade) = asked.at(carrying);
-  let Ok(code) = color::hexcode(shade);
+  let Ok(code) = console_core_color::hexcode(shade);
 
   Ok(code)
 }
@@ -216,7 +216,11 @@ fn both(
   }
 }
 
-fn settle_until_it_carries(asked: color::Oklch, ink: &str, floor: Floor) -> Result<f64, Short> {
+fn settle_until_it_carries(
+  asked: console_core_color::Oklch,
+  ink: &str,
+  floor: Floor,
+) -> Result<f64, Short> {
   const INTERVALS: u32 = 500;
   let increment = 1.0 / f64::from(INTERVALS);
   let from = asked.lightness;
@@ -233,15 +237,18 @@ fn settle_until_it_carries(asked: color::Oklch, ink: &str, floor: Floor) -> Resu
 
   let clears = |lightness: f64| {
     let Ok(at) = asked.at(lightness);
-    let Ok(code) = color::hexcode(at);
-    let Ok(cleared) = floor.cleared_by(color::Ansi(ink), color::Ground(&code));
+    let Ok(code) = console_core_color::hexcode(at);
+    let Ok(cleared) = floor.cleared_by(
+      console_core_color::Ansi(ink),
+      console_core_color::Ground(&code),
+    );
 
     cleared
   };
 
   match clears(from) {
-    color::Clears::Yes => return Ok(from),
-    color::Clears::No => {}
+    console_core_color::Clears::Yes => return Ok(from),
+    console_core_color::Clears::No => {}
   }
 
   (0..=INTERVALS)
@@ -254,7 +261,7 @@ fn settle_until_it_carries(asked: color::Oklch, ink: &str, floor: Floor) -> Resu
     .take_while(|step| from + step <= 1.0 || from - step >= 0.0)
     .flat_map(|step| [from + step, from - step])
     .filter(|lightness| (0.0..=1.0).contains(lightness))
-    .find(|lightness| clears(*lightness) == color::Clears::Yes)
+    .find(|lightness| clears(*lightness) == console_core_color::Clears::Yes)
     .ok_or_else(|| Short(format!("no shade at hue {hue} carries #{ink} at {floor}")))
 }
 
@@ -275,10 +282,10 @@ mod tests {
     let declared = declared(NIGHT)?;
     let got = resolve(&declared)?;
     let night = got.must("night")?;
-    let Ok(hexcode) = color::hexcode(color::Oklch {
+    let Ok(hexcode) = console_core_color::hexcode(console_core_color::Oklch {
       lightness: 0.16,
       chroma: 0.018,
-      hue: color::Hue(318.0),
+      hue: console_core_color::Hue(318.0),
     });
 
     assert_eq!(night, hexcode.as_str());
@@ -295,9 +302,14 @@ mod tests {
     let got = resolve(&two)?;
     let text = got.must("text")?;
     let night = got.must("night")?;
-    let Ok(ratio) = color::contrast(color::Ansi(text), color::Ground(night));
-    let Ok(lightness_contrast) =
-      color::lightness_contrast(color::Ansi(text), color::Ground(night));
+    let Ok(ratio) = console_core_color::contrast(
+      console_core_color::Ansi(text),
+      console_core_color::Ground(night),
+    );
+    let Ok(lightness_contrast) = console_core_color::lightness_contrast(
+      console_core_color::Ansi(text),
+      console_core_color::Ground(night),
+    );
 
     assert!(ratio >= 10.0);
     assert!(lightness_contrast.abs() >= 75.0);
@@ -313,10 +325,10 @@ mod tests {
     ))?;
     let got = resolve(&two)?;
     let text = got.must("text")?;
-    let Ok(hexcode) = color::hexcode(color::Oklch {
+    let Ok(hexcode) = console_core_color::hexcode(console_core_color::Oklch {
       lightness: 0.98,
       chroma: 0.022,
-      hue: color::Hue(335.0),
+      hue: console_core_color::Hue(335.0),
     });
 
     assert_eq!(text, hexcode.as_str());
@@ -334,9 +346,14 @@ mod tests {
     let got = resolve(&two)?;
     let pink = got.must("pink")?;
     let night = got.must("night")?;
-    let Ok(ratio) = color::contrast(color::Ansi(pink), color::Ground(night));
-    let Ok(lightness_contrast) =
-      color::lightness_contrast(color::Ansi(night), color::Ground(pink));
+    let Ok(ratio) = console_core_color::contrast(
+      console_core_color::Ansi(pink),
+      console_core_color::Ground(night),
+    );
+    let Ok(lightness_contrast) = console_core_color::lightness_contrast(
+      console_core_color::Ansi(night),
+      console_core_color::Ground(pink),
+    );
 
     assert!(ratio >= 7.0);
     assert!(lightness_contrast >= 75.0);
@@ -353,7 +370,10 @@ mod tests {
     let got = resolve(&two)?;
     let text = got.must("text")?;
     let night = got.must("night")?;
-    let Ok(ratio) = color::contrast(color::Ansi(text), color::Ground(night));
+    let Ok(ratio) = console_core_color::contrast(
+      console_core_color::Ansi(text),
+      console_core_color::Ground(night),
+    );
 
     assert!(ratio >= 7.0);
 
@@ -384,10 +404,10 @@ mod tests {
       lightness_contrast: 100.0,
     };
     let fault = settle_until_it_carries(
-      color::Oklch {
+      console_core_color::Oklch {
         lightness: 0.5,
         chroma: 0.105,
-        hue: color::Hue(342.0),
+        hue: console_core_color::Hue(342.0),
       },
       "000000",
       floor,
@@ -425,11 +445,18 @@ mod tests {
     let tight = resolve(&both)?;
     let loose_2 = loose.must("pink")?;
     let tight_2 = tight.must("pink")?;
-    let Ok(loose_ratio) = color::contrast(color::Ansi(loose_2), color::Ground(NIGHT_CODE));
-    let Ok(loose_lightness_contrast) =
-      color::lightness_contrast(color::Ansi(loose_2), color::Ground(NIGHT_CODE));
-    let Ok(tight_lightness_contrast) =
-      color::lightness_contrast(color::Ansi(tight_2), color::Ground(NIGHT_CODE));
+    let Ok(loose_ratio) = console_core_color::contrast(
+      console_core_color::Ansi(loose_2),
+      console_core_color::Ground(NIGHT_CODE),
+    );
+    let Ok(loose_lightness_contrast) = console_core_color::lightness_contrast(
+      console_core_color::Ansi(loose_2),
+      console_core_color::Ground(NIGHT_CODE),
+    );
+    let Ok(tight_lightness_contrast) = console_core_color::lightness_contrast(
+      console_core_color::Ansi(tight_2),
+      console_core_color::Ground(NIGHT_CODE),
+    );
 
     assert!(loose_ratio >= 7.0, "the ratio alone is already clear");
     assert!(

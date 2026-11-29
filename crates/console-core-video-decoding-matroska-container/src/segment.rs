@@ -25,7 +25,7 @@ use crate::clusters::{add_blocks, numbers, scan_cluster};
 use crate::demux::{MkvFile, OpenOptions};
 use crate::ebml::{CrcMatch, verify_crc};
 use crate::error::{Error, Warning};
-use crate::ids::*;
+use crate::identifiers::*;
 use crate::meta::{
   Attachment, parse_chapters, parse_cues, parse_info, parse_seekhead, parse_tags, parse_tracks,
 };

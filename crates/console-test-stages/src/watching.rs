@@ -75,12 +75,8 @@
 //! tick draw it again. Without the lock the line would come back between the
 //! wipe and the print and the two would land on the same row.
 //!
-//! It is the line `console-how-far` draws an apply in, because they are the
-//! same question asked about two long things and there is no reason for them to
-//! have two faces. It is wiped for good when the check ends and the run prints
-//! its own result line: the record of what happened is the list of checks and
-//! how they went, and a bar that stayed behind would only be saying the same
-//! thing worse.
+//! It is the same line `console-terminal-progress` draws for an apply. When
+//! the check ends, the run wipes the progress bar and prints its result.
 //!
 //! The strip is two pixels of fill with its tooltip turned off, so it can say
 //! how much is left and nothing else. What it cannot say is what is happening,
@@ -115,9 +111,9 @@ use std::time::{Duration, Instant};
 
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_u16;
-use console_how_far::Bar;
 use console_notifications::saying::{Content, Notification};
 use console_notifications::updating::Progress;
+use console_terminal_progress::Bar;
 use console_waiting::{Ready, Schedule, until, until_some};
 
 use crate::device::Device;
@@ -188,7 +184,7 @@ pub fn reached(reaching: Reaching) -> Result<Reached, Never> {
     expecting,
   } = reaching;
   let Ok(part) = crept(elapsed, expecting);
-  let Ok(into) = console_how_far::percent(part);
+  let Ok(into) = console_terminal_progress::percent(part);
   let Ok(inside) = toward_zero_u16(f64::from(span) * part);
 
   Ok(Reached {
@@ -198,7 +194,7 @@ pub fn reached(reaching: Reaching) -> Result<Reached, Never> {
 }
 
 pub fn percent_of(permille: u16) -> Result<u16, Never> {
-  console_how_far::percent(f64::from(permille) / f64::from(WHOLE))
+  console_terminal_progress::percent(f64::from(permille) / f64::from(WHOLE))
 }
 
 pub const BETWEEN: Duration = Duration::from_millis(200);
@@ -599,7 +595,7 @@ mod tests {
     assert_eq!(percent_of(0), Ok(0));
     assert_eq!(percent_of(WHOLE.div_euclid(2)), Ok(50));
     assert_eq!(percent_of(WHOLE.div_euclid(10)), Ok(10));
-    assert_eq!(percent_of(WHOLE), Ok(console_how_far::WHOLE));
+    assert_eq!(percent_of(WHOLE), Ok(console_terminal_progress::WHOLE));
   }
 
   const ANY: Check = Check {

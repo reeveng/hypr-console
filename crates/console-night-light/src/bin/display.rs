@@ -8,10 +8,10 @@ use std::io;
 use std::os::fd::AsFd;
 
 use console_compositor::color_transform::hyprland_ctm_control_manager_v1::{
-  self as ctm, HyprlandCtmControlManagerV1,
+  self, HyprlandCtmControlManagerV1,
 };
 use console_core_color::temperature::white_balance;
-use console_core_iteration::{Step as Turn, iterate};
+use console_core_iteration::iterate;
 use console_core_never::Never;
 use console_core_number_conversion::Float;
 use console_location::sun::UnixSeconds;
@@ -148,12 +148,12 @@ impl Dispatch<HyprlandCtmControlManagerV1, ()> for Outputs {
   fn event(
     state: &mut Self,
     _manager: &HyprlandCtmControlManagerV1,
-    event: ctm::Event,
+    event: hyprland_ctm_control_manager_v1::Event,
     _data: &(),
     _connection: &Connection,
     _hand: &QueueHandle<Self>,
   ) {
-    match matches!(event, ctm::Event::Blocked).then_some(()) {
+    match matches!(event, hyprland_ctm_control_manager_v1::Event::Blocked).then_some(()) {
       Some(()) => state.control = Control::Blocked,
       None => {}
     }
@@ -235,8 +235,8 @@ pub fn run(look: Look, gamma: GammaPercent) -> Result<(), Box<dyn std::error::Er
   console_readiness::ready()?;
   let finished: io::Result<()> = iterate(display, |mut current| {
     Ok(match current.next() {
-      Ok(()) => Turn::Again(current),
-      Err(fault) => Turn::Halt(Err(fault)),
+      Ok(()) => console_core_iteration::Step::Again(current),
+      Err(fault) => console_core_iteration::Step::Halt(Err(fault)),
     })
   })?;
   finished?;

@@ -3,12 +3,14 @@ use core::num::FpCategory;
 
 use console_core_never::Never;
 use console_core_paths::{Scalar, ScalarProximity, ScaleFactors, StrictNum};
+use console_core_single_instruction_multiple_data::Float32x4;
 
 use crate::pipeline::RasterPipelineBuilder;
-use crate::wide::f32x4;
 use crate::{Color, ColorSpace, GradientStop, Point, Shader, SpreadMode, Transform};
 
 use super::gradient::{DEGENERATE_THRESHOLD, Gradient};
+
+type GradientLanes = Float32x4<{ cfg!(feature = "simd") }>;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct LinearGradient {
@@ -103,13 +105,13 @@ impl LinearGradient {
   }
 }
 
-fn load_color(color: Color) -> Result<f32x4, Never> {
+fn load_color(color: Color) -> Result<GradientLanes, Never> {
   let Ok(red) = color.red();
   let Ok(green) = color.green();
   let Ok(blue) = color.blue();
   let Ok(alpha) = color.alpha();
 
-  Ok(f32x4::from([red, green, blue, alpha]))
+  Ok(GradientLanes::from([red, green, blue, alpha]))
 }
 
 fn average_gradient_color(points: &[GradientStop]) -> Result<Option<Color>, Never> {
@@ -118,20 +120,20 @@ fn average_gradient_color(points: &[GradientStop]) -> Result<Option<Color>, Neve
     [stop] => return Ok(Some(stop.color)),
     [start, .., end] => (start, end),
   };
-  let Ok(mut blend) = f32x4::splat(0.0);
-  let Ok(half) = f32x4::splat(0.5);
+  let Ok(mut blend) = GradientLanes::splat(0.0);
+  let Ok(half) = GradientLanes::splat(0.5);
 
   for [start, end] in points.array_windows::<2>() {
     let Ok(start_color) = load_color(start.color);
     let Ok(end_color) = load_color(end.color);
-    let Ok(width) = f32x4::splat(end.position.get() - start.position.get());
+    let Ok(width) = GradientLanes::splat(end.position.get() - start.position.get());
     blend += half * width * (end_color + start_color);
   }
 
   match (first.position.get() > 0.0).then_some(()) {
     Some(()) => {
       let Ok(color) = load_color(first.color);
-      let Ok(coverage) = f32x4::splat(first.position.get());
+      let Ok(coverage) = GradientLanes::splat(first.position.get());
       blend += coverage * color;
     }
     None => {}
@@ -140,8 +142,8 @@ fn average_gradient_color(points: &[GradientStop]) -> Result<Option<Color>, Neve
   match (last.position.get() < 1.0).then_some(()) {
     Some(()) => {
       let Ok(color) = load_color(last.color);
-      let Ok(one) = f32x4::splat(1.0);
-      let Ok(coverage) = f32x4::splat(last.position.get());
+      let Ok(one) = GradientLanes::splat(1.0);
+      let Ok(coverage) = GradientLanes::splat(last.position.get());
       blend += (one - coverage) * color;
     }
     None => {}

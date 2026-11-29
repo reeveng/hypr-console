@@ -46,7 +46,6 @@
 use std::path::{Path, PathBuf};
 
 use console_core_bytes::Bytes;
-use console_core_external_programs::Program as ExternalProgram;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -563,7 +562,10 @@ fn decide(
       let Ok(stepped) = with_step(state, Step::Cloning);
       let Ok(making) = making(&state.at);
       let Ok(shown) = shown(&making);
-      let Ok(making_2) = Command::external(ExternalProgram::Mkdir, &["-p", &shown]);
+      let Ok(making_2) = Command::external(
+        console_core_external_programs::Program::Mkdir,
+        &["-p", &shown],
+      );
 
       Transition::new(stepped, vec![Effect::Stream(making_2)])
     }
@@ -609,7 +611,8 @@ fn decide(
         let Ok(from) = shown(&made);
         let Ok(llama) = state.at.llama();
         let Ok(into) = coming(&llama);
-        let Ok(copying) = Command::external(ExternalProgram::Cp, &[&from, &into]);
+        let Ok(copying) =
+          Command::external(console_core_external_programs::Program::Cp, &[&from, &into]);
 
         Transition::new(stepped, vec![Effect::Run(copying)])
       }
@@ -620,7 +623,8 @@ fn decide(
       let Ok(llama) = state.at.llama();
       let Ok(from) = coming(&llama);
       let Ok(into) = shown(&llama);
-      let Ok(naming) = Command::external(ExternalProgram::Mv, &[&from, &into]);
+      let Ok(naming) =
+        Command::external(console_core_external_programs::Program::Mv, &[&from, &into]);
 
       Transition::new(stepped, vec![Effect::Run(naming)])
     }
@@ -629,7 +633,10 @@ fn decide(
       let Ok(stepped) = with_step(state, Step::Finished);
       let Ok(making) = making(&state.at);
       let Ok(shown) = shown(&making);
-      let Ok(sweeping) = Command::external(ExternalProgram::Rm, &["-rf", &shown]);
+      let Ok(sweeping) = Command::external(
+        console_core_external_programs::Program::Rm,
+        &["-rf", &shown],
+      );
 
       Transition::new(
         stepped,
@@ -697,7 +704,10 @@ fn begun(state: &Comparing) -> Result<Transition<Comparing, Effect<CompareEffect
       let Ok(stepped) = with_step(state, Step::PreparingRecording);
       let Ok(clips) = state.at.clips();
       let Ok(shown) = shown(&clips);
-      let Ok(making) = Command::external(ExternalProgram::Mkdir, &["-p", &shown]);
+      let Ok(making) = Command::external(
+        console_core_external_programs::Program::Mkdir,
+        &["-p", &shown],
+      );
 
       Transition::new(stepped, vec![Effect::Run(making)])
     }
@@ -706,7 +716,10 @@ fn begun(state: &Comparing) -> Result<Transition<Comparing, Effect<CompareEffect
       let Ok(stepped) = with_step(state, Step::Sizing);
       let Ok(shown) = shown(&state.at.kept);
       let Ok(fetches) = fetches(&state.at);
-      let Ok(making) = Command::external(ExternalProgram::Mkdir, &["-p", &shown]);
+      let Ok(making) = Command::external(
+        console_core_external_programs::Program::Mkdir,
+        &["-p", &shown],
+      );
 
       Transition::new(
         stepped,
@@ -811,7 +824,10 @@ fn built(
       let Ok(stepped) = with_step(state, Step::Clearing);
       let Ok(making) = making(&state.at);
       let Ok(shown) = shown(&making);
-      let Ok(clearing) = Command::external(ExternalProgram::Rm, &["-rf", &shown]);
+      let Ok(clearing) = Command::external(
+        console_core_external_programs::Program::Rm,
+        &["-rf", &shown],
+      );
 
       Transition::new(
         stepped,
@@ -1409,7 +1425,7 @@ fn getting(from: &str, into: &CommandPath) -> Result<Command, Never> {
   let Ok(coming) = coming(into);
 
   Command::external(
-    ExternalProgram::Curl,
+    console_core_external_programs::Program::Curl,
     &[
       "--location",
       "--fail",
@@ -1429,7 +1445,10 @@ fn moved(left: &[(String, CommandPath)]) -> Result<Command, Never> {
   let Ok(coming) = coming(&into);
   let Ok(shown) = shown(&into);
 
-  Command::external(ExternalProgram::Mv, &[&coming, &shown])
+  Command::external(
+    console_core_external_programs::Program::Mv,
+    &[&coming, &shown],
+  )
 }
 
 fn making(at: &Where) -> Result<CommandPath, Never> {
@@ -1449,7 +1468,7 @@ fn cloning(at: &Where) -> Result<Command, Never> {
   let Ok(shown) = shown(&making);
 
   Command::external(
-    ExternalProgram::Git,
+    console_core_external_programs::Program::Git,
     &[
       "clone", "--quiet", "--depth", "1", "--branch", LLAMA_AT, LLAMA_FROM, &shown,
     ],
@@ -1463,7 +1482,7 @@ fn configuring(at: &Where) -> Result<Command, Never> {
   let Ok(build) = shown(&build_path);
 
   Command::external(
-    ExternalProgram::Cmake,
+    console_core_external_programs::Program::Cmake,
     &[
       "-S",
       &source,
@@ -1485,7 +1504,7 @@ fn compiling(at: &Where) -> Result<Command, Never> {
   let Ok(build) = shown(&build_path);
 
   Command::external(
-    ExternalProgram::Cmake,
+    console_core_external_programs::Program::Cmake,
     &[
       "--build",
       &build,
@@ -1977,7 +1996,7 @@ mod tests {
 
     assert!(
             effects.iter().all(|effect| !matches!(effect, Effect::Stream(runs)
-                if runs.program == console_program_contract::Executable::External(ExternalProgram::Curl))),
+                if runs.program == console_program_contract::Executable::External(console_core_external_programs::Program::Curl))),
             "it fetched a model it already had"
         );
     assert!(matches!(effects.last(), Some(Effect::Stop(Exit::Success))));

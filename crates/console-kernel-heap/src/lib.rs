@@ -30,7 +30,7 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 
-pub use console_core_bytes::ByteCount as Bytes;
+pub use console_core_bytes::ByteCount;
 use console_core_never::Never;
 
 use blocks::{Free, Region, Request, UNIT};
@@ -52,8 +52,8 @@ pub enum Ownership {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Statistics {
-  pub capacity: Bytes,
-  pub free: Bytes,
+  pub capacity: ByteCount,
+  pub free: ByteCount,
   pub allocations: u64,
 }
 
@@ -88,8 +88,8 @@ impl<'memory> Heap<'memory> {
       regions: None,
       free: None,
       statistics: Statistics {
-        capacity: Bytes(0),
-        free: Bytes(0),
+        capacity: ByteCount(0),
+        free: ByteCount(0),
         allocations: 0,
       },
       borrowed: PhantomData,
@@ -138,7 +138,7 @@ impl<'memory> Heap<'memory> {
       .ok_or(HeapError::Overflow)?;
     let offset = start.checked_sub(address).ok_or(HeapError::Overflow)?;
     let base = NonNull::from(memory).cast::<u8>();
-    let header = blocks::advance(base, Bytes(offset))?;
+    let header = blocks::advance(base, ByteCount(offset))?;
     let region = header.cast::<Region>();
 
     // SAFETY: the reserved header is aligned, writable, and not part of any allocation.
@@ -149,17 +149,17 @@ impl<'memory> Heap<'memory> {
       })
     };
 
-    let block = blocks::advance(region.cast(), Bytes(UNIT))?;
+    let block = blocks::advance(region.cast(), ByteCount(UNIT))?;
 
-    self.insert(block.cast(), Bytes(bytes))?;
+    self.insert(block.cast(), ByteCount(bytes))?;
     self.regions = Some(region);
-    self.statistics.capacity = Bytes(capacity);
-    self.statistics.free = Bytes(free);
+    self.statistics.capacity = ByteCount(capacity);
+    self.statistics.free = ByteCount(free);
 
     Ok(())
   }
 
-  pub fn required(layout: Layout) -> Result<Bytes, HeapError> {
+  pub fn required(layout: Layout) -> Result<ByteCount, HeapError> {
     let request = Request::new(layout)?;
     let bytes = request
       .bytes
@@ -168,7 +168,7 @@ impl<'memory> Heap<'memory> {
       .and_then(|bytes| bytes.checked_add(UNIT.saturating_mul(2)))
       .ok_or(HeapError::Overflow)?;
 
-    Ok(Bytes(bytes))
+    Ok(ByteCount(bytes))
   }
 
   #[must_use]
@@ -278,7 +278,7 @@ impl<'memory> Heap<'memory> {
       .ok_or(HeapError::Overlap)?;
 
     self.insert(at.cast(), request.bytes)?;
-    self.statistics.free = Bytes(free);
+    self.statistics.free = ByteCount(free);
     self.statistics.allocations = allocations;
 
     Ok(())
@@ -345,7 +345,7 @@ impl<'memory> Heap<'memory> {
     }
 
     let Ok(()) = self.link(previous, next);
-    self.statistics.free = Bytes(free);
+    self.statistics.free = ByteCount(free);
     self.statistics.allocations = allocations;
 
     Ok(())
@@ -381,7 +381,7 @@ impl<'memory> Heap<'memory> {
       reason = "the heap owns initialized free-list links and merge checks the bounds of the free block that receives the new header"
     )
   )]
-  fn insert(&mut self, at: NonNull<Free>, bytes: Bytes) -> Result<(), HeapError> {
+  fn insert(&mut self, at: NonNull<Free>, bytes: ByteCount) -> Result<(), HeapError> {
     let mut next = self.free;
     let mut previous = None;
 

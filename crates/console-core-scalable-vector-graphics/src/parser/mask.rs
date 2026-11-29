@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use console_core_never::Never;
-use console_core_scalable_vector_graphics_values::{Length, LengthUnit as Unit};
+use console_core_scalable_vector_graphics_values::{Length, LengthUnit};
 
 use super::converter;
 use super::svgtree::{AId, EId, SvgNode};
@@ -112,8 +112,8 @@ fn mask_region(
   state: &converter::State,
   bbox: Option<NonZeroRect>,
 ) -> Result<Option<MaskRegion>, Never> {
-  let Ok(offset) = Length::new(-10.0, Unit::Percent);
-  let Ok(extent) = Length::new(120.0, Unit::Percent);
+  let Ok(offset) = Length::new(-10.0, LengthUnit::Percent);
+  let Ok(extent) = Length::new(120.0, LengthUnit::Percent);
   let Ok(x) = node.convert_length(AId::X, units, state, offset);
   let Ok(y) = node.convert_length(AId::Y, units, state, offset);
   let Ok(w) = node.convert_length(AId::Width, units, state, extent);

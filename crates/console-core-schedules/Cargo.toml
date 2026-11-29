@@ -9,6 +9,9 @@ license.workspace = true
 name = "console_core_schedules"
 path = "src/lib.rs"
 
+[package.metadata.console]
+portable = true
+
 [dependencies]
 console-core-never.workspace = true
 

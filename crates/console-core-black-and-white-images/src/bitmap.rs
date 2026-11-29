@@ -1,6 +1,6 @@
 //! Pixels held one to a byte, with every question about a place outside them answered white.
 
-use console_core_fax_images::{Color, Decoder};
+use console_core_facsimile_images::{Color, Decoder};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};

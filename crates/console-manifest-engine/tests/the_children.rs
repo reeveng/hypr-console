@@ -36,7 +36,7 @@ const EXCUSED: [&str; 6] = [
   "console-operating-system-linux",
   "console-test-desktop",
   "console-core-cascading-style-sheets",
-  "console-core-iso-media-boxes",
+  "console-core-base-media-boxes",
   "console-core-video-decoding-matroska-container",
 ];
 

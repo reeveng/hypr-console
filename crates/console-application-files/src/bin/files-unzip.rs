@@ -32,7 +32,7 @@ use console_core_external_programs::Program;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_state_machine::{Machine, Transition};
-use console_notifications::saying::Content as Notification;
+use console_notifications::saying::Content;
 
 #[path = "files-unzip/extraction.rs"]
 mod extraction;
@@ -191,7 +191,7 @@ fn perform<E: std::fmt::Display>(
         Failure::Full => console_notifications::saying::report(
           console_notifications::Application("Files"),
           KIND,
-          Notification {
+          Content {
             summary: archive.name,
             body: FULL,
           },
@@ -330,7 +330,7 @@ fn notify_failure(named: &str, why: Why<'_>) -> Result<(), Never> {
   console_notifications::saying::report(
     console_notifications::Application("Files"),
     KIND,
-    Notification {
+    Content {
       summary: &format!("Couldn't unzip {named}"),
       body: why.0,
     },

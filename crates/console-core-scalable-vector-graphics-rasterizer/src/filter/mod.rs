@@ -1,6 +1,7 @@
 //! Copyright 2018 the Resvg Authors
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{
   index, nearest_f32_from_i64, nearest_f32_from_u64, toward_zero_i32, toward_zero_u8,
@@ -12,7 +13,6 @@ use console_core_scalable_vector_graphics::console_core_paths::{StrictNormalized
 use console_core_scalable_vector_graphics::filter::{
   ColorInterpolation, Filter, Input, Kind, Primitive,
 };
-use console_core_size::Size;
 use std::rc::Rc;
 
 use console_core_path_rasterizer::IntRect;
@@ -30,7 +30,7 @@ struct BlurDeviation {
   vertical: f64,
 }
 
-type PixelPosition = console_core_point::Point<u32>;
+type PixelPosition = console_core_geometry::Point<u32>;
 
 #[derive(Clone, Copy)]
 enum ImageAxis {
@@ -1008,7 +1008,7 @@ fn apply_composite(
   input1: Image,
   input2: Image,
 ) -> Result<Image, Error> {
-  use console_core_scalable_vector_graphics::filter::CompositeOperator as Operator;
+  use console_core_scalable_vector_graphics::filter::CompositeOperator;
 
   let input1_2 = input1.into_color_space(cs)?;
   let input2_2 = input2.into_color_space(cs)?;
@@ -1020,7 +1020,7 @@ fn apply_composite(
   let Ok(operator) = fe.operator();
 
   let blend_mode = match operator {
-    Operator::Arithmetic { k1, k2, k3, k4 } => {
+    CompositeOperator::Arithmetic { k1, k2, k3, k4 } => {
       let pixmap1 = input1_2.take()?;
       let pixmap2 = input2_2.take()?;
 
@@ -1038,11 +1038,11 @@ fn apply_composite(
 
       return Image::from_image(pixmap, cs);
     }
-    Operator::Over => console_core_path_rasterizer::BlendMode::SourceOver,
-    Operator::In => console_core_path_rasterizer::BlendMode::SourceIn,
-    Operator::Out => console_core_path_rasterizer::BlendMode::SourceOut,
-    Operator::Atop => console_core_path_rasterizer::BlendMode::SourceAtop,
-    Operator::Xor => console_core_path_rasterizer::BlendMode::Xor,
+    CompositeOperator::Over => console_core_path_rasterizer::BlendMode::SourceOver,
+    CompositeOperator::In => console_core_path_rasterizer::BlendMode::SourceIn,
+    CompositeOperator::Out => console_core_path_rasterizer::BlendMode::SourceOut,
+    CompositeOperator::Atop => console_core_path_rasterizer::BlendMode::SourceAtop,
+    CompositeOperator::Xor => console_core_path_rasterizer::BlendMode::Xor,
   };
 
   let ::core::result::Result::Ok(()) = pixmap.draw_pixmap(

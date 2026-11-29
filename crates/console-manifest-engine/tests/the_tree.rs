@@ -776,7 +776,7 @@ fn reloading_the_compositor_restores_saved_display_settings() -> Result<(), Fail
 
 #[test]
 fn waking_the_display_does_not_require_a_backlight() -> Result<(), Failure> {
-  let said = read("crates/console-settings/src/bin/console-brightness.rs")?;
+  let said = read("crates/console-application-settings/src/bin/console-brightness.rs")?;
   let (_, from) = said
     .split_once("fn main(")
     .ok_or("brightness entry point")?;
@@ -1077,8 +1077,10 @@ fn still_seccomp(unit: &Path) -> Result<BTreeSet<String>, Failure> {
 
   for path in std::iter::once(unit.to_path_buf()).chain(read_for) {
     let held = std::fs::read_to_string(&path)?;
-    let Ok(service) =
-      console_core_ini_files::lines(&held, console_core_ini_files::Under("Service"));
+    let Ok(service) = console_core_initialization_files::lines(
+      &held,
+      console_core_initialization_files::Under("Service"),
+    );
 
     'lines: for line in service {
       let (key, value) = match line.split_once('=') {

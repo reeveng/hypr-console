@@ -9,7 +9,7 @@ use crate::{
 };
 #[cfg(feature = "experimental_traverse")]
 use console_core_never::Never;
-use types::{BigEndian, GlyphId, Tag};
+use font_types::{BigEndian, GlyphId, Tag};
 
 #[cfg(feature = "experimental_traverse")]
 use crate::traversal;
@@ -260,7 +260,7 @@ impl<'a> std::fmt::Debug for Loca<'a> {
 #[cfg(test)]
 mod tests {
   use font_test_data::bebuffer::BeBuffer;
-  use types::Scalar;
+  use font_types::Scalar;
 
   use super::{Loca, OffsetFormat, OffsetOrder};
 

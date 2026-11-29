@@ -10,6 +10,7 @@ name = "console_input_focus"
 path = "src/lib.rs"
 
 [dependencies]
+console-operating-system-linux = { workspace = true, features = ["raw-input"] }
 console-core-words.workspace = true
 console-input-gamepad.workspace = true
 console-core-never.workspace = true

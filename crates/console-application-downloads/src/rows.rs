@@ -13,7 +13,7 @@
 
 use console_core_never::Never;
 use console_default_applications::opening;
-use console_panel::page::{Aside, Handler, Row, Showing, YET};
+use console_panel_user_interface::page::{Aside, Handler, Row, Showing, YET};
 
 use crate::looking::{Found, Looked};
 use crate::store::Kind;
@@ -172,7 +172,7 @@ pub fn as_well(other: Kind) -> Result<Option<&'static str>, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_panel::page::{Action, Heading};
+  use console_panel_user_interface::page::{Action, Heading};
 
   type Failure = Box<dyn std::error::Error>;
 

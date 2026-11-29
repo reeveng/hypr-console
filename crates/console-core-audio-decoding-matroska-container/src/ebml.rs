@@ -14,15 +14,13 @@ use std::io::{Seek, SeekFrom};
 
 use console_core_audio_decoding_interfaces::errors::SeekErrorKind;
 use console_core_byte_streams::{MediaSource, MediaSourceStream, ReadBytes, Seeking};
-use console_core_extensible_binary_meta_language::{
-  Size, read_id as decode_id, read_size as decode_size,
-};
+use console_core_extensible_binary_meta_language::{Size, read_id, read_size};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::index;
 
 use crate::fault::{DecodeError, Invalid};
-use crate::ids;
+use crate::identifiers;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ElementHeader {
@@ -178,7 +176,7 @@ impl Walker {
     let bytes = self.read_variable_integer_bytes(first)?;
     let Ok(width) = index(first.leading_zeros().saturating_add(1));
 
-    match bytes.get(..width).map(decode_size) {
+    match bytes.get(..width).map(read_size) {
       Some(Ok(Some((size, _width)))) => Ok(size),
       Some(Ok(None)) | None => Err(DecodeError::Invalid(Invalid::VariableInteger)),
     }
@@ -192,7 +190,7 @@ impl Walker {
         let bytes = self.read_variable_integer_bytes(first)?;
         let Ok(width) = index(first.leading_zeros().saturating_add(1));
 
-        match bytes.get(..width).map(decode_id) {
+        match bytes.get(..width).map(read_id) {
           Some(Ok(Some((id, _width)))) => Ok(id),
           Some(Ok(None)) | None => Err(DecodeError::Invalid(Invalid::ElementId)),
         }
@@ -204,9 +202,12 @@ impl Walker {
   fn find_top_level_id(&mut self) -> Result<u32, DecodeError> {
     iterate((&mut self.reader, 0u32), |(reader, scanned)| {
       Ok(match scanned {
-        ids::CLUSTER | ids::CUES | ids::INFO | ids::SEEK_HEAD | ids::TAGS | ids::TRACKS => {
-          Step::Halt(Ok(scanned))
-        }
+        identifiers::CLUSTER
+        | identifiers::CUES
+        | identifiers::INFO
+        | identifiers::SEEK_HEAD
+        | identifiers::TAGS
+        | identifiers::TRACKS => Step::Halt(Ok(scanned)),
         _ => match reader.read_u8() {
           Ok(byte) => Step::Again((reader, scanned.wrapping_shl(8) | u32::from(byte))),
           Err(fault) => Step::Halt(Err(DecodeError::from(fault))),

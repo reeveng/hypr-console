@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -231,7 +231,7 @@ fn generate(glyphs: &str) -> Result<String, Failure> {
   let mut output = String::new();
   writeln!(
     output,
-    "pub const MAX_NAME_LEN: ::console_core_api_compatibility::NativeSize = {};",
+    "pub const MAX_NAME_LEN: ::console_core_application_programming_interface_compatibility::NativeSize = {};",
     max_length.saturating_add(1)
   )?;
   writeln!(
@@ -283,6 +283,6 @@ fn main() -> Result<(), Failure> {
     None => include_str!("../data/glyphlist.txt").to_string(),
   };
   let packed = generate(&glyphs)?;
-  io::stdout().lock().write_all(packed.as_bytes())?;
+  io::Write::write_all(&mut io::stdout().lock(), packed.as_bytes())?;
   Ok(())
 }

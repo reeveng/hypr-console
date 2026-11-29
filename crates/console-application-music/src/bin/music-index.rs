@@ -9,7 +9,7 @@ use console_application_music::looking::{FileRevision, Song, TagState};
 use console_application_music::{album_art, albums, library, looking, review, scan, suggestions};
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
-use console_music_player::{loudness, tags};
+use console_music_service::{loudness, tags};
 
 #[derive(Clone, Copy)]
 enum Mode {

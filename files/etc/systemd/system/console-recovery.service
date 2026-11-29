@@ -24,7 +24,7 @@ ExecStartPre=-/usr/bin/systemctl reset-failed display-manager.service
 ExecStartPre=-/usr/bin/bootctl set-timeout-oneshot ""
 # The generation's word too, and on the last try the way back is armed again.
 # Only on the ordinary root, for the reason console-boot-started.service gives.
-ExecStartPre=-/usr/bin/sh -c 'test "$(/usr/bin/findmnt -no FSROOT /)" = /@ && exec /usr/local/bin/console boot-failed'
+ExecStartPre=-/usr/local/bin/console boot-failed-on-ordinary-root
 ExecStart=/usr/local/bin/recovery
 StandardInput=tty
 StandardOutput=tty

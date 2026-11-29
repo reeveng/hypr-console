@@ -48,7 +48,10 @@ pub fn run() -> Result<(), Unapplied> {
   checked(Program::SystemdSysusers, &[DAEMON_SETUP])?;
   checked(Program::SystemdTmpfiles, &["--create", DAEMON_SETUP])?;
   checked(Program::Systemctl, &["--system", "enable", "--now", SOCKET])?;
-  checked(Program::Nix, &["--store", "daemon", "store", "info"])?;
+  console_package_manager_nix::check_daemon_store().map_err(|fault| Unapplied::NixSetup {
+    command: String::from("nix --store daemon store info"),
+    diagnostic: fault.to_string(),
+  })?;
 
   println!("  {SOCKET} is ready");
 

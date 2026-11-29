@@ -4,9 +4,9 @@
 
 use std::ops::Range;
 
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{index, wrapped};
-use console_core_size::Size;
 
 use crate::boolcoder::BoolDecoder;
 use crate::frame::{Frame, FrameKind, MiGrid, MiInfo, MiPlace, Mv, Subsampling, filled};

@@ -1,8 +1,8 @@
 //! Halftone regions: a grid of gray values, each one a pattern from a dictionary laid on the page.
 
-use console_core_fax_images::Color;
+use console_core_facsimile_images::Color;
 use console_core_geometry::{Point, Size};
-use console_core_mq_decoding::Decoder as Arithmetic;
+use console_core_mq_decoding::Decoder;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -34,7 +34,7 @@ pub(crate) fn parse_patterns<'a>(
 ) -> Result<PatternHeader<'a>, DecodeError> {
   let flags = reader.byte()?;
   let coding = match flags & 1 {
-    0 => Coding::Arithmetic,
+    0 => Coding::Decoder,
     _ => Coding::Mmr,
   };
   let Ok(template) = Template::from_bits(flags.wrapping_shr(1));
@@ -68,7 +68,7 @@ pub(crate) fn decode_patterns(header: &PatternHeader<'_>) -> Result<Patterns, De
     Coding::Mmr => {
       let _read = mmr::decode(&mut collective, header.data)?;
     }
-    Coding::Arithmetic => decode_collective(&mut collective, header, size.width)?,
+    Coding::Decoder => decode_collective(&mut collective, header, size.width)?,
   }
 
   let mut bitmaps = Vec::new();
@@ -112,7 +112,7 @@ fn decode_collective(
 
   let Ok(bits) = header.template.context_bits();
   let mut contexts = arithmetic::contexts(bits)?;
-  let Ok(mut decoder) = Arithmetic::new(header.data);
+  let Ok(mut decoder) = Decoder::new(header.data);
   let settings = Settings {
     template: header.template,
     adaptive,
@@ -147,7 +147,7 @@ pub(crate) fn parse<'a>(reader: &mut Reader<'a>) -> Result<Header<'a>, DecodeErr
   let info = RegionInfo::parse(reader)?;
   let flags = reader.byte()?;
   let coding = match flags & 1 {
-    0 => Coding::Arithmetic,
+    0 => Coding::Decoder,
     _ => Coding::Mmr,
   };
   let Ok(template) = Template::from_bits(flags.wrapping_shr(1));
@@ -309,7 +309,7 @@ fn gray_scale(
   let mut values = vec![0u32; count];
   let Ok(bits) = header.template.context_bits();
   let mut contexts = arithmetic::contexts(bits)?;
-  let Ok(mut decoder) = Arithmetic::new(header.data);
+  let Ok(mut decoder) = Decoder::new(header.data);
   let Ok(adaptive) = header.template.usual_pixels();
   let settings = Settings {
     template: header.template,
@@ -332,7 +332,7 @@ fn gray_scale(
 
         consumed = consumed.saturating_add(used);
       }
-      Coding::Arithmetic => generic::decode(&mut plane, &mut decoder, &mut contexts, &settings)?,
+      Coding::Decoder => generic::decode(&mut plane, &mut decoder, &mut contexts, &settings)?,
     }
 
     match &previous {

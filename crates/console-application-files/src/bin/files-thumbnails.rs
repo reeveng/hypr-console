@@ -78,7 +78,7 @@ fn make(folder: &str) -> Result<(), Never> {
 
   let Ok(wanting) = wanting(Path::new(&folder), &store);
 
-  let Ok(cores) = console_concurrency::Cores::counted();
+  let Ok(cores) = console_operating_system_linux::cpu::cores();
   let every = console_concurrency::for_each(cores, &wanting, |(thing, kind)| {
     make_thumbnail(thing, kind, &store)
   });
@@ -154,7 +154,8 @@ fn make_thumbnail(thing: &Path, kind: &str, store: &Path) -> Result<(), Never> {
     address: &address_3,
     changed: &changed,
   };
-  let png = match thumbnails::drawn(thing, kind, Some(stamp)) {
+  let Ok(cores) = console_concurrency::Cores::one();
+  let png = match thumbnails::drawn(cores, thing, kind, Some(stamp)) {
     Ok(Some(png)) => png,
     Ok(None) => return Ok(()),
     Err(fault) => {

@@ -10,7 +10,6 @@ use console_core_character_maps::{
 };
 use console_core_font_metrics::attribute::Style;
 use console_core_font_metrics::{GlyphId, MetadataProvider};
-use console_core_glyph_names as glyph_names;
 use console_core_never::Never;
 use console_core_portable_document_syntax::object;
 use console_core_portable_document_syntax::object::Dict;
@@ -252,7 +251,7 @@ impl Type0Font {
 
         font_ref.charmap().map(character)
       }
-      FontType::Cff(c) => (match glyph_names::get_reverse(character) {
+      FontType::Cff(c) => (match console_core_glyph_names::get_reverse(character) {
         ::core::result::Result::Ok(_result_value) => ::core::option::Option::Some(_result_value),
         ::core::result::Result::Err(_impossible_variant) => match _impossible_variant {},
       })

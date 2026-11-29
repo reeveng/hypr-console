@@ -13,7 +13,7 @@ use super::{
 };
 use alloc::vec::Vec;
 use console_core_never::Never;
-use raw::{
+use read_fonts::{
   TableProvider,
   types::{F2Dot14, F26Dot6, Fixed, Point},
 };
@@ -504,7 +504,7 @@ mod tests {
         &font_program,
         crate::Scale {
           factor: ({
-            let Ok(value) = raw::types::Fixed::from_bits(scale);
+            let Ok(value) = read_fonts::types::Fixed::from_bits(scale);
             value
           }),
           ppem,

@@ -15,10 +15,10 @@
 //! the tree on a laptop and against `/usr/share/backgrounds` on the device.
 
 use console_core_external_programs::Program;
+use console_core_geometry::Size;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index, whole_u32};
-use console_core_size::Size;
 use console_operating_system_linux::program_lifetime::{TimedPipe, alongside};
 use std::os::fd::OwnedFd;
 use std::path::Path;
@@ -472,7 +472,7 @@ mod tests {
   fn a_fixture_frame_finishes_after_the_encoder_input_closes() -> Result<(), Unpainted> {
     let encoded = encode(
       &[128; 12],
-      console_core_size::Size {
+      console_core_geometry::Size {
         width: 2,
         height: 2,
       },

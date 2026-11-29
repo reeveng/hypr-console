@@ -1,0 +1,227 @@
+//! Standard Linux browser profile roots and Gecko's registered profile paths.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use console_core_never::Never;
+
+#[derive(Clone, Copy)]
+pub(super) enum Family {
+  Gecko,
+  Chromium,
+}
+
+impl Family {
+  fn filename(self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Self::Gecko => "places.sqlite",
+      Self::Chromium => "History",
+    })
+  }
+}
+
+pub(super) struct Profile {
+  pub family: Family,
+  pub database: PathBuf,
+}
+
+const GECKO_HOME: &[&str] = &[".librewolf", ".mozilla/firefox", ".zen", ".floorp"];
+const GECKO_CONFIG: &[&str] = &["librewolf", "mozilla/firefox", "firefox", "zen", "floorp"];
+const CHROMIUM_CONFIG: &[&str] = &[
+  "chromium",
+  "google-chrome",
+  "google-chrome-beta",
+  "google-chrome-canary",
+  "google-chrome-for-testing",
+  "google-chrome-unstable",
+  "BraveSoftware/Brave-Browser",
+  "microsoft-edge",
+  "vivaldi",
+  "opera",
+];
+const FLATPAK: &[(Family, &str)] = &[
+  (Family::Gecko, "io.gitlab.librewolf-community/.librewolf"),
+  (
+    Family::Gecko,
+    "io.gitlab.librewolf-community/config/librewolf",
+  ),
+  (Family::Gecko, "org.mozilla.firefox/.mozilla/firefox"),
+  (Family::Gecko, "org.mozilla.firefox/config/mozilla/firefox"),
+  (Family::Gecko, "app.zen_browser.zen/.zen"),
+  (Family::Gecko, "app.zen_browser.zen/config/zen"),
+  (Family::Chromium, "org.chromium.Chromium/config/chromium"),
+  (Family::Chromium, "com.google.Chrome/config/google-chrome"),
+  (
+    Family::Chromium,
+    "com.brave.Browser/config/BraveSoftware/Brave-Browser",
+  ),
+  (Family::Chromium, "com.microsoft.Edge/config/microsoft-edge"),
+  (Family::Chromium, "com.vivaldi.Vivaldi/config/vivaldi"),
+];
+
+#[cfg_attr(
+  dylint_lib = "explicit086_no_climbing_join",
+  expect(
+    explicit086_no_climbing_join,
+    reason = "all joined roots are fixed relative paths listed above"
+  )
+)]
+pub(super) fn find(home: &Path, config: &Path) -> Result<Vec<Profile>, Never> {
+  let flatpak = home.join(".var/app");
+  let standard_config = home.join(".config");
+  let roots = GECKO_HOME
+    .iter()
+    .map(|root| (Family::Gecko, home.join(root)))
+    .chain([config, &standard_config].into_iter().flat_map(|base| {
+      GECKO_CONFIG
+        .iter()
+        .map(move |root| (Family::Gecko, base.join(root)))
+        .chain(
+          CHROMIUM_CONFIG
+            .iter()
+            .map(move |root| (Family::Chromium, base.join(root))),
+        )
+    }))
+    .chain(
+      FLATPAK
+        .iter()
+        .map(|(family, root)| (*family, flatpak.join(root))),
+    );
+  let mut databases = BTreeMap::new();
+
+  for (family, root) in roots {
+    let Ok(()) = discover(&root, family, &mut databases);
+  }
+
+  Ok(databases.into_values().collect())
+}
+
+fn discover(
+  root: &Path,
+  family: Family,
+  found: &mut BTreeMap<PathBuf, Profile>,
+) -> Result<(), Never> {
+  let listed = match fs::read_dir(root) {
+    Ok(listed) => listed,
+    Err(fault) => {
+      let Ok(()) = missing(&fault);
+      return Ok(());
+    }
+  };
+
+  let Ok(()) = insert(root, family, found);
+
+  for profile in listed.flatten() {
+    let Ok(()) = insert(&profile.path(), family, found);
+  }
+
+  match family {
+    Family::Gecko => {
+      let Ok(paths) = registered(root);
+
+      for profile in paths {
+        let Ok(()) = insert(&profile, family, found);
+      }
+    }
+    Family::Chromium => {}
+  }
+
+  Ok(())
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit086_no_climbing_join",
+  expect(
+    explicit086_no_climbing_join,
+    reason = "Family::filename returns one of two fixed database filenames"
+  )
+)]
+fn insert(
+  root: &Path,
+  family: Family,
+  found: &mut BTreeMap<PathBuf, Profile>,
+) -> Result<(), Never> {
+  let Ok(filename) = family.filename();
+  let database = root.join(filename);
+
+  match fs::canonicalize(&database) {
+    Ok(canonical) => {
+      let _profile = found.entry(canonical.clone()).or_insert(Profile {
+        family,
+        database: canonical,
+      });
+    }
+    Err(fault) => {
+      let Ok(()) = missing(&fault);
+    }
+  }
+
+  Ok(())
+}
+
+fn registered(root: &Path) -> Result<Vec<PathBuf>, Never> {
+  let ini = match fs::read_to_string(root.join("profiles.ini")) {
+    Ok(ini) => ini,
+    Err(fault) => {
+      let Ok(()) = missing(&fault);
+      return Ok(Vec::new());
+    }
+  };
+
+  let mut paths = Vec::new();
+
+  for profile in ini
+    .split("\n[")
+    .filter_map(|block| block.trim_start_matches('[').strip_prefix("Profile"))
+  {
+    let path = profile
+      .lines()
+      .find_map(|line| line.trim().strip_prefix("Path="));
+
+    match path {
+      Some(written) => {
+        let Ok(at) = registered_path(root, Path::new(written));
+        paths.extend(at);
+      }
+      None => {}
+    }
+  }
+
+  Ok(paths)
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit086_no_climbing_join",
+  expect(
+    explicit086_no_climbing_join,
+    reason = "relative profile paths are joined only after rejecting parent components"
+  )
+)]
+fn registered_path(root: &Path, profile: &Path) -> Result<Option<PathBuf>, Never> {
+  Ok(match profile.is_absolute().then_some(()) {
+    Some(()) => Some(profile.to_path_buf()),
+    None => {
+      let accepted = !profile.as_os_str().is_empty()
+        && profile
+          .components()
+          .all(|part| matches!(part, Component::CurDir | Component::Normal(_)));
+
+      accepted.then(|| root.join(profile))
+    }
+  })
+}
+
+fn missing(fault: &std::io::Error) -> Result<(), Never> {
+  let absent = matches!(
+    fault.kind(),
+    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+  );
+
+  match absent.then_some(()) {
+    Some(()) => {}
+    None => console_core_logging::debug!("Habits browser profile discovery: {fault}"),
+  }
+
+  Ok(())
+}

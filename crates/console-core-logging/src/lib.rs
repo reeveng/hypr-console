@@ -1,8 +1,8 @@
 //! Library diagnostics carry a severity, the source module, and a message.
 //! Hosted programs write warnings and errors to stderr by default, which
-//! systemd services can collect in the journal. A host can install a sink and
+//! systemd services can collect in the journal. A host can install a destination and
 //! choose its minimum severity at startup. The first installation wins.
-//! Freestanding builds need a sink to emit diagnostics.
+//! Freestanding builds need a destination to emit diagnostics.
 
 #![no_std]
 #![cfg_attr(feature = "std", forbid(unsafe_code))]
@@ -55,7 +55,7 @@ impl fmt::Display for Record<'_> {
   }
 }
 
-pub struct Sink {
+pub struct LogDestination {
   pub minimum: Severity,
   pub write: fn(Record<'_>),
 }
@@ -65,7 +65,7 @@ pub struct Sink {
   dylint_lib = "explicit044_no_ambient_value",
   expect(
     explicit044_no_ambient_value,
-    reason = "libraries emit diagnostics to the one sink the process host installs at startup"
+    reason = "libraries emit diagnostics to the one destination the process host installs at startup"
   )
 )]
 #[cfg_attr(
@@ -75,14 +75,14 @@ pub struct Sink {
     reason = "the host installs one diagnostic destination for all the libraries in its process"
   )
 )]
-static INSTALLED: std::sync::OnceLock<&'static Sink> = std::sync::OnceLock::new();
+static INSTALLED: std::sync::OnceLock<&'static LogDestination> = std::sync::OnceLock::new();
 
 #[cfg(all(not(feature = "std"), target_has_atomic = "ptr"))]
 #[cfg_attr(
   dylint_lib = "explicit044_no_ambient_value",
   expect(
     explicit044_no_ambient_value,
-    reason = "libraries emit diagnostics to the one sink the process host installs at startup"
+    reason = "libraries emit diagnostics to the one destination the process host installs at startup"
   )
 )]
 #[cfg_attr(
@@ -92,30 +92,32 @@ static INSTALLED: std::sync::OnceLock<&'static Sink> = std::sync::OnceLock::new(
     reason = "the host installs one diagnostic destination for all the libraries in its process"
   )
 )]
-static INSTALLED: AtomicPtr<Sink> = AtomicPtr::new(null_mut());
+static INSTALLED: AtomicPtr<LogDestination> = AtomicPtr::new(null_mut());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AlreadyInstalled;
 
 impl fmt::Display for AlreadyInstalled {
   fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    to.write_str("a logging sink is already installed")
+    to.write_str("a logging destination is already installed")
   }
 }
 
 impl core::error::Error for AlreadyInstalled {}
 
 #[cfg(all(feature = "std", target_has_atomic = "ptr"))]
-pub fn install(sink: &'static Sink) -> Result<(), AlreadyInstalled> {
-  INSTALLED.set(sink).map_err(|_installed| AlreadyInstalled)
+pub fn install(destination: &'static LogDestination) -> Result<(), AlreadyInstalled> {
+  INSTALLED
+    .set(destination)
+    .map_err(|_installed| AlreadyInstalled)
 }
 
 #[cfg(all(not(feature = "std"), target_has_atomic = "ptr"))]
-pub fn install(sink: &'static Sink) -> Result<(), AlreadyInstalled> {
+pub fn install(destination: &'static LogDestination) -> Result<(), AlreadyInstalled> {
   INSTALLED
     .compare_exchange(
       null_mut(),
-      from_ref(sink).cast_mut(),
+      from_ref(destination).cast_mut(),
       Ordering::SeqCst,
       Ordering::SeqCst,
     )
@@ -124,7 +126,7 @@ pub fn install(sink: &'static Sink) -> Result<(), AlreadyInstalled> {
 }
 
 #[cfg(feature = "std")]
-const DEFAULT: Option<&Sink> = Some(&Sink {
+const DEFAULT: Option<&LogDestination> = Some(&LogDestination {
   minimum: Severity::Warning,
   write: |record| {
     let Ok(()) = stderr(record);
@@ -132,11 +134,11 @@ const DEFAULT: Option<&Sink> = Some(&Sink {
 });
 
 #[cfg(not(feature = "std"))]
-const DEFAULT: Option<&Sink> = None;
+const DEFAULT: Option<&LogDestination> = None;
 
 #[cfg(feature = "std")]
 fn stderr(record: Record<'_>) -> Result<(), Never> {
-  use std::io::Write as _;
+  use std::io::Write;
 
   match writeln!(std::io::stderr().lock(), "{record}") {
     Ok(()) => Ok(()),
@@ -145,31 +147,31 @@ fn stderr(record: Record<'_>) -> Result<(), Never> {
 }
 
 #[doc(hidden)]
-pub fn sink_for(severity: Severity) -> Result<Option<&'static Sink>, Never> {
+pub fn destination_for(severity: Severity) -> Result<Option<&'static LogDestination>, Never> {
   #[cfg(all(feature = "std", target_has_atomic = "ptr"))]
-  let sink = INSTALLED.get().copied().or(DEFAULT);
+  let destination = INSTALLED.get().copied().or(DEFAULT);
   #[cfg(all(not(feature = "std"), target_has_atomic = "ptr"))]
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
     expect(
       explicit058_contain_unsafe,
-      reason = "install only publishes immutable static sinks and never replaces an installed pointer"
+      reason = "install only publishes immutable static destinations and never replaces an installed pointer"
     )
   )]
-  let sink = {
+  let destination = {
     let installed = INSTALLED.load(Ordering::SeqCst);
-    // SAFETY: install only publishes shared references to immutable static sinks.
-    // A published sink is never replaced or freed.
+    // SAFETY: install only publishes shared references to immutable static destinations.
+    // A published destination is never replaced or freed.
     unsafe { installed.as_ref() }.or(DEFAULT)
   };
   #[cfg(not(target_has_atomic = "ptr"))]
-  let sink = DEFAULT;
+  let destination = DEFAULT;
 
-  Ok(sink.filter(|destination| severity >= destination.minimum))
+  Ok(destination.filter(|available| severity >= available.minimum))
 }
 
 #[doc(hidden)]
-pub fn emit(sink: &Sink, record: Record<'_>) -> Result<(), Never> {
+pub fn emit(destination: &LogDestination, record: Record<'_>) -> Result<(), Never> {
   #[cfg(all(feature = "std", target_os = "linux"))]
   match record.severity {
     Severity::Error => {
@@ -178,7 +180,7 @@ pub fn emit(sink: &Sink, record: Record<'_>) -> Result<(), Never> {
     Severity::Trace | Severity::Debug | Severity::Info | Severity::Warning => {}
   }
 
-  (sink.write)(record);
+  (destination.write)(record);
 
   Ok(())
 }
@@ -189,16 +191,16 @@ pub fn emit(sink: &Sink, record: Record<'_>) -> Result<(), Never> {
   dylint_lib = "explicit080_macro_budget",
   expect(
     explicit080_macro_budget,
-    reason = "one expansion captures the caller's module and evaluates formatting arguments only after the sink accepts the severity"
+    reason = "one expansion captures the caller's module and evaluates formatting arguments only after the destination accepts the severity"
   )
 )]
 macro_rules! report {
   ($severity:ident, $($message:tt)+) => {{
     let severity = $crate::Severity::$severity;
-    let Ok(destination) = $crate::sink_for(severity);
-    match destination {
-      Some(sink) => {
-        let Ok(()) = $crate::emit(sink, $crate::Record {
+    let Ok(selected) = $crate::destination_for(severity);
+    match selected {
+      Some(destination) => {
+        let Ok(()) = $crate::emit(destination, $crate::Record {
           severity,
           module: ::core::module_path!(),
           message: ::core::format_args!($($message)+),
@@ -280,8 +282,8 @@ mod tests {
   }
 
   #[test]
-  fn a_sink_receives_the_source_severity_and_message_at_its_threshold() {
-    static SINK: Sink = Sink {
+  fn a_destination_receives_the_source_severity_and_message_at_its_threshold() {
+    static DESTINATION: LogDestination = LogDestination {
       minimum: Severity::Warning,
       write: |record| {
         assert_eq!(record.severity, Severity::Warning);
@@ -291,13 +293,13 @@ mod tests {
       },
     };
 
-    let Ok(verbose) = sink_for(Severity::Info);
-    let Ok(warnings) = sink_for(Severity::Warning);
+    let Ok(verbose) = destination_for(Severity::Info);
+    let Ok(warnings) = destination_for(Severity::Warning);
     assert!(verbose.is_none());
     assert_eq!(warnings.is_some(), cfg!(feature = "std"));
 
-    assert_eq!(install(&SINK), Ok(()));
-    assert_eq!(install(&SINK), Err(AlreadyInstalled));
+    assert_eq!(install(&DESTINATION), Ok(()));
+    assert_eq!(install(&DESTINATION), Err(AlreadyInstalled));
 
     let evaluated = Cell::new(false);
     debug!("{:?}", evaluated.set(true));

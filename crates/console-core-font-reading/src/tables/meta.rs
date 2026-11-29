@@ -109,7 +109,6 @@ impl<'a> FontRead<'a> for ScriptLangTag<'a> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use font_test_data::meta as test_data;
 
   impl PartialEq<&str> for ScriptLangTag<'_> {
     fn eq(&self, other: &&str) -> bool {
@@ -136,7 +135,7 @@ mod tests {
   fn parse_simple() -> ::core::result::Result<(), crate::read::ReadError> {
     let table = MetadataTable::read(<crate::font_data::FontData<'_> as ::core::convert::From<
       &[::core::primitive::u8],
-    >>::from(test_data::SIMPLE_META_TABLE))?;
+    >>::from(font_test_data::meta::SIMPLE_META_TABLE))?;
     let Ok(data_maps) = table.data_maps();
     let rec1 = *match <[_]>::get(&*data_maps, 0) {
       ::core::option::Option::Some(indexed_value) => indexed_value,

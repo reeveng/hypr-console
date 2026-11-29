@@ -6,7 +6,7 @@ use std::process::Command;
 
 use console_core_external_programs::{Installed, Program, installed};
 use console_core_never::Never;
-use console_program_contract::{Command as EffectCommand, Executable};
+use console_program_contract::Executable;
 
 const TRASH: [&str; 2] = ["trash", "--"];
 
@@ -24,14 +24,14 @@ pub fn launch(entry: &Path) -> Result<Command, Never> {
   Ok(command)
 }
 
-pub fn trash_command(paths: &[String]) -> Result<EffectCommand, Never> {
+pub fn trash_command(paths: &[String]) -> Result<console_program_contract::Command, Never> {
   let arguments = TRASH
     .into_iter()
     .map(str::to_owned)
     .chain(paths.iter().cloned())
     .collect();
 
-  Ok(EffectCommand {
+  Ok(console_program_contract::Command {
     program: Executable::External(Program::Gio),
     arguments,
   })

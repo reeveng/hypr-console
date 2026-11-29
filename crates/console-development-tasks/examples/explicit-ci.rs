@@ -1,0 +1,648 @@
+use std::collections::{BTreeSet, VecDeque};
+use std::ffi::OsStr;
+use std::fs;
+use std::io;
+use std::io::{BufRead, BufReader};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, ExitStatus};
+
+use cargo_metadata::MetadataCommand;
+use console_concurrency::for_each;
+use console_core_external_programs::Program;
+use console_core_number_conversion::index;
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
+
+type Failure = Box<dyn std::error::Error + Send + Sync>;
+const TOOLCHAIN: &str = "nightly-2026-05-28";
+const RULES: &str = "tools/explicit-rust";
+const COLLECTOR: &str = "tools/explicit-rust/migration-collector/Cargo.toml";
+const HELP: &str = "explicit-ci audit BASE | explicit-ci portable BUILD_DIR";
+
+fn main() -> ExitCode {
+  let words: Vec<_> = std::env::args_os().skip(1).collect();
+  let subcommand = words.first().and_then(|word| word.to_str());
+  let result = match (subcommand, words.as_slice()) {
+    (Some("audit"), [_, base]) => audit(base),
+    (Some("portable"), [_, folder]) => portable(Path::new(folder)),
+    (Some("--help" | "-h"), [_]) => {
+      println!("{HELP}");
+      return ExitCode::SUCCESS;
+    }
+    (Some(_) | None, _) => {
+      eprintln!("{HELP}");
+      return ExitCode::from(2);
+    }
+  };
+
+  match result {
+    Ok(()) => ExitCode::SUCCESS,
+    Err(fault) => {
+      eprintln!("explicit-ci: {fault}");
+      ExitCode::FAILURE
+    }
+  }
+}
+
+fn workspace() -> Result<PathBuf, Failure> {
+  let above = Path::new(env!("CARGO_MANIFEST_DIR"))
+    .parent()
+    .and_then(Path::parent)
+    .ok_or_else(|| io::Error::other("the development tasks crate has no workspace parent"))?;
+  let root = above.canonicalize()?;
+
+  Ok(root)
+}
+
+fn cargo(root: &Path) -> Result<Command, Never> {
+  let Ok(mut command) = Program::Cargo.command();
+  command.current_dir(root).env("RUSTUP_TOOLCHAIN", TOOLCHAIN);
+
+  Ok(command)
+}
+
+fn git(root: &Path) -> Result<Command, Never> {
+  let Ok(mut command) = Program::Git.command();
+  command.current_dir(root);
+
+  Ok(command)
+}
+
+fn output(command: &mut Command) -> Result<Vec<u8>, Failure> {
+  let output = command.output()?;
+
+  match output.status.success().then_some(()) {
+    Some(()) => Ok(output.stdout),
+    None => {
+      let diagnostics = String::from_utf8(output.stderr)?;
+      Err(Box::new(io::Error::other(format!(
+        "{command:?} exited with {}\n{diagnostics}",
+        output.status
+      ))))
+    }
+  }
+}
+
+fn checked(command: &mut Command) -> Result<(), Failure> {
+  let status = command.status()?;
+
+  match status.success().then_some(()) {
+    Some(()) => Ok(()),
+    None => Err(Box::new(io::Error::other(format!(
+      "{command:?} exited with {status}"
+    )))),
+  }
+}
+
+fn portable(build: &Path) -> Result<(), Failure> {
+  let root = workspace()?;
+  let metadata = MetadataCommand::new()
+    .current_dir(&root)
+    .no_deps()
+    .other_options(vec!["--locked".to_owned()])
+    .exec()?;
+  let packages: Vec<_> = metadata
+    .packages
+    .iter()
+    .filter(|package| {
+      package
+        .metadata
+        .pointer("/console/portable")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+    })
+    .map(|package| package.name.as_str())
+    .collect();
+
+  match packages.as_slice() {
+    [] => {
+      return Err(Box::new(io::Error::other(
+        "Cargo metadata did not list any portable packages",
+      )));
+    }
+    [_, ..] => {}
+  }
+
+  let destination = std::path::absolute(build)?;
+
+  for (variant, flags) in [
+    (destination.join("default"), None),
+    (destination.join("all-features"), Some("--all-features")),
+  ] {
+    let facts = variant.join("facts");
+    let Ok(mut lint) = cargo(&root);
+    checked(
+      lint
+        .env("CONSOLE_ARCHITECTURE_FACTS", &facts)
+        .env("CARGO_TARGET_DIR", variant.join("target"))
+        .args([
+          "dylint",
+          "--quiet",
+          "--path",
+          RULES,
+          "--pattern",
+          "architecture_facts",
+          "--",
+          "--locked",
+          "--lib",
+        ])
+        .args(packages.iter().flat_map(|package| ["-p", *package]))
+        .args(flags),
+    )?;
+    let Ok(mut verify) = cargo(&root);
+    checked(
+      verify
+        .args([
+          "run",
+          "--locked",
+          "--quiet",
+          "--no-default-features",
+          "-p",
+          "console-architecture",
+          "--",
+          "--check-portable",
+        ])
+        .arg(facts),
+    )?;
+  }
+
+  Ok(())
+}
+
+struct Checkout {
+  root: PathBuf,
+  scratch: PathBuf,
+  baseline: PathBuf,
+}
+
+impl Drop for Checkout {
+  fn drop(&mut self) {
+    let Ok(mut detach) = git(&self.root);
+    let removed = checked(
+      detach
+        .args(["worktree", "remove", "--force"])
+        .arg(&self.baseline),
+    );
+
+    match (removed, fs::metadata(&self.baseline)) {
+      (Err(fault), Ok(_preserved)) => {
+        eprintln!(
+          "explicit-ci: could not remove {}: {fault}",
+          self.baseline.display()
+        );
+        return;
+      }
+      (Ok(()), _) => {}
+      (Err(_no_checkout), Err(_unavailable)) => {}
+    }
+
+    match fs::remove_dir_all(&self.scratch) {
+      Ok(()) => {}
+      Err(fault) => eprintln!(
+        "explicit-ci: could not remove {}: {fault}",
+        self.scratch.display()
+      ),
+    }
+  }
+}
+
+enum Scope {
+  Unchanged,
+  HeadOnly(Vec<String>),
+  Both {
+    head: Vec<String>,
+    baseline: Vec<String>,
+  },
+}
+
+fn changed(root: &Path, base: &OsStr) -> Result<(String, Vec<PathBuf>), Failure> {
+  let mut commit = base.to_os_string();
+  commit.push("^{commit}");
+  let Ok(mut resolve) = git(root);
+  let hash = output(
+    resolve
+      .args(["rev-parse", "--verify", "--end-of-options"])
+      .arg(commit),
+  )?;
+  let printed = String::from_utf8(hash)?;
+  let revision = printed.trim().to_owned();
+  let Ok(mut diff) = git(root);
+  let paths = output(diff.args([
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "-z",
+    &revision,
+    "HEAD",
+    "--",
+  ]))?;
+  let changed_paths = paths
+    .split(|byte| *byte == 0)
+    .filter(|path| !path.is_empty())
+    .map(|path| PathBuf::from(OsStr::from_bytes(path)))
+    .collect();
+
+  Ok((revision, changed_paths))
+}
+
+fn rust_source(path: &Path) -> Result<Option<()>, Never> {
+  Ok(match path.extension().and_then(OsStr::to_str) {
+    Some("rs" | "toml" | "lock") => Some(()),
+    Some(_) | None => None,
+  })
+}
+
+fn packages(root: &Path, paths: &[PathBuf]) -> Result<Vec<String>, Failure> {
+  let metadata = MetadataCommand::new()
+    .current_dir(root)
+    .env("RUSTUP_TOOLCHAIN", TOOLCHAIN)
+    .other_options(vec![
+      "--offline".to_owned(),
+      "--locked".to_owned(),
+      "--all-features".to_owned(),
+    ])
+    .exec()?;
+  let sources: Vec<_> = paths
+    .iter()
+    .filter(|path| {
+      let Ok(source) = rust_source(path);
+      source.is_some()
+    })
+    .collect();
+  let whole = sources
+    .iter()
+    .any(|path| path.as_path() == Path::new(".cargo/config.toml") || path.starts_with(RULES));
+  let affected: BTreeSet<_> = sources.iter().flat_map(|path| path.ancestors()).collect();
+  let members: BTreeSet<_> = metadata.workspace_members.iter().collect();
+  let mut packages: Vec<_> = metadata
+    .packages
+    .iter()
+    .filter_map(|package| {
+      let absolute = package.manifest_path.as_std_path().parent()?;
+      let relative = match absolute.strip_prefix(root) {
+        Ok(relative) => relative,
+        Err(_external_dependency) => return None,
+      };
+      let local = members.contains(&package.id)
+        || (package.source.is_none() && relative.starts_with("forks"));
+      (local && (whole || affected.contains(relative))).then(|| package.name.to_string())
+    })
+    .collect();
+  packages.sort_unstable();
+  packages.dedup();
+
+  Ok(packages)
+}
+
+fn prepare(checkout: &Checkout, paths: &[PathBuf]) -> Result<Scope, Failure> {
+  for root in [&checkout.root, &checkout.baseline] {
+    let Ok(mut fetch) = cargo(root);
+    checked(fetch.args(["fetch", "--locked", "--manifest-path", "Cargo.toml"]))?;
+  }
+
+  let Ok(cores) = console_operating_system_linux::cpu::cores();
+  let results = for_each(cores, &[&checkout.baseline, &checkout.root], |root| {
+    packages(root, paths)
+  })?;
+  let [baseline, discovered]: [_; 2] = results
+    .try_into()
+    .map_err(|_| io::Error::other("audit package discovery was incomplete"))?;
+  let head = discovered?;
+
+  match head.as_slice() {
+    [] => {
+      println!("No changed packages in the Explicit Rust audit.");
+      return Ok(Scope::Unchanged);
+    }
+    [_, ..] => {}
+  }
+
+  let previous = baseline?;
+
+  for root in [&checkout.root, &checkout.baseline] {
+    let Ok(mut fetch) = cargo(root);
+    checked(fetch.args([
+      "fetch",
+      "--locked",
+      "--manifest-path",
+      "tools/explicit-rust/Cargo.toml",
+    ]))?;
+    let Ok(mut verify) = cargo(root);
+    checked(verify.args([
+      "dylint",
+      "--lib",
+      "explicit012_safety_doc",
+      "--",
+      "--locked",
+      "-p",
+      "console-core-never",
+    ]))?;
+  }
+
+  let Ok(mut build) = cargo(&checkout.root);
+  checked(
+    build
+      .args([
+        "build",
+        "--locked",
+        "--manifest-path",
+        COLLECTOR,
+        "--bin",
+        "batch",
+        "--target-dir",
+      ])
+      .arg(checkout.scratch.join("target")),
+  )?;
+
+  Ok(match previous.as_slice() {
+    [] => Scope::HeadOnly(head),
+    [_, ..] => Scope::Both {
+      baseline: previous,
+      head,
+    },
+  })
+}
+
+fn run_audit(
+  command: &Path,
+  root: &Path,
+  destination: &Path,
+  packages: &[String],
+  baseline: Option<&Path>,
+) -> Result<ExitStatus, Failure> {
+  let mut run = Command::new(command);
+  run
+    .env("RUSTUP_TOOLCHAIN", TOOLCHAIN)
+    .current_dir(root)
+    .arg("audit")
+    .arg("--root")
+    .arg(root)
+    .arg("--output")
+    .arg(destination)
+    .args(packages.iter().flat_map(|package| ["--package", package]));
+
+  match baseline {
+    Some(report) => {
+      run.arg("--baseline").arg(report);
+    }
+    None => {}
+  }
+
+  let status = run.status()?;
+
+  Ok(status)
+}
+
+fn baseline(checkout: &Checkout, packages: &[String]) -> Result<PathBuf, Failure> {
+  let destination = checkout.scratch.join("baseline");
+  let command = checkout.scratch.join("target/debug/batch");
+  let status = run_audit(&command, &checkout.baseline, &destination, packages, None)?;
+
+  match status.code() {
+    Some(0 | 2) => {}
+    Some(_) | None => {
+      diagnostics(&destination, Diagnostic::Compiler)?;
+      return Err(Box::new(io::Error::other(format!(
+        "baseline audit exited with {status}"
+      ))));
+    }
+  }
+
+  let entries = fs::read_dir(&destination)?;
+  let mut reports = entries.collect::<Result<Vec<_>, _>>()?;
+  reports.sort_by_key(fs::DirEntry::file_name);
+  let located = reports
+    .into_iter()
+    .filter(|entry| entry.file_name().as_encoded_bytes().starts_with(b"run-"))
+    .map(|entry| entry.path().join("remaining.json"))
+    .find(|path| matches!(fs::metadata(path), Ok(metadata) if metadata.is_file()))
+    .ok_or_else(|| io::Error::other("baseline audit produced no remaining.json"))?;
+
+  Ok(located)
+}
+
+#[derive(Clone, Copy)]
+enum Diagnostic {
+  Compiler,
+  Regression,
+}
+
+impl Diagnostic {
+  fn matches(self, path: &Path) -> Result<Option<()>, Never> {
+    let matching = match self {
+      Self::Compiler => path.extension() == Some(OsStr::new("stderr")),
+      Self::Regression => path.file_name() == Some(OsStr::new("regressions.json")),
+    };
+
+    Ok(matching.then_some(()))
+  }
+
+  fn print(self, file: fs::File) -> io::Result<()> {
+    let reader = BufReader::new(file);
+
+    match self {
+      Self::Regression => {
+        for line in reader.lines().take(160) {
+          let text = line?;
+          eprintln!("{text}");
+        }
+      }
+      Self::Compiler => {
+        let Ok(limit) = index(60_u32);
+        let mut tail = VecDeque::with_capacity(60);
+
+        for line in reader.lines() {
+          match (tail.len() == limit).then_some(()) {
+            Some(()) => {
+              let _oldest = tail.pop_front();
+            }
+            None => {}
+          }
+
+          let text = line?;
+          tail.push_back(text);
+        }
+
+        for line in tail {
+          eprintln!("{line}");
+        }
+      }
+    }
+
+    Ok(())
+  }
+}
+
+fn diagnostics(root: &Path, kind: Diagnostic) -> Result<(), Failure> {
+  let Ok(files) = console_core_directory_listing::files(root);
+
+  for path in files {
+    let Ok(matching) = kind.matches(&path);
+
+    match matching {
+      Some(()) => {
+        eprintln!("{}", path.display());
+        let file = fs::File::open(path)?;
+        kind.print(file)?;
+      }
+      None => {}
+    }
+  }
+
+  Ok(())
+}
+
+fn compare(
+  checkout: &Checkout,
+  head: &[String],
+  baseline: Option<PathBuf>,
+) -> Result<(), Failure> {
+  let destination = checkout.root.join("target/explicit-ci");
+  let command = checkout.scratch.join("target/debug/batch");
+  let status = run_audit(
+    &command,
+    &checkout.root,
+    &destination,
+    head,
+    baseline.as_deref(),
+  )?;
+
+  match status.code() {
+    Some(0) => return Ok(()),
+    Some(1) => diagnostics(&destination, Diagnostic::Compiler)?,
+    Some(2) => diagnostics(&destination, Diagnostic::Regression)?,
+    Some(_) | None => {}
+  }
+
+  Err(Box::new(io::Error::other(format!(
+    "changed package audit exited with {status}"
+  ))))
+}
+
+struct Audit;
+
+enum State {
+  Preparing,
+  BuildingBaseline(Vec<String>),
+  Comparing,
+  Finished(Result<(), Failure>),
+}
+
+enum Effect {
+  Prepare,
+  Baseline(Vec<String>),
+  Compare(Vec<String>, Option<PathBuf>),
+}
+
+enum Reply {
+  Prepared(Result<Scope, Failure>),
+  Baseline(Result<PathBuf, Failure>),
+  Compared(Result<(), Failure>),
+}
+
+impl EffectDependencies for Effect {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(&[Service::Process, Service::FileSystem])
+  }
+}
+
+impl SingleEffectMachine for Audit {
+  type Input = ();
+  type State = State;
+  type Request = Reply;
+  type Effect = Effect;
+
+  fn initialize(_: &(), _: Option<State>) -> Result<SingleTransition<State, Effect>, Never> {
+    Ok(SingleTransition {
+      state: State::Preparing,
+      effect: Some(Effect::Prepare),
+    })
+  }
+
+  fn handle(state: State, reply: Reply) -> Result<SingleTransition<State, Effect>, Never> {
+    let (next, effect) = match (state, reply) {
+      (State::Preparing, Reply::Prepared(Ok(Scope::Unchanged))) => {
+        (State::Finished(Ok(())), None)
+      }
+      (State::Preparing, Reply::Prepared(Ok(Scope::HeadOnly(head)))) => {
+        (State::Comparing, Some(Effect::Compare(head, None)))
+      }
+      (State::Preparing, Reply::Prepared(Ok(Scope::Both { head, baseline }))) => (
+        State::BuildingBaseline(head),
+        Some(Effect::Baseline(baseline)),
+      ),
+      (State::BuildingBaseline(head), Reply::Baseline(Ok(report))) => {
+        (State::Comparing, Some(Effect::Compare(head, Some(report))))
+      }
+      (State::Preparing, Reply::Prepared(Err(fault)))
+      | (State::BuildingBaseline(_), Reply::Baseline(Err(fault))) => {
+        (State::Finished(Err(fault)), None)
+      }
+      (State::Comparing, Reply::Compared(result)) => (State::Finished(result), None),
+      (
+        unchanged @ (State::Preparing
+        | State::BuildingBaseline(_)
+        | State::Comparing
+        | State::Finished(_)),
+        Reply::Prepared(_) | Reply::Baseline(_) | Reply::Compared(_),
+      ) => (unchanged, None),
+    };
+
+    Ok(SingleTransition {
+      state: next,
+      effect,
+    })
+  }
+}
+
+fn audit(base: &OsStr) -> Result<(), Failure> {
+  let root = workspace()?;
+  let (revision, paths) = changed(&root, base)?;
+
+  match paths.as_slice() {
+    [] => return Ok(()),
+    [_, ..] => {}
+  }
+
+  let Ok(configured) = console_core_temporary_directories::configured_root();
+  let scratch = match configured {
+    Some(parent) => console_core_temporary_directories::private_under(&parent, "explicit-ci")?,
+    None => {
+      let parent = root.join("target/explicit-ci-worktrees");
+      fs::create_dir_all(&parent)?;
+      console_core_temporary_directories::private_under(&parent, "explicit-ci")?
+    }
+  };
+  let checkout = Checkout {
+    root,
+    baseline: scratch.join("base"),
+    scratch,
+  };
+  let Ok(mut attach) = git(&checkout.root);
+  checked(
+    attach
+      .args(["worktree", "add", "--quiet", "--detach"])
+      .arg(&checkout.baseline)
+      .arg(revision),
+  )?;
+  let Ok(turn) = Audit::initialize(&(), None);
+
+  match Audit::run_effects(
+    turn,
+    3,
+    &mut (&checkout, paths),
+    |(held, changes), effect| match effect {
+      Effect::Prepare => Reply::Prepared(prepare(held, changes)),
+      Effect::Baseline(packages) => Reply::Baseline(baseline(held, &packages)),
+      Effect::Compare(head, report) => Reply::Compared(compare(held, &head, report)),
+    },
+  ) {
+    Ok(State::Finished(result)) => result,
+    Ok(State::Preparing | State::BuildingBaseline(_) | State::Comparing)
+    | Err(SingleTransition { .. }) => Err(Box::new(io::Error::other(
+      "the Explicit Rust audit did not finish",
+    ))),
+  }
+}

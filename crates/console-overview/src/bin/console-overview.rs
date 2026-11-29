@@ -15,12 +15,12 @@ use console_core_internal_programs::OVERVIEW_SHOW;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_shapes::Pixels;
-use console_draw_painting::{self as painting, Frame, Run};
+use console_draw_painting::{Frame, Run};
 use console_draw_surface::{
   Activation, Anchor, Closed, Keyboard, KeyboardEvent, Keysym, Margin, PointerEvent, Room,
   Surface, SurfaceError, Under, Wanted,
 };
-use console_events::ipc::{Client as Ipc, Reply, Request, Trace, Workspace};
+use console_events::ipc::{Reply, Request, Trace, Workspace};
 use console_onscreen::{OVERVIEW, OVERVIEW_EDGE};
 use console_overview::{
   Choosing, Chose, Dragged, EDGE, Hit, HorizontalPixels, Key, Measure, Overview, PlaceId, Scene,
@@ -36,7 +36,7 @@ impl Measure for TextMetrics {
     let Ok(font) = style.font();
     let Ok(weight) = style.weight();
 
-    painting::measure_text(
+    console_draw_painting::measure_text(
       Run {
         said,
         weight,
@@ -648,7 +648,7 @@ enum Observation {
 }
 
 fn recent_snapshot() -> Result<Option<Snapshot>, Never> {
-  let mut client = match Ipc::session(Trace::Quiet) {
+  let mut client = match console_events::ipc::Client::session(Trace::Quiet) {
     Ok(client) => client,
     Err(_relay_unavailable) => return Ok(None),
   };
@@ -872,7 +872,7 @@ fn paint(
   };
 
   surface.draw(|pixels, device, _scale| {
-    match painting::onto(pixels, Frame { device, points }, shapes) {
+    match console_draw_painting::onto(pixels, Frame { device, points }, shapes) {
       Ok(()) => {}
       Err(why) => eprintln!("console-overview: {why}"),
     }

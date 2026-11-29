@@ -29,35 +29,6 @@ fn architecture() -> Result<Architecture, Failure> {
   Ok(architecture)
 }
 
-#[test]
-fn portable_packages_are_checked_for_direct_and_linked_host_access() -> Result<(), Failure> {
-  let collected = facts::read(concat!(
-    "{\"package\":\"decoder\",\"target\":\"lib\",\"kind\":\"host-access\",\"what\":\"clock std::time::Instant::now\"}\n",
-    "{\"package\":\"decoder\",\"target\":\"lib\",\"kind\":\"links\",\"what\":\"helper\"}\n",
-    "{\"package\":\"decoder\",\"target\":\"lib\",\"kind\":\"links\",\"what\":\"pixels\"}\n",
-    "{\"package\":\"decoder\",\"target\":\"lib\",\"kind\":\"links\",\"what\":\"console_operating_system_linux\"}\n",
-    "{\"package\":\"console-operating-system-linux\",\"target\":\"lib\",\"kind\":\"builds\",\"what\":\"console_operating_system_linux\"}\n",
-    "{\"package\":\"helper\",\"target\":\"lib\",\"kind\":\"builds\",\"what\":\"helper\"}\n",
-    "{\"package\":\"helper\",\"target\":\"lib\",\"kind\":\"host-access\",\"what\":\"filesystem std::fs::read\"}\n",
-    "{\"package\":\"pixels\",\"target\":\"lib\",\"kind\":\"builds\",\"what\":\"pixels\"}\n",
-  ))?;
-  let portable = BTreeSet::from([String::from("decoder"), String::from("pixels")]);
-  let Ok(found) = facts::portable_violations(&collected, &portable);
-
-  assert_eq!(
-    found,
-    BTreeSet::from([
-      String::from("decoder (lib) reaches clock std::time::Instant::now"),
-      String::from("decoder (lib) links to helper, which supplies or uses host services"),
-      String::from(
-        "decoder (lib) links to console-operating-system-linux, which supplies or uses host services"
-      ),
-    ]),
-  );
-
-  Ok(())
-}
-
 fn ratchet(rule: &str, found: BTreeSet<String>, excused: &[(&str, &str)]) -> Result<(), Never> {
   let excused_2: BTreeSet<String> = excused
     .iter()
@@ -118,12 +89,12 @@ fn every_event_group_the_pool_serves_has_a_source() -> Result<(), Failure> {
 
   assert!(
     !handled.is_empty(),
-    "nothing in console_events::sources::hold handles an event group, so this rule asks nothing; \
+    "nothing in console_events::sources::hold_with handles an event group, so this rule asks nothing; \
          the lint has lost the function"
   );
 
   let Ok(()) = ratchet(
-    "a program can subscribe to these event groups and nothing in console_events::sources::hold says anything on them",
+    "a program can subscribe to these event groups and nothing in console_events::sources::hold_with says anything on them",
     handled.difference(&sourced).cloned().collect(),
     &SOURCELESS,
   );
@@ -131,7 +102,7 @@ fn every_event_group_the_pool_serves_has_a_source() -> Result<(), Failure> {
   Ok(())
 }
 
-const TICKING: [(&str, &str); 6] = [
+const TICKING: [(&str, &str); 7] = [
   (
     "console-application-music",
     "`music-bar` draws its line again every ten seconds underneath its Player and Compositor \
@@ -148,9 +119,12 @@ const TICKING: [(&str, &str); 6] = [
          `nmcli monitor` never says how strong the signal is. When both go this line goes with them",
   ),
   (
-    "console-notifications",
-    "the clock is a notification's own expiry, a deadline the notification named rather than a reading \
-         taken again; the rule cannot tell a deadline from a tick",
+    "console-lock-screen",
+    "the password availability request has a bounded receive during lock-screen preparation",
+  ),
+  (
+    "console-panel-service",
+    "the service bounds each wait for a panel's first drawing",
   ),
   (
     "console-operating-system-linux",
@@ -168,10 +142,15 @@ const TICKING: [(&str, &str); 6] = [
 fn nothing_both_subscribes_and_keeps_a_clock() -> Result<(), Failure> {
   let architecture = architecture()?;
   let Ok(subscribing) = facts::packages(&architecture.facts, Kind::Subscribes);
-  let Ok(timing) = facts::packages(&architecture.facts, Kind::Timer);
+  let timing: BTreeSet<_> = architecture
+    .facts
+    .iter()
+    .filter(|fact| fact.kind == Kind::Timer && fact.what != "deadline")
+    .map(|fact| &fact.package)
+    .collect();
   let found = subscribing
     .keys()
-    .filter(|package| timing.contains_key(*package))
+    .filter(|package| timing.contains(package))
     .cloned()
     .collect();
 

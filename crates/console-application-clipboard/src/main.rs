@@ -6,7 +6,7 @@ use console_application_clipboard::{
 };
 use console_core_internal_programs::{CLIPBOARD_COPY_PNG, CLIPBOARD_COPY_TEXT};
 use console_core_number_conversion::fitted;
-use console_panel::card::{Panel, opened};
+use console_panel_user_interface::card::{Panel, opened};
 
 const COPY_TEXT: &str = CLIPBOARD_COPY_TEXT.spelling;
 const COPY_PNG: &str = CLIPBOARD_COPY_PNG.spelling;

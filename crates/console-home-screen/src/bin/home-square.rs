@@ -31,8 +31,8 @@ use std::sync::mpsc::{self, SyncSender, TrySendError};
 use console_core_arguments::{Command, Operands, Reason, ValidationError, read};
 use console_core_never::Never;
 use console_onscreen::PadInput;
-use console_panel::page::{ActionOutcome, Aside, Handler, Page, Row, Rows};
-use console_panel::{picker, surface};
+use console_panel_user_interface::page::{ActionOutcome, Aside, Handler, Page, Row, Rows};
+use console_panel_user_interface::{picker, surface};
 
 const MOVE: &str = "Move";
 const OFF: &str = "Remove from Home Screen";

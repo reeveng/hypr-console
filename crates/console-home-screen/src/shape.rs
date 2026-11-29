@@ -31,7 +31,7 @@
 //! three down on a panel held wide is three across and five down on the same
 //! panel stood on its end, and a person who turns the device and changes the
 //! grid is saying what this way up should be rather than correcting the other
-//! one -- the argument `console-settings`' `size` makes for the scale, and the
+//! one -- the argument `console-application-settings`' `size` makes for the scale, and the
 //! same two shapes. The wide one keeps the file it always had, because that is
 //! the grid everybody chose before a screen could be turned.
 //!

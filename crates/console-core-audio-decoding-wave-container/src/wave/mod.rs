@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 
 use console_core_audio_decoding_interfaces::codecs::CodecParameters;
 use console_core_audio_decoding_interfaces::errors::{
-  Error, Result as Fallible, decode_error, end_of_stream_error, unsupported_error,
+  Error, decode_error, end_of_stream_error, unsupported_error,
 };
 use console_core_audio_decoding_interfaces::formats::prelude::*;
 use console_core_audio_decoding_interfaces::meta::{
@@ -53,7 +53,10 @@ fn any_tag(tag: [u8; 4]) -> Result<Option<[u8; 4]>, Never> {
   Ok(Some(tag))
 }
 
-fn read_value(source: &mut MediaSourceStream, len: u32) -> Fallible<Vec<u8>> {
+fn read_value(
+  source: &mut MediaSourceStream,
+  len: u32,
+) -> console_core_audio_decoding_interfaces::errors::Result<Vec<u8>> {
   let value = source.read_prefix(u64::from(len))?;
 
   let read =
@@ -65,7 +68,10 @@ fn read_value(source: &mut MediaSourceStream, len: u32) -> Fallible<Vec<u8>> {
   }
 }
 
-fn read_info(source: &mut MediaSourceStream, len: u32) -> Fallible<MetadataRevision> {
+fn read_info(
+  source: &mut MediaSourceStream,
+  len: u32,
+) -> console_core_audio_decoding_interfaces::errors::Result<MetadataRevision> {
   let Ok(mut chunks) = Chunks::new(len, ByteOrder::Little);
   let Ok(mut builder) = MetadataBuilder::new();
 
@@ -100,7 +106,11 @@ struct Header {
 }
 
 impl Header {
-  fn read_format(&mut self, source: &mut MediaSourceStream, len: u32) -> Fallible<()> {
+  fn read_format(
+    &mut self,
+    source: &mut MediaSourceStream,
+    len: u32,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<()> {
     let format = WaveFormat::parse(source, len)?;
     let packet_info = format.packet_info()?;
 
@@ -114,7 +124,11 @@ impl Header {
     )
   }
 
-  fn read_fact(&mut self, source: &mut MediaSourceStream, len: u32) -> Fallible<()> {
+  fn read_fact(
+    &mut self,
+    source: &mut MediaSourceStream,
+    len: u32,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<()> {
     match len {
       4 => (),
       _ => return decode_error("wav: malformed fact chunk"),
@@ -127,7 +141,11 @@ impl Header {
     Ok(())
   }
 
-  fn read_list(&mut self, source: &mut MediaSourceStream, len: u32) -> Fallible<()> {
+  fn read_list(
+    &mut self,
+    source: &mut MediaSourceStream,
+    len: u32,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<()> {
     let body_len = len
       .checked_sub(4)
       .ok_or(Error::DecodeError("wav: malformed list chunk"))?;
@@ -171,7 +189,10 @@ impl QueryDescriptor for WavReader {
 }
 
 impl FormatReader for WavReader {
-  fn try_new(mut source: MediaSourceStream, _options: &FormatOptions) -> Fallible<Self> {
+  fn try_new(
+    mut source: MediaSourceStream,
+    _options: &FormatOptions,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<Self> {
     let marker = source.read_quad_bytes()?;
 
     match marker {
@@ -240,7 +261,7 @@ impl FormatReader for WavReader {
     unsupported_error("wav: missing data chunk")
   }
 
-  fn next_packet(&mut self) -> Fallible<Packet> {
+  fn next_packet(&mut self) -> console_core_audio_decoding_interfaces::errors::Result<Packet> {
     self.stream.next_packet()
   }
 
@@ -258,7 +279,11 @@ impl FormatReader for WavReader {
     Ok(std::slice::from_ref(&self.stream.track))
   }
 
-  fn seek(&mut self, _mode: SeekMode, to: SeekTo) -> Fallible<SeekedTo> {
+  fn seek(
+    &mut self,
+    _mode: SeekMode,
+    to: SeekTo,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<SeekedTo> {
     self.stream.seek(to)
   }
 

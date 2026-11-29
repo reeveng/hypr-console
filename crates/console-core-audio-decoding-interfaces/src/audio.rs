@@ -213,7 +213,6 @@ impl SignalSpec {
     Self::new(rate, value_1)
   }
 
-  /// Describes ordered sample lanes without assigning speaker positions.
   pub fn new_discrete(
     rate: u32,
     count: core::num::NonZeroU32,

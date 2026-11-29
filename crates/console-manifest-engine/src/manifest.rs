@@ -43,7 +43,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use console_core_ini_files::{heading, without_a_comment};
+use console_core_initialization_files::{heading, without_a_comment};
 use console_core_never::Never;
 
 use crate::unapplied::Unapplied;

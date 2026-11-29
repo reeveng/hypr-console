@@ -1,6 +1,6 @@
-use console_core_point::Point;
-use console_core_size::Size;
-use console_core_transform::AffineTransform;
+use console_core_geometry::AffineTransform;
+use console_core_geometry::Point;
+use console_core_geometry::Size;
 use core::f64;
 
 use crate::{Error, Stream};

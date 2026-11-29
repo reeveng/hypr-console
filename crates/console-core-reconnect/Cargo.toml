@@ -9,6 +9,10 @@ license.workspace = true
 name = "console_core_reconnect"
 path = "src/lib.rs"
 
+[features]
+default = ["host"]
+host = []
+
 [dependencies]
 console-core-never.workspace = true
 console-core-schedules.workspace = true

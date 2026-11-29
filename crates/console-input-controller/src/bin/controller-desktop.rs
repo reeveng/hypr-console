@@ -45,12 +45,12 @@ use rustix::event::{Nsecs, PollFd, PollFlags, Secs, Timespec, poll};
 use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 use rustix::pipe::{PipeFlags, pipe_with};
 
+use console_central_processing_unit_boost::{Boost, HighPowerMode};
 use console_compositor::events::CompositorEvent;
 use console_core_atomic_writes::Stored;
 use console_core_internal_programs::InternalProgram;
 use console_core_iteration::Step;
 use console_core_never::Never;
-use console_cpu_boost::{Boost, HighPowerMode};
 use console_input_bindings::moved::Rebound;
 use console_input_controller::actions::{self, Table};
 use console_input_controller::binds::{self, KeyBinding};
@@ -62,11 +62,9 @@ use console_input_controller::finding::{DeviceInfo, describe};
 use console_input_controller::mode::{Focused, Mode, WakeState};
 use console_input_controller::reading::{From, POLL, Ranges, Wake};
 use console_input_controller::turning::{Closed, Plugged, READ, Took, Turning};
-use console_input_event_devices::{
-  AbsoluteAxisCode, BusType, Device, InputEvent, InputId, RelativeAxisCode, Setup, Unmade,
-  VirtualDevice,
-};
+use console_input_event_devices::{AbsoluteAxisCode, BusType, InputEvent, RelativeAxisCode};
 use console_input_gamepad::axis::Range;
+use console_operating_system_linux::input::{Device, InputId, Setup, Unmade, VirtualDevice};
 use console_program_contract::EventGroup;
 use console_program_lifetime::{Detached, let_go, threads};
 use console_response_times::{Note, Wait};
@@ -175,7 +173,7 @@ fn main() -> std::process::ExitCode {
   }
 
   let Ok(was_awake) = WakeState::detect();
-  let Ok(hurrying) = HighPowerMode::of(Path::new(console_cpu_boost::CPUS));
+  let Ok(hurrying) = HighPowerMode::of(Path::new(console_central_processing_unit_boost::CPUS));
   let desktop = Desktop {
     out,
     machine,
@@ -416,7 +414,7 @@ fn plugging(bindings: Option<&Path>) -> Result<Option<OwnedFd>, Never> {
     }
   };
 
-  let input = console_input_event_devices::device::INPUT;
+  let input = console_operating_system_linux::input::device::INPUT;
 
   match inotify::add_watch(&listening, input, WatchFlags::CREATE | WatchFlags::ATTRIB) {
     Ok(_) => {}
@@ -1217,7 +1215,7 @@ fn run(arguments: &[String]) -> Result<Option<Detached>, Never> {
   let Ok(panel) = resident_panel(program);
 
   match panel {
-    Some(who) => match console_panel::handoff::open_resident((who, "pad"), rest) {
+    Some(who) => match console_panel_user_interface::handoff::open_resident((who, "pad"), rest) {
       Ok(()) => return Ok(None),
       Err(fault) => {
         console_core_logging::debug!("opening {who} through its launcher: {fault}");

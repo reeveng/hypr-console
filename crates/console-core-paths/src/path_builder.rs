@@ -89,8 +89,8 @@ impl PathBuilder {
     )
   )]
   pub fn with_capacity(
-    verbs_capacity: ::console_core_api_compatibility::NativeSize,
-    points_capacity: ::console_core_api_compatibility::NativeSize,
+    verbs_capacity: ::console_core_application_programming_interface_compatibility::NativeSize,
+    points_capacity: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<Self, console_core_never::Never> {
     Ok(PathBuilder {
       verbs: Vec::with_capacity(verbs_capacity.min(65_536)),
@@ -179,8 +179,10 @@ impl PathBuilder {
   )]
   pub fn len(
     &self,
-  ) -> core::result::Result<::console_core_api_compatibility::NativeSize, console_core_never::Never>
-  {
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    console_core_never::Never,
+  > {
     Ok(self.verbs.len())
   }
 

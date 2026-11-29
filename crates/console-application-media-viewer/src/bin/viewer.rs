@@ -16,7 +16,8 @@
 use std::process::ExitCode;
 
 use console_application_media_viewer::card::{COMMAND, Worth};
-use console_panel::card::{App, open_app, refusal};
+use console_panel_user_interface::card::{App, open_app, refusal};
+use console_program_lifetime::threads::Exit;
 
 fn main() -> ExitCode {
   let asked: Vec<String> = std::env::args().skip(1).collect();
@@ -33,17 +34,28 @@ fn main() -> ExitCode {
   match worth {
     Worth::None => ExitCode::SUCCESS,
     Worth::Opening => {
-      let Ok(code) = open_app(
-        &asked,
-        App {
-          who: console_application_media_viewer::WHO,
-          command: COMMAND,
-          card: console_application_media_viewer::card,
-        },
-      );
+      let ended = console_operating_system_linux::cpu::provide(|cores| {
+        let Ok(code) = open_app(
+          &asked,
+          App {
+            who: console_application_media_viewer::WHO,
+            command: COMMAND,
+            card: |arguments: &[String]| console_application_media_viewer::card(arguments, cores),
+          },
+        );
 
+        Exit::<_, console_core_never::Never>::Success(code)
+      });
       let Ok(()) = console_core_places::session::forget();
-      code
+
+      match ended {
+        Exit::Success(code) => code,
+        Exit::Failure(cause) => {
+          console_core_logging::warn!("viewer: {cause}");
+
+          ExitCode::FAILURE
+        }
+      }
     }
   }
 }

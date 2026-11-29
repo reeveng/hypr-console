@@ -1,4 +1,4 @@
-pub const MAX_NAME_LEN: ::console_core_api_compatibility::NativeSize = 40;
+pub const MAX_NAME_LEN: ::console_core_application_programming_interface_compatibility::NativeSize = 40;
 
 #[rustfmt::skip]
 static AGL_TRIE: [u8; 54791] = [

@@ -12,8 +12,6 @@ use crate::codes::{EventType, SynchronizationCode};
 
 pub const LONG: u32 = 24;
 
-pub(crate) const EMPTY_BATCH: [u8; 64 * 24] = [0; 64 * 24];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputEvent {
   pub kind: EventType,

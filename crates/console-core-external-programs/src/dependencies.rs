@@ -76,7 +76,6 @@ const DESKTOP: &[(Kind, &str)] = &[
 const HANDHELD: &[(Kind, &str)] = &[
   (Executable, "/usr/bin/bootctl"),
   (Executable, "/usr/bin/chown"),
-  (Executable, "/usr/bin/findmnt"),
   (Executable, "/usr/bin/sh"),
   (Executable, "/usr/bin/sudo"),
   (Executable, "/usr/bin/systemd-sysusers"),

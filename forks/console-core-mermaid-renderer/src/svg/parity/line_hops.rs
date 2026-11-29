@@ -8,8 +8,8 @@ use crate::model::LayoutPoint;
 use crate::resources::OperationWorkMeter;
 #[cfg(test)]
 use crate::resources::{RenderResourcePolicy, ResourceLimitId};
-use console_core_line::LineSegment;
-use console_core_point::Point;
+use console_core_geometry::LineSegment;
+use console_core_geometry::Point;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, BinaryHeap, HashMap};
 
@@ -589,7 +589,7 @@ fn segment_intersection(
     segment_b: Segment<'_>,
 ) -> Option<SegmentIntersection> {
     let first = LineSegment::from(segment_a);
-    let Ok(crossing) = first.crossing(<::console_core_line::LineSegment<::core::primitive::f64> as ::core::convert::From<crate::svg::parity::line_hops::Segment<'_>>>::from(segment_b));
+    let Ok(crossing) = first.crossing(<::console_core_geometry::LineSegment<::core::primitive::f64> as ::core::convert::From<crate::svg::parity::line_hops::Segment<'_>>>::from(segment_b));
     let crossing_2 = crossing?;
     let first_fraction = crossing_2.first_fraction;
     let second_fraction = crossing_2.second_fraction;

@@ -4,7 +4,7 @@
 //! A simple 2D vector.
 
 use console_core_never::Never;
-use console_core_vector::Vector2;
+use console_core_geometry::Vector2;
 use core::fmt;
 use core::iter::Sum;
 use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};

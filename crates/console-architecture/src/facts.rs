@@ -4,7 +4,7 @@
 //! where what a fact means is decided; this is the reading of them, and the
 //! questions asked of them twice or more.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use console_core_never::Never;
 use console_core_words::Words;
@@ -15,6 +15,8 @@ pub enum Kind {
   Builds,
   #[words(word = "links")]
   Links,
+  #[words(word = "direct-link")]
+  DirectLink,
   #[words(word = "runs")]
   Runs,
   #[words(word = "starts")]
@@ -41,9 +43,10 @@ pub enum Kind {
   HostAccess,
 }
 
-pub const KINDS: [Kind; 14] = [
+pub const KINDS: [Kind; 15] = [
   Kind::Builds,
   Kind::Links,
+  Kind::DirectLink,
   Kind::Runs,
   Kind::Starts,
   Kind::Subscribes,
@@ -206,42 +209,100 @@ pub fn portable_violations(
     .filter(|fact| fact.kind == Kind::HostAccess && fact.target == LIBRARY)
     .map(|fact| fact.package.as_str())
     .collect();
-  let mut violations = BTreeSet::new();
+  let mut links: BTreeMap<(&str, &str), BTreeSet<&str>> = BTreeMap::new();
+  let mut direct: BTreeMap<(&str, &str), BTreeSet<&str>> = BTreeMap::new();
 
-  for fact in facts.iter().filter(|fact| portable.contains(&fact.package)) {
-    let description = match fact.kind {
-      Kind::HostAccess => format!("reaches {}", fact.what),
-      Kind::Links => match libraries.get(&fact.what) {
-        Some(library) => match ::core::primitive::bool::then_some(
-          library.starts_with("console-operating-system-")
-            || host_libraries.contains(library.as_str()),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            format!("links to {library}, which supplies or uses host services")
-          }
-          ::core::option::Option::None => continue,
-        },
-        None => continue,
-      },
-      Kind::Builds
-      | Kind::Runs
-      | Kind::Starts
-      | Kind::Subscribes
-      | Kind::Names
-      | Kind::Handles
-      | Kind::Sources
-      | Kind::Asks
-      | Kind::Socket
-      | Kind::Connects
-      | Kind::Binds
-      | Kind::Timer => continue,
-    };
+  for fact in facts {
+    match (fact.kind, libraries.get(&fact.what)) {
+      (Kind::Links, Some(library)) => {
+        let _ = links
+          .entry((&fact.package, &fact.target))
+          .or_default()
+          .insert(library);
+      }
+      (Kind::DirectLink, Some(library)) => {
+        let _ = direct
+          .entry((&fact.package, &fact.target))
+          .or_default()
+          .insert(library);
+      }
+      (_, _) => {}
+    }
+  }
 
-    let _ = violations.insert(format!("{} ({}) {description}", fact.package, fact.target));
+  let mut violations: BTreeSet<String> = facts
+    .iter()
+    .filter(|fact| fact.kind == Kind::HostAccess && portable.contains(&fact.package))
+    .map(|fact| format!("{} ({}) reaches {}", fact.package, fact.target, fact.what))
+    .collect();
+
+  let uses_host = |library: &str| {
+    library.starts_with("console-operating-system-") || host_libraries.contains(library)
+  };
+  let paths_from = match direct.is_empty().then_some(()) {
+    Some(()) => &links,
+    None => &direct,
+  };
+
+  for (&(package, target), linked) in links
+    .iter()
+    .filter(|((package, _), _)| portable.contains(*package))
+  {
+    let Ok(paths) = dependency_paths(paths_from, (package, target));
+
+    for &library in linked
+      .iter()
+      .chain(paths.keys())
+      .filter(|library| uses_host(library))
+    {
+      let chain = match paths.get(library) {
+        Some(path) => path.join(" -> "),
+        None => library.to_owned(),
+      };
+      let _ = violations.insert(format!(
+        "{package} ({target}) links to {chain}, which supplies or uses host services"
+      ));
+    }
   }
 
   Ok(violations)
+}
+
+fn dependency_paths<'a>(
+  links: &BTreeMap<(&'a str, &'a str), BTreeSet<&'a str>>,
+  target: (&'a str, &'a str),
+) -> Result<BTreeMap<&'a str, Vec<&'a str>>, Never> {
+  let mut visited = BTreeSet::from([target]);
+  let mut pending = VecDeque::from([(target, Vec::new())]);
+  let mut paths = BTreeMap::new();
+
+  for _ in links.keys() {
+    let (from, chain) = match pending.pop_front() {
+      Some(queued) => queued,
+      None => break,
+    };
+
+    'libraries: for &library in links.get(&from).into_iter().flatten() {
+      let dependency = (library, LIBRARY);
+
+      match ::core::primitive::bool::then_some(visited.insert(dependency), ()) {
+        Some(()) => {}
+        None => continue 'libraries,
+      }
+
+      let mut path = chain.clone();
+      path.push(library);
+
+      match links.contains_key(&dependency).then_some(()) {
+        Some(()) => pending.push_back((dependency, path.clone())),
+        None => {}
+      }
+
+      let _ = paths.insert(library, path);
+    }
+  }
+
+  Ok(paths)
 }
 
 pub fn whose(facts: &[Fact], kind: Kind, what: &str) -> Result<BTreeSet<String>, Never> {
@@ -378,7 +439,12 @@ pub fn does(kind: Kind) -> Result<Effect, Never> {
     | Kind::Connects
     | Kind::Binds
     | Kind::Timer => Effect::Some,
-    Kind::Builds | Kind::Links | Kind::Names | Kind::Handles | Kind::HostAccess => Effect::None,
+    Kind::Builds
+    | Kind::Links
+    | Kind::DirectLink
+    | Kind::Names
+    | Kind::Handles
+    | Kind::HostAccess => Effect::None,
   })
 }
 
@@ -408,7 +474,7 @@ pub fn pruned(facts: Vec<Fact>) -> Result<Vec<Fact>, Never> {
       .into_iter()
       .filter(|fact| match (fact.kind, libraries.get(&fact.what)) {
         (Kind::Links, Some(package)) => doing.contains(package),
-        (Kind::Links, None) => false,
+        (Kind::Links, None) | (Kind::DirectLink, _) => false,
         (
           Kind::Builds
           | Kind::Runs

@@ -57,45 +57,18 @@ hl.config({
 -- there before the first apply, and nothing there in the nested desktop either.
 pcall(dofile, "/home/@user@/.config/console/hypr/monitor.lua")
 
--- Restore the physical layout last selected in Settings. The on-screen
--- keyboard keeps its own entry in the same state file.
-local home = os.getenv("HOME")
-local keyboard_layout = "us"
-local keyboard_state = home and io.open(home .. "/.local/state/console/alphabets", "r")
-if keyboard_state then
-    for line in keyboard_state:lines() do
-        local layout = line:match("^physical%-layout = ([a-z]+)$")
-        if layout then
-            keyboard_layout = layout
-            break
+-- The Rust helper restores the input preferences each time Hyprland loads this file.
+local session_input = {}
+do
+    local preferences = io.popen("exec '/usr/local/bin/console-compositor' session-input", "r")
+    if preferences then
+        local source = preferences:read(1024)
+        preferences:close()
+        local read = source and load(source, "Console input preferences", "t", {})
+        if read then
+            session_input = read()
         end
     end
-    keyboard_state:close()
-end
-
-local configuration = os.getenv("XDG_CONFIG_HOME")
-if not configuration or configuration:sub(1, 1) ~= "/" then
-    configuration = home and (home .. "/.config")
-end
-
-local function input_preference(name)
-    local file = configuration and io.open(configuration .. "/console/" .. name, "r")
-    if not file then
-        return ""
-    end
-    local value = file:read(16) or ""
-    file:close()
-    return value:match("^%s*(.-)%s*$")
-end
-
-local pointer_speed = tonumber(input_preference("pointer-speed"):match("^[+-]?%d+$")) or 0
-if pointer_speed < -100 or pointer_speed > 100 then
-    pointer_speed = 0
-end
-local pointer_profile = input_preference("pointer-acceleration")
-if pointer_profile ~= "adaptive" and pointer_profile ~= "flat" then
-    -- An omitted option uses libinput's default for the device.
-    pointer_profile = nil
 end
 
 -- Clipboard contents and window titles stay private in compositor captures.
@@ -248,11 +221,11 @@ hl.config({
         damage_tracking = 1,
     },
     input = {
-        kb_layout    = keyboard_layout,
-        kb_options   = input_preference("caps-lock") == "super" and "caps:super" or "",
+        kb_layout    = session_input.kb_layout or "us",
+        kb_options   = session_input.kb_options or "",
         follow_mouse = 1,
-        sensitivity  = pointer_speed / 100,
-        accel_profile = pointer_profile,
+        sensitivity  = session_input.sensitivity or 0,
+        accel_profile = session_input.accel_profile,
     },
     -- Dwindle gives automatic splits a strong side-by-side bias. It stacks
     -- an automatic split when its height times this number is more than its width,
@@ -296,7 +269,7 @@ hl.window_rule({
     tile  = true,
 })
 
-if input_preference("new-window-workspace") == "new" then
+if session_input.new_workspace then
     local rule_name = "a new window opens alone"
     local function last_workspace()
         local last = 0

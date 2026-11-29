@@ -34,7 +34,7 @@ use core::ptr::NonNull;
 use core::slice::ChunksExact;
 
 use console_core_never::Never;
-use console_kernel_heap::{Bytes, HeapError, Ownership};
+use console_kernel_heap::{ByteCount, HeapError, Ownership};
 
 #[cfg(kani)]
 #[path = "../proofs/memory.rs"]
@@ -362,7 +362,8 @@ impl<'a> Heap<'a> {
     )
   )]
   fn grow(&mut self, layout: Layout) -> Result<(), MemoryError> {
-    let Bytes(needed) = console_kernel_heap::Heap::required(layout).map_err(MemoryError::Heap)?;
+    let ByteCount(needed) =
+      console_kernel_heap::Heap::required(layout).map_err(MemoryError::Heap)?;
     let pages = needed.div_ceil(PAGE).max(CHUNK_PAGES);
     let start = self.frames.take(pages)?;
     let bytes = pages.checked_mul(PAGE).ok_or(MemoryError::Overflow)?;

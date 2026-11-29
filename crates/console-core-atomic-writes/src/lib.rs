@@ -28,7 +28,7 @@
 //! order that matters:
 //!
 //!   1. write the whole of it beside where it goes,
-//!   2. `sync_all`, so those bytes are on the disk rather than promised,
+//!   2. sync the file, using `F_FULLFSYNC` on Apple targets to flush the drive cache,
 //!   3. rename it over the live name, which is the moment it happens,
 //!   4. `sync_all` the *directory*, so the rename itself is on the disk.
 //!
@@ -109,6 +109,9 @@
 //! process umask. Replacing a file preserves its existing mode and owner.
 
 mod location;
+mod platform;
+#[cfg(test)]
+mod scoped_tests;
 
 use console_core_never::Never;
 use location::Location;
@@ -121,6 +124,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 pub const BESIDE: &str = "console-writing";
+const SCOPED_STAGE_PREFIX: &str = ".console-writing-";
 
 pub const MAX_TEXT_BYTES: u32 = 16_777_216;
 
@@ -131,7 +135,7 @@ pub fn beside(live: &Path) -> Result<PathBuf, Never> {
   };
 
   let process = rustix::process::getpid().as_raw_pid();
-  let thread = rustix::thread::gettid().as_raw_pid();
+  let Ok(thread) = platform::stage_thread();
 
   name.push(format!(".{BESIDE}.{process}.{thread}"));
 
@@ -195,15 +199,20 @@ pub fn open_lock_file(at: &Path) -> io::Result<File> {
   Ok(File::from(descriptor))
 }
 
+fn bytes_up_to(at: &Path, limit: u64) -> io::Result<Vec<u8>> {
+  let target = Location::new(at)?;
+
+  bytes_in(&target, limit)
+}
+
 #[cfg_attr(
   dylint_lib = "explicit057_no_unbounded_wait",
   expect(
     explicit057_no_unbounded_wait,
-    reason = "the opened descriptor is nonblocking and must be a regular file. The byte count is bounded at the reader, while completion of filesystem I/O remains the kernel's responsibility"
+    reason = "the nonblocking descriptor must name a regular file, and the reader bounds the byte count"
   )
 )]
-fn bytes_up_to(at: &Path, limit: u64) -> io::Result<Vec<u8>> {
-  let target = Location::new(at)?;
+fn bytes_in(target: &Location, limit: u64) -> io::Result<Vec<u8>> {
   let descriptor = target.open(OFlags::RDONLY | OFlags::NONBLOCK, Mode::empty())?;
   let metadata = rustix::fs::fstat(&descriptor)?;
 
@@ -301,6 +310,78 @@ impl fmt::Display for Unwritten {
 
 impl std::error::Error for Unwritten {}
 
+#[doc = "One leaf resolved relative to a retained directory descriptor."]
+pub struct ScopedFile(Location);
+
+impl ScopedFile {
+  pub fn open(at: &Path) -> io::Result<Self> {
+    let leaf = at.file_name().ok_or(Errno::INVAL)?;
+    let name = leaf.to_os_string();
+
+    match name
+      .as_encoded_bytes()
+      .starts_with(SCOPED_STAGE_PREFIX.as_bytes())
+      .then_some(())
+    {
+      Some(()) => return Err(io::Error::from(Errno::INVAL)),
+      None => {}
+    }
+
+    let parent = at.parent().ok_or(Errno::INVAL)?;
+    let directory = location::make_directories(parent)?;
+
+    Ok(Self(Location { directory, name }))
+  }
+
+  pub fn read<const N: usize>(&self) -> io::Result<Option<[u8; N]>> {
+    let length = u64::try_from(N).map_err(|_| io::Error::from(Errno::FBIG))?;
+    let bytes = match bytes_in(&self.0, length.saturating_add(1)) {
+      Ok(bytes) => bytes,
+      Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
+        Some(()) => return Ok(None),
+        None => return Err(fault),
+      },
+    };
+
+    bytes
+      .try_into()
+      .map(Some)
+      .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
+  }
+
+  pub fn replace(&mut self, bytes: &[u8]) -> Result<(), Unwritten> {
+    self.replace_with(bytes, &mut uninterrupted)
+  }
+
+  #[doc = "The directory lock protects staging and replacement until this writer finishes or exits."]
+  fn replace_with(
+    &mut self,
+    bytes: &[u8],
+    before: &mut impl FnMut(WriteStep<'_>) -> io::Result<()>,
+  ) -> Result<(), Unwritten> {
+    let live = Path::new(&self.0.name);
+    let mut stage = OsString::from(SCOPED_STAGE_PREFIX);
+    stage.push(&self.0.name);
+    let staged = Path::new(&stage);
+    let lock = rustix::fs::openat(
+      &self.0.directory,
+      ".",
+      OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+      Mode::empty(),
+    )
+    .map_err(|fault| Unwritten::Making(live.to_path_buf(), io::Error::from(fault)))?;
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)
+      .map_err(|fault| Unwritten::Making(live.to_path_buf(), io::Error::from(fault)))?;
+
+    match self.0.remove(&stage) {
+      Ok(()) | Err(Errno::NOENT) => {
+        commit_at(&self.0, live, staged, bytes, Replacement::Allowed, before)
+      }
+      Err(fault) => Err(Unwritten::Making(staged.to_path_buf(), io::Error::from(fault))),
+    }
+  }
+}
+
 pub fn whole(at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
   let target = Location::new(at)
     .map_err(|fault| Unwritten::Making(at.to_path_buf(), io::Error::from(fault)))?;
@@ -321,11 +402,9 @@ pub fn whole_with_permissions(
   bytes: &[u8],
   permissions: std::fs::Permissions,
 ) -> Result<(), Unwritten> {
-  use std::os::unix::fs::PermissionsExt;
-
   let target = Location::new(at)
     .map_err(|fault| Unwritten::Making(at.to_path_buf(), io::Error::from(fault)))?;
-  let mode = Mode::from_raw_mode(permissions.mode());
+  let mode = requested_mode(at, permissions)?;
 
   commit(&target, at, bytes, Replacement::WithMode(mode))
 }
@@ -346,10 +425,19 @@ pub fn whole_with_folders_and_permissions(
   bytes: &[u8],
   permissions: std::fs::Permissions,
 ) -> Result<(), Unwritten> {
+  let mode = requested_mode(at, permissions)?;
+  whole_in_folders(at, bytes, Replacement::WithMode(mode))
+}
+
+fn requested_mode(at: &Path, permissions: std::fs::Permissions) -> Result<Mode, Unwritten> {
   use std::os::unix::fs::PermissionsExt;
 
-  let mode = Mode::from_raw_mode(permissions.mode());
-  whole_in_folders(at, bytes, Replacement::WithMode(mode))
+  const PERMISSION_BITS: u32 = 0o7777;
+
+  let raw = rustix::fs::RawMode::try_from(permissions.mode() & PERMISSION_BITS)
+    .map_err(|_too_wide| Unwritten::Keeping(at.to_path_buf(), io::Error::from(Errno::INVAL)))?;
+
+  Ok(Mode::from_raw_mode(raw))
 }
 
 pub fn whole_in_new_file_with_folders(at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
@@ -393,7 +481,7 @@ pub fn write_and_sync(at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
     .write_all(bytes)
     .map_err(|fault| Unwritten::Filling(at.to_path_buf(), fault))?;
 
-  rustix::fs::fsync(&file)
+  platform::sync_file(&file)
     .map_err(|fault| Unwritten::Settling(at.to_path_buf(), io::Error::from(fault)))
 }
 
@@ -405,6 +493,29 @@ enum Replacement {
   Rejected,
 }
 
+enum WriteStep<'a> {
+  Create,
+  Preserve,
+  Write(&'a mut File),
+  SyncFile,
+  Rename,
+  SyncDirectory,
+}
+
+fn uninterrupted(step: WriteStep<'_>) -> io::Result<()> {
+  match step {
+    WriteStep::Write(file) => {
+      let _ = file;
+      Ok(())
+    }
+    WriteStep::Create
+    | WriteStep::Preserve
+    | WriteStep::SyncFile
+    | WriteStep::Rename
+    | WriteStep::SyncDirectory => Ok(()),
+  }
+}
+
 fn commit(
   target: &Location,
   at: &Path,
@@ -412,11 +523,23 @@ fn commit(
   replacement: Replacement,
 ) -> Result<(), Unwritten> {
   let Ok(staged) = beside(at);
+
+  commit_at(target, at, &staged, bytes, replacement, &mut uninterrupted)
+}
+
+fn commit_at(
+  target: &Location,
+  at: &Path,
+  staged: &Path,
+  bytes: &[u8],
+  replacement: Replacement,
+  before: &mut impl FnMut(WriteStep<'_>) -> io::Result<()>,
+) -> Result<(), Unwritten> {
   let name = staged
     .file_name()
-    .ok_or_else(|| Unwritten::Making(staged.clone(), io::Error::from(Errno::INVAL)))?;
+    .ok_or_else(|| Unwritten::Making(staged.to_path_buf(), io::Error::from(Errno::INVAL)))?;
 
-  stage_and_sync(target, &staged, bytes, replacement)?;
+  stage_and_sync(target, staged, bytes, replacement, before)?;
 
   let flags = match replacement {
     Replacement::Allowed | Replacement::Published | Replacement::WithMode(_) => {
@@ -425,40 +548,48 @@ fn commit(
     Replacement::Rejected => RenameFlags::NOREPLACE,
   };
 
-  match rustix::fs::renameat_with(
-    &target.directory,
-    name,
-    &target.directory,
-    &target.name,
-    flags,
-  ) {
+  let renamed = before(WriteStep::Rename).and_then(|()| {
+    rustix::fs::renameat_with(
+      &target.directory,
+      name,
+      &target.directory,
+      &target.name,
+      flags,
+    )
+    .map_err(io::Error::from)
+  });
+
+  match renamed {
     Ok(()) => {}
     Err(fault) => {
-      return clear_after(
-        target,
-        &staged,
-        Unwritten::Moving(at.to_path_buf(), io::Error::from(fault)),
-      );
+      return clear_after(target, staged, Unwritten::Moving(at.to_path_buf(), fault));
     }
   }
 
   match replacement {
     Replacement::Published => Ok(()),
     Replacement::Allowed | Replacement::WithMode(_) | Replacement::Rejected => {
-      sync_renamed_directory(target, at)
+      sync_renamed_directory(target, at, before)
     }
   }
 }
 
-fn sync_renamed_directory(target: &Location, at: &Path) -> Result<(), Unwritten> {
-  rustix::fs::fsync(&target.directory).map_err(|fault| {
+fn sync_renamed_directory(
+  target: &Location,
+  at: &Path,
+  before: &mut impl FnMut(WriteStep<'_>) -> io::Result<()>,
+) -> Result<(), Unwritten> {
+  let sync = before(WriteStep::SyncDirectory)
+    .and_then(|()| rustix::fs::fsync(&target.directory).map_err(io::Error::from));
+
+  sync.map_err(|fault| {
     let parent = at.parent().filter(|path| !path.as_os_str().is_empty());
     let holding = match parent {
       Some(path) => path,
       None => Path::new("."),
     };
 
-    Unwritten::Naming(holding.to_path_buf(), io::Error::from(fault))
+    Unwritten::Naming(holding.to_path_buf(), fault)
   })
 }
 
@@ -467,6 +598,7 @@ fn stage_and_sync(
   at: &Path,
   bytes: &[u8],
   replacement: Replacement,
+  before: &mut impl FnMut(WriteStep<'_>) -> io::Result<()>,
 ) -> Result<(), Unwritten> {
   let name = at
     .file_name()
@@ -477,12 +609,13 @@ fn stage_and_sync(
       Mode::from_raw_mode(0o644)
     }
   };
+  before(WriteStep::Create).map_err(|fault| Unwritten::Making(at.to_path_buf(), fault))?;
   let descriptor = target
     .open_name(name, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL, mode)
     .map_err(|fault| Unwritten::Making(at.to_path_buf(), io::Error::from(fault)))?;
   let mut file = File::from(descriptor);
 
-  let written = fill_staged(&mut file, target, at, bytes, replacement);
+  let written = fill_staged(&mut file, target, at, bytes, replacement, before);
 
   match written {
     Ok(()) => Ok(()),
@@ -518,16 +651,20 @@ fn fill_staged(
   at: &Path,
   bytes: &[u8],
   replacement: Replacement,
+  before: &mut impl FnMut(WriteStep<'_>) -> io::Result<()>,
 ) -> Result<(), Unwritten> {
   match replacement {
     Replacement::Allowed | Replacement::Published => {
-      copy_ownership(target, &at.with_file_name(&target.name), file)?
+      let live = at.with_file_name(&target.name);
+      before(WriteStep::Preserve).map_err(|fault| Unwritten::Keeping(live.clone(), fault))?;
+      copy_ownership(target, &live, file)?
     }
     Replacement::WithMode(_) | Replacement::Rejected => {}
   }
 
-  file
-    .write_all(bytes)
+  before(WriteStep::Write(file))
+    .map_err(|fault| Unwritten::Filling(at.to_path_buf(), fault))?;
+  file.write_all(bytes)
     .map_err(|fault| Unwritten::Filling(at.to_path_buf(), fault))?;
 
   match replacement {
@@ -540,8 +677,9 @@ fn fill_staged(
   match replacement {
     Replacement::Published => Ok(()),
     Replacement::Allowed | Replacement::WithMode(_) | Replacement::Rejected => {
-      rustix::fs::fsync(file)
-        .map_err(|fault| Unwritten::Settling(at.to_path_buf(), io::Error::from(fault)))
+      before(WriteStep::SyncFile)
+        .and_then(|()| platform::sync_file(file).map_err(io::Error::from))
+        .map_err(|fault| Unwritten::Settling(at.to_path_buf(), fault))
     }
   }
 }
@@ -650,30 +788,43 @@ fn remove_at(target: &Location, name: &std::ffi::OsStr) -> io::Result<()> {
 }
 
 #[cfg(test)]
+#[cfg_attr(
+  dylint_lib = "explicit083_no_path_as_root",
+  expect(
+    explicit083_no_path_as_root,
+    reason = "only test fixtures use this to resolve the operating system's temporary directory alias before exercising the symlink-free writer"
+  )
+)]
+fn fixture_directory(temporary: &Path) -> io::Result<PathBuf> {
+  temporary.canonicalize()
+}
+
+#[cfg(test)]
 mod tests {
   use super::*;
   use std::error::Error;
 
   fn somewhere(named: &str) -> Result<PathBuf, Box<dyn Error>> {
     let here = console_core_temporary_directories::fresh(&format!("writing-{named}"))?;
+    let resolved = fixture_directory(&here)?;
 
-    Ok(here)
+    Ok(resolved)
   }
 
-  fn metadata(at: &Path) -> io::Result<rustix::fs::Stat> {
+  pub(super) fn metadata(at: &Path) -> io::Result<rustix::fs::Stat> {
     let target = Location::new(at)?;
 
     target.metadata().map_err(io::Error::from)
   }
 
-  fn mkdir(at: &Path) -> io::Result<()> {
+  pub(super) fn mkdir(at: &Path) -> io::Result<()> {
     let target = Location::new(at)?;
 
     rustix::fs::mkdirat(&target.directory, &target.name, Mode::from_raw_mode(0o755))
       .map_err(io::Error::from)
   }
 
-  fn symlink(source: &Path, at: &Path) -> io::Result<()> {
+  pub(super) fn symlink(source: &Path, at: &Path) -> io::Result<()> {
     let target = Location::new(at)?;
 
     rustix::fs::symlinkat(source, &target.directory, &target.name).map_err(io::Error::from)
@@ -754,6 +905,12 @@ mod tests {
     symlink(&outside, &link)?;
 
     let through = link.join("live");
+
+    let _opened = location::walk_directory(&outside, OFlags::empty())?;
+    assert!(matches!(
+      location::walk_directory(&link, OFlags::empty()),
+      Err(Errno::LOOP | Errno::NOTDIR)
+    ));
 
     assert!(matches!(
       whole(&through, b"changed"),

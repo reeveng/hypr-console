@@ -5,10 +5,12 @@ use super::{ChannelValue, Error, ImageRefMut};
 use console_core_never::Never;
 use console_core_pixel_buffers::Rgba8;
 use console_core_scalable_vector_graphics::console_core_paths::StrictNum;
-use console_core_scalable_vector_graphics::filter::ColorMatrixKind as ColorMatrix;
 
 #[doc = "Applies a color matrix to unpremultiplied channels."]
-pub(super) fn apply(matrix: &ColorMatrix, source: ImageRefMut<'_>) -> Result<(), Error> {
+pub(super) fn apply(
+  matrix: &console_core_scalable_vector_graphics::filter::ColorMatrixKind,
+  source: ImageRefMut<'_>,
+) -> Result<(), Error> {
   let transform = ColorTransform::from_matrix(matrix)?;
 
   for pixel in source.data {
@@ -26,41 +28,45 @@ enum ColorTransform {
 }
 
 impl ColorTransform {
-  fn from_matrix(matrix: &ColorMatrix) -> Result<Self, Error> {
+  fn from_matrix(
+    matrix: &console_core_scalable_vector_graphics::filter::ColorMatrixKind,
+  ) -> Result<Self, Error> {
     Ok(match matrix {
-      ColorMatrix::Matrix(components) => match <&[f32; 20]>::try_from(components.as_slice()) {
-        Ok(
-          [
-            r0,
-            r1,
-            r2,
-            r3,
-            r4,
-            g0,
-            g1,
-            g2,
-            g3,
-            g4,
-            b0,
-            b1,
-            b2,
-            b3,
-            b4,
-            a0,
-            a1,
-            a2,
-            a3,
-            a4,
-          ],
-        ) => Self::FourChannels([
-          [*r0, *r1, *r2, *r3, *r4],
-          [*g0, *g1, *g2, *g3, *g4],
-          [*b0, *b1, *b2, *b3, *b4],
-          [*a0, *a1, *a2, *a3, *a4],
-        ]),
-        Err(_wrong_matrix_size) => return Err(Error::InvalidRegion),
-      },
-      ColorMatrix::Saturate(value) => {
+      console_core_scalable_vector_graphics::filter::ColorMatrixKind::Matrix(components) => {
+        match <&[f32; 20]>::try_from(components.as_slice()) {
+          Ok(
+            [
+              r0,
+              r1,
+              r2,
+              r3,
+              r4,
+              g0,
+              g1,
+              g2,
+              g3,
+              g4,
+              b0,
+              b1,
+              b2,
+              b3,
+              b4,
+              a0,
+              a1,
+              a2,
+              a3,
+              a4,
+            ],
+          ) => Self::FourChannels([
+            [*r0, *r1, *r2, *r3, *r4],
+            [*g0, *g1, *g2, *g3, *g4],
+            [*b0, *b1, *b2, *b3, *b4],
+            [*a0, *a1, *a2, *a3, *a4],
+          ]),
+          Err(_wrong_matrix_size) => return Err(Error::InvalidRegion),
+        }
+      }
+      console_core_scalable_vector_graphics::filter::ColorMatrixKind::Saturate(value) => {
         let saturation = value.get().max(0.0);
         Self::ColorOnly([
           [
@@ -80,7 +86,7 @@ impl ColorTransform {
           ],
         ])
       }
-      ColorMatrix::HueRotate(degrees) => {
+      console_core_scalable_vector_graphics::filter::ColorMatrixKind::HueRotate(degrees) => {
         let angle = degrees.to_radians();
         let c = angle.cos();
         let s = angle.sin();
@@ -102,7 +108,9 @@ impl ColorTransform {
           ],
         ])
       }
-      ColorMatrix::LuminanceToAlpha => Self::Luminance,
+      console_core_scalable_vector_graphics::filter::ColorMatrixKind::LuminanceToAlpha => {
+        Self::Luminance
+      }
     })
   }
 

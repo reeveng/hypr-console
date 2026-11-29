@@ -21,9 +21,9 @@
 //! bytes before a marker, and that is kept, with any run of `FF` before a
 //! marker read as the fill bytes the standard allows.
 
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_core_size::Size;
 
 use crate::{Signature, SizeError, signature, two};
 

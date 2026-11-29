@@ -19,11 +19,12 @@ pub mod pool;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{Receiver, TrySendError, sync_channel};
 use std::time::{Duration, Instant};
 
 use console_core_never::Never;
 use console_core_number_conversion::index;
+use console_events::serving::Publisher;
 use console_events::subscription::{Received, connect_at};
 use console_events::wire::{self, Message};
 use console_program_contract::{Change, EventGroup};
@@ -104,7 +105,7 @@ enum Offer {
   Closed,
 }
 
-fn publish(sender: &SyncSender<Change>, event: Change) -> std::io::Result<()> {
+fn publish(sender: &Publisher, event: Change) -> std::io::Result<()> {
   let Ok(schedule) = Schedule::asking_every(BEFORE_LONG, Duration::from_millis(1));
   let mut pending = Offer::Pending(event);
   let Ok(attempted) = until_handed(schedule, &mut pending, |state| {

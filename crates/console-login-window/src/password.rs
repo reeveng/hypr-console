@@ -1,6 +1,8 @@
 //! Password checks for an already logged-in account.
 //! The bundled backend can disclose password status without reading a secret.
 //! An administrator-installed alternative owns its account policy.
+//! The user manager starts `passwd --status` and PAM verification separately
+//! so the confined lock screen never needs access to the shadow file.
 
 use std::fs::File;
 use std::io::{self, Seek, Write};
@@ -225,20 +227,11 @@ impl Check {
   }
 
   fn spawn(password: &Password, service: &str) -> io::Result<Self> {
-    let mut command = launcher()?;
+    let mut command = transient_worker("RuntimeMaxSec=20s")?;
     let executable = worker_path()?;
     let input = sealed_input(password)?;
     command
-      .args([
-        "--user",
-        "--quiet",
-        "--wait",
-        "--collect",
-        "--pipe",
-        "--property=RuntimeMaxSec=20s",
-        "--property=LimitCORE=0",
-        "--",
-      ])
+      .arg("--")
       .arg(executable)
       .arg(WORKER)
       .arg(service)
@@ -250,6 +243,22 @@ impl Check {
   pub fn result(&mut self) -> Result<Verification, Never> {
     self.0.result()
   }
+}
+
+fn transient_worker(runtime: &str) -> io::Result<Command> {
+  let mut command = launcher()?;
+  command
+    .args([
+      "--user",
+      "--quiet",
+      "--wait",
+      "--collect",
+      "--pipe",
+      "--property=LimitCORE=0",
+      "--property",
+    ])
+    .arg(runtime);
+  Ok(command)
 }
 
 fn launcher() -> io::Result<Command> {
@@ -297,6 +306,21 @@ fn sealed_input(password: &Password) -> io::Result<File> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn only_a_usable_account_password_can_be_the_unlock_fallback() {
+    let statuses: [(&[u8], Availability); 5] = [
+      (b"account P 2026-01-01", Availability::Available),
+      (b"account PS 2026-01-01", Availability::Available),
+      (b"account L 2026-01-01", Availability::Unavailable),
+      (b"account NP 2026-01-01", Availability::Unavailable),
+      (b"", Availability::Unavailable),
+    ];
+
+    for (status, availability) in statuses {
+      assert_eq!(password_status(status), Ok(availability));
+    }
+  }
 
   #[test]
   fn word_deletion_uses_the_same_boundaries_in_passwords() {
@@ -407,7 +431,7 @@ pub fn configured_for_session() -> Result<Availability, Never> {
     Some((PamService::Password, _)) => match account_password_status() {
       Ok(availability) => availability,
       Err(fault) => {
-        console_core_logging::debug!("cannot check account password status: {fault}");
+        console_core_logging::warn!("cannot check account password status: {fault}");
         Availability::Unavailable
       }
     },
@@ -416,21 +440,59 @@ pub fn configured_for_session() -> Result<Availability, Never> {
 }
 
 fn account_password_status() -> io::Result<Availability> {
-  let mut command = Program::Passwd.provide()?;
+  let passwd = Program::Passwd.provide()?;
+  let mut command = transient_worker("RuntimeMaxSec=1500ms")?;
+  command.env_clear();
+
+  let Ok(runtime) = console_core_places::runtime();
+
+  match runtime {
+    Some(path) => {
+      command.env("XDG_RUNTIME_DIR", path);
+    }
+    None => {}
+  }
+
+  let Ok(address) = console_bus::connection::session_address();
+
+  match address {
+    Some(bus) => {
+      command.env("DBUS_SESSION_BUS_ADDRESS", bus);
+    }
+    None => {}
+  }
+
   let output = command
-    .env_clear()
-    .env("LC_ALL", "C")
+    .args(["--setenv=LC_ALL=C", "--"])
+    .arg(passwd.get_program())
     .arg("--status")
     .output()?;
+
+  match output.status.success().then_some(()) {
+    Some(()) => {}
+    None => {
+      let reason = match std::str::from_utf8(&output.stderr) {
+        Ok(message) => format!("{}: {}", output.status, message.trim()),
+        Err(fault) => format!("{}: unreadable error output ({fault})", output.status),
+      };
+
+      return Err(io::Error::other(reason));
+    }
+  }
+
+  let Ok(availability) = password_status(&output.stdout);
+  Ok(availability)
+}
+
+fn password_status(output: &[u8]) -> Result<Availability, Never> {
   let field = output
-    .stdout
     .split(|byte| byte.is_ascii_whitespace())
     .filter(|part| !part.is_empty())
     .nth(1);
 
-  Ok(match (output.status.success(), field) {
-    (true, Some(b"P" | b"PS")) => Availability::Available,
-    (true, Some(_) | None) | (false, _) => Availability::Unavailable,
+  Ok(match field {
+    Some(b"P" | b"PS") => Availability::Available,
+    Some(_) | None => Availability::Unavailable,
   })
 }
 

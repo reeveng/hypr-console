@@ -91,27 +91,29 @@ use console_core_arguments::{Command, Flag, Operands, Presence, Takes, read};
 use console_core_color::Oklch;
 use console_core_color::palette::{Wearing, WearingError};
 use console_core_external_programs::Program;
+use console_core_geometry::LineSegment;
 use console_core_geometry::{Point, Size};
 use console_core_internal_programs::InternalProgram;
 use console_core_iteration::{Endless, Step, iterate};
-use console_core_line::LineSegment;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, toward_zero_i32};
 use console_core_state_machine::{Machine, Transition};
 use console_events::subscription::Received;
 use console_input_text::{InputDeletion, TextField};
 use console_operating_system_linux::program_lifetime::BoundToParent;
-use console_panel::pictures::{self, Side};
-use console_panel::ui::canvas::{Area, AreaLayout, Canvas, Interaction};
-use console_panel::ui::painting::Run;
-use console_panel::ui::shapes::{Edge, Font, Panel, Picture, Pixels, Round, Shape, Text, Weight};
-use console_panel::ui::surface::standing::{Closed, PointerEvent, Window};
-use console_panel::ui::surface::{
+use console_panel_user_interface::pictures::{self, Side};
+use console_panel_user_interface::ui::canvas::{Area, AreaLayout, Canvas, Interaction};
+use console_panel_user_interface::ui::painting::Run;
+use console_panel_user_interface::ui::shapes::{
+  Edge, Font, Panel, Picture, Pixels, Round, Shape, Text, Weight,
+};
+use console_panel_user_interface::ui::surface::standing::{Closed, PointerEvent, Window};
+use console_panel_user_interface::ui::surface::{
   Activation, Composition, InputContent, KeyPress, KeyPressKind, Keysym, Surface, Surrounding,
   TextInputChange, TextInputState,
 };
-use console_panel::ui::{field, marks, strip, theme};
-use console_panel::window::{self, Responder, Update, handle_input, merge};
+use console_panel_user_interface::ui::{field, marks, strip, theme};
+use console_panel_user_interface::window::{self, Responder, Update, handle_input, merge};
 use console_program_contract::{Change, EventGroup};
 use console_program_lifetime::Still;
 use std::sync::mpsc::Receiver;
@@ -389,7 +391,7 @@ fn main() -> ExitCode {
 enum BooksError {
   NoHome,
   Palette(WearingError),
-  Surface(console_panel::ui::surface::standing::SurfaceError),
+  Surface(console_panel_user_interface::ui::surface::standing::SurfaceError),
 }
 
 impl std::fmt::Display for BooksError {
@@ -1148,16 +1150,19 @@ impl App {
     let key = press.key;
     let Ok(turn) = turn_of(key);
 
-    let Ok(meant) = console_panel::keys::meaning(key, console_panel::keys::Driving::Panel);
+    let Ok(meant) = console_panel_user_interface::keys::meaning(
+      key,
+      console_panel_user_interface::keys::Driving::Panel,
+    );
     let key_2 = match meant {
-      console_panel::keys::Meaning::More => Keysym::Tab,
-      console_panel::keys::Meaning::Abandon
-      | console_panel::keys::Meaning::Choose
-      | console_panel::keys::Meaning::None
-      | console_panel::keys::Meaning::Nudge(_)
-      | console_panel::keys::Meaning::Close
-      | console_panel::keys::Meaning::Step(_)
-      | console_panel::keys::Meaning::Tab(_) => key,
+      console_panel_user_interface::keys::Meaning::More => Keysym::Tab,
+      console_panel_user_interface::keys::Meaning::Abandon
+      | console_panel_user_interface::keys::Meaning::Choose
+      | console_panel_user_interface::keys::Meaning::None
+      | console_panel_user_interface::keys::Meaning::Nudge(_)
+      | console_panel_user_interface::keys::Meaning::Close
+      | console_panel_user_interface::keys::Meaning::Step(_)
+      | console_panel_user_interface::keys::Meaning::Tab(_) => key,
     };
 
     match (self.annotations.tool, key_2, turn) {
@@ -1721,8 +1726,8 @@ fn cover_at(grid: Grid, at: Point<i32>, viewport: Viewport) -> Result<Option<u32
     let Ok(covers) = panel.covers(at);
 
     match covers {
-      console_panel::ui::shapes::Covers::Yes => return Ok(Some(index)),
-      console_panel::ui::shapes::Covers::No => {}
+      console_panel_user_interface::ui::shapes::Covers::Yes => return Ok(Some(index)),
+      console_panel_user_interface::ui::shapes::Covers::No => {}
     }
   }
 
@@ -1787,8 +1792,8 @@ fn control_at(at: Point<i32>, room: Size<u32>) -> Result<Option<Control>, Never>
     controls
       .into_iter()
       .find_map(|(panel, control)| match panel.covers(at) {
-        Ok(console_panel::ui::shapes::Covers::Yes) => Some(control),
-        Ok(console_panel::ui::shapes::Covers::No) => None,
+        Ok(console_panel_user_interface::ui::shapes::Covers::Yes) => Some(control),
+        Ok(console_panel_user_interface::ui::shapes::Covers::No) => None,
       }),
   )
 }
@@ -1937,7 +1942,7 @@ fn paginate_chapter(
 
   let wrap = |text: &str, style: Style| -> Vec<String> {
     let Ok((font, weight)) = appearance.styled(style);
-    let Ok(lines) = console_panel::ui::painting::wrapped(
+    let Ok(lines) = console_panel_user_interface::ui::painting::wrapped(
       Run {
         said: text,
         weight,
@@ -2249,7 +2254,7 @@ fn centered_lines(
   style: TextStyle,
 ) -> Result<Vec<(String, Point<i32>)>, Never> {
   let Ok(font) = font(SANS, style.size);
-  let Ok(lines) = console_panel::ui::painting::wrapped(
+  let Ok(lines) = console_panel_user_interface::ui::painting::wrapped(
     Run {
       said: text,
       weight: style.weight,
@@ -2261,7 +2266,7 @@ fn centered_lines(
   let mut placed = Vec::new();
 
   for (row, line_text) in (0u32..).zip(lines.into_iter().take(2)) {
-    let Ok(measured) = console_panel::ui::painting::measure_text(
+    let Ok(measured) = console_panel_user_interface::ui::painting::measure_text(
       Run {
         said: &line_text,
         weight: style.weight,
@@ -2285,7 +2290,7 @@ fn centered_lines(
 }
 
 fn line_height_of(font: &Font, weight: Weight) -> Result<u32, Never> {
-  let Ok(measured) = console_panel::ui::painting::measure_text(
+  let Ok(measured) = console_panel_user_interface::ui::painting::measure_text(
     Run {
       said: "Ag",
       weight,
@@ -2555,7 +2560,7 @@ fn header(library: &Library, room: Size<u32>, colors: &Wearing) -> Result<Vec<Sh
   };
   let Ok(mut canvas) = Canvas::new(
     root,
-    console_panel::ui::canvas::Style::from(colors),
+    console_panel_user_interface::ui::canvas::Style::from(colors),
     Interaction {
       focus: None,
       hover: None,
@@ -2741,7 +2746,8 @@ fn decode_image(
     }
   }
 
-  Ok(match console_pictures::decoded(&at, within) {
+  let Ok(cores) = console_operating_system_linux::cpu::cores();
+  Ok(match console_pictures::decoded(cores, &at, within) {
     Ok(pixels) => pixels,
     Err(fault) => {
       eprintln!("books: {fault}");
@@ -4105,7 +4111,7 @@ fn nearest_line(
 
 fn width_of(text: &str, style: Style, appearance: Appearance) -> Result<u32, Never> {
   let Ok((font, weight)) = appearance.styled(style);
-  let Ok(measured) = console_panel::ui::painting::measure_text(
+  let Ok(measured) = console_panel_user_interface::ui::painting::measure_text(
     Run {
       said: text,
       weight,
@@ -4367,7 +4373,7 @@ fn marked_line_shape(
         },
       );
 
-      Shape::Line(console_panel::ui::shapes::Line {
+      Shape::Line(console_panel_user_interface::ui::shapes::Line {
         from: under,
         to: end,
         width: 2,
@@ -4416,12 +4422,14 @@ fn picture_highlight_shapes(
     for area in covered {
       let Ok(placed) = on_the_frame(area, frame_3);
 
-      shapes.push(Shape::Line(console_panel::ui::shapes::Line {
-        from: placed.0,
-        to: placed.1,
-        width: 4,
-        color,
-      }));
+      shapes.push(Shape::Line(
+        console_panel_user_interface::ui::shapes::Line {
+          from: placed.0,
+          to: placed.1,
+          width: 4,
+          color,
+        },
+      ));
     }
   }
 
@@ -4490,21 +4498,25 @@ fn segments(stroke: &Stroke, origin: Point<i32>, color: Oklch) -> Result<Vec<Sha
     .collect();
 
   Ok(match points.as_slice() {
-    [only] => vec![Shape::Line(console_panel::ui::shapes::Line {
-      from: *only,
-      to: *only,
-      width: PEN,
-      color,
-    })],
+    [only] => vec![Shape::Line(
+      console_panel_user_interface::ui::shapes::Line {
+        from: *only,
+        to: *only,
+        width: PEN,
+        color,
+      },
+    )],
     points_2 => points_2
       .windows(2)
       .filter_map(|pair| match pair {
-        [from, to] => Some(Shape::Line(console_panel::ui::shapes::Line {
-          from: *from,
-          to: *to,
-          width: PEN,
-          color,
-        })),
+        [from, to] => Some(Shape::Line(
+          console_panel_user_interface::ui::shapes::Line {
+            from: *from,
+            to: *to,
+            width: PEN,
+            color,
+          },
+        )),
         _ => None,
       })
       .collect(),
@@ -4586,7 +4598,7 @@ fn card_lines(text: &str, writing: Typing, wide: u32) -> Result<Vec<String>, Nev
   let mut lines = Vec::new();
 
   for paragraph in shown.split('\n') {
-    let Ok(wrapped) = console_panel::ui::painting::wrapped(
+    let Ok(wrapped) = console_panel_user_interface::ui::painting::wrapped(
       Run {
         said: paragraph,
         weight: Weight::Plain,
@@ -4738,18 +4750,18 @@ fn note_part(frames: &[NoteFrame], at: Point<i32>) -> Result<Option<(Spot, NoteP
   Ok(frames.iter().rev().find_map(|frame| {
     let part = match &frame.shown {
       Shown::Icon(icon) => match icon.covers(at) {
-        Ok(console_panel::ui::shapes::Covers::Yes) => Some(NotePart::Icon),
-        Ok(console_panel::ui::shapes::Covers::No) => None,
+        Ok(console_panel_user_interface::ui::shapes::Covers::Yes) => Some(NotePart::Icon),
+        Ok(console_panel_user_interface::ui::shapes::Covers::No) => None,
       },
       Shown::Card { card, close, .. } => match (close.covers(at), card.covers(at)) {
-        (Ok(console_panel::ui::shapes::Covers::Yes), _) => Some(NotePart::Close),
+        (Ok(console_panel_user_interface::ui::shapes::Covers::Yes), _) => Some(NotePart::Close),
         (
-          Ok(console_panel::ui::shapes::Covers::No),
-          Ok(console_panel::ui::shapes::Covers::Yes),
+          Ok(console_panel_user_interface::ui::shapes::Covers::No),
+          Ok(console_panel_user_interface::ui::shapes::Covers::Yes),
         ) => Some(NotePart::Card),
         (
-          Ok(console_panel::ui::shapes::Covers::No),
-          Ok(console_panel::ui::shapes::Covers::No),
+          Ok(console_panel_user_interface::ui::shapes::Covers::No),
+          Ok(console_panel_user_interface::ui::shapes::Covers::No),
         ) => None,
       },
     };
@@ -4766,7 +4778,7 @@ fn note_shapes(frames: &[NoteFrame], look: Look) -> Result<Vec<Shape>, Never> {
   for frame in frames {
     match &frame.shown {
       Shown::Icon(icon) => {
-        let Ok(measured) = console_panel::ui::painting::measure_text(
+        let Ok(measured) = console_panel_user_interface::ui::painting::measure_text(
           Run {
             said: NOTE,
             weight: Weight::Plain,
@@ -4797,7 +4809,7 @@ fn note_shapes(frames: &[NoteFrame], look: Look) -> Result<Vec<Shape>, Never> {
       }
       Shown::Card { card, close, lines } => {
         let Ok(cross) = font(SANS, 14);
-        let Ok(measured) = console_panel::ui::painting::measure_text(
+        let Ok(measured) = console_panel_user_interface::ui::painting::measure_text(
           Run {
             said: marks::SHUT,
             weight: Weight::Plain,
@@ -4892,7 +4904,7 @@ fn rail_shapes(tools: Tools, room: Size<u32>, look: Look) -> Result<Vec<Shape>, 
     };
     let Ok(said) = glyph(rail, tools.scope);
     let Ok(font) = font(console_core_fonts::ICONS, 20);
-    let Ok(measured) = console_panel::ui::painting::measure_text(
+    let Ok(measured) = console_panel_user_interface::ui::painting::measure_text(
       Run {
         said,
         weight: Weight::Plain,
@@ -4992,7 +5004,7 @@ fn turn_bar_shapes(bar: Panel, turn: Turn, look: Look) -> Result<Vec<Shape>, Nev
     width: bar.size.width,
   };
   let Ok(font) = font(SANS, style.size);
-  let Ok(measured) = console_panel::ui::painting::measure_text(
+  let Ok(measured) = console_panel_user_interface::ui::painting::measure_text(
     Run {
       said: arrow,
       weight: style.weight,
@@ -5041,7 +5053,7 @@ fn zoom_shapes(look: Look) -> Result<Vec<Shape>, Never> {
       width: CORNER,
     };
     let Ok(font) = font(SANS, style.size);
-    let Ok(measured) = console_panel::ui::painting::measure_text(
+    let Ok(measured) = console_panel_user_interface::ui::painting::measure_text(
       Run {
         said: LETTER,
         weight: style.weight,
@@ -5152,7 +5164,8 @@ fn draw(app: &mut App, surface: &mut Surface) -> Result<(), Never> {
   let Ok(()) = surface.set_text_input(input);
   let Ok(shapes_2) = shapes;
 
-  let Ok(painting) = console_panel::ui::painting::painter(room, &shapes_2, "books");
+  let Ok(painting) =
+    console_panel_user_interface::ui::painting::painter(room, &shapes_2, "books");
   let drawn = surface.draw(painting);
 
   match drawn {
@@ -5320,26 +5333,26 @@ mod tests {
         x: 4,
         y: beside_the_rail
       }),
-      Ok(console_panel::ui::shapes::Covers::Yes)
+      Ok(console_panel_user_interface::ui::shapes::Covers::Yes)
     );
     assert_eq!(
       forward.covers(Point {
         x: right_edge,
         y: beside_the_rail
       }),
-      Ok(console_panel::ui::shapes::Covers::Yes)
+      Ok(console_panel_user_interface::ui::shapes::Covers::Yes)
     );
     assert_eq!(
       back.covers(Point {
         x: left.saturating_add(10),
         y: middle
       }),
-      Ok(console_panel::ui::shapes::Covers::No),
+      Ok(console_panel_user_interface::ui::shapes::Covers::No),
       "the text is not the bar"
     );
     assert_eq!(
       back.covers(Point { x: 4, y: 40 }),
-      Ok(console_panel::ui::shapes::Covers::No),
+      Ok(console_panel_user_interface::ui::shapes::Covers::No),
       "the bar is not the whole height"
     );
     assert!(
@@ -5355,7 +5368,7 @@ mod tests {
           x: page_middle,
           y: middle
         }),
-        Ok(console_panel::ui::shapes::Covers::No)
+        Ok(console_panel_user_interface::ui::shapes::Covers::No)
       );
     }
 
@@ -5454,7 +5467,7 @@ mod tests {
     };
     let Ok(()) = app.open_path(Path::new(concat!(
       env!("CARGO_MANIFEST_DIR"),
-      "/../console-core-epub-files/tests/a-short-book.epub"
+      "/../console-core-electronic-publication-files/tests/a-short-book.epub"
     )));
 
     match &mut app.view {
@@ -5652,12 +5665,14 @@ mod tests {
 
     assert_eq!(
       drawn.first(),
-      Some(&Shape::Line(console_panel::ui::shapes::Line {
-        from,
-        to,
-        width: PEN,
-        color: look.pen
-      })),
+      Some(&Shape::Line(
+        console_panel_user_interface::ui::shapes::Line {
+          from,
+          to,
+          width: PEN,
+          color: look.pen
+        }
+      )),
       "the stroke is drawn where the hand was"
     );
 

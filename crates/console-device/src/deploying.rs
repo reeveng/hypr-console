@@ -1544,7 +1544,7 @@ mod tests {
         Step::Opened,
         Step::Success(".git"),
         Step::Custom(DeployingEvent::Took),
-        Step::Success(" M crates/console-panel/src/panel.rs\n"),
+        Step::Success(" M crates/console-panel-user-interface/src/panel.rs\n"),
         Step::Success("abc123"),
       ],
     );
@@ -1560,7 +1560,7 @@ mod tests {
       said
         .printed
         .iter()
-        .any(|line| line.contains("crates/console-panel/src/panel.rs")),
+        .any(|line| line.contains("crates/console-panel-user-interface/src/panel.rs")),
       "the work left behind was not named: {:?}",
       said.printed
     );

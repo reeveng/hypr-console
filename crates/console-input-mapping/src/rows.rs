@@ -23,7 +23,7 @@ use console_input_controller::effect::Effect;
 use console_input_gamepad::devices::Has;
 use console_input_gamepad::front::Front;
 use console_input_gamepad::vocabulary::{self, Names, button_name, spoken_for};
-use console_panel::page::{ActionOutcome, Aside, Handler, Row};
+use console_panel_user_interface::page::{ActionOutcome, Aside, Handler, Row};
 
 pub const NOWHERE: &str = "Not available";
 

@@ -2,7 +2,6 @@ use crate::StrictNum;
 use console_core_finite_numbers::NonZeroPositiveF32;
 use console_core_never::Never;
 use console_core_number_conversion::{nearest_f32_from_u64, toward_zero_u32};
-use console_core_size::Size as Dimensions;
 use core::cmp::Ordering;
 
 use crate::{FloatRectangle, IntRect, LengthU32, NonZeroRect};
@@ -11,7 +10,7 @@ use crate::{FloatRectangle, IntRect, LengthU32, NonZeroRect};
 use crate::NoStdFloat;
 
 #[derive(Copy, Clone, PartialEq, Debug, Hash, Eq)]
-pub struct IntSize(Dimensions<LengthU32>);
+pub struct IntSize(console_core_geometry::Size<LengthU32>);
 
 impl IntSize {
   #[cfg_attr(
@@ -22,7 +21,7 @@ impl IntSize {
     )
   )]
   pub fn from_wh(width: u32, height: u32) -> Result<Option<Self>, Never> {
-    Ok(Some(Self(Dimensions {
+    Ok(Some(Self(console_core_geometry::Size {
       width: match LengthU32::new(width) {
         Some(value) => value,
         None => return Ok(None),
@@ -35,7 +34,7 @@ impl IntSize {
   }
 
   pub(crate) fn from_wh_safe(width: LengthU32, height: LengthU32) -> Result<Self, Never> {
-    Ok(Self(Dimensions { width, height }))
+    Ok(Self(console_core_geometry::Size { width, height }))
   }
 
   pub fn width(&self) -> Result<u32, Never> {
@@ -104,7 +103,7 @@ impl IntSize {
       reference: self.0.width,
     });
 
-    Ok(Some(Self(Dimensions { width, height })))
+    Ok(Some(Self(console_core_geometry::Size { width, height })))
   }
 
   #[inline]
@@ -119,7 +118,7 @@ impl IntSize {
       reference: self.0.height,
     });
 
-    Ok(Some(Self(Dimensions { width, height })))
+    Ok(Some(Self(console_core_geometry::Size { width, height })))
   }
 
   #[cfg_attr(
@@ -215,7 +214,7 @@ mod tests {
 }
 
 #[derive(Copy, Clone, PartialEq, Debug, Hash, Eq)]
-pub struct Size(Dimensions<NonZeroPositiveF32>);
+pub struct Size(console_core_geometry::Size<NonZeroPositiveF32>);
 
 impl Size {
   #[cfg_attr(
@@ -233,7 +232,7 @@ impl Size {
     )
   )]
   pub fn from_wh(width: f32, height: f32) -> Result<Option<Self>, Never> {
-    Ok(Some(Self(Dimensions {
+    Ok(Some(Self(console_core_geometry::Size {
       width: match NonZeroPositiveF32::new(width) {
         Some(value) => value,
         None => return Ok(None),

@@ -363,7 +363,7 @@ stdout, because what it found on stderr was almost all a fault or a usage line
 going to the journal, which is where EXPLICIT038 already sends one; then to the
 crates that name the actions rather than the crates that name the contract at
 all, because what was left was mostly `Topic` in a bar module whose whole output
-is one line down a pipe. `console-cpu-boost`
+is one line down a pipe. `console-central-processing-unit-boost`
 decides nothing from the clock because `asked(now)` takes the instant and the
 binary does the reading; `console-core-atomic-writes` is where a file is written
 whole; `Action::Print` is on the list a program hands back. What the rules do is
@@ -583,7 +583,7 @@ error. The conversion retains the original exact-length requirement.
 With `explicit024_typed_coordinates = true`, calls to positional path-builder
 methods can pass a `Point` for each coordinate pair. The original public
 methods continue to accept the same arguments through
-`console-core-api-compatibility`.
+`console-core-application-programming-interface-compatibility`.
 
 EXPLICIT014 can bind elements directly when a match on a shared slice's length
 establishes which elements exist. In loops over fixed-width chunks or windows,
@@ -656,7 +656,7 @@ within the original bounds. Small literals passed to native wrapping shifts
 use a `u16` or `i16` conversion boundary and keep the native shift's modulo
 behavior. With `explicit051_public_compatibility = true`,
 exported signatures can use `NativeSize` and `NativeOffset` from
-`console-core-api-compatibility`. These preserve the types external callers
+`console-core-application-programming-interface-compatibility`. These preserve the types external callers
 already use. Private storage and local variables still receive diagnostics.
 
 Set `DYLINT_TOML='explicit004_test_results = true'` when running a fix to
@@ -719,7 +719,7 @@ the existing error when the destination is missing or too short.
     DYLINT_TOML='explicit056_checked_endian_copies = true' \
     DYLINT_RUSTFLAGS=--cap-lints=warn cargo dylint --fix --no-deps \
         --lib explicit056_no_hidden_panic_api -- \
-        -p console-core-video-decoding-av1 --lib --all-features
+        -p console-core-video-decoding-aomedia-video-1 --lib --all-features
 
 For paired checked AV1 copies, set `explicit056_checked_paired_copies = true`
 with the same command. The fixer proves equal widths and preserves the order
@@ -1487,7 +1487,7 @@ because they were not all one thing:
     rule is what made that visible. `Option::unwrap_or` cannot be deleted from
     seven crates stepping round a list without someone deciding what an empty
     list means, so `console-core-walking` decides it once;
-    `without_a_comment` joined `console-core-ini-files`, whose business a
+    `without_a_comment` joined `console-core-initialization-files`, whose business a
     comment already was; and the evdev device description that
     `console-input-gamepad::finding` owns had been copied into two other
     binaries, which now call it.

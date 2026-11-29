@@ -20,9 +20,7 @@
 #[cfg(not(feature = "std"))]
 use alloc::{string::String, vec::Vec};
 
-use console_core_font_reading::tables::{
-  name::NameId, os2::SelectionFlags, post::Post as PostTable,
-};
+use console_core_font_reading::tables::{name::NameId, os2::SelectionFlags, post};
 use console_core_font_reading::types::Tag;
 use console_core_font_reading::{FileRef, FontRef, Presence, TableProvider, TopLevelTable};
 use console_core_number_conversion::fixed_index;
@@ -382,7 +380,7 @@ fn parse_post(raw_face: &FontRef<'_>) -> Result<Post, Never> {
     pitch: Pitch::Proportional,
     slant: Slant::Upright,
   };
-  let data = match raw_face.table_data(PostTable::TAG) {
+  let data = match raw_face.table_data(post::Post::TAG) {
     Ok(Some(data)) => data,
     Ok(None) => return Ok(default),
     Err(_unreadable_post_table) => return Ok(default),

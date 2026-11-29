@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use console_core_directory_listing::Descend;
-use console_core_ini_files::{Under, fields};
+use console_core_initialization_files::{Under, fields};
 use console_core_never::Never;
 
 use crate::words::without_field_codes;

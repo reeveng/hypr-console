@@ -777,7 +777,7 @@ pub(crate) mod flate {
 
 pub(crate) mod lzw {
   use alloc::vec::Vec;
-  use console_core_lzw::{BitOrder, End, Parameters};
+  use console_core_lempel_ziv_welch::{BitOrder, End, Parameters};
   use console_core_never::Never;
 
   use crate::filter::lzw_flate::{PredictorParams, apply_predictor};
@@ -798,7 +798,7 @@ pub(crate) mod lzw {
       width_growth: predictor.width_growth,
       output_limit: None,
     };
-    let decoded = match console_core_lzw::decode(data, parameters) {
+    let decoded = match console_core_lempel_ziv_welch::decode(data, parameters) {
       Ok(decoded) => decoded,
       Err(fault) => {
         warn!("invalid code in LZW stream: {:?}", fault);
@@ -821,7 +821,7 @@ struct PredictorParams {
   colors: u8,
   bits_per_component: u8,
   columns: u64,
-  width_growth: console_core_lzw::WidthGrowth,
+  width_growth: console_core_lempel_ziv_welch::WidthGrowth,
 }
 
 impl Default for PredictorParams {
@@ -831,7 +831,7 @@ impl Default for PredictorParams {
       colors: 1,
       bits_per_component: 8,
       columns: 1,
-      width_growth: console_core_lzw::WidthGrowth::OneCodeEarly,
+      width_growth: console_core_lempel_ziv_welch::WidthGrowth::OneCodeEarly,
     }
   }
 }
@@ -870,7 +870,7 @@ impl PredictorParams {
         None => defaults.columns,
       },
       width_growth: match early_change {
-        Some(0) => console_core_lzw::WidthGrowth::AtCapacity,
+        Some(0) => console_core_lempel_ziv_welch::WidthGrowth::AtCapacity,
         Some(_) | None => defaults.width_growth,
       },
     })
@@ -1213,7 +1213,7 @@ mod tests {
             colors: 3,
             bits_per_component: 8,
             columns: 3,
-            width_growth: console_core_lzw::WidthGrowth::AtCapacity,
+            width_growth: console_core_lempel_ziv_welch::WidthGrowth::AtCapacity,
         };
 
         let Ok(expected) = predictor_expected();

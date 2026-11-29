@@ -2,12 +2,12 @@
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use super::{ChannelValue, Error, ImageRef, ImageRefMut, PixelPosition};
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, toward_zero_u8};
 use console_core_pixel_buffers::Rgba8;
 use console_core_scalable_vector_graphics::PreserveAlphaAnswer;
 use console_core_scalable_vector_graphics::filter::{ConvolveMatrix, EdgeMode};
-use console_core_size::Size;
 
 #[doc = "Applies a convolution kernel. Input pixels are premultiplied when the kernel changes alpha."]
 pub(crate) fn apply(matrix: &ConvolveMatrix, source: ImageRefMut<'_>) -> Result<(), Error> {

@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, RecvError};
 
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
-use console_waiting::latch;
+use console_operating_system_linux::latch;
 use rustix::io::Errno;
 
 use super::Woke;

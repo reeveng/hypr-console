@@ -311,6 +311,9 @@ fn prepare(session: &mut Session, leveling: Leveling) -> io::Result<()> {
   let Ok(mut installer) = session.command(env!("CARGO_BIN_EXE_console-sound-effect"));
   let installed = installer.arg("--prepare-gain-meter").output()?;
   command_succeeded(installed)?;
+  let Ok(mut graphs_installer) = session.command(env!("CARGO_BIN_EXE_console-sound-effect"));
+  let graphs_installed = graphs_installer.arg("--prepare-playback-graphs").output()?;
+  command_succeeded(graphs_installed)?;
   let Ok(pipewire) = session.command("pipewire");
   session.start(Log::Pipewire, pipewire)?;
   let socket = session.path.join("pipewire-0");

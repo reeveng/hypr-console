@@ -33,7 +33,7 @@
 //! The words are Apple's, from the screen macOS shows when it cannot start.
 
 use console_boot_entries::{CONFIG, Snapshot, TakenBy};
-use console_core_external_programs::Program as ExternalProgram;
+use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
@@ -72,17 +72,15 @@ pub const TERMINAL: &str = "getty@tty1.service";
 impl Choice {
   fn command(self) -> Result<Command, Never> {
     match self {
-      Choice::TryAgain => Command::external(
-        ExternalProgram::Systemctl,
-        &["--no-block", "start", DESKTOP],
-      ),
-      Choice::Snapshots => Command::external(ExternalProgram::Cat, &[CONFIG]),
-      Choice::Terminal => Command::external(
-        ExternalProgram::Systemctl,
-        &["--no-block", "start", TERMINAL],
-      ),
-      Choice::Restart => Command::external(ExternalProgram::Systemctl, &["reboot"]),
-      Choice::ShutDown => Command::external(ExternalProgram::Systemctl, &["poweroff"]),
+      Choice::TryAgain => {
+        Command::external(Program::Systemctl, &["--no-block", "start", DESKTOP])
+      }
+      Choice::Snapshots => Command::external(Program::Cat, &[CONFIG]),
+      Choice::Terminal => {
+        Command::external(Program::Systemctl, &["--no-block", "start", TERMINAL])
+      }
+      Choice::Restart => Command::external(Program::Systemctl, &["reboot"]),
+      Choice::ShutDown => Command::external(Program::Systemctl, &["poweroff"]),
     }
   }
 }
@@ -562,7 +560,7 @@ protocol: linux
   const NEWEST: &str = "CachyOS.Snapshots.184-----2026-09-23-06-54-01.linux-cachyos-deckify";
 
   fn systemctl(arguments: &[&str]) -> Result<Command, Never> {
-    Command::external(ExternalProgram::Systemctl, arguments)
+    Command::external(Program::Systemctl, arguments)
   }
 
   fn reply(
@@ -586,11 +584,11 @@ protocol: linux
   }
 
   fn read_limine() -> Result<Command, Never> {
-    Command::external(ExternalProgram::Cat, &[CONFIG])
+    Command::external(Program::Cat, &[CONFIG])
   }
 
   fn one_shot(identifier: &str) -> Result<Command, Never> {
-    Command::external(ExternalProgram::Bootctl, &["set-oneshot", identifier])
+    Command::external(Program::Bootctl, &["set-oneshot", identifier])
   }
 
   fn opened_snapshots() -> Result<Vec<Event<ButtonPress>>, Never> {

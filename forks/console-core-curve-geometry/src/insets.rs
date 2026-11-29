@@ -4,8 +4,6 @@
 //! A description of the distances between the edges of two rectangles.
 
 use console_core_never::Never;
-use console_core_rectangle::Insets as EdgeOffsets;
-use console_core_size::Size as Dimensions;
 use core::ops::{Add, Div, Mul, Neg, Sub};
 
 use crate::{Rect, Size};
@@ -111,7 +109,7 @@ impl Insets {
     /// New uniform insets.
     #[inline(always)]
     pub const fn uniform(d: f64) -> Insets {
-        let Ok(edges) = EdgeOffsets::uniform(d);
+        let Ok(edges) = console_core_geometry::Insets::uniform(d);
         let Ok(answer) = Self::from_edges(edges);
         answer
     }
@@ -119,7 +117,7 @@ impl Insets {
     /// New insets with uniform values along each axis.
     #[inline(always)]
     pub const fn uniform_xy(x: f64, y: f64) -> Insets {
-        let Ok(edges) = EdgeOffsets::by_axis(Dimensions { width: x, height: y });
+        let Ok(edges) = console_core_geometry::Insets::by_axis(console_core_geometry::Size { width: x, height: y });
         let Ok(answer) = Self::from_edges(edges);
         answer
     }
@@ -277,8 +275,8 @@ impl Insets {
 }
 
 impl Insets {
-    const fn edges(self) -> Result<EdgeOffsets<f64>, Never> {
-        Ok(EdgeOffsets {
+    const fn edges(self) -> Result<console_core_geometry::Insets<f64>, Never> {
+        Ok(console_core_geometry::Insets {
             left: self.x0,
             top: self.y0,
             right: self.x1,
@@ -286,20 +284,20 @@ impl Insets {
         })
     }
 
-    const fn from_edges(edges: EdgeOffsets<f64>) -> Result<Self, Never> {
+    const fn from_edges(edges: console_core_geometry::Insets<f64>) -> Result<Self, Never> {
         Ok(Self::new(edges.left, edges.top, edges.right, edges.bottom))
     }
 }
 
-impl From<Insets> for EdgeOffsets<f64> {
+impl From<Insets> for console_core_geometry::Insets<f64> {
     fn from(insets: Insets) -> Self {
         let Ok(edges) = insets.edges();
         edges
     }
 }
 
-impl From<EdgeOffsets<f64>> for Insets {
-    fn from(edges: EdgeOffsets<f64>) -> Self {
+impl From<console_core_geometry::Insets<f64>> for Insets {
+    fn from(edges: console_core_geometry::Insets<f64>) -> Self {
         let Ok(answer) = Self::from_edges(edges);
         answer
     }

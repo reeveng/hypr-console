@@ -117,7 +117,7 @@ fn request() -> Begin {
     operation: OperationId(kani::any()),
     target: TargetId(kani::any()),
     replies_from: Source::Device(DeviceId(kani::any())),
-    reserved: Bytes(kani::any()),
+    reserved: ByteCount(kani::any()),
   }
 }
 

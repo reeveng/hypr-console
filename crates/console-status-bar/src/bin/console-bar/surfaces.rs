@@ -9,13 +9,14 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_cha
 
 use console_compositor::{Action, Carrying, DispatchResult, Layer, Workspace, WorkspaceTarget};
 use console_concurrency::Latest;
+use console_core_effect::{Cause, Exit, Fiber, ScopeStatus};
 use console_core_state_machine::{
   EffectDependencies, Machine, Never, Queue, Service, SingleEffectMachine, SingleTransition,
   Transition,
 };
-use console_events::ipc::{Trace, Watch};
+use console_events::ipc::Watch;
+use console_operating_system_linux::latch;
 use console_status_bar::state::FocusUpdate;
-use console_waiting::latch;
 
 use super::waking;
 
@@ -312,9 +313,14 @@ pub(super) struct Worker {
   state: State,
   asking: SyncSender<Work>,
   answers: Receiver<Reply>,
-  waking: Option<OwnedFd>,
-  workspace: Option<Watch>,
+  waking: WorkspaceWake,
   source: WorkspaceSource,
+}
+
+enum WorkspaceWake {
+  Direct,
+  Feed,
+  Closed,
 }
 
 #[derive(Clone, Copy)]
@@ -323,30 +329,76 @@ enum WorkspaceSource {
   Snapshot,
 }
 
-impl Worker {
-  pub(super) fn start() -> io::Result<Self> {
-    let pipe = latch::pipe()?;
-    let Ok(workspace) = watching(&pipe.saying);
+#[doc = "Dropping the stop signal precedes dropping the last request sender, which wakes an idle worker."]
+struct Stop {
+  _signal: SyncSender<()>,
+  _requests: SyncSender<Work>,
+}
+
+pub(super) struct Direct {
+  worker: Worker,
+  running: Fiber<Stop, (), io::Error>,
+}
+
+impl Direct {
+  pub(super) fn start(saying: File, workspace: Option<&Watch>) -> io::Result<Self> {
+    Self::start_with(saying, workspace, observe)
+  }
+
+  fn start_with(
+    saying: File,
+    workspace: Option<&Watch>,
+    work: impl FnMut(Work, &SyncSender<Reply>, &File, &Receiver<()>) -> Result<(), Cause<io::Error>>
+    + Send
+    + 'static,
+  ) -> io::Result<Self> {
     let (asking, asked) = sync_channel(1);
     let (replies, answers) = sync_channel(2);
-    let thread = std::thread::Builder::new().spawn(move || {
-      let Ok(()) = serve(asked, replies, pipe.saying);
-    })?;
-    let Ok(()) = console_program_lifetime::threads::let_go(thread);
-    let mut worker = Self {
+    let (signal, stopped) = sync_channel(0);
+    let stop = Stop {
+      _signal: signal,
+      _requests: asking.clone(),
+    };
+    let running = Fiber::start(stop, move || serve(asked, replies, saying, stopped, work))?;
+    let waking = match workspace {
+      Some(_) => WorkspaceWake::Feed,
+      None => WorkspaceWake::Direct,
+    };
+    let mut worker = Worker {
       state: State::Idle,
       asking,
       answers,
-      waking: Some(pipe.waiting),
-      workspace,
+      waking,
       source: WorkspaceSource::Direct,
     };
     let Ok(initial) = State::initial_transition(&(), None);
     let Ok(()) = worker.perform(initial);
 
-    Ok(worker)
+    Ok(Self { worker, running })
   }
 
+  pub(super) fn worker(&mut self) -> Result<&mut Worker, Never> {
+    Ok(&mut self.worker)
+  }
+
+  pub(super) fn close(self) -> Result<(), Cause<io::Error>> {
+    let Self { worker, running } = self;
+    let Worker {
+      asking, answers, ..
+    } = worker;
+    drop(asking);
+
+    let ended = running.interrupt();
+    drop(answers);
+
+    match ended {
+      Exit::Success(()) | Exit::Failure(Cause::Interrupt) => Ok(()),
+      Exit::Failure(cause) => Err(cause),
+    }
+  }
+}
+
+impl Worker {
   pub(super) fn refresh(&mut self) -> Result<(), Never> {
     match self.source {
       WorkspaceSource::Direct => self.request(Request::Refresh),
@@ -358,29 +410,33 @@ impl Worker {
     self.request(Request::Switch(id))
   }
 
-  pub(super) fn wake(&self) -> Result<Option<BorrowedFd<'_>>, Never> {
-    Ok(self.waking.as_ref().map(AsFd::as_fd))
+  pub(super) fn wake<'a>(&self, waiting: &'a OwnedFd) -> Result<Option<BorrowedFd<'a>>, Never> {
+    Ok(match self.waking {
+      WorkspaceWake::Direct | WorkspaceWake::Feed => Some(waiting.as_fd()),
+      WorkspaceWake::Closed => None,
+    })
   }
 
-  pub(super) fn observed(&mut self) -> Result<Observations, Never> {
+  pub(super) fn observed(
+    &mut self,
+    waiting: &OwnedFd,
+    feed: Option<&Watch>,
+  ) -> Result<Observations, Never> {
     let mut observed = Observations::default();
-    let waking = match &self.waking {
-      Some(waking) => waking,
-      None => return Ok(observed),
-    };
-    let Ok(()) = latch::drain(waking);
+
+    match self.waking {
+      WorkspaceWake::Direct | WorkspaceWake::Feed => {}
+      WorkspaceWake::Closed => return Ok(observed),
+    }
+
+    let Ok(()) = latch::drain(waiting);
 
     for _ in 0..2 {
       let answer = match self.answers.try_recv() {
         Ok(answer) => answer,
         Err(TryRecvError::Empty) => break,
         Err(TryRecvError::Disconnected) => {
-          match &self.workspace {
-            None => self.waking = None,
-            Some(_watch) => {}
-          }
-
-          let Ok(()) = self.request(Request::Unavailable);
+          let Ok(()) = self.direct_stopped(feed);
 
           break;
         }
@@ -404,8 +460,8 @@ impl Worker {
       }
     }
 
-    let update = self.workspace.as_ref().and_then(|workspace| {
-      let Ok(update) = workspace.take();
+    let update = feed.and_then(|watch| {
+      let Ok(update) = watch.take();
 
       update
     });
@@ -438,6 +494,17 @@ impl Worker {
     self.perform(transition)
   }
 
+  fn direct_stopped(&mut self, feed: Option<&Watch>) -> Result<(), Never> {
+    match (&self.waking, feed.map(Watch::status)) {
+      (WorkspaceWake::Feed, Some(Ok(ScopeStatus::Running))) => {}
+      (WorkspaceWake::Feed | WorkspaceWake::Direct | WorkspaceWake::Closed, _) => {
+        self.waking = WorkspaceWake::Closed;
+      }
+    }
+
+    self.request(Request::Unavailable)
+  }
+
   fn perform(&mut self, transition: Transition<State, Work>) -> Result<(), Never> {
     self.state = transition.state;
 
@@ -459,47 +526,68 @@ impl Worker {
   }
 }
 
-fn watching(waking: &File) -> Result<Option<Watch>, Never> {
-  let watching = waking
-    .try_clone()
-    .map_err(console_events::ipc::Error::from)
-    .and_then(|wake| Watch::session(wake, Trace::Quiet));
-
-  Ok(match watching {
-    Ok(watch) => Some(watch),
-    Err(fault) => {
-      console_core_logging::debug!("console-bar: workspace feed unavailable: {fault}");
-
-      None
-    }
-  })
-}
-
+#[must_use]
 #[cfg_attr(
   dylint_lib = "explicit055_no_unbounded_loop",
   expect(
     explicit055_no_unbounded_loop,
-    reason = "the bar owns the sole request sender; dropping it ends this worker without polling while the bar is idle"
+    reason = "shutdown drops the request senders so an idle worker wakes and any dequeued request checks cancellation"
   )
 )]
-fn serve(asked: Receiver<Work>, replies: SyncSender<Reply>, waking: File) -> Result<(), Never> {
+#[cfg_attr(
+  dylint_lib = "explicit002_infallible_result",
+  expect(
+    explicit002_infallible_result,
+    reason = "the scoped worker reports interruption or a delivery failure through Exit"
+  )
+)]
+fn serve(
+  asked: Receiver<Work>,
+  replies: SyncSender<Reply>,
+  waking: File,
+  stopped: Receiver<()>,
+  mut perform: impl FnMut(
+    Work,
+    &SyncSender<Reply>,
+    &File,
+    &Receiver<()>,
+  ) -> Result<(), Cause<io::Error>>,
+) -> Exit<(), io::Error> {
   for work in asked {
-    match observe(work, &replies, &waking) {
+    match check_stop(&stopped) {
       Ok(()) => {}
-      Err(fault) => {
+      Err(cause) => return Exit::Failure(cause),
+    }
+
+    match perform(work, &replies, &waking, &stopped) {
+      Ok(()) => {}
+      Err(cause @ Cause::Interrupt) => return Exit::Failure(cause),
+      Err(cause) => {
         console_core_logging::debug!(
-          "console-bar: compositor observation was not delivered: {fault}"
+          "console-bar: compositor observation was not delivered: {cause}"
         );
 
-        break;
+        return Exit::Failure(cause);
       }
     }
   }
 
-  Ok(())
+  Exit::Failure(Cause::Interrupt)
 }
 
-fn observe(work: Work, replies: &SyncSender<Reply>, waking: &File) -> io::Result<()> {
+fn check_stop(stopped: &Receiver<()>) -> Result<(), Cause<io::Error>> {
+  match stopped.try_recv() {
+    Err(TryRecvError::Empty) => Ok(()),
+    Ok(()) | Err(TryRecvError::Disconnected) => Err(Cause::Interrupt),
+  }
+}
+
+fn observe(
+  work: Work,
+  replies: &SyncSender<Reply>,
+  waking: &File,
+  stopped: &Receiver<()>,
+) -> Result<(), Cause<io::Error>> {
   match work {
     Work::Read => {}
     Work::Switch(id) => {
@@ -518,18 +606,20 @@ fn observe(work: Work, replies: &SyncSender<Reply>, waking: &File) -> io::Result
     }
   }
 
+  check_stop(stopped)?;
   let Ok(front) = reading(console_compositor::ActiveWorkspace);
 
   match front {
     Some(answer) => {
-      deliver(Reply::Focus(answer), replies, waking)?;
+      deliver(Reply::Focus(answer), replies, waking).map_err(Cause::Fail)?;
     }
     None => {}
   }
 
+  check_stop(stopped)?;
   let Ok(workspaces) = reading(console_compositor::Workspaces);
 
-  deliver(Reply::Workspaces(workspaces), replies, waking)
+  deliver(Reply::Workspaces(workspaces), replies, waking).map_err(Cause::Fail)
 }
 
 fn deliver<T>(observation: T, replies: &SyncSender<T>, waking: &File) -> io::Result<()> {
@@ -555,10 +645,130 @@ fn reading<Q: console_compositor::Question>(question: Q) -> Result<Option<Q::Rep
 
 #[cfg(test)]
 mod tests {
+  use std::sync::mpsc::RecvTimeoutError;
+  use std::time::Duration;
+
   use super::*;
+  use crate::{Cannot, workspace_feed};
+  use console_core_effect::{Runtime, async_effect::TestClock};
   use console_status_bar::panels::{self, Panel, PanelEvent, Panels};
   use console_status_bar::showing::Lit;
   use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+  const STARTUP_DEADLINE: Timespec = Timespec {
+    tv_sec: 5,
+    tv_nsec: 0,
+  };
+
+  fn wake_flags(fd: &OwnedFd, timeout: &Timespec) -> io::Result<PollFlags> {
+    let mut watched = [PollFd::new(fd, PollFlags::IN)];
+    let _count = poll(&mut watched, Some(timeout))?;
+    let [descriptor] = watched;
+
+    Ok(descriptor.revents())
+  }
+
+  #[test]
+  fn startup_failure_joins_workers_in_reverse_order_and_keeps_cleanup_failure()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let directory = console_core_temporary_directories::fresh("bar-workspace-feed")?;
+    let socket = directory.join("absent");
+    let feed = latch::pipe()?;
+    let direct = latch::pipe()?;
+    let feed_during_close = feed.waiting.try_clone()?;
+    let clock = TestClock::default();
+    let mut opened = 0_u32;
+    let ended = workspace_feed::scoped(
+      &mut opened,
+      |acquisitions| {
+        *acquisitions = acquisitions.saturating_add(1);
+        Watch::at_with_runtime(
+          &socket,
+          feed.saying,
+          console_events::ipc::Trace::Quiet,
+          Runtime::with_test_clock(clock),
+        )
+      },
+      |context| {
+        let Ok(workspace) = context.service();
+        Direct::start_with(
+          direct.saying,
+          workspace.as_ref(),
+          move |_, _, wake, stopped| {
+            waking::pulse(wake)
+              .map_err(io::Error::from)
+              .map_err(Cause::Fail)?;
+            assert_eq!(
+              stopped.recv_timeout(Duration::from_secs(5)),
+              Err(RecvTimeoutError::Disconnected)
+            );
+            let flags =
+              wake_flags(&feed_during_close, &Timespec::default()).map_err(Cause::Fail)?;
+            assert!(
+              !flags.contains(PollFlags::HUP),
+              "the feed must still be alive while the dependent worker stops"
+            );
+
+            Err(Cause::Fail(io::Error::other("compositor cleanup failed")))
+          },
+        )
+      },
+      |acquisitions, context| {
+        let Ok((workspace, _worker)) = context.into_services();
+        assert_eq!(*acquisitions, 1);
+        assert!(workspace.is_some());
+        let feed_ready = wake_flags(&feed.waiting, &STARTUP_DEADLINE).map_err(Cannot::Pipe)?;
+        let direct_ready =
+          wake_flags(&direct.waiting, &STARTUP_DEADLINE).map_err(Cannot::Pipe)?;
+        assert!(feed_ready.contains(PollFlags::IN));
+        assert!(direct_ready.contains(PollFlags::IN));
+        assert!(!direct_ready.contains(PollFlags::HUP));
+
+        Err(Cannot::Screenless)
+      },
+    );
+
+    assert_eq!(opened, 1);
+
+    assert!(matches!(
+      ended,
+      Exit::Failure(Cause::Sequential(startup, cleanup)) if matches!(
+        (startup.as_ref(), cleanup.as_ref()),
+        (Cause::Fail(Cannot::Screenless), Cause::Fail(Cannot::CompositorWorker(Cause::Fail(fault))))
+          if fault.to_string() == "compositor cleanup failed"
+      )
+    ));
+    let direct_closed = wake_flags(&direct.waiting, &Timespec::default())?;
+    let feed_closed = wake_flags(&feed.waiting, &Timespec::default())?;
+    assert!(direct_closed.contains(PollFlags::HUP));
+    assert!(feed_closed.contains(PollFlags::HUP));
+
+    Ok(())
+  }
+
+  #[test]
+  fn closing_the_direct_worker_discards_a_queued_switch() -> Result<(), Box<dyn std::error::Error>>
+  {
+    let pipe = latch::pipe()?;
+    let (started, ready) = sync_channel(1);
+    let mut direct = Direct::start_with(pipe.saying, None, move |work, _, _, stopped| {
+      assert_eq!(work, Work::Read);
+      assert_eq!(started.try_send(()), Ok(()));
+      assert_eq!(
+        stopped.recv_timeout(Duration::from_secs(5)),
+        Err(RecvTimeoutError::Disconnected)
+      );
+
+      Ok(())
+    })?;
+    ready.recv_timeout(Duration::from_secs(5))?;
+    let Ok(worker) = direct.worker();
+    worker.asking.try_send(Work::Switch(9))?;
+
+    assert!(matches!(direct.close(), Ok(())));
+
+    Ok(())
+  }
 
   #[test]
   fn a_newer_panel_event_discards_the_old_reply_and_coalesces_refreshes()
@@ -654,8 +864,7 @@ mod tests {
       state: State::Reading,
       asking,
       answers,
-      waking: Some(pipe.waiting),
-      workspace: None,
+      waking: WorkspaceWake::Direct,
       source: WorkspaceSource::Direct,
     };
     let Ok(()) = worker.switch(2);
@@ -664,7 +873,7 @@ mod tests {
 
     deliver(Reply::Focus(None), &replies, &pipe.saying)?;
     deliver(Reply::Workspaces(Some(Vec::new())), &replies, &pipe.saying)?;
-    let Ok(superseded) = worker.observed();
+    let Ok(superseded) = worker.observed(&pipe.waiting, None);
     assert_eq!(superseded.front, FocusUpdate::Unchanged);
     assert!(superseded.workspaces.is_none());
     assert_eq!(jobs.try_recv(), Ok(Work::Switch(9)));
@@ -675,7 +884,7 @@ mod tests {
       windows: Some(0),
     };
     deliver(Reply::Focus(Some(front.clone())), &replies, &pipe.saying)?;
-    let Ok(focused) = worker.observed();
+    let Ok(focused) = worker.observed(&pipe.waiting, None);
     assert_eq!(focused.front, FocusUpdate::Workspace(front));
     assert!(
       focused.workspaces.is_none(),

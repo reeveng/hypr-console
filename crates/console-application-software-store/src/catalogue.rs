@@ -25,7 +25,7 @@ impl Category {
   #[must_use]
   pub fn title(self) -> core::result::Result<&'static str, core::convert::Infallible> {
     Ok(match self {
-      Self::All => "All apps",
+      Self::All => "All",
       Self::Media => "Media",
       Self::Creative => "Creative",
       Self::Everyday => "Everyday",

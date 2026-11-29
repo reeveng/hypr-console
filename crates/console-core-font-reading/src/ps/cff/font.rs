@@ -6,10 +6,7 @@ use crate::{
   model::pen::OutlinePen,
   ps::{
     Pitch,
-    cff::{
-      blend::BlendState, charset::Charset, dict, encoding::Encoding as RawEncoding,
-      fd_select::FdSelect, index::Index,
-    },
+    cff::{blend::BlendState, charset::Charset, dict, fd_select::FdSelect, index::Index},
     cs::{self, CommandSink, NopFilterSink, TransformSink},
     encoding::PredefinedEncoding,
     error::Error,
@@ -20,7 +17,7 @@ use crate::{
   tables::{cff, cff2, variations::ItemVariationStore},
 };
 use core::ops::Range;
-use types::{BoundingBox, F2Dot14, Fixed, GlyphId};
+use font_types::{BoundingBox, F2Dot14, Fixed, GlyphId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlyphIndexing {
@@ -290,7 +287,7 @@ impl<'a> CffFontRef<'a> {
     let charset = self.charset()?;
     let Ok(value_31) = self.top_dict.encoding_offset.get();
 
-    let encoding = match RawEncoding::new(self.data, {
+    let encoding = match super::encoding::Encoding::new(self.data, {
       let checked_value_2 = value_31?;
       checked_value_2
     }) {
@@ -595,7 +592,7 @@ impl<'a> CffFontRef<'a> {
 
 #[derive(Clone)]
 pub struct Encoding<'a> {
-  encoding: RawEncoding<'a>,
+  encoding: super::encoding::Encoding<'a>,
   charset: Charset<'a>,
 }
 
@@ -610,8 +607,8 @@ impl<'a> Encoding<'a> {
   )]
   pub fn predefined(&self) -> Option<PredefinedEncoding> {
     match &self.encoding {
-      RawEncoding::Predefined(encoding) => Some(*encoding),
-      RawEncoding::Custom(_) => None,
+      super::encoding::Encoding::Predefined(encoding) => Some(*encoding),
+      super::encoding::Encoding::Custom(_) => None,
     }
   }
 

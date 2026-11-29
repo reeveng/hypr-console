@@ -207,7 +207,7 @@ fn simd_access_block(cx: &LateContext<'_>, block: &rustc_hir::Block<'_>) -> bool
         .outer_expn_data()
         .macro_def_id
         .is_some_and(|id| {
-            cx.tcx.crate_name(id.krate).as_str() == "console_core_video_decoding_av1"
+            cx.tcx.crate_name(id.krate).as_str() == "console_core_video_decoding_aomedia_video_1"
                 && matches!(
                     cx.tcx.def_path_str(id).as_str(),
                     "src::safe_simd::pixel_access::loadu_64"

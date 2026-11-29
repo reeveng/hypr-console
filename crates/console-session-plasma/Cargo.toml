@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-console-core-ini-files.workspace = true
+console-core-initialization-files.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-session.workspace = true

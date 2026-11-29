@@ -18,11 +18,11 @@ name = "wallpaper-render"
 path = "src/bin/wallpaper-render.rs"
 
 [dependencies]
+console-core-geometry.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
 console-core-internal-programs.workspace = true
 console-core-arguments.workspace = true
 console-core-atomic-writes.workspace = true
-console-core-size.workspace = true
 console-core-never.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-places.workspace = true
@@ -39,7 +39,7 @@ console-onscreen.workspace = true
 console-core-color.workspace = true
 console-screen.workspace = true
 console-location.workspace = true
-console-weather.workspace = true
+console-weather-client.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 console-core-checksums.workspace = true

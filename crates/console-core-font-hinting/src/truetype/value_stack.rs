@@ -4,8 +4,8 @@ use super::error::HintErrorKind;
 use crate::Validation;
 use HintErrorKind::{ValueStackOverflow, ValueStackUnderflow};
 use console_core_never::Never;
-use raw::types::F26Dot6;
 use read_fonts::tables::glyf::bytecode::InlineOperands;
+use read_fonts::types::F26Dot6;
 
 pub struct ValueStack<'a> {
   values: &'a mut [i32],

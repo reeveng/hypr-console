@@ -826,7 +826,7 @@ impl<'a> MultiItemVariationData<'a> {
 
 #[cfg(test)]
 mod tests {
-  use types::GlyphId16;
+  use font_types::GlyphId16;
 
   use crate::FontData;
   use crate::types::{F2Dot14, Matrix};

@@ -50,7 +50,7 @@ pub fn into(kind: Kind) -> Result<PathBuf, Never> {
   let home = console_core_places::home()?;
 
   Ok(match kind {
-    Kind::Sound => console_music_player::library::folder()?,
+    Kind::Sound => console_music_service::library::folder()?,
     Kind::Film => match films {
       Some(into) => into,
 

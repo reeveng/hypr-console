@@ -1301,7 +1301,7 @@ impl Engine<'_> {
 #[cfg(test)]
 mod tests {
   use super::{super::MockEngine, CoordAxis, Engine, ZonePointer, math};
-  use raw::{
+  use read_fonts::{
     tables::glyf::{PointMarker, bytecode::Opcode},
     types::{F26Dot6, Point},
   };
@@ -1346,7 +1346,7 @@ mod tests {
       assert_eq!(
         matches!(
           flag.curve_membership(),
-          raw::tables::glyf::CurveMembership::OnCurve
+          read_fonts::tables::glyf::CurveMembership::OnCurve
         ),
         i & 1 != 0
       );
@@ -1394,7 +1394,7 @@ mod tests {
     for flag in visible_flags {
       assert!(!matches!(
         flag.curve_membership(),
-        raw::tables::glyf::CurveMembership::OnCurve
+        read_fonts::tables::glyf::CurveMembership::OnCurve
       ));
     }
 
@@ -1422,7 +1422,7 @@ mod tests {
       assert_eq!(
         matches!(
           flag.curve_membership(),
-          raw::tables::glyf::CurveMembership::OnCurve
+          read_fonts::tables::glyf::CurveMembership::OnCurve
         ),
         (10..=20).contains(&i)
       );
@@ -1442,7 +1442,7 @@ mod tests {
       assert_eq!(
         matches!(
           flag.curve_membership(),
-          raw::tables::glyf::CurveMembership::OnCurve
+          read_fonts::tables::glyf::CurveMembership::OnCurve
         ),
         (10..=11).contains(&i) || (16..=20).contains(&i)
       );
@@ -1474,7 +1474,7 @@ mod tests {
     {
       assert!(!matches!(
         flag.curve_membership(),
-        raw::tables::glyf::CurveMembership::OnCurve
+        read_fonts::tables::glyf::CurveMembership::OnCurve
       ));
     }
 
@@ -1499,7 +1499,7 @@ mod tests {
     {
       assert!(matches!(
         flag.curve_membership(),
-        raw::tables::glyf::CurveMembership::OnCurve
+        read_fonts::tables::glyf::CurveMembership::OnCurve
       ));
     }
 
@@ -1529,7 +1529,7 @@ mod tests {
       let Ok(point_index) = console_core_number_conversion::index(point_ix);
       let Ok(zone) = interpreter.graphics.zp0();
       let flag = zone.flags.get(point_index).required()?;
-      assert_eq!(flag.marker_presence(marker), raw::Presence::Present);
+      assert_eq!(flag.marker_presence(marker), read_fonts::Presence::Present);
 
       interpreter.graphics.freedom_vector.x = fx;
       interpreter.graphics.freedom_vector.y = fy;
@@ -1538,7 +1538,10 @@ mod tests {
       interpreter.op_utp().required()?;
       let Ok(updated_zone) = interpreter.graphics.zp0();
       let flag_after = updated_zone.flags.get(point_index).required()?;
-      assert_eq!(flag_after.marker_presence(marker), raw::Presence::Absent);
+      assert_eq!(
+        flag_after.marker_presence(marker),
+        read_fonts::Presence::Absent
+      );
       Ok(())
     };
 

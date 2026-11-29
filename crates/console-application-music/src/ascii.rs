@@ -4,10 +4,10 @@
 //! rescale. `src/utils/img_utils.c` in the fork is the original, and a change
 //! there is a change here.
 
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_u8, whole_u32};
-use console_core_size::Size;
-use console_panel::ui::shapes::Pixels;
+use console_panel_user_interface::ui::shapes::Pixels;
 use std::num::NonZero;
 use std::path::Path;
 
@@ -158,7 +158,9 @@ pub fn luminance((red, green, blue): (u8, u8, u8)) -> Result<u8, Never> {
 pub fn read(path: &Path, rows: u32) -> Result<Option<Cover>, Never> {
   let grid = Grid::of(rows)?;
 
+  let Ok(cores) = console_operating_system_linux::cpu::cores();
   let read = console_pictures::square(
+    cores,
     path,
     Size {
       width: grid.columns,

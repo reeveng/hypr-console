@@ -61,9 +61,11 @@ use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
 use console_default_applications::engines;
 use console_home_screen::shape::Shape;
 use console_home_screen::{HomeScreen, Spot};
-use console_panel::card::{Card, Door};
-use console_panel::page::{ActionOutcome, Aside, Handler, LoadedRows, Page, Picture, Row, Rows};
-use console_panel::picker::Again;
+use console_panel_user_interface::card::{Card, Door};
+use console_panel_user_interface::page::{
+  ActionOutcome, Aside, Handler, LoadedRows, Page, Picture, Row, Rows,
+};
+use console_panel_user_interface::picker::Again;
 
 pub const WHO: &str = "launcher";
 
@@ -498,7 +500,9 @@ fn menu_rows(held: &MenuActor, catalogs: &Catalogs, going: For) -> Result<Loaded
         Ok(effects) | Err(SendError::MachineDefect(effects)) => {
           match effects.contains(&Effect::RefreshRows).then_some(()) {
             Some(()) => {
-              let Ok(()) = console_panel::frames::tell(console_panel::frames::Notice::Rows);
+              let Ok(()) = console_panel_user_interface::frames::tell(
+                console_panel_user_interface::frames::Notice::Rows,
+              );
             }
             None => {}
           }
@@ -579,7 +583,7 @@ fn start(application: Option<&entry::Application>, chosen: &str) -> Result<(), N
 
       match command {
         Some(arguments) => {
-          let Ok(()) = console_panel::running::left_running(&arguments);
+          let Ok(()) = console_panel_user_interface::running::left_running(&arguments);
         }
         None => {}
       }
@@ -610,7 +614,7 @@ fn looked_up(said: &str) -> Result<(), Never> {
 
   eprintln!("the menu was asked {said:?}: {address}");
   let Ok(opening) = console_default_applications::opening::arguments(&address);
-  let Ok(()) = console_panel::running::left_running(&opening);
+  let Ok(()) = console_panel_user_interface::running::left_running(&opening);
 
   Ok(())
 }

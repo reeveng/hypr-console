@@ -42,6 +42,9 @@ logging = [
 name = "console_core_portable_document_interpreter"
 path = "src/lib.rs"
 
+[dependencies]
+console-core-geometry.workspace = true
+
 [dependencies.console-core-portable-document-functions]
 workspace = true
 
@@ -52,9 +55,6 @@ workspace = true
 workspace = true
 
 [dependencies.console-core-number-conversion]
-workspace = true
-
-[dependencies.console-core-size]
 workspace = true
 
 [dependencies.console-core-font-encodings]
@@ -76,18 +76,6 @@ features = [
 ]
 default-features = false
 
-[dependencies.console-core-circle]
-workspace = true
-
-[dependencies.console-core-point]
-workspace = true
-
-[dependencies.console-core-triangle]
-workspace = true
-
-[dependencies.console-core-vector]
-workspace = true
-
 [dependencies.console-core-curve-geometry]
 workspace = true
 features = ["std"]
@@ -97,7 +85,7 @@ workspace = true
 features = ["std"]
 optional = true
 
-[dependencies.console-core-icc]
+[dependencies.console-core-international-color-consortium-profiles]
 workspace = true
 features = ["transforms"]
 

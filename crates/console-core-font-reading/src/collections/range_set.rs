@@ -10,7 +10,7 @@ use core::{
   ops::RangeInclusive,
 };
 
-use types::Fixed;
+use font_types::Fixed;
 
 #[derive(Default, Clone, PartialEq, Eq)]
 pub struct RangeSet<T> {

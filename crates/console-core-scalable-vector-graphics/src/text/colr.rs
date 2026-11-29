@@ -7,7 +7,7 @@ use skrifa::{
   color::{Brush, ColorStop, Extend, Transform},
   outline::DrawSettings,
 };
-use std::fmt::Write as _;
+use std::fmt::Write;
 
 use super::transform::{skrifa_to_tsp_transform, tsp_to_skrifa_transform};
 
@@ -106,26 +106,44 @@ impl skrifa::outline::OutlinePen for Builder<'_> {
   }
 }
 
-use console_core_extensible_markup_writer::Error as XmlFault;
 use console_core_never::Never;
 
 trait XmlWriterExt {
-  fn write_color_attribute(&mut self, name: &str, ts: Color) -> Result<(), XmlFault>;
+  fn write_color_attribute(
+    &mut self,
+    name: &str,
+    ts: Color,
+  ) -> Result<(), console_core_extensible_markup_writer::Error>;
 
-  fn write_transform_attribute(&mut self, name: &str, ts: Transform) -> Result<(), XmlFault>;
+  fn write_transform_attribute(
+    &mut self,
+    name: &str,
+    ts: Transform,
+  ) -> Result<(), console_core_extensible_markup_writer::Error>;
 
-  fn write_spread_method_attribute(&mut self, method: Extend) -> Result<(), XmlFault>;
+  fn write_spread_method_attribute(
+    &mut self,
+    method: Extend,
+  ) -> Result<(), console_core_extensible_markup_writer::Error>;
 }
 
 impl XmlWriterExt for console_core_extensible_markup_writer::XmlWriter {
-  fn write_color_attribute(&mut self, name: &str, color: Color) -> Result<(), XmlFault> {
+  fn write_color_attribute(
+    &mut self,
+    name: &str,
+    color: Color,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     self.write_attribute_fmt(
       name,
       format_args!("rgb({}, {}, {})", color.red, color.green, color.blue),
     )
   }
 
-  fn write_transform_attribute(&mut self, name: &str, ts: Transform) -> Result<(), XmlFault> {
+  fn write_transform_attribute(
+    &mut self,
+    name: &str,
+    ts: Transform,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     match ::core::primitive::bool::then_some(ts == Transform::default(), ()) {
       ::core::option::Option::Some(()) => {
         return Ok(());
@@ -142,7 +160,10 @@ impl XmlWriterExt for console_core_extensible_markup_writer::XmlWriter {
     )
   }
 
-  fn write_spread_method_attribute(&mut self, extend: Extend) -> Result<(), XmlFault> {
+  fn write_spread_method_attribute(
+    &mut self,
+    extend: Extend,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     self.write_attribute(
       "spreadMethod",
       match extend {
@@ -160,7 +181,7 @@ pub(crate) struct GlyphPainter<'a> {
 
   pub(crate) location: LocationRef<'a>,
   pub(crate) svg: &'a mut console_core_extensible_markup_writer::XmlWriter,
-  pub(crate) write_fault: Option<XmlFault>,
+  pub(crate) write_fault: Option<console_core_extensible_markup_writer::Error>,
   pub(crate) path_buf: &'a mut String,
   pub(crate) gradient_index: u64,
   pub(crate) clip_path_index: u64,
@@ -175,19 +196,24 @@ pub(crate) struct GlyphPainter<'a> {
 impl<'a> GlyphPainter<'a> {
   fn record<E>(&mut self, result: Result<(), E>) -> Result<(), Never>
   where
-    XmlFault: From<E>,
+    console_core_extensible_markup_writer::Error: From<E>,
   {
     match result {
       Ok(()) => {}
       Err(fault) => {
-        let _first = self.write_fault.get_or_insert(XmlFault::from(fault));
+        let _first = self
+          .write_fault
+          .get_or_insert(console_core_extensible_markup_writer::Error::from(fault));
       }
     }
 
     Ok(())
   }
 
-  fn write_gradient_stops(&mut self, stops: &[ColorStop]) -> Result<(), XmlFault> {
+  fn write_gradient_stops(
+    &mut self,
+    stops: &[ColorStop],
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     for stop in stops {
       let Ok(color) = self.palette_index_to_color(stop.palette_index, PaintAlpha(stop.alpha));
       let opacity = f32::from(color.alpha) / 255.0;
@@ -202,7 +228,10 @@ impl<'a> GlyphPainter<'a> {
     Ok(())
   }
 
-  fn paint_solid(&mut self, color: Color) -> Result<(), XmlFault> {
+  fn paint_solid(
+    &mut self,
+    color: Color,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     let opacity = f32::from(color.alpha) / 255.0;
 
     self.svg.start_element("path")?;
@@ -220,7 +249,7 @@ impl<'a> GlyphPainter<'a> {
     geometry: GradientGeometry,
     stops: &[ColorStop],
     extend: Extend,
-  ) -> Result<(), XmlFault> {
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     let id = match geometry {
       GradientGeometry::Linear { .. } => format!("lg{}", self.gradient_index),
       GradientGeometry::Radial { .. } => format!("rg{}", self.gradient_index),
@@ -407,7 +436,10 @@ fn intersect_rects(
 }
 
 impl GlyphPainter<'_> {
-  fn clip_with_path(&mut self, path: &str) -> Result<(), XmlFault> {
+  fn clip_with_path(
+    &mut self,
+    path: &str,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     let id = format!("cp{}", self.clip_path_index);
     self.clip_path_index = self.clip_path_index.wrapping_add(1);
 

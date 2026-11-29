@@ -37,8 +37,10 @@
 //! the operation they are retrying has finished; the driver alone decides
 //! when the schedule itself has finished.
 
+#![cfg_attr(not(test), no_std)]
+
 use console_core_never::Never;
-use std::time::Duration;
+use core::time::Duration;
 
 pub const BETWEEN: Duration = Duration::from_millis(50);
 
@@ -148,7 +150,7 @@ impl Schedule {
     let Ok(driver) = self.driver();
 
     Ok(
-      std::iter::repeat(()).scan((driver, Duration::ZERO), |(active, total), ()| {
+      core::iter::repeat(()).scan((driver, Duration::ZERO), |(active, total), ()| {
         let Ok(decided) = active.next(Elapsed {
           total: *total,
           this_try: Duration::ZERO,

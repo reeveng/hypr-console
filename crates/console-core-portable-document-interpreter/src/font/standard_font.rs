@@ -9,7 +9,6 @@ use crate::font::{
 use console_core_font_encodings::{standard, symbol, zapf_dings};
 use console_core_font_metrics::GlyphId;
 use console_core_font_metrics::raw::TableProvider;
-use console_core_glyph_names as glyph_names;
 use console_core_portable_document_syntax::object::Dict;
 use console_core_portable_document_syntax::object::Name;
 use console_core_portable_document_syntax::object::dict::keys::{
@@ -741,7 +740,7 @@ impl StandardKind {
       let Ok(name_to_glyph) = self.base_font_blob.name_to_glyph(c);
 
       name_to_glyph.or_else(|| {
-        let Ok(name) = glyph_names::get(c);
+        let Ok(name) = console_core_glyph_names::get(c);
         let first = name.and_then(|text| text.chars().next())?;
         let Ok(glyph) = self.base_font_blob.unicode_to_glyph(u32::from(first));
         glyph

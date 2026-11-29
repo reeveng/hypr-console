@@ -9,9 +9,7 @@ use console_core_color::temperature::{MAX_KELVIN, MIN_KELVIN};
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_words::Words;
-use console_night_light::{
-  self as warm, NightShift, Standing, Switched, Temperature, at, configuration,
-};
+use console_night_light::{NightShift, Standing, Switched, Temperature, at, configuration};
 
 mod clock;
 mod display;
@@ -140,7 +138,7 @@ fn main() -> ExitCode {
   };
 
   let Ok(at) = at(&home);
-  let Ok(held) = warm::load(&home);
+  let Ok(held) = console_night_light::load(&home);
 
   let standing = match held {
     Standing::Loaded(warmth) => warmth,
@@ -263,7 +261,9 @@ fn daemon(
       Look::Fixed(Temperature::Kelvin(fixed))
     }
     (None, Presence::Present, _) => Look::Fixed(Temperature::Neutral),
-    (None, Presence::Absent, NightShift::On) => Look::Fixed(Temperature::Kelvin(warm::WARM)),
+    (None, Presence::Absent, NightShift::On) => {
+      Look::Fixed(Temperature::Kelvin(console_night_light::WARM))
+    }
     (None, Presence::Absent, NightShift::Scheduled) => Look::Scheduled,
     (None, Presence::Absent, NightShift::Off) => return Ok(()),
   };

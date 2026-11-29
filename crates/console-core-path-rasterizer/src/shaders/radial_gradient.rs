@@ -1,9 +1,8 @@
 use alloc::vec::Vec;
 
-use console_core_circle::Circle;
+use console_core_geometry::Circle;
 use console_core_never::Never;
 use console_core_paths::{Scalar, ScalarProximity, ScaleFactors};
-use console_core_point::Point as Coordinates;
 
 use crate::{ColorSpace, GradientStop, Point, Shader, SpreadMode, Transform};
 
@@ -264,16 +263,19 @@ impl RadialGradient {
         stops.clear();
         stops.extend([first, mid, last]);
 
-        let Ok(circle) = Circle::new(Coordinates::from(start_point), end_radius);
+        let Ok(circle) = Circle::new(console_core_geometry::Point::from(start_point), end_radius);
         Self::new_radial_unchecked(circle, stops, mode, transform)
       }
       (ScalarProximity::WithinTolerance, _, ScalarProximity::WithinTolerance) => {
-        let Ok(circle) = Circle::new(Coordinates::from(start_point), end_radius);
+        let Ok(circle) = Circle::new(console_core_geometry::Point::from(start_point), end_radius);
         Self::new_radial_unchecked(circle, stops, mode, transform)
       }
       _ => {
-        let Ok(first) = Circle::new(Coordinates::from(start_point), start_radius);
-        let Ok(last) = Circle::new(Coordinates::from(end_point), end_radius);
+        let Ok(first) = Circle::new(
+          console_core_geometry::Point::from(start_point),
+          start_radius,
+        );
+        let Ok(last) = Circle::new(console_core_geometry::Point::from(end_point), end_radius);
         create([first, last], stops, mode, transform)
       }
     }

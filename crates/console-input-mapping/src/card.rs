@@ -47,8 +47,8 @@ use console_core_state_machine::{Machine, Transition};
 use console_input_bindings::bound::{Binding, EVERY, Input};
 use console_input_controller::actions::{MappedAction, Table};
 use console_input_controller::mode::{Focused, Mode, WakeState};
-use console_panel::card::{Card, Door};
-use console_panel::page::{
+use console_panel_user_interface::card::{Card, Door};
+use console_panel_user_interface::page::{
   ActionOutcome, Answer, Aside, Handler, Initial, Page, Row, Rows, Showing, Subject,
 };
 use console_program_contract::{Effect, Event, ExitStatus, FileWrite, Notification};
@@ -121,7 +121,7 @@ fn carry(
     }
 
     Effect::Custom(MappingEffect::RegisterSpecialWorkspace(command)) => {
-      let Ok(task) = console_panel::tasks::Task::of(command.clone());
+      let Ok(task) = console_panel_user_interface::tasks::Task::of(command.clone());
       let Ok(attributed) = task.from_application(console_notifications::Application("Buttons"));
       let Ok(register) = attributed.then(|answer| {
         Ok(match answer.status {
@@ -137,7 +137,7 @@ fn carry(
     }
 
     Effect::Run(runs) => {
-      let Ok(task) = console_panel::tasks::Task::of(runs.clone());
+      let Ok(task) = console_panel_user_interface::tasks::Task::of(runs.clone());
 
       showing.run(task);
     }

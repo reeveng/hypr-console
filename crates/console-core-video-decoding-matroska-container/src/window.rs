@@ -29,7 +29,7 @@ use console_core_number_conversion::index;
 
 use crate::ebml::width;
 use crate::error::Error;
-use crate::ids::{CLUSTER, CRC32, EBML, Level, SEGMENT, TIMESTAMP, VOID, level};
+use crate::identifiers::{CLUSTER, CRC32, EBML, Level, SEGMENT, TIMESTAMP, VOID, level};
 use crate::states::ElementBounds;
 
 pub(crate) const WINDOW: u64 = 64 * 1024;

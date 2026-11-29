@@ -1,11 +1,11 @@
 //! A film, played: its sound through the speaker and its pictures onto the card.
 //!
 //! The sound and the pictures are read apart, from the same place in the film,
-//! and kept together by one clock. The sound is `console_music_player`'s
+//! and kept together by one clock. The sound is `console_music_service`'s
 //! `Sounding`, which is already the one place on this device that turns a file
 //! into something heard, and it already knows how far through the file the
 //! speaker has got. So the sound is the clock: each picture comes out of
-//! `console_films` knowing which moment of the film it is, and is
+//! `console_film_decoding` knowing which moment of the film it is, and is
 //! handed to the card when the sound reaches that moment. A picture whose
 //! moment has passed by the time it is decoded is not coloured or drawn, so a
 //! slow machine shows fewer pictures of a film that stays in step with its
@@ -20,7 +20,7 @@
 //! for. [`next`] is that decision, and it is arithmetic, so it is what the
 //! tests press.
 //!
-//! **The card is told, not asked.** Each picture goes to `console_panel::frames`,
+//! **The card is told, not asked.** Each picture goes to `console_panel_user_interface::frames`,
 //! which repaints the picture's own rectangle and nothing else, and once a
 //! second of film the rows are asked for again so that the clock and the bar
 //! under the picture move on. The words, the bar and the buttons are painted
@@ -48,12 +48,12 @@ use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_u64};
 use console_core_subtitle_files::{Cue, Seconds, Written};
-use console_films::{FramesPerSecond, Picture};
-use console_music_player::sounding::{PositionReader, Sounding, Tempo, Wanted};
+use console_film_decoding::{FramesPerSecond, Picture};
+use console_music_service::sounding::{PositionReader, Sounding, Tempo, Wanted};
 use console_operating_system_linux::program_runtime::compute::Vulkan;
-use console_panel::ui::shapes::Pixels;
+use console_panel_user_interface::ui::shapes::Pixels;
 
-pub use console_films::Sound;
+pub use console_film_decoding::Sound;
 
 use crate::paths::{self, Name, Status};
 use crate::playing::{self, Captions};
@@ -71,7 +71,7 @@ const ORDINARY_RATE: f64 = 30.0;
 const FASTEST_RATE: f64 = 60.0;
 
 pub fn facts(film: &Path) -> Result<Option<Facts>, Never> {
-  let opened = console_films::open(film);
+  let opened = console_film_decoding::open(film);
 
   let opened_3 = match opened {
     Ok(Some(opened_2)) => opened_2,
@@ -167,7 +167,11 @@ pub fn sidecars(film: &Path) -> Result<Vec<PathBuf>, Never> {
   )
 }
 
-fn cues(at: &Path, film: &console_films::Film, captions: Captions) -> Result<Vec<Cue>, Never> {
+fn cues(
+  at: &Path,
+  film: &console_film_decoding::Film,
+  captions: Captions,
+) -> Result<Vec<Cue>, Never> {
   let Ok(track) = captions.track();
 
   let track_3 = match track {
@@ -286,6 +290,7 @@ impl Film {
     facts: &Facts,
     room: Size<u32>,
     sound: Sounding,
+    cores: Cores,
   ) -> Result<Film, Never> {
     let Ok((_, speed)) = playing::speed(asked.speed);
     let tempo = Tempo(speed);
@@ -326,7 +331,6 @@ impl Film {
       ended,
     };
 
-    let Ok(cores) = Cores::counted();
     let showing = Showing {
       film: asked.film.clone(),
       from: asked.from,
@@ -485,7 +489,7 @@ fn shown(showing: &Showing, clock: &Clock, control: &Control) -> Result<(), Neve
     Going::On => {}
   }
 
-  let opened = console_films::open(&showing.film);
+  let opened = console_film_decoding::open(&showing.film);
 
   let film = match opened {
     Ok(Some(film)) => film,
@@ -498,7 +502,7 @@ fn shown(showing: &Showing, clock: &Clock, control: &Control) -> Result<(), Neve
   };
 
   let Ok(cues) = cues(&showing.film, &film, showing.captions);
-  let pictures = film.pictures(showing.from);
+  let pictures = film.pictures(showing.from, &showing.cores);
 
   let pictures_3 = match pictures {
     Ok(Some(pictures_2)) => pictures_2,
@@ -545,7 +549,9 @@ fn shown(showing: &Showing, clock: &Clock, control: &Control) -> Result<(), Neve
           match ::core::primitive::bool::then_some(second == said_second, ()) {
             ::core::option::Option::Some(()) => {}
             ::core::option::Option::None => {
-              let Ok(()) = console_panel::frames::tell(console_panel::frames::Notice::Rows);
+              let Ok(()) = console_panel_user_interface::frames::tell(
+                console_panel_user_interface::frames::Notice::Rows,
+              );
             }
           }
 
@@ -628,7 +634,7 @@ fn put(
   }
 
   let Ok(said) = console_core_subtitle_files::showing(cues, Seconds(due));
-  let Ok(room) = console_panel::frames::device_room(&showing.film);
+  let Ok(room) = console_panel_user_interface::frames::device_room(&showing.film);
 
   match (said.as_slice(), room) {
     ([], Some(available)) => {
@@ -651,7 +657,7 @@ fn put(
     Going::On => {}
   }
 
-  let Ok(()) = console_panel::frames::insert(&showing.film, pixels, said);
+  let Ok(()) = console_panel_user_interface::frames::insert(&showing.film, pixels, said);
 
   Ok(Put::Shown(Seconds(due)))
 }
@@ -695,19 +701,23 @@ fn put_on_device(
     Going::On => {}
   }
 
-  let Ok(inserted) =
-    console_panel::frames::insert_device(&showing.film, frame.fd, frame.size, frame.stride);
+  let Ok(inserted) = console_panel_user_interface::frames::insert_device(
+    &showing.film,
+    frame.fd,
+    frame.size,
+    frame.stride,
+  );
 
   Ok(match inserted {
-    console_panel::frames::DeviceInsertion::Stored => DeviceOutput::Stored,
-    console_panel::frames::DeviceInsertion::NotTargeted => DeviceOutput::UseCpu,
+    console_panel_user_interface::frames::DeviceInsertion::Stored => DeviceOutput::Stored,
+    console_panel_user_interface::frames::DeviceInsertion::NotTargeted => DeviceOutput::UseCpu,
   })
 }
 
 enum Stop {
   FilmOver,
   TurnedOff,
-  DecodeFailed(console_films::FilmError),
+  DecodeFailed(console_film_decoding::FilmError),
 }
 
 #[derive(Clone, Copy)]
@@ -747,9 +757,9 @@ fn until_due(clock: &Clock, control: &Control, due: Due) -> Result<Going, Never>
 
 fn ended(control: &Control) -> Result<(), Never> {
   match control.ended.try_send(()) {
-    Ok(()) | Err(TrySendError::Full(())) => {
-      console_panel::frames::tell(console_panel::frames::Notice::Rows)
-    }
+    Ok(()) | Err(TrySendError::Full(())) => console_panel_user_interface::frames::tell(
+      console_panel_user_interface::frames::Notice::Rows,
+    ),
     Err(TrySendError::Disconnected(())) => Ok(()),
   }
 }
@@ -857,7 +867,7 @@ mod tests {
       b"1\n00:00:00,100 --> 00:00:00,900\nBeside it\n",
     )?;
 
-    let opened = console_films::open(&at)?;
+    let opened = console_film_decoding::open(&at)?;
     let film = opened.ok_or("the copy is a film")?;
     let Ok(off) = cues(&at, &film, Captions::Off);
     let Ok(inside_2) = cues(&at, &film, Captions::Track(0));
@@ -891,7 +901,7 @@ mod tests {
       width: 32,
       height: 32,
     };
-    let _looking = console_panel::frames::current(&at, room);
+    let _looking = console_panel_user_interface::frames::current(&at, room);
     let Ok(sound) = Sounding::new(|_progress| Ok(()));
     let asked = PlaybackRequest {
       film: at.clone(),
@@ -900,12 +910,13 @@ mod tests {
       captions: Captions::Track(0),
       sought: None,
     };
-    let Ok(film) = Film::start(asked, &facts_2, room, sound);
+    let Ok(cores) = Cores::one();
+    let Ok(film) = Film::start(asked, &facts_2, room, sound, cores);
     let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(20));
     let mut observations: (Vec<Vec<u8>>, Vec<Vec<String>>) = (Vec::new(), Vec::new());
 
     let Ok(over) = console_waiting::until_handed(patience, &mut observations, |(seen, heard)| {
-      let Ok(current) = console_panel::frames::current(&at, room);
+      let Ok(current) = console_panel_user_interface::frames::current(&at, room);
 
       match current {
         Some(frame) => {
@@ -925,7 +936,7 @@ mod tests {
         None => {}
       }
 
-      let Ok(said) = console_panel::frames::said(&at);
+      let Ok(said) = console_panel_user_interface::frames::said(&at);
 
       match ::core::primitive::bool::then_some(heard.contains(&said), ()) {
         ::core::option::Option::Some(()) => {}

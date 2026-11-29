@@ -1,6 +1,6 @@
 //! The codec private data of a Vorbis or a FLAC track, turned into what the decoder is given.
 
-use console_core_audio_decoding_flac_and_vorbis_headers::flac::metadata::{
+use console_core_audio_decoding_free_lossless_audio_codec_and_vorbis_headers::flac::metadata::{
   MetadataBlockHeader, MetadataBlockType,
 };
 use console_core_byte_streams::{BufReader, ReadBytes};

@@ -201,7 +201,7 @@ impl Engine<'_> {
 #[cfg(test)]
 mod tests {
   use super::super::{super::zone::ZonePointer, HintErrorKind, MockEngine};
-  use raw::{tables::glyf::bytecode::Opcode, types::Point};
+  use read_fonts::{tables::glyf::bytecode::Opcode, types::Point};
 
   #[test]
   fn deltap() -> Result<(), crate::TestFailure> {

@@ -1,0 +1,362 @@
+//! The player, started once and then only ever asked.
+//!
+//! One argument, and it is the folder the music is under. The player is told
+//! where the library is rather than reading it out of someone else's settings:
+//! `console_application_music::library` used to open kew's `kewrc` to find out, and that
+//! file goes wherever the fork goes.
+//!
+//! The loop is the bus. Nothing is drawn and no toolkit is started -- this is a
+//! program whose whole surface is a set of method calls -- so what it costs to
+//! have running is a thread carrying samples and a name on the session bus.
+//! There was a glib main loop here, for no reason except that the bus was
+//! gio's; `console-bus` hands over a socket to wait on instead, and waiting on
+//! it is this loop.
+//!
+//! A song ending is the one thing that happens without anyone asking, beside
+//! the clock moving on, which is only said. A private socket wakes the bus loop
+//! when the audio worker has an update. The same loop owns the playlist and
+//! sends every reply and notification.
+
+use console_bus::connection::{
+  Bus, ConnectionError, Incoming, NameRequestResult, Receiver, Sender,
+};
+use console_bus::messages::{Kind, Message, Value, Whom};
+use console_core_arguments::{Command, Flag, Operands, Reason, Takes, ValidationError};
+use console_core_iteration::{Endless, Step};
+use console_core_never::Never;
+use console_music_service::bus::{Modified, PlayerState, changed, handle_message, moved};
+use console_music_service::sounding::{Completion, Progress, Sounding};
+use std::io::ErrorKind;
+use std::os::fd::AsFd;
+use std::os::unix::net::UnixDatagram;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use console_music_service::answers;
+
+struct Answering {
+  player: PlayerState,
+  hearing: Receiver,
+  saying: Sender,
+  wakeup: UnixDatagram,
+  since_checkpoint: u8,
+}
+
+const SECOND: u8 = b'p';
+const ENDED: u8 = b'e';
+const CHECKPOINT_SECONDS: u8 = 10;
+
+impl Answering {
+  fn turn(&mut self) -> Result<(), ConnectionError> {
+    let arrived = self.hearing.receive_with(self.wakeup.as_fd())?;
+
+    match arrived {
+      Incoming::Message(message) => self.answer(&message),
+      Incoming::Wake => self.progress(),
+    }
+  }
+
+  fn answer(&mut self, message: &Message) -> Result<(), ConnectionError> {
+    let Ok(turn) = handle_message(&mut self.player, message);
+
+    match turn.say {
+      Some(say) => {
+        let _answered_serial = self.saying.say(&say)?;
+      }
+      None => {}
+    }
+
+    match turn.changed {
+      Modified::Yes => {
+        let Ok(()) = changed(&self.saying, &self.player);
+      }
+      Modified::No => {}
+    }
+
+    Ok(())
+  }
+
+  fn progress(&mut self) -> Result<(), ConnectionError> {
+    let mut signal = [0];
+
+    match self.wakeup.recv(&mut signal) {
+      Ok(_received) => {}
+      Err(fault) => match bool::then_some(
+        matches!(fault.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted),
+        (),
+      ) {
+        Some(()) => return Ok(()),
+        None => return Err(ConnectionError::from(fault)),
+      },
+    }
+
+    let Ok(completed) = self.player.sounding.completed();
+
+    match (completed, signal) {
+      (Completion::Ended, _) => {
+        self.since_checkpoint = 0;
+        let Ok(()) = self.player.finished();
+        let Ok(()) = self.player.remember();
+        let Ok(()) = changed(&self.saying, &self.player);
+      }
+      (Completion::Pending, [SECOND]) => {
+        self.since_checkpoint = self.since_checkpoint.saturating_add(1);
+
+        match {
+          ::core::primitive::bool::then_some(self.since_checkpoint >= CHECKPOINT_SECONDS, ())
+        } {
+          ::core::option::Option::Some(()) => {
+            let Ok(()) = self.player.remember_position();
+            self.since_checkpoint = 0;
+          }
+          ::core::option::Option::None => {}
+        }
+
+        let Ok(()) = moved(&self.saying);
+      }
+      (Completion::Pending, _) => {}
+    }
+
+    Ok(())
+  }
+}
+
+fn wake(socket: &UnixDatagram, progress: Progress) -> Result<(), Never> {
+  let signal = match progress {
+    Progress::Ended => ENDED,
+    Progress::ASecondPlayed => SECOND,
+  };
+
+  let woken = console_core_iteration::iterate((), |()| {
+    Ok(match socket.send(&[signal]) {
+      Ok(_sent) => Step::Halt(()),
+      Err(fault) => match (
+        fault.kind() == ErrorKind::Interrupted,
+        fault.kind() == ErrorKind::WouldBlock,
+      ) {
+        (true, _) => Step::Again(()),
+        (false, true) => Step::Halt(()),
+        (false, false) => {
+          console_core_logging::warn!("could not wake the player for an audio update: {fault}");
+
+          Step::Halt(())
+        }
+      },
+    })
+  });
+
+  match woken {
+    Ok(()) | Err(Endless) => Ok(()),
+  }
+}
+
+fn main() -> ExitCode {
+  let words: Vec<String> = std::env::args().skip(1).collect();
+  let Ok(code) = console_core_arguments::run_main(&COMMAND, &words, starting, answering);
+
+  code
+}
+
+const FOLDER_URI: Flag = Flag {
+  spelling: "--folder-uri",
+  takes: Takes::Value("FILE_URI"),
+  about: "the library folder as a local file URI",
+};
+
+const OPEN_URI: Flag = Flag {
+  spelling: "--open-uri",
+  takes: Takes::Value("FILE_URI"),
+  about: "open a track in the session's player",
+};
+
+const ALBUM_URIS: Flag = Flag {
+  spelling: "--album-uris",
+  takes: Takes::Value("FILE_URIS"),
+  about: "play an ordered album from newline-separated local file URIs",
+};
+
+const COMMAND: Command = Command {
+  name: "music-player",
+  about: "the player, answering on the session bus, with the music under FOLDER",
+  flags: &[FOLDER_URI, OPEN_URI, ALBUM_URIS],
+  operands: Operands::Optional("FOLDER"),
+};
+
+#[derive(Debug, PartialEq, Eq)]
+struct Starting {
+  folder: Option<PathBuf>,
+  song: Option<PathBuf>,
+  album: Option<String>,
+}
+
+fn starting(words: &[String]) -> Result<Starting, ValidationError> {
+  let line = console_core_arguments::read(&COMMAND, words)?;
+  let Ok(named) = line.operands();
+  let uri_path = |flag: Flag| {
+    let Ok(uri) = line.value(flag);
+
+    let text = match uri {
+      Some(matched_text) => matched_text,
+      ::core::option::Option::None => return Ok(None),
+    };
+
+    let Ok(location) = console_core_file_uniform_resource_locators::path(text);
+
+    match location {
+      Some(path) => Ok(Some(path)),
+      None => {
+        let Ok(refusal) = line.refusal(Reason::InvalidValue {
+          of: flag.spelling,
+          value: text.to_owned(),
+        });
+
+        Err(refusal)
+      }
+    }
+  };
+
+  let Ok(album) = line.value(ALBUM_URIS);
+
+  Ok(Starting {
+    album: album.map(str::to_owned),
+    folder: {
+      let checked_value = uri_path(FOLDER_URI)?;
+      checked_value
+    }
+    .or_else(|| named.first().map(PathBuf::from)),
+    song: {
+      let checked_value_2 = uri_path(OPEN_URI)?;
+      checked_value_2
+    },
+  })
+}
+
+enum OpenRequest<'a> {
+  Album(&'a str),
+  Song(&'a str),
+}
+
+fn tell_existing(bus: &mut Bus, request: OpenRequest<'_>) -> Result<(), ConnectionError> {
+  let (method, location) = match request {
+    OpenRequest::Album(tracks) => ("OpenAlbum", tracks),
+    OpenRequest::Song(uri) => ("OpenUri", uri),
+  };
+  let Ok(asked) = Message::call(&Whom {
+    to: answers::NAME,
+    at: answers::OBJECT,
+    on: answers::PLAYER,
+    calling: method,
+  });
+  let Ok(value) = Value::word(location);
+  let Ok(asked_2) = asked.carrying("s", vec![value]);
+  let answer = bus.call(&asked_2)?;
+
+  match answer.kind {
+    Kind::Answer => Ok(()),
+    Kind::Call | Kind::ErrorReply | Kind::Signal => {
+      Err(ConnectionError::Rejected(match answer.fault {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => "the player did not accept playback".to_owned(),
+      }))
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::os::unix::ffi::OsStrExt;
+
+  #[test]
+  fn only_the_uri_option_decodes_an_encoded_folder() {
+    let literal = "file://a%FF".to_owned();
+    let decoded = PathBuf::from(std::ffi::OsStr::from_bytes(b"a\xff"));
+
+    assert_eq!(
+      starting(std::slice::from_ref(&literal)),
+      Ok(Starting {
+        folder: Some(PathBuf::from(&literal)),
+        song: None,
+        album: None,
+      })
+    );
+    assert_eq!(
+      starting(&[FOLDER_URI.spelling.to_owned(), literal]),
+      Ok(Starting {
+        folder: Some(decoded),
+        song: None,
+        album: None,
+      })
+    );
+  }
+}
+
+fn answering(
+  Starting {
+    folder,
+    song,
+    album,
+  }: Starting,
+) -> Result<(), ConnectionError> {
+  let mut bus = Bus::session()?;
+  let got = bus.request_name(answers::NAME)?;
+
+  match got {
+    NameRequestResult::PrimaryOwner | NameRequestResult::AlreadyOwner => {}
+    NameRequestResult::InQueue | NameRequestResult::Exists => {
+      return match (album, song) {
+        (Some(tracks), _) => tell_existing(&mut bus, OpenRequest::Album(&tracks)),
+        (None, Some(path)) => {
+          let Ok(uri) = console_core_file_uniform_resource_locators::url(&path);
+
+          tell_existing(&mut bus, OpenRequest::Song(&uri))
+        }
+        (None, None) => Ok(()),
+      };
+    }
+  }
+
+  let (wakeup, audio) = UnixDatagram::pair()?;
+
+  audio.set_nonblocking(true)?;
+  wakeup.set_nonblocking(true)?;
+
+  let Ok(sounding) = Sounding::new(move |progress| wake(&audio, progress));
+  let Ok(mut player) = PlayerState::new(sounding, folder);
+
+  match (album, song) {
+    (Some(tracks), _) => {
+      let Ok(()) = player.opened_album(&tracks);
+      let Ok(()) = player.remember();
+    }
+    (None, Some(path)) => {
+      let Ok(()) = player.opened(&path);
+      let Ok(()) = player.remember();
+    }
+    (None, None) => {}
+  }
+
+  let Ok((hearing, saying)) = bus.split();
+  let owned = Answering {
+    hearing,
+    saying,
+    wakeup,
+    player,
+    since_checkpoint: 0,
+  };
+  let heard = console_core_iteration::iterate(owned, |mut answering| {
+    Ok(match answering.turn() {
+      Ok(()) => Step::Again(answering),
+      Err(fault) => Step::Halt(Err(fault)),
+    })
+  });
+
+  match heard {
+    Ok(heard_2) => heard_2,
+    Err(endless) => {
+      eprintln!("music-player: {endless}");
+
+      Ok(())
+    }
+  }
+}

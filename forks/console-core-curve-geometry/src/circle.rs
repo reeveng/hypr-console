@@ -9,9 +9,7 @@ use core::{
     ops::{Add, Mul, Sub},
 };
 
-use console_core_circle::Circle as CoreCircle;
-use console_core_point::Point as Coordinates;
-use console_core_rectangle::Containment;
+use console_core_geometry::Containment;
 
 use crate::{Affine, Arc, ArcAppendIter, Ellipse, PathEl, Point, Rect, Shape, Vec2};
 
@@ -68,17 +66,17 @@ impl Circle {
     }
 }
 
-impl From<Circle> for CoreCircle<f64> {
+impl From<Circle> for console_core_geometry::Circle<f64> {
     fn from(circle: Circle) -> Self {
         Self {
-            center: Coordinates::from(circle.center),
+            center: console_core_geometry::Point::from(circle.center),
             radius: circle.radius,
         }
     }
 }
 
-impl From<CoreCircle<f64>> for Circle {
-    fn from(circle: CoreCircle<f64>) -> Self {
+impl From<console_core_geometry::Circle<f64>> for Circle {
+    fn from(circle: console_core_geometry::Circle<f64>) -> Self {
         Self {
             center: Point::from(circle.center),
             radius: circle.radius,
@@ -153,18 +151,18 @@ impl Shape for Circle {
 
     #[inline]
     fn area(&self) -> f64 {
-        let Ok(area) = CoreCircle::from(*self).area();
+        let Ok(area) = console_core_geometry::Circle::from(*self).area();
         area
     }
 
     #[inline]
     fn perimeter(&self, _accuracy: f64) -> f64 {
-        let Ok(perimeter) = CoreCircle::from(*self).perimeter();
+        let Ok(perimeter) = console_core_geometry::Circle::from(*self).perimeter();
         perimeter
     }
 
     fn winding(&self, pt: Point) -> i32 {
-        let Ok(containment) = CoreCircle::from(*self).contains(Coordinates::from(pt));
+        let Ok(containment) = console_core_geometry::Circle::from(*self).contains(console_core_geometry::Point::from(pt));
 
         match containment {
             Containment::Inside => 1,
@@ -174,7 +172,7 @@ impl Shape for Circle {
 
     #[inline]
     fn bounding_box(&self) -> Rect {
-        let Ok(bounds) = CoreCircle::from(*self).bounds();
+        let Ok(bounds) = console_core_geometry::Circle::from(*self).bounds();
         Rect::from_bounds(bounds)
     }
 

@@ -3,21 +3,20 @@
 //! Parent directories are opened without following symbolic or magic links.
 //! Once opened, renames of their paths do not redirect operations on their
 //! descriptors. File opens stay beneath that directory and refuse links too.
-//! When systemd's RestrictSUIDSGID filter makes openat2 unavailable, the
-//! fallback opens each component with O_NOFOLLOW and holds its directory
-//! descriptor for the next.
+//! On Linux, openat2 resolves the directory in one call. When that call is
+//! unavailable, or when building for macOS, the walker opens each component
+//! with O_NOFOLLOW and holds its directory descriptor for the next.
 
 use console_core_never::Never;
 use rustix::fd::OwnedFd;
-use rustix::fs::{AtFlags, Mode, OFlags, ResolveFlags, Stat};
+use rustix::fs::{AtFlags, Mode, OFlags, Stat};
 use rustix::io::Errno;
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path};
 
-const DIRECTORY: OFlags = OFlags::RDONLY
+pub(super) const DIRECTORY: OFlags = OFlags::RDONLY
   .union(OFlags::DIRECTORY)
   .union(OFlags::NOFOLLOW);
-const NO_LINKS: ResolveFlags = ResolveFlags::NO_SYMLINKS.union(ResolveFlags::NO_MAGICLINKS);
 
 pub(super) struct Location {
   pub(super) directory: OwnedFd,
@@ -75,21 +74,11 @@ pub(super) fn open_directory(at: &Path) -> Result<OwnedFd, Errno> {
     ::core::option::Option::None => at,
   };
 
-  match rustix::fs::openat2(
-    rustix::fs::CWD,
-    path,
-    DIRECTORY | OFlags::CLOEXEC,
-    Mode::empty(),
-    NO_LINKS,
-  ) {
-    Ok(directory) => Ok(directory),
-    Err(Errno::NOSYS) => walk_directory(path),
-    Err(fault) => Err(fault),
-  }
+  super::platform::open_directory(path)
 }
 
-fn walk_directory(at: &Path) -> Result<OwnedFd, Errno> {
-  let flags = DIRECTORY | OFlags::PATH | OFlags::CLOEXEC;
+pub(super) fn walk_directory(at: &Path, traversing: OFlags) -> Result<OwnedFd, Errno> {
+  let flags = DIRECTORY | traversing | OFlags::CLOEXEC;
   let Ok(start) = starting_directory(at);
   let mut directory = rustix::fs::openat(rustix::fs::CWD, start, flags, Mode::empty())?;
 

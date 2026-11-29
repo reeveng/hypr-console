@@ -79,7 +79,7 @@ fn jbig2_and_jpeg2000_document_images_keep_their_pixels() -> Result<(), Box<dyn 
     (
       "JPXDecode",
       8,
-      include_bytes!("../../console-core-jpeg-2000-files/tests/fixtures/reset-restart.j2k")
+      include_bytes!("../../console-core-joint-photographic-experts-group-2000-files/tests/fixtures/reset-restart.j2k")
         .as_slice(),
       jpeg2000,
     ),

@@ -16,8 +16,6 @@
 //!
 use console_core_never::Never;
 
-use console_how_far as how_far;
-
 const VERBS: [&str; 5] = [
   "installing",
   "upgrading",
@@ -34,7 +32,7 @@ pub enum PacmanOutput {
 }
 
 pub(super) fn parse_line(line: &str) -> Result<PacmanOutput, Never> {
-  let Ok(plain) = how_far::plain(line);
+  let Ok(plain) = console_terminal_progress::plain(line);
   let said = plain.trim();
 
   let downloading = match said.strip_suffix("downloading...") {

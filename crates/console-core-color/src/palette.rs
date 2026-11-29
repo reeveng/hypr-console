@@ -145,7 +145,12 @@ pub fn spent_with(theme: &ThemeSettings) -> Result<BTreeMap<String, String>, Wea
     at: at.clone(),
     why,
   })?;
-  let Ok(mut spent) = read(&held);
+
+  spend(&held, theme)
+}
+
+fn spend(base: &str, theme: &ThemeSettings) -> Result<BTreeMap<String, String>, WearingError> {
+  let Ok(mut spent) = read(base);
   theme.apply(&mut spent).map_err(WearingError::Theme)?;
 
   Ok(spent)
@@ -202,6 +207,12 @@ impl Wearing {
     let wearing = Wearing::out_of(&spent)?;
 
     Ok(wearing)
+  }
+
+  pub fn from_base(base: &str, theme: &ThemeSettings) -> Result<Wearing, WearingError> {
+    let spent = spend(base, theme)?;
+
+    Self::out_of(&spent).map_err(WearingError::Palette)
   }
 }
 

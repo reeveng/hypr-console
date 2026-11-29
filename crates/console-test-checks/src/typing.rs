@@ -143,7 +143,7 @@ fn describe_binding(row: &Binding) -> Result<String, Never> {
 }
 
 fn settings_open(seen: &mut Device) -> Result<Ready, Never> {
-  let Ok(where_) = seen.layer(console_settings::WHO);
+  let Ok(where_) = seen.layer(console_application_settings::WHO);
 
   Ok(match where_ {
     Some(_) => Ready::Yes,

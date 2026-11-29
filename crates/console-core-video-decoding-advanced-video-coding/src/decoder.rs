@@ -19,7 +19,7 @@ use crate::slice::{
 use crate::slicedec::{PicState, RowFlush, SliceDecoder};
 use crate::transform::LevelScale;
 use crate::{ColorInfo, DecodeQuality, Picture};
-use console_core_api_compatibility::NativeSize;
+use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
@@ -424,8 +424,10 @@ fn count_slice(
   Ok(())
 }
 
-pub fn default_threads()
--> core::result::Result<::console_core_api_compatibility::NativeSize, console_core_never::Never> {
+pub fn default_threads() -> core::result::Result<
+  ::console_core_application_programming_interface_compatibility::NativeSize,
+  console_core_never::Never,
+> {
   Ok({
     #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
     {
@@ -452,7 +454,7 @@ impl Decoder {
   }
 
   pub fn with_threads(
-    threads: ::console_core_api_compatibility::NativeSize,
+    threads: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<Self, console_core_never::Never> {
     let Ok(()) = crate::cavlc::init_tables();
     #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
@@ -499,8 +501,10 @@ impl Decoder {
 
   pub fn threads(
     &self,
-  ) -> core::result::Result<::console_core_api_compatibility::NativeSize, console_core_never::Never>
-  {
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    console_core_never::Never,
+  > {
     index(self.threads)
   }
 

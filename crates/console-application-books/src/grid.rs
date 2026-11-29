@@ -17,7 +17,7 @@ use std::num::NonZeroU32;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 
-use console_panel::ui::{field, strip};
+use console_panel_user_interface::ui::{field, strip};
 
 pub const HEADER: u32 = (strip::CONTENT_TOP + field::HEIGHT + strip::GAP).unsigned_abs();
 

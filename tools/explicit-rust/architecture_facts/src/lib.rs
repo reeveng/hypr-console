@@ -105,7 +105,7 @@ fn classify(krate: &str, path: &str) -> Option<Class> {
         ("console_operating_system_linux", "subscription::connect" | "subscription::connect_at" | "Subscriber::subscribe" | "Subscriptions::subscribe")
         | ("console_events", "again::about") => Some(Class::Subscribes),
         ("console_events", "again::layers") => Some(Class::SubscribesTo("Compositor")),
-        ("console_panel", "Page::with_subscription") => Some(Class::Subscribes),
+        ("console_panel_user_interface", "Page::with_subscription") => Some(Class::Subscribes),
         ("console_program_contract", "Subscription::EventGroup") => Some(Class::Subscribes),
         ("console_program_contract", "Subscription::Timer" | "Timer::new") => Some(Class::Timer("contract")),
         ("console_compositor", "Socket::Events" | "Socket::Requests") => Some(Class::Socket),
@@ -114,6 +114,7 @@ fn classify(krate: &str, path: &str) -> Option<Class> {
         ("console_onscreen", "console_onscreen::events") => Some(Class::SocketEvents),
         ("std", "UnixStream::connect" | "UnixStream::connect_addr" | "UnixDatagram::connect") => Some(Class::Connects),
         ("std", "UnixListener::bind" | "UnixListener::bind_addr" | "UnixDatagram::bind") => Some(Class::Binds),
+        ("console_status_bar", "watch::tick") => Some(Class::Timer("status-refresh")),
         ("std", "Receiver::recv_timeout") => Some(Class::Timer("recv_timeout")),
         ("std", "Instant::checked_add") => Some(Class::Timer("deadline")),
         ("glib", _) if last.starts_with("timeout_add") => Some(Class::Timer("glib")),
@@ -151,6 +152,7 @@ fn host_access(krate: &str, path: &str) -> Option<&'static str> {
         ("std", "process", "spawn" | "status" | "output" | "exit" | "abort" | "id" | "kill" | "wait" | "try_wait" | "wait_with_output")
         | ("rustix", "process", _) => Some("process"),
         ("std", "time", "now" | "elapsed") | ("rustix", "time", _) => Some("clock"),
+        ("std", "io", "stdin" | "stdout" | "stderr" | "_print" | "_eprint") => Some("console"),
         ("std", "env", "var" | "var_os" | "vars" | "vars_os" | "args" | "args_os" | "current_dir" | "current_exe"
             | "set_current_dir" | "set_var" | "remove_var" | "temp_dir" | "home_dir") => Some("environment"),
         ("std", "net" | "os", "bind" | "connect" | "connect_addr" | "bind_addr" | "connect_timeout" | "pair")
@@ -162,7 +164,7 @@ fn host_access(krate: &str, path: &str) -> Option<&'static str> {
 }
 
 fn is_event_group(cx: &LateContext<'_>, variant: DefId) -> bool {
-    cx.tcx.crate_name(variant.krate).as_str() == "console_program_contract"
+    cx.tcx.crate_name(variant.krate).as_str() == "console_events_wire"
         && cx.tcx.item_name(cx.tcx.parent(variant)).as_str() == "EventGroup"
 }
 
@@ -337,7 +339,7 @@ impl<'tcx> LateLintPass<'tcx> for ArchitectureFacts {
                     self.said("names", event_group);
                 }
 
-                if let Some((variant, CtorKind::Const)) = variant_of(cx, res) {
+                if let Some((variant, _)) = variant_of(cx, res) {
                     self.record(cx, variant, &[]);
                 }
             }
@@ -346,13 +348,13 @@ impl<'tcx> LateLintPass<'tcx> for ArchitectureFacts {
     }
 
     // The pool's sources are the arms of one match, and an arm that can
-    // answer `Subscribed::Yes` is an event group with something behind it.
+    // answer `Subscribed::Yes` or start a scoped worker is an event group with something behind it.
     fn check_arm(&mut self, cx: &LateContext<'tcx>, arm: &'tcx Arm<'tcx>) {
         if is_left_out(cx) || cx.tcx.crate_name(LOCAL_CRATE).as_str() != "console_events" {
             return;
         }
 
-        if tail(&in_function(cx, arm), 2) != "sources::hold" {
+        if tail(&in_function(cx, arm), 2) != "sources::hold_with" {
             return;
         }
 
@@ -375,7 +377,7 @@ impl<'tcx> LateLintPass<'tcx> for ArchitectureFacts {
             };
 
             match variant_of(cx, cx.qpath_res(inner_path, inner.hir_id)) {
-                Some((said, _)) if tail(&path_of(cx, said), 2) == "Subscribed::Yes" => ControlFlow::Break(()),
+                Some((said, _)) if matches!(tail(&path_of(cx, said), 2).as_str(), "Subscribed::Yes" | "Subscribed::Worker") => ControlFlow::Break(()),
                 _ => ControlFlow::Continue(()),
             }
         })
@@ -403,6 +405,10 @@ impl<'tcx> LateLintPass<'tcx> for ArchitectureFacts {
             let name = cx.tcx.crate_name(number).to_string();
 
             if name.starts_with("console_") {
+                if cx.tcx.extern_crate(number).is_some_and(|crate_| crate_.is_direct()) {
+                    self.said("direct-link", name.clone());
+                }
+
                 self.said("links", name);
             }
         }

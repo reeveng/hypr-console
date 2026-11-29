@@ -1,7 +1,7 @@
 use std::hint::black_box;
 
-use console_panel::card::Card;
-use console_panel::page::{ButtonPress, Face, Nowhere, Row};
+use console_panel_user_interface::card::Card;
+use console_panel_user_interface::page::{ButtonPress, Face, Nowhere, Row};
 use criterion::Criterion;
 
 #[derive(Debug)]

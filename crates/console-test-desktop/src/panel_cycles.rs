@@ -11,7 +11,7 @@ use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_places::Base;
 use console_operating_system_linux::program_lifetime::alongside;
-use console_panel::completion::{ENVIRONMENT, Progress};
+use console_panel_user_interface::completion::{ENVIRONMENT, Progress};
 use console_waiting::{Schedule, until_some_handed};
 use rustix::process::Signal;
 
@@ -84,7 +84,7 @@ fn cycle(
   let mut host = alongside(&mut Command::new(panels))?;
   let socket = runtime
     .join(console_core_places::APPLICATION)
-    .join(console_panel::handoff::SOCKET);
+    .join(console_panel_user_interface::handoff::SOCKET);
   let Ok(schedule) = Schedule::asking_every(DEADLINE, POLL);
   let Ok(listening) = until_some_handed(schedule, &mut (), |()| {
     Ok::<_, Never>(

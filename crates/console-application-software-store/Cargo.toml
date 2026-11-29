@@ -22,11 +22,11 @@ console-core-state-machine.workspace = true
 console-gio.workspace = true
 console-input-text.workspace = true
 console-package-manager = { workspace = true, features = ["catalogue"] }
-console-panel.workspace = true
+console-panel-user-interface.workspace = true
 console-program-lifetime.workspace = true
 
 [dev-dependencies]
-console-core-png-files.workspace = true
+console-core-portable-network-graphics-files.workspace = true
 console-core-atomic-writes.workspace = true
 console-waiting.workspace = true
 

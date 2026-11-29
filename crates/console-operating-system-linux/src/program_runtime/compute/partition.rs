@@ -9,7 +9,7 @@ use std::num::NonZeroU32;
 use std::ops::Range;
 use std::sync::Mutex;
 
-use console_concurrency::{self as concurrency, Cores};
+use console_concurrency::Cores;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 
@@ -163,7 +163,7 @@ impl Layout {
       .zip(words)
       .map(|(tile, slots)| (tile.saturating_mul(TILE_WORDS), Mutex::new(slots)))
       .collect();
-    let outcomes = concurrency::map(cores, &tiles, |(first, slots)| {
+    let outcomes = console_concurrency::map(cores, &tiles, |(first, slots)| {
       let mut tile = slots
         .try_lock()
         .map_err(|fault| io::Error::other(format!("could not claim compute tile: {fault}")))?;

@@ -13,7 +13,7 @@
 //! moment of a film is a black screen or a title more often than it is the film.
 //! A film shorter than that is drawn from its start.
 //!
-//! What the picture is of is supplied as text to `console-core-png-files`:
+//! What the picture is of is supplied as text to `console-core-portable-network-graphics-files`:
 //! the address of the thing and when it last changed. The thumbnail standard
 //! names those fields; the PNG crate owns how they are written into a file.
 
@@ -24,8 +24,8 @@ use console_concurrency::Cores;
 use console_core_bytes::Bytes;
 use console_core_geometry::Size;
 use console_core_never::Never;
-use console_core_png_files::{Picture, PngError, Text, encoded_with_text};
-use console_films::{FilmError, open};
+use console_core_portable_network_graphics_files::{Picture, PngError, Text, encoded_with_text};
+use console_film_decoding::{FilmError, open};
 use console_pictures::{PictureError, decoded, fit_within};
 
 use console_core_checksums::md5;
@@ -70,7 +70,7 @@ pub fn address(path: &Path) -> Result<Option<String>, Never> {
     ::core::option::Option::None => return Ok(None),
   }
 
-  let Ok(url) = console_core_file_urls::url(&real);
+  let Ok(url) = console_core_file_uniform_resource_locators::url(&real);
 
   Ok(Some(url))
 }
@@ -88,6 +88,7 @@ pub fn of(store: &Path, address: &str) -> Result<Option<PathBuf>, Never> {
 }
 
 pub fn drawn(
+  cores: Cores,
   thing: &Path,
   kind: &str,
   stamp: Option<Stamp<'_>>,
@@ -98,7 +99,7 @@ pub fn drawn(
   };
 
   let into_it = match ::core::primitive::bool::then_some(kind.starts_with("video/"), ()) {
-    ::core::option::Option::Some(()) => into_a_film(thing, within),
+    ::core::option::Option::Some(()) => into_a_film(cores, thing, within),
     ::core::option::Option::None => Ok(None),
   };
 
@@ -107,7 +108,7 @@ pub fn drawn(
   let picture = match into_it_2 {
     Some(picture) => Some(picture),
     None => {
-      let read = decoded(thing, within).map_err(ThumbnailError::Unread)?;
+      let read = decoded(cores, thing, within).map_err(ThumbnailError::Unread)?;
 
       read.map(|pixels| {
         let Ok(size) = pixels.size();
@@ -142,7 +143,11 @@ pub fn drawn(
   }
 }
 
-fn into_a_film(thing: &Path, within: Size<u32>) -> Result<Option<Picture>, FilmError> {
+fn into_a_film(
+  cores: Cores,
+  thing: &Path,
+  within: Size<u32>,
+) -> Result<Option<Picture>, FilmError> {
   let opened = open(thing)?;
 
   let film = match opened {
@@ -150,7 +155,7 @@ fn into_a_film(thing: &Path, within: Size<u32>) -> Result<Option<Picture>, FilmE
     None => return Ok(None),
   };
 
-  let pictures = film.pictures(console_films::Seconds(INTO_A_FILM))?;
+  let pictures = film.pictures(console_film_decoding::Seconds(INTO_A_FILM), &cores)?;
 
   let mut pictures_3 = match pictures {
     Some(pictures_2) => pictures_2,
@@ -248,17 +253,18 @@ mod tests {
   #[test]
   fn what_the_picture_is_of_is_written_into_it_without_changing_the_pixels()
   -> Result<(), Box<dyn Error>> {
-    let at = fixture("console-core-png-files/tests/pictures/rgba-8.png")?;
+    let at = fixture("console-core-portable-network-graphics-files/tests/pictures/rgba-8.png")?;
     let stamp = Stamp {
       address: "file:///home/ada/beach.jpg",
       changed: "1700000000",
     };
-    let stamped = drawn(&at, "image/png", Some(stamp))?;
+    let Ok(cores) = Cores::one();
+    let stamped = drawn(cores, &at, "image/png", Some(stamp))?;
     let png = stamped.ok_or("no thumbnail")?;
-    let unstamped = drawn(&at, "image/png", None)?;
+    let unstamped = drawn(cores, &at, "image/png", None)?;
     let plain = unstamped.ok_or("no thumbnail")?;
-    let picture = console_core_png_files::decoded(&png)?;
-    let original = console_core_png_files::decoded(&plain)?;
+    let picture = console_core_portable_network_graphics_files::decoded(&png)?;
+    let original = console_core_portable_network_graphics_files::decoded(&plain)?;
     let uri = format!("{URI}\0{}", stamp.address);
     let changed = format!("{CHANGED}\0{}", stamp.changed);
 
@@ -284,17 +290,22 @@ mod tests {
     Neither,
   }
 
-  fn drawn_from(file: (&str, &str)) -> Result<console_core_png_files::Picture, Box<dyn Error>> {
+  fn drawn_from(
+    file: (&str, &str),
+  ) -> Result<console_core_portable_network_graphics_files::Picture, Box<dyn Error>> {
     let (named, kind) = file;
     let at = fixture(named)?;
-    let made = drawn(&at, kind, None)?;
+    let Ok(cores) = Cores::one();
+    let made = drawn(cores, &at, kind, None)?;
     let png = made.ok_or(format!("nothing was drawn of {named}"))?;
-    let picture = console_core_png_files::decoded(&png)?;
+    let picture = console_core_portable_network_graphics_files::decoded(&png)?;
 
     Ok(picture)
   }
 
-  fn middle_of(picture: &console_core_png_files::Picture) -> Result<Seen, Box<dyn Error>> {
+  fn middle_of(
+    picture: &console_core_portable_network_graphics_files::Picture,
+  ) -> Result<Seen, Box<dyn Error>> {
     let middle = Point {
       x: ::core::primitive::u32::wrapping_div(picture.size.width, 2),
       y: ::core::primitive::u32::wrapping_div(picture.size.height, 2),
@@ -315,12 +326,14 @@ mod tests {
   #[test]
   fn a_film_is_drawn_from_three_seconds_in_and_one_shorter_than_that_from_its_start()
   -> Result<(), Box<dyn Error>> {
-    let long_file = fixture("console-films/tests/films/dark-then-green.h264.mp4")?;
-    let short_file = fixture("console-films/tests/films/red-then-blue.h264.mp4")?;
+    let long_file = fixture("console-film-decoding/tests/films/dark-then-green.h264.mp4")?;
+    let short_file = fixture("console-film-decoding/tests/films/red-then-blue.h264.mp4")?;
     let workers = std::num::NonZeroU32::MIN.saturating_add(1);
     let Ok(cores) = Cores::limited(workers);
     let answers = console_concurrency::for_each(cores, &[long_file, short_file], |path| {
-      drawn(path, "video/mp4", None)
+      let Ok(single_core) = Cores::one();
+
+      drawn(single_core, path, "video/mp4", None)
     })?;
     let mut images = answers.into_iter();
     let long_answer = images.next().ok_or("the long film did not finish")?;
@@ -329,8 +342,8 @@ mod tests {
     let short_png = short_answer?;
     let long_encoded = long_png.ok_or("nothing was drawn from the long film")?;
     let short_encoded = short_png.ok_or("nothing was drawn from the short film")?;
-    let long = console_core_png_files::decoded(&long_encoded)?;
-    let short = console_core_png_files::decoded(&short_encoded)?;
+    let long = console_core_portable_network_graphics_files::decoded(&long_encoded)?;
+    let short = console_core_portable_network_graphics_files::decoded(&short_encoded)?;
     let side = Size {
       width: SIDE,
       height: 85,
@@ -348,10 +361,11 @@ mod tests {
   fn a_photograph_is_drawn_no_wider_and_no_taller_than_the_store_keeps()
   -> Result<(), Box<dyn Error>> {
     let photograph = drawn_from((
-      "console-core-jpeg-files/tests/pictures/full.jpg",
+      "console-core-joint-photographic-experts-group-files/tests/pictures/full.jpg",
       "image/jpeg",
     ))?;
-    let at = fixture("console-core-jpeg-files/tests/pictures/full.jpg")?;
+    let at =
+      fixture("console-core-joint-photographic-experts-group-files/tests/pictures/full.jpg")?;
     let measured = console_pictures::measure(&at)?;
     let had = measured.ok_or("the photograph has no size")?;
     let Ok(fitted) = fit_within(
@@ -439,7 +453,7 @@ mod tests {
     ];
 
     for (path, digest) in held {
-      let Ok(said) = console_core_file_urls::url(Path::new(path));
+      let Ok(said) = console_core_file_uniform_resource_locators::url(Path::new(path));
 
       let Ok(one) = of(Path::new("/store"), &said);
 

@@ -1,0 +1,32 @@
+[package]
+name = "console-film-decoding"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+hosted-compute = ["dep:console-operating-system-linux"]
+
+[dependencies]
+console-core-parallel-execution.workspace = true
+console-operating-system-linux = { workspace = true, optional = true }
+console-core-pixel-buffers.workspace = true
+console-core-video-decoding.workspace = true
+console-core-byte-sources.workspace = true
+console-concurrency.workspace = true
+console-core-geometry.workspace = true
+console-core-iteration.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-picture-scaling.workspace = true
+console-core-subtitle-files.workspace = true
+console-core-video-decoding-matroska-container.workspace = true
+console-core-video-decoding-base-media-container.workspace = true
+
+[dev-dependencies]
+console-operating-system-linux.workspace = true
+console-core-checksums.workspace = true
+
+[lints]
+workspace = true

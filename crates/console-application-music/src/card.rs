@@ -27,14 +27,14 @@ use crate::player::{self, Order, Over, Playing, Sound};
 use crate::update::{Closes, Music, MusicEffect, MusicEvent, Standing, closes};
 use crate::{album_art, albums, review};
 use console_actor::Actor;
-use console_music_player::selection::{Selection, Visibility};
-use console_panel::card::{Card, Door};
-use console_panel::icons::Icon;
-use console_panel::page::{
+use console_music_service::selection::{Selection, Visibility};
+use console_panel_user_interface::card::{Card, Door};
+use console_panel_user_interface::icons::Icon;
+use console_panel_user_interface::page::{
   ActionOutcome, Active, Aside, Bar, ButtonPress, Handler, LoadedRows, Page, Picture, Row, Rows,
   Showing,
 };
-use console_panel::running;
+use console_panel_user_interface::running;
 use console_program_contract::{Effect, Event, EventGroup, ExitStatus, Notification};
 
 const TALL: u32 = 8;
@@ -132,7 +132,7 @@ fn carry(
     Effect::Custom(MusicEffect::Manage(work)) => return manage_effect(held, work, showing),
     Effect::Custom(MusicEffect::Play(path)) => play_track(path, showing)?,
     Effect::Run(runs) => {
-      let Ok(task) = console_panel::tasks::Task::of(runs.clone());
+      let Ok(task) = console_panel_user_interface::tasks::Task::of(runs.clone());
 
       showing.run(task);
     }
@@ -171,7 +171,7 @@ fn play_track(path: &Path, showing: &dyn Showing) -> Result<(), Never> {
   let onward = player::onward_for(path)?;
   let args_2: Vec<_> = onward.iter().skip(1).map(String::as_str).collect();
   let Ok(command_2) = console_program_contract::Command::internal(crate::update::ONWARD, &args_2);
-  let Ok(task) = console_panel::tasks::Task::of(command_2);
+  let Ok(task) = console_panel_user_interface::tasks::Task::of(command_2);
   showing.run(task);
 
   Ok(())
@@ -419,7 +419,7 @@ fn in_the_folder(held: &Panel, folder: &Path, mut listed: Vec<Song>) -> Result<V
 
   listed.sort_by_cached_key(|song| {
     let Ok(name) = song.says();
-    let Ok(rank) = console_panel::page::sort_rank(name);
+    let Ok(rank) = console_panel_user_interface::page::sort_rank(name);
 
     (rank, name.to_lowercase())
   });
@@ -430,7 +430,7 @@ fn in_the_folder(held: &Panel, folder: &Path, mut listed: Vec<Song>) -> Result<V
     .collect();
   let Ok(rows) = listed_rows;
 
-  console_panel::page::lettered(rows)
+  console_panel_user_interface::page::lettered(rows)
 }
 
 fn selection() -> Result<Selection, Never> {
@@ -501,7 +501,8 @@ fn played(held: &Panel, song: &Song, folder: &Path) -> Result<Row, Never> {
   let aside = song.aside(folder)?;
   let plays = plays(held, &song.path, Kind::ASong)?;
   let shows = shown_in_the_files(held, &song.path)?;
-  let Ok(offering) = console_panel::page::shown_or_selected(says, &song.path, shows);
+  let Ok(offering) =
+    console_panel_user_interface::page::shown_or_selected(says, &song.path, shows);
 
   let Ok(row) = Row::stacked_action(Picture::None, says, Aside(&aside), plays);
   let Ok(key) = player::on_bus(&song.path);
@@ -653,8 +654,8 @@ fn library_rows(held: &Panel, purpose: Holds) -> Result<LoadedRows, Never> {
 
 fn convert_music_row() -> Result<Row, Never> {
   use console_core_internal_programs::InternalProgram::DownloadsFormat;
-  use console_panel::page::Subject;
-  use console_panel::tasks::Task;
+  use console_panel_user_interface::page::Subject;
+  use console_panel_user_interface::tasks::Task;
 
   let Ok(command) =
     console_program_contract::Command::internal(DownloadsFormat, &["--music-library"]);
@@ -778,7 +779,7 @@ pub fn management(_argv: &[String]) -> Result<Card, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_panel::page::{Heading, Same};
+  use console_panel_user_interface::page::{Heading, Same};
   use std::error::Error;
 
   const SINGLE: i64 = 180_000_000;

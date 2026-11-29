@@ -624,7 +624,7 @@ mod tests {
     use console_core_color::palette;
     use console_core_fonts::TextStyle;
     use console_core_geometry::{Point, Size};
-    use console_panel::ui::painting::Frame;
+    use console_panel_user_interface::ui::painting::Frame;
 
     use crate::download_view::{Action, View};
 

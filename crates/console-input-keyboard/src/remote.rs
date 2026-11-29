@@ -23,7 +23,7 @@
 //! found by where it is rather than by walking every process for a name, says
 //! the word itself, and a send with nobody bound at the far end fails out loud.
 //! It is named for the screen as well as the session, the way
-//! `console_panel::picker` names its locks, because the nested desktop shares
+//! `console_panel_user_interface::picker` names its locks, because the nested desktop shares
 //! this session's runtime directory and has a keyboard of its own.
 
 use std::io::ErrorKind;
@@ -227,7 +227,7 @@ mod tests {
   use std::path::Path;
 
   use console_core_state_machine::run;
-  use console_input_alphabets::keyboard_socket::{NAME, filename as socket_name};
+  use console_input_alphabets::keyboard_socket::{NAME, filename};
 
   use super::*;
 
@@ -290,22 +290,19 @@ mod tests {
 
   #[test]
   fn a_keyboard_on_another_screen_is_asked_at_another_socket() {
-    assert_ne!(socket_name("wayland-1"), socket_name("wayland-2"));
-    assert_eq!(socket_name(""), Ok(format!("{NAME}.sock")));
-    assert_eq!(
-      socket_name("wayland-1"),
-      Ok(format!("{NAME}-wayland-1.sock"))
-    );
+    assert_ne!(filename("wayland-1"), filename("wayland-2"));
+    assert_eq!(filename(""), Ok(format!("{NAME}.sock")));
+    assert_eq!(filename("wayland-1"), Ok(format!("{NAME}-wayland-1.sock")));
   }
 
   #[test]
   fn a_display_path_stays_in_one_socket_component() -> Result<(), Failure> {
-    let Ok(named) = socket_name("/run/nested/wayland-1");
+    let Ok(named) = filename("/run/nested/wayland-1");
 
     assert_eq!(Path::new(&named).components().count(), 1);
     assert_ne!(
       Ok(named),
-      socket_name("%2Frun%2Fnested%2Fwayland-1"),
+      filename("%2Frun%2Fnested%2Fwayland-1"),
       "escaped separators must stay distinct from a literal display name"
     );
 

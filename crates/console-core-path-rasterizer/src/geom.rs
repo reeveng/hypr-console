@@ -1,9 +1,9 @@
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_paths::{FloatRectangle, IntRect, IntSize};
-use console_core_size::Size;
 
-pub type PixelPosition = console_core_point::Point<u32>;
+pub type PixelPosition = console_core_geometry::Point<u32>;
 
 #[derive(Copy, Clone, PartialEq, Debug)]
 pub struct ScreenIntRect(IntRect);

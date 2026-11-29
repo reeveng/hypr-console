@@ -30,11 +30,14 @@
 //! The recovery menu takes the word back, as it already does the menu's
 //! timeout: a login window that fell until it stopped being restarted had
 //! already said the boot came up.
+//! A confirmed boot clears its rollback selection before committing the good
+//! record. A retry after either write can then finish the same confirmation.
 
 use std::cmp::Ordering;
 
+use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
+use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
 
 use crate::generations::{self, Boot, Generation, SnapshotNumber};
 use crate::unapplied::Unapplied;
@@ -68,6 +71,7 @@ pub(crate) struct Recording {
 
 pub(crate) enum State {
   Remembering(OneShot),
+  Clearing(Generation),
   Selecting,
   Finished(Result<(), Unapplied>),
 }
@@ -116,13 +120,18 @@ impl Machine for BootRecord {
   ) -> Result<State, Never> {
     let Ok(decision) = decide(input.event, &input.kept);
 
-    match decision.generation {
-      Some(generation) => {
+    match (decision.generation, decision.one_shot) {
+      (Some(generation), OneShot::Clear) => {
+        let Ok(()) = effects.offer(Effect::Select(Selection::Clear));
+
+        Ok(State::Clearing(generation))
+      }
+      (Some(generation), next) => {
         let Ok(()) = effects.offer(Effect::Remember(generation));
 
-        Ok(State::Remembering(decision.one_shot))
+        Ok(State::Remembering(next))
       }
-      None => select(decision.one_shot, effects),
+      (None, next) => select(next, effects),
     }
   }
 
@@ -130,10 +139,48 @@ impl Machine for BootRecord {
     match (state, report) {
       (State::Remembering(next), Report::Remembered(Ok(()))) => select(next, effects),
       (State::Remembering(_), Report::Remembered(Err(fault))) => Ok(State::Finished(Err(fault))),
+      (State::Clearing(generation), Report::Selected(Ok(()))) => {
+        let Ok(()) = effects.offer(Effect::Remember(generation));
+
+        Ok(State::Remembering(OneShot::Leave))
+      }
+      (State::Clearing(_), Report::Selected(Err(fault))) => Ok(State::Finished(Err(fault))),
       (State::Selecting, Report::Selected(result)) => Ok(State::Finished(result)),
       (unchanged, _) => Ok(unchanged),
     }
   }
+}
+
+pub(crate) fn record(
+  input: &Recording,
+  mut remember: impl FnMut(&Generation) -> Result<(), Unapplied>,
+  mut select_boot: impl FnMut(Selection) -> Result<(), Unapplied>,
+) -> Result<(), Unapplied> {
+  let Ok(first) = BootRecord::initial_transition(input, None);
+  let ended = iterate(
+    (first, &mut remember, &mut select_boot),
+    |(turn, save, choose)| {
+      let Transition {
+        state: current,
+        effects,
+      } = turn;
+      let requested: Result<[Effect; 1], _> = effects.try_into();
+      let (state, effect) = match (current, requested) {
+        (State::Finished(result), _) => return Ok(Step::Halt(result)),
+        (waiting, Ok([effect])) => (waiting, effect),
+        (_, Err(_unexpected)) => return Ok(Step::Halt(Err(Unapplied::BootRecordingStopped))),
+      };
+      let report = match effect {
+        Effect::Remember(generation) => Report::Remembered(save(&generation)),
+        Effect::Select(selection) => Report::Selected(choose(selection)),
+      };
+      let Ok(next) = BootRecord::transition(state, report);
+
+      Ok(Step::Again((next, save, choose)))
+    },
+  );
+
+  ended.map_err(|_endless| Unapplied::BootRecordingStopped)?
 }
 
 fn select(one_shot: OneShot, effects: &mut Queue<Effect>) -> Result<State, Never> {
@@ -218,9 +265,10 @@ pub fn completed(kept: &[Generation]) -> Result<Decided, Never> {
   match newest_3.boot {
     Boot::Good => Ok(NOTHING),
     Boot::Pending => {
-      let one_shot = match newest_3.tries.cmp(&TRIES) {
-        Ordering::Less => OneShot::Leave,
-        Ordering::Equal | Ordering::Greater => OneShot::Clear,
+      let Ok(rollback) = armed(kept, newest_3.tries);
+      let one_shot = match rollback {
+        OneShot::Snapshot(_) => OneShot::Clear,
+        OneShot::Clear | OneShot::Leave => OneShot::Leave,
       };
 
       Ok(Decided {
@@ -263,10 +311,20 @@ pub fn failed(kept: &[Generation]) -> Result<Decided, Never> {
 
 #[cfg(test)]
 mod tests {
+  use std::os::unix::process::ExitStatusExt;
+  use std::path::Path;
+  use std::process::Command;
+
+  use rustix::io::Errno;
+  use rustix::process::{Signal, getpid, kill_process};
+
   use super::*;
   use crate::generations::State;
 
   struct Tries(u32);
+
+  const CLEARED: &[u8] = b"";
+  const ARMED: &[u8] = b"snapshot-12";
 
   fn applied(
     number: u32,
@@ -313,6 +371,211 @@ mod tests {
       failed.state,
       super::State::Finished(Err(Unapplied::OneShotRefused(message))) if message == "temporary disk failure"
     ));
+  }
+
+  #[derive(Clone, Copy)]
+  enum Failure {
+    None,
+    DiskFullBefore(u8),
+    KillAfter(u8),
+  }
+
+  struct Writes {
+    failure: Failure,
+    completed: std::cell::Cell<u8>,
+  }
+
+  impl Writes {
+    fn one(
+      &self,
+      at: &Path,
+      write: impl FnOnce() -> Result<(), Unapplied>,
+    ) -> Result<(), Unapplied> {
+      let now = self.completed.get().saturating_add(1);
+      let full = matches!(self.failure, Failure::DiskFullBefore(cut) if cut == now);
+
+      match full.then_some(()) {
+        Some(()) => {
+          let fault = console_core_atomic_writes::Unwritten::Filling(
+            at.to_path_buf(),
+            std::io::Error::from(Errno::NOSPC),
+          );
+
+          return Err(Unapplied::from(fault));
+        }
+        None => {}
+      }
+
+      write()?;
+      self.completed.set(now);
+      let killed = matches!(self.failure, Failure::KillAfter(cut) if cut == now);
+
+      match killed.then_some(()) {
+        Some(()) => {
+          let _sent = kill_process(getpid(), Signal::KILL);
+          Err(Unapplied::BootRecordingStopped)
+        }
+        None => Ok(()),
+      }
+    }
+  }
+
+  fn recorded_with(folder: &Path, event: Event, failure: Failure) -> Result<(), Unapplied> {
+    let ledger = &folder.join("generations");
+    let one_shot = &folder.join("loader-oneshot");
+    let kept = generations::read(ledger)?;
+    let writes = Writes {
+      failure,
+      completed: std::cell::Cell::new(0),
+    };
+
+    record(
+      &Recording { event, kept },
+      |generation| writes.one(ledger, || generations::remember(ledger, generation)),
+      |selection| {
+        let bytes: &[u8] = match selection {
+          Selection::Clear => CLEARED,
+          Selection::Snapshot(SnapshotNumber(12)) => ARMED,
+          Selection::Snapshot(_) => return Err(Unapplied::BootRecordingStopped),
+        };
+        writes.one(one_shot, || {
+          console_core_atomic_writes::whole(one_shot, bytes).map_err(Unapplied::from)
+        })
+      },
+    )
+  }
+
+  #[test]
+  #[cfg_attr(
+    dylint_lib = "explicit026_env_read_once",
+    expect(
+      explicit026_env_read_once,
+      reason = "this subprocess entry owns CONSOLE_BOOT_RECORDING_PATH, CONSOLE_BOOT_RECORDING_CUT, and CONSOLE_BOOT_RECORDING_EVENT"
+    )
+  )]
+  fn boot_recording_killed_writer() -> Result<(), Box<dyn std::error::Error>> {
+    let folder = match std::env::var_os("CONSOLE_BOOT_RECORDING_PATH") {
+      Some(folder) => folder,
+      None => return Ok(()),
+    };
+    let checkpoint = std::env::var("CONSOLE_BOOT_RECORDING_CUT")?;
+    let cut = checkpoint.parse()?;
+    let requested = std::env::var("CONSOLE_BOOT_RECORDING_EVENT")?;
+    let event = match requested.as_str() {
+      "start" => Event::Started,
+      "complete" => Event::Complete,
+      _ => return Err(Box::from("unknown boot recording event")),
+    };
+    recorded_with(Path::new(&folder), event, Failure::KillAfter(cut))?;
+
+    Err(Box::from("boot recording was not interrupted"))
+  }
+
+  #[test]
+  fn rollback_and_confirmation_recover_after_each_durable_write()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let executable = std::env::current_exe()?;
+
+    for (event, spelling, tries, initial) in [
+      (Event::Started, "start", 2, CLEARED),
+      (Event::Complete, "complete", 3, ARMED),
+    ] {
+      for (failure, cut_after) in [
+        (Failure::DiskFullBefore(1), 0),
+        (Failure::DiskFullBefore(2), 1),
+        (Failure::KillAfter(1), 1),
+        (Failure::KillAfter(2), 2),
+      ] {
+        let folder = console_core_temporary_directories::private("boot-record-replay")?;
+        let ledger = folder.join("generations");
+        let one_shot = folder.join("loader-oneshot");
+        let Ok(generation) = applied(1, Some(12), Tries(tries), Boot::Pending);
+        generations::remember(&ledger, &generation)?;
+        console_core_atomic_writes::whole(&one_shot, initial)?;
+
+        match failure {
+          Failure::DiskFullBefore(_) => {
+            assert!(matches!(
+              recorded_with(&folder, event, failure),
+              Err(Unapplied::Wrote(console_core_atomic_writes::Unwritten::Filling(_, fault)))
+                if fault.kind() == std::io::ErrorKind::StorageFull
+            ));
+          }
+          Failure::KillAfter(cut) => {
+            let status = Command::new(&executable)
+              .args([
+                "--exact",
+                "boots::tests::boot_recording_killed_writer",
+                "--quiet",
+              ])
+              .env("CONSOLE_BOOT_RECORDING_PATH", &folder)
+              .env("CONSOLE_BOOT_RECORDING_EVENT", spelling)
+              .env("CONSOLE_BOOT_RECORDING_CUT", cut.to_string())
+              .stdout(std::process::Stdio::null())
+              .status()?;
+            assert_eq!(status.signal(), Some(Signal::KILL.as_raw()));
+          }
+          Failure::None => return Err(Box::from("missing injected failure")),
+        }
+
+        let interrupted = generations::read(&ledger)?;
+        let pending_boot = console_core_atomic_writes::read_bytes(&one_shot)?;
+
+        match event {
+          Event::Started => {
+            assert_eq!(
+              pending_boot,
+              match cut_after {
+                0 | 1 => CLEARED,
+                _ => ARMED,
+              }
+            );
+            let expected_tries = match cut_after {
+              0 => tries,
+              _ => TRIES,
+            };
+            assert!(matches!(interrupted.as_slice(), [entry] if
+              entry.boot == Boot::Pending && entry.tries == expected_tries
+            ));
+          }
+          Event::Complete => {
+            assert_eq!(
+              pending_boot,
+              match cut_after {
+                0 => ARMED,
+                _ => CLEARED,
+              }
+            );
+            let expected_boot = match cut_after {
+              2 => Boot::Good,
+              _ => Boot::Pending,
+            };
+            assert!(matches!(interrupted.as_slice(), [entry] if
+              entry.boot == expected_boot
+            ));
+          }
+          Event::Failed => return Err(Box::from("unexpected event in boot replay")),
+        }
+
+        recorded_with(&folder, event, Failure::None)?;
+        let final_ledger = generations::read(&ledger)?;
+        let selected = console_core_atomic_writes::read_bytes(&one_shot)?;
+        assert!(match event {
+          Event::Started =>
+            selected == ARMED
+              && matches!(final_ledger.as_slice(), [entry] if
+                entry.boot == Boot::Pending && entry.tries >= TRIES
+              ),
+          Event::Complete =>
+            selected.is_empty()
+              && matches!(final_ledger.as_slice(), [entry] if entry.boot == Boot::Good),
+          Event::Failed => false,
+        });
+        std::fs::remove_dir_all(folder)?;
+      }
+    }
+
+    Ok(())
   }
 
   fn tried(kept: &[Generation], times: u32) -> Result<(Vec<Generation>, Vec<OneShot>), Never> {
@@ -388,6 +651,15 @@ mod tests {
 
     assert_eq!(said, vec![OneShot::Leave; 4]);
     assert_eq!(kept.first().map(|one| one.tries), Some(4));
+  }
+
+  #[test]
+  fn confirming_without_a_rollback_leaves_the_one_shot_alone() {
+    let Ok(generation) = applied(5, None, Tries(TRIES), Boot::Pending);
+    let Ok(decided) = completed(&[generation]);
+
+    assert_eq!(decided.one_shot, OneShot::Leave);
+    assert_eq!(decided.generation.map(|one| one.boot), Some(Boot::Good));
   }
 
   #[test]

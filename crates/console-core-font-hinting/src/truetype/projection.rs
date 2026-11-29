@@ -1,7 +1,7 @@
 //! Point projection.
 
 use super::graphics::{CoordAxis, GraphicsState};
-use raw::types::{F26Dot6, Point};
+use read_fonts::types::{F26Dot6, Point};
 
 const UNIT_VECTOR: i32 = 0x4000;
 

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
 
-pub use console_music_player::library::{
+pub use console_music_service::library::{
   KINDS, Playable, config_path, folder, folder_under, playable, said_in,
 };
 
@@ -103,7 +103,7 @@ fn about(entry: &std::fs::DirEntry) -> Result<Option<Thing>, Never> {
 pub(crate) fn visible_name(name: &OsStr) -> Result<String, Never> {
   match name.to_str() {
     Some(text) => Ok(text.to_owned()),
-    None => console_core_file_urls::escaped(Path::new(name)),
+    None => console_core_file_uniform_resource_locators::escaped(Path::new(name)),
   }
 }
 

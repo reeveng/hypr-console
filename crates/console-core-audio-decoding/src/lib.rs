@@ -23,12 +23,12 @@
 
 use console_core_audio_decoding_advanced_audio_coding::{AacDecoder, AdtsReader};
 use console_core_audio_decoding_apple_lossless::AlacDecoder;
-use console_core_audio_decoding_flac::{FlacDecoder, FlacReader};
+use console_core_audio_decoding_base_media_container::IsoMp4Reader;
+use console_core_audio_decoding_free_lossless_audio_codec::{FlacDecoder, FlacReader};
 use console_core_audio_decoding_interfaces::codecs::{CODEC_TYPE_MP3, CodecRegistry, Decoder};
 use console_core_audio_decoding_interfaces::probe::Probe;
 use console_core_audio_decoding_matroska_container::MkvReader;
-use console_core_audio_decoding_mp3::{MpaDecoder, MpaReader};
-use console_core_audio_decoding_mpeg_4_container::IsoMp4Reader;
+use console_core_audio_decoding_moving_picture_experts_group_audio::{MpaDecoder, MpaReader};
 use console_core_audio_decoding_ogg_container::OggReader;
 use console_core_audio_decoding_tags::id3v2::Id3v2Reader;
 use console_core_audio_decoding_uncompressed::PcmDecoder;
@@ -38,7 +38,9 @@ use console_core_never::Never;
 
 mod opus;
 
-pub use console_core_audio_decoding_interfaces as core;
+pub mod core {
+  pub use console_core_audio_decoding_interfaces::*;
+}
 
 pub fn codec_registry() -> Result<CodecRegistry, Never> {
   let Ok(mut registry) = CodecRegistry::new();

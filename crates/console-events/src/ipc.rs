@@ -1,31 +1,42 @@
 //! Versioned request/reply and snapshot messages on the event relay socket.
 //! The existing subscribe, unsubscribe, and publish lines remain version zero.
+//!
+//! A workspace [`Watch`] signals updates through the nonblocking writer from
+//! a wake latch. Dropping it interrupts the scoped feed and waits for cleanup.
+
+mod watch;
 
 use std::fmt;
-use std::fs::File;
 use std::io::{self, BufReader, Write};
-use std::os::fd::AsFd;
+use std::net::Shutdown;
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use console_compositor::workspace_snapshot::Snapshot;
 use console_core_bounded_reads::{Line, LineEnding, LinePart, ReadError};
+use console_core_effect::{Audience, Classification, Classified, LiveClock, Recovery};
+use console_core_interprocess_communication::{Frame, Protocol};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
-use console_core_reconnect::{Round, keep};
-use console_operating_system_linux::unix_stream::receive_line;
-use console_waiting::latch;
+use console_core_reconnect::Wait;
+use console_core_tracing::{Descriptor, Observation, Span, SpanId, log};
+use console_operating_system_linux::unix_stream::{
+  Transfer, Within, connect, receive_line_until, write_until,
+};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 
+pub use watch::Watch;
+
 pub const VERSION: u16 = 1;
+const PROTOCOL: Protocol<'_> = Protocol("ipc");
 pub use crate::wire::REPLY_BYTES;
-pub(crate) use console_operating_system_linux::unix_stream::connect as connected;
 pub(crate) const STALE_PAYLOAD: &str = "\"stale\"";
-const FRAME_TIME: Duration = Duration::from_secs(1);
+use crate::socket_effect::FRAME_TIME;
 
 const PING: u16 = 1;
 const GET_WORKSPACE: u16 = 2;
@@ -82,13 +93,6 @@ pub(crate) enum Direction {
   Publish,
 }
 
-struct Header<'line> {
-  version: u16,
-  code: u16,
-  serial: u64,
-  payload: &'line str,
-}
-
 #[derive(Debug)]
 pub enum Error {
   Io(io::Error),
@@ -129,65 +133,48 @@ impl From<io::Error> for Error {
   }
 }
 
-impl Header<'_> {
-  fn read(line: &str) -> Result<Header<'_>, Fault> {
-    let mut words = line.splitn(5, ' ');
-
-    match words.next() {
-      Some("ipc") => {}
-      Some(_) | None => return Err(Fault::InvalidRequest),
-    }
-
-    let version = number(words.next())?;
-    let code = number(words.next())?;
-    let serial = number(words.next())?;
-    let payload = words.next().ok_or(Fault::InvalidRequest)?;
-
-    Ok(Header {
-      version,
-      code,
-      serial,
-      payload,
+impl Classified for Fault {
+  fn classification(&self) -> Result<Classification, Never> {
+    Ok(match self {
+      Self::Unavailable | Self::Overloaded | Self::TimedOut => Classification {
+        recovery: Recovery::Retryable,
+        audience: Audience::UserVisible,
+      },
+      Self::UnsupportedVersion | Self::UnknownMethod | Self::InvalidRequest => Classification {
+        recovery: Recovery::Fatal,
+        audience: Audience::Internal,
+      },
     })
-  }
-
-  fn describe(&self, trace: Trace, direction: Direction, bytes: u64) -> Result<(), Never> {
-    match trace {
-      Trace::Enabled => {
-        let named = match self.code {
-          PING => "ping",
-          GET_WORKSPACE => "get-workspace",
-          WATCH_WORKSPACE => "watch-workspace",
-          PONG => "pong",
-          WORKSPACE => "workspace",
-          FAULT => "fault",
-          _ => "unknown",
-        };
-        let action = match direction {
-          Direction::Send => "send",
-          Direction::Receive => "receive",
-          Direction::Publish => "publish",
-        };
-        console_core_logging::info!(
-          "ipc {action} v{} {} {named} serial={} bytes={bytes}",
-          self.version,
-          self.code,
-          self.serial
-        );
-      }
-      Trace::Quiet => {}
-    }
-
-    Ok(())
   }
 }
 
-fn number<T: std::str::FromStr>(word: Option<&str>) -> Result<T, Fault> {
-  let text = word.ok_or(Fault::InvalidRequest)?;
+impl Classified for Error {
+  fn classification(&self) -> Result<Classification, Never> {
+    Ok(match self {
+      Self::Remote(fault) => return fault.classification(),
+      Self::Io(_) | Self::Session | Self::Closed | Self::TimedOut => Classification {
+        recovery: Recovery::Retryable,
+        audience: Audience::Internal,
+      },
+      Self::FrameTooLarge | Self::InvalidReply | Self::SerialExhausted => Classification {
+        recovery: Recovery::Fatal,
+        audience: Audience::Internal,
+      },
+    })
+  }
+}
 
-  text
-    .parse()
-    .map_err(|_invalid_integer| Fault::InvalidRequest)
+fn outgoing(code: u16, serial: u64, payload: &str) -> Result<String, Never> {
+  Ok(
+    Frame {
+      protocol: PROTOCOL,
+      version: VERSION,
+      code,
+      serial,
+      payload,
+    }
+    .to_string(),
+  )
 }
 
 impl Request {
@@ -198,11 +185,11 @@ impl Request {
       Self::WatchWorkspace => (WATCH_WORKSPACE, "-".to_owned()),
     };
 
-    Ok(format!("ipc {VERSION} {code} {serial} {payload}\n"))
+    outgoing(code, serial, &payload)
   }
 
   pub(crate) fn read(line: &str) -> Result<(u64, Result<Self, Fault>), Fault> {
-    let header = Header::read(line)?;
+    let header = Frame::read(line, PROTOCOL).map_err(|_invalid| Fault::InvalidRequest)?;
     let request = match (header.version, header.serial) {
       (VERSION, 0) => Err(Fault::InvalidRequest),
       (VERSION, _) => match (header.code, header.payload) {
@@ -225,18 +212,23 @@ impl Request {
 impl Reply {
   pub fn line(&self, serial: u64) -> Result<String, serde_json::Error> {
     match self {
-      Self::Pong => Ok(format!("ipc {VERSION} {PONG} {serial} -\n")),
+      Self::Pong => {
+        let Ok(line) = outgoing(PONG, serial, "-");
+        Ok(line)
+      }
       Self::Workspace(workspace) => workspace_line(workspace, serial),
       Self::Fault(fault) => {
         let payload = serde_json::to_string(fault)?;
 
-        Ok(format!("ipc {VERSION} {FAULT} {serial} {payload}\n"))
+        let Ok(line) = outgoing(FAULT, serial, &payload);
+
+        Ok(line)
       }
     }
   }
 
   pub fn read(line: &str) -> Result<(u64, Self), Error> {
-    let header = Header::read(line).map_err(|_| Error::InvalidReply)?;
+    let header = Frame::read(line, PROTOCOL).map_err(|_invalid| Error::InvalidReply)?;
     let reply = match (header.version, header.code, header.payload) {
       (VERSION, PONG, "-") => Self::Pong,
       (VERSION, WORKSPACE, json) => {
@@ -268,7 +260,7 @@ pub(crate) fn workspace_line(
 }
 
 pub(crate) fn workspace_frame(payload: &str, serial: u64) -> Result<String, Never> {
-  Ok(format!("ipc {VERSION} {WORKSPACE} {serial} {payload}\n"))
+  outgoing(WORKSPACE, serial, payload)
 }
 
 pub(crate) fn trace_line(line: &str, trace: Trace, direction: Direction) -> Result<(), Never> {
@@ -279,10 +271,33 @@ pub(crate) fn trace_line(line: &str, trace: Trace, direction: Direction) -> Resu
 
   let Ok(bytes) = fixed_index(line.len());
 
-  match Header::read(line) {
-    Ok(header) => header.describe(trace, direction, bytes),
-    Err(_invalid_header) => Ok(()),
-  }
+  let header = match Frame::read(line, PROTOCOL) {
+    Ok(header) => header,
+    Err(_invalid_header) => return Ok(()),
+  };
+
+  let named = match header.code {
+    PING => "ping",
+    GET_WORKSPACE => "get-workspace",
+    WATCH_WORKSPACE => "watch-workspace",
+    PONG => "pong",
+    WORKSPACE => "workspace",
+    FAULT => "fault",
+    _ => "unknown",
+  };
+  let action = match direction {
+    Direction::Send => "send",
+    Direction::Receive => "receive",
+    Direction::Publish => "publish",
+  };
+  console_core_logging::info!(
+    "ipc {action} v{} {} {named} serial={} bytes={bytes}",
+    header.version,
+    header.code,
+    header.serial
+  );
+
+  Ok(())
 }
 
 pub struct Client {
@@ -290,157 +305,28 @@ pub struct Client {
   frame: Line,
   serial: u64,
   trace: Trace,
+  trace_clock: Option<LiveClock>,
 }
 
-pub struct Watch {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the watch worker replaces one pending snapshot and the GUI independently takes it"
-    )
-  )]
-  current: Arc<Mutex<Option<Workspace>>>,
-  _active: File,
-}
-
-impl Watch {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the watch worker and GUI hold the two ends of a single replaceable update slot"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit047_no_captured_permission",
-    expect(
-      explicit047_no_captured_permission,
-      reason = "the reconnect runner owns the wake descriptor and publishes every completed watch update through it"
-    )
-  )]
-  pub fn session(mut waking: File, trace: Trace) -> Result<Self, Error> {
-    let at = crate::place::socket().map_err(|_| Error::Session)?;
-    let stop = latch::pipe()?;
-    let current = Arc::new(Mutex::new(None));
-    let watching = Arc::clone(&current);
-    let Ok(()) = keep(move || {
-      let Ok(round) = watch_attempt(&at, &stop.waiting, trace, &watching, &mut waking);
-
-      round
-    });
-
-    Ok(Self {
-      current,
-      _active: stop.saying,
-    })
-  }
-
-  pub fn take(&self) -> Result<Option<Workspace>, Never> {
-    let mut current = match self.current.try_lock() {
-      Ok(current) => current,
-      Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
-      Err(std::sync::TryLockError::Poisoned(fault)) => fault.into_inner(),
-    };
-
-    Ok(current.take())
-  }
-}
-
-fn watch_attempt(
-  at: &Path,
-  stopped: &impl AsFd,
-  trace: Trace,
-  slot: &Mutex<Option<Workspace>>,
-  wake: &mut File,
-) -> Result<Round, Never> {
+pub(crate) fn wait_for_stop(stopped: &impl AsFd, gap: Duration) -> Result<Wait, Error> {
+  let timeout = Timespec::try_from(gap).map_err(io::Error::other)?;
   let mut watched = [PollFd::new(stopped, PollFlags::IN)];
-  let now = Timespec {
-    tv_sec: 0,
-    tv_nsec: 0,
-  };
 
-  match poll(&mut watched, Some(&now)) {
-    Ok(0) => {}
-    Ok(_stopped) => return Ok(Round::Finished),
-    Err(_stop_descriptor_failed) => return Ok(Round::Finished),
-  }
-
-  Ok(match watch_round(at, stopped, trace, slot, wake) {
-    Ok(()) => Round::Finished,
-    Err(fault) => {
-      console_core_logging::debug!("workspace feed: {fault}");
-
-      match update(slot, wake, Workspace::Stale) {
-        Ok(()) => Round::Another,
-        Err(_gui_stopped) => Round::Finished,
-      }
-    }
-  })
+  wait_for_ready(&mut watched, &timeout)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "the only other mutex user takes one Option without running I/O under the guard"
-  )
-)]
-fn update(
-  current: &Mutex<Option<Workspace>>,
-  waking: &mut File,
-  workspace: Workspace,
-) -> Result<(), Error> {
-  let mut latest = match current.lock() {
-    Ok(latest) => latest,
-    Err(fault) => fault.into_inner(),
-  };
-  *latest = Some(workspace);
-  drop(latest);
-
-  let written = match waking.write(&[1]) {
-    Ok(_one_byte) => return Ok(()),
-    Err(fault) => fault,
-  };
-
-  match (written.kind() == io::ErrorKind::WouldBlock).then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(Error::from(written)),
-  }
-}
-
-fn watch_round(
-  at: &Path,
-  stopped: &impl AsFd,
-  trace: Trace,
-  slot: &Mutex<Option<Workspace>>,
-  wake: &mut File,
-) -> Result<(), Error> {
-  let mut client = Client::at(at, trace)?;
-  let initial = client.call(Request::WatchWorkspace, Duration::from_millis(150))?;
-
-  match initial {
-    Reply::Workspace(workspace) => update(slot, wake, workspace)?,
-    Reply::Pong | Reply::Fault(_) => return Err(Error::InvalidReply),
-  }
-
-  let streamed = iterate((client, wake), |(mut client_2, wake_2)| {
-    let next = match client_2.workspace_until_stopped(stopped) {
-      Ok(next) => next,
-      Err(fault) => return Ok(Step::Halt(Err(fault))),
-    };
-
-    Ok(match next {
-      Some(workspace) => match update(slot, wake_2, workspace) {
-        Ok(()) => Step::Again((client_2, wake_2)),
-        Err(fault) => Step::Halt(Err(fault)),
-      },
-      None => Step::Halt(Ok(())),
+fn wait_for_ready(watched: &mut [PollFd<'_>], timeout: &Timespec) -> Result<Wait, Error> {
+  let waiting = iterate(watched, |descriptors| {
+    Ok(match poll(descriptors, Some(timeout)) {
+      Ok(0) => Step::Halt(Ok(Wait::Elapsed)),
+      Ok(_) => Step::Halt(Ok(Wait::Interrupted)),
+      Err(Errno::INTR) => Step::Again(descriptors),
+      Err(fault) => Step::Halt(Err(Error::from(io::Error::from(fault)))),
     })
   });
-  let stopped_2 = streamed.map_err(|Endless| Error::Closed)?;
+  let waited = waiting.map_err(|Endless| Error::Closed)?;
 
-  stopped_2
+  waited
 }
 
 impl Client {
@@ -451,65 +337,120 @@ impl Client {
   }
 
   pub fn at(at: &Path, trace: Trace) -> Result<Self, Error> {
-    let stream = connected(at)?;
+    let stream = connect(at)?;
+    let Ok(client) = Self::from_stream(stream, trace);
+
+    Ok(client)
+  }
+
+  fn from_stream(stream: UnixStream, trace: Trace) -> Result<Self, Never> {
     let Ok(frame) = Line::new(REPLY_BYTES, LineEnding::Required);
+    let Ok(trace_clock) = trace_clock(trace);
 
     Ok(Self {
       stream: BufReader::new(stream),
       frame,
       serial: 0,
       trace,
+      trace_clock,
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit039_no_reading_the_clock",
-    expect(
-      explicit039_no_reading_the_clock,
-      reason = "the socket driver applies one absolute deadline to the send and the reply"
-    )
-  )]
   pub fn call(&mut self, request: Request, timeout: Duration) -> Result<Reply, Error> {
-    let deadline = Instant::now().checked_add(timeout).ok_or(Error::TimedOut)?;
+    let deadline = deadline_after(timeout)?;
+    let reply = self.call_before(request, deadline, None)?;
+
+    match reply {
+      Transfer::Complete(answer) => Ok(answer),
+      Transfer::Interrupted => Err(Error::from(io::Error::from(io::ErrorKind::Interrupted))),
+    }
+  }
+
+  #[doc = "Connect and make one request within a single timeout."]
+  pub fn request_session(
+    request: Request,
+    timeout: Duration,
+    trace: Trace,
+  ) -> Result<Reply, Error> {
+    let deadline = deadline_after(timeout)?;
+    let mut client = Self::session(trace)?;
+    let reply = client.call_before(request, deadline, None)?;
+
+    match reply {
+      Transfer::Complete(answer) => Ok(answer),
+      Transfer::Interrupted => Err(Error::from(io::Error::from(io::ErrorKind::Interrupted))),
+    }
+  }
+
+  fn call_before(
+    &mut self,
+    request: Request,
+    deadline: Instant,
+    stopped: Option<BorrowedFd<'_>>,
+  ) -> Result<Transfer<Reply>, Error> {
     let serial = self.serial.checked_add(1).ok_or(Error::SerialExhausted)?;
+    let trace_clock = self.trace_clock;
+    let Ok(_span) = request_span(trace_clock.as_ref(), serial);
     let Ok(line) = request.line(serial);
     let Ok(()) = trace_line(line.trim_end(), self.trace, Direction::Send);
-    let outcome = self.exchange(&line, serial, deadline);
+    let outcome = self.exchange(&line, serial, deadline, stopped);
 
     match outcome {
       Err(Error::Remote(fault)) => Err(Error::Remote(fault)),
       Err(fault) => {
-        let _closed = self.stream.get_ref().shutdown(std::net::Shutdown::Both);
+        let _closed = self.stream.get_ref().shutdown(Shutdown::Both);
 
         Err(fault)
       }
-      Ok(reply) => Ok(reply),
+      Ok(Transfer::Interrupted) => {
+        let _closed = self.stream.get_ref().shutdown(Shutdown::Both);
+
+        Ok(Transfer::Interrupted)
+      }
+      Ok(Transfer::Complete(reply)) => Ok(Transfer::Complete(reply)),
     }
   }
 
-  fn exchange(&mut self, line: &str, serial: u64, deadline: Instant) -> Result<Reply, Error> {
-    let remaining = time_left(deadline)?;
-    let stream = self.stream.get_mut();
-    stream.set_write_timeout(Some(remaining))?;
-    stream.write_all(line.as_bytes())?;
-    self.serial = serial;
-    let (answered, reply) = self.receive(Some(deadline))?;
+  fn exchange(
+    &mut self,
+    line: &str,
+    serial: u64,
+    deadline: Instant,
+    stopped: Option<BorrowedFd<'_>>,
+  ) -> Result<Transfer<Reply>, Error> {
+    let stream = self.stream.get_ref();
 
-    match (answered == serial, reply) {
-      (true, Reply::Fault(fault)) => Err(Error::Remote(fault)),
-      (true, reply_2) => Ok(reply_2),
-      (false, _) => Err(Error::InvalidReply),
+    match stopped {
+      Some(stop) => {
+        let written = write_until(stream, line.as_bytes(), deadline, stop)?;
+
+        match written {
+          Transfer::Complete(()) => {}
+          Transfer::Interrupted => return Ok(Transfer::Interrupted),
+        }
+      }
+      None => {
+        let Ok(mut writer) = Within::before(stream, deadline);
+        writer.write_all(line.as_bytes())?;
+      }
     }
+
+    self.serial = serial;
+    let answer = self.receive(Some(deadline), stopped)?;
+    let (answered, reply) = match answer {
+      Transfer::Complete(frame) => frame,
+      Transfer::Interrupted => return Ok(Transfer::Interrupted),
+    };
+
+    reply_for(serial, (answered, reply)).map(Transfer::Complete)
   }
 
   pub fn next_workspace(&mut self, deadline: Option<Instant>) -> Result<Workspace, Error> {
-    match {
-      let checked_value = self.receive(deadline)?;
-      checked_value
-    } {
-      (0, Reply::Workspace(workspace)) => Ok(workspace),
-      (_, Reply::Fault(fault)) => Err(Error::Remote(fault)),
-      _ => Err(Error::InvalidReply),
+    let answer = self.workspace_before(deadline, None)?;
+
+    match answer {
+      Transfer::Complete(workspace) => Ok(workspace),
+      Transfer::Interrupted => Err(Error::from(io::Error::from(io::ErrorKind::Interrupted))),
     }
   }
 
@@ -517,62 +458,218 @@ impl Client {
     &mut self,
     stopped: &impl AsFd,
   ) -> Result<Option<Workspace>, Error> {
-    match self.stream.buffer().is_empty().then_some(()) {
-      Some(()) => {
-        let mut sockets = [
-          PollFd::new(stopped, PollFlags::IN),
-          PollFd::new(self.stream.get_ref(), PollFlags::IN),
-        ];
-        poll(&mut sockets, None).map_err(io::Error::from)?;
-        let [stop, _stream] = sockets;
+    let answer = self.workspace_before(None, Some(stopped.as_fd()))?;
 
-        match stop.revents().is_empty().then_some(()) {
-          Some(()) => {}
-          None => return Ok(None),
-        }
-      }
-      None => {}
-    }
-
-    self.next_workspace(None).map(Some)
+    Ok(match answer {
+      Transfer::Complete(workspace) => Some(workspace),
+      Transfer::Interrupted => None,
+    })
   }
 
-  fn receive(&mut self, deadline: Option<Instant>) -> Result<(u64, Reply), Error> {
-    match receive_line(&mut self.stream, &mut self.frame, deadline, FRAME_TIME) {
-      Ok(LinePart::Complete) => {}
-      Ok(LinePart::End | LinePart::Partial) => return Err(Error::Closed),
+  fn workspace_before(
+    &mut self,
+    deadline: Option<Instant>,
+    stopped: Option<BorrowedFd<'_>>,
+  ) -> Result<Transfer<Workspace>, Error> {
+    let answer = self.receive(deadline, stopped)?;
+
+    match answer {
+      Transfer::Complete(frame) => workspace_reply(frame).map(Transfer::Complete),
+      Transfer::Interrupted => Ok(Transfer::Interrupted),
+    }
+  }
+
+  fn receive(
+    &mut self,
+    deadline: Option<Instant>,
+    stopped: Option<BorrowedFd<'_>>,
+  ) -> Result<Transfer<(u64, Reply)>, Error> {
+    match receive_line_until(
+      &mut self.stream,
+      &mut self.frame,
+      deadline,
+      FRAME_TIME,
+      stopped,
+    ) {
+      Ok(Transfer::Complete(LinePart::Complete)) => {}
+      Ok(Transfer::Complete(LinePart::End | LinePart::Partial)) => return Err(Error::Closed),
+      Ok(Transfer::Interrupted) => return Ok(Transfer::Interrupted),
       Err(ReadError::TooLong { .. }) => return Err(Error::FrameTooLarge),
       Err(ReadError::Io(fault)) => return Err(Error::from(fault)),
       Err(ReadError::NotUtf8(_)) => return Err(Error::InvalidReply),
     }
 
-    let Ok(bytes) = self.frame.bytes();
-    let line = std::str::from_utf8(bytes).map_err(|_utf8| Error::InvalidReply)?;
-    let Ok(()) = trace_line(line, self.trace, Direction::Receive);
+    decode_reply(&self.frame, self.trace).map(Transfer::Complete)
+  }
+}
 
-    Reply::read(line)
+fn trace_clock(trace: Trace) -> Result<Option<LiveClock>, Never> {
+  Ok(match trace {
+    Trace::Quiet => None,
+    Trace::Enabled => {
+      let Ok(clock) = LiveClock::started();
+      Some(clock)
+    }
+  })
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit002_infallible_result",
+  expect(
+    explicit002_infallible_result,
+    reason = "the tracing span takes an observer that handles its diagnostic internally"
+  )
+)]
+fn record(observation: Observation) {
+  let Ok(()) = log(observation);
+}
+
+fn request_span(
+  clock: Option<&LiveClock>,
+  serial: u64,
+) -> Result<Option<Span<'_, LiveClock, fn(Observation)>>, Never> {
+  Ok(clock.map(|live| {
+    let record_span: fn(Observation) = record;
+    let Ok(span) = Span::started(
+      live,
+      record_span,
+      Descriptor {
+        name: "ipc request",
+        id: SpanId(serial),
+        parent: None,
+      },
+    );
+
+    span
+  }))
+}
+
+fn decode_reply(frame: &Line, trace: Trace) -> Result<(u64, Reply), Error> {
+  let Ok(bytes) = frame.bytes();
+  let line = std::str::from_utf8(bytes).map_err(|_utf8| Error::InvalidReply)?;
+  let Ok(()) = trace_line(line, trace, Direction::Receive);
+  Reply::read(line)
+}
+
+fn reply_for(serial: u64, (answered, reply): (u64, Reply)) -> Result<Reply, Error> {
+  match (answered == serial, reply) {
+    (true, Reply::Fault(fault)) => Err(Error::Remote(fault)),
+    (true, answer) => Ok(answer),
+    (false, _) => Err(Error::InvalidReply),
+  }
+}
+
+fn workspace_reply(frame: (u64, Reply)) -> Result<Workspace, Error> {
+  match frame {
+    (0, Reply::Workspace(workspace)) => Ok(workspace),
+    (_, Reply::Fault(fault)) => Err(Error::Remote(fault)),
+    (_, Reply::Pong | Reply::Workspace(_)) => Err(Error::InvalidReply),
   }
 }
 
 #[cfg_attr(
-  dylint_lib = "explicit039_no_reading_the_clock",
+  all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
   expect(
     explicit039_no_reading_the_clock,
-    reason = "this provides the remaining kernel timeout on a socket operation"
+    reason = "the request deadline starts at the client I/O boundary"
   )
 )]
-fn time_left(deadline: Instant) -> Result<Duration, Error> {
-  let remaining = deadline.saturating_duration_since(Instant::now());
-
-  match remaining.is_zero().then_some(()) {
-    Some(()) => Err(Error::TimedOut),
-    None => Ok(remaining),
-  }
+fn deadline_after(timeout: Duration) -> Result<Instant, Error> {
+  Instant::now().checked_add(timeout).ok_or(Error::TimedOut)
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_effect::{Cause, Exit, Fiber};
+  use console_operating_system_linux::latch;
+  use std::io::Read;
+  use std::os::unix::net::UnixListener;
+
+  #[test]
+  fn cancellation_closes_a_request_before_a_late_reply_can_settle_it()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let (connection, mut peer) = UnixStream::pair()?;
+    let stop = latch::pipe()?;
+    let timeout = Duration::from_secs(5);
+    let deadline = deadline_after(timeout)?;
+    let scope = Fiber::start(stop.saying, move || {
+      let Ok(mut client) = Client::from_stream(connection, Trace::Quiet);
+
+      match client.call_before(Request::Ping, deadline, Some(stop.waiting.as_fd())) {
+        Ok(Transfer::Interrupted) => Exit::Failure(Cause::Interrupt),
+        Ok(Transfer::Complete(reply)) => Exit::Success(reply),
+        Err(fault) => Exit::Failure(Cause::Fail(fault)),
+      }
+    })?;
+    peer.set_read_timeout(Some(timeout))?;
+    let mut request = *b"ipc 1 1 1 -\n";
+    #[cfg_attr(
+      dylint_lib = "explicit057_no_unbounded_wait",
+      expect(
+        explicit057_no_unbounded_wait,
+        reason = "the peer read has a five-second kernel timeout"
+      )
+    )]
+    peer.read_exact(&mut request)?;
+    assert_eq!(&request, b"ipc 1 1 1 -\n");
+    peer.write_all(b"ipc 1 101 1 -")?;
+
+    assert!(matches!(scope.interrupt(), Exit::Failure(Cause::Interrupt)));
+    let late = peer.write_all(b"\n");
+    assert!(matches!(late, Err(fault) if fault.kind() == io::ErrorKind::BrokenPipe));
+
+    Ok(())
+  }
+
+  #[test]
+  fn dropping_a_watch_waits_for_an_incomplete_handshake_to_release_its_descriptors()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let directory = console_core_temporary_directories::fresh("workspace-handshake")?;
+    let at = directory.join("socket");
+    let listener = UnixListener::bind(&at)?;
+    let wake = latch::pipe()?;
+    let Ok(clock) = LiveClock::started();
+    let watch = Watch::at(&at, wake.saying, Trace::Quiet, clock)?;
+    let mut incoming = [PollFd::new(&listener, PollFlags::IN)];
+    let deadline = Timespec::try_from(Duration::from_secs(5)).map_err(io::Error::other)?;
+    let ready = wait_for_ready(&mut incoming, &deadline)?;
+    assert_eq!(ready, Wait::Interrupted);
+    let (_stalled, _peer) = listener.accept()?;
+
+    drop(watch);
+
+    let mut watched = [PollFd::new(&wake.waiting, PollFlags::IN)];
+    let now = Timespec::try_from(Duration::ZERO).map_err(io::Error::other)?;
+    let _ready = wait_for_ready(&mut watched, &now)?;
+    let [descriptor] = watched;
+    assert!(descriptor.revents().contains(PollFlags::HUP));
+
+    Ok(())
+  }
+
+  #[test]
+  fn dropping_a_watch_during_reconnect_releases_the_workers_wake_descriptor()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let directory = console_core_temporary_directories::fresh("workspace-watch")?;
+    let wake = latch::pipe()?;
+    let Ok(clock) = LiveClock::started();
+    let watch = Watch::at(&directory.join("absent"), wake.saying, Trace::Quiet, clock)?;
+    let mut watched = [PollFd::new(&wake.waiting, PollFlags::IN)];
+    let deadline = Timespec::try_from(Duration::from_secs(5)).map_err(io::Error::other)?;
+    let ready = wait_for_ready(&mut watched, &deadline)?;
+    assert_eq!(ready, Wait::Interrupted);
+    assert!(matches!(watch.take(), Ok(Some(Workspace::Stale))));
+
+    assert!(matches!(watch.close(), Exit::Failure(Cause::Interrupt)));
+
+    let now = Timespec::try_from(Duration::ZERO).map_err(io::Error::other)?;
+    let _ready = wait_for_ready(&mut watched, &now)?;
+    let [descriptor] = watched;
+    assert!(descriptor.revents().contains(PollFlags::HUP));
+
+    Ok(())
+  }
 
   #[test]
   fn version_one_request_and_reply_ids_are_stable() -> Result<(), Box<dyn std::error::Error>> {

@@ -12,8 +12,8 @@
 //! whole chunk name is matched, and the upscaling is masked off, as libwebp
 //! does.
 
+use console_core_geometry::Size;
 use console_core_never::Never;
-use console_core_size::Size;
 
 use crate::{Signature, SizeError, four, three, two};
 

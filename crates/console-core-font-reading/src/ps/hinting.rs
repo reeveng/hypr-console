@@ -1,8 +1,9 @@
 //! Hinting parameters.
 
-use types::Fixed;
+use font_types::Fixed;
 
-pub const MAX_BLUE_VALUES: ::console_core_api_compatibility::NativeSize = 7;
+pub const MAX_BLUE_VALUES:
+  ::console_core_application_programming_interface_compatibility::NativeSize = 7;
 
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 pub struct Blues {
@@ -56,7 +57,8 @@ impl Blues {
   }
 }
 
-pub const MAX_STEM_SNAPS: ::console_core_api_compatibility::NativeSize = 12;
+pub const MAX_STEM_SNAPS:
+  ::console_core_application_programming_interface_compatibility::NativeSize = 12;
 
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 pub struct StemSnaps {

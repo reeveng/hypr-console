@@ -48,7 +48,10 @@ std = ["console-core-curve-geometry/std"]
 name = "console_core_scalable_vector_graphics_values"
 path = "src/lib.rs"
 
-[dependencies.console-core-api-compatibility]
+[dependencies]
+console-core-geometry.workspace = true
+
+[dependencies.console-core-application-programming-interface-compatibility]
 workspace = true
 
 [dependencies.console-core-curve-geometry]
@@ -64,15 +67,6 @@ workspace = true
 workspace = true
 
 [dependencies.console-core-never]
-workspace = true
-
-[dependencies.console-core-point]
-workspace = true
-
-[dependencies.console-core-size]
-workspace = true
-
-[dependencies.console-core-transform]
 workspace = true
 
 [dependencies.console-core-number-conversion]

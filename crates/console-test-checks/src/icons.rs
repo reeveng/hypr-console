@@ -12,7 +12,7 @@
 //! here could only ever have asked a different question and answered it
 //! confidently.
 
-use console_panel::icons::{EVERY, Icon};
+use console_panel_user_interface::icons::{EVERY, Icon};
 use console_test_stages::checking::{Body, Check, CheckResult, cannot, empty};
 use console_test_stages::device::Device;
 

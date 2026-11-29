@@ -4,7 +4,7 @@ pub mod bytecode;
 
 use bytemuck::AnyBitPattern;
 use core::ops::{Add, AddAssign, Div, Mul, MulAssign, Sub};
-use types::{F26Dot6, Point};
+use font_types::{F26Dot6, Point};
 
 include!("../../generated/generated_glyf.rs");
 

@@ -458,6 +458,7 @@ fn fact(drawing: &mut Drawing, fact: &Fact) -> Result<(), Never> {
     }
     Kind::Builds
     | Kind::Links
+    | Kind::DirectLink
     | Kind::Names
     | Kind::Handles
     | Kind::Subscribes

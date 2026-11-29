@@ -5,8 +5,7 @@
 
 #[cfg(feature = "schemars")]
 use alloc::string::String;
-use console_core_point::Point as Coordinates;
-use console_core_vector::Vector2;
+use console_core_geometry::Vector2;
 use core::fmt;
 use core::ops::{Add, AddAssign, Deref, DerefMut, Sub, SubAssign};
 
@@ -33,10 +32,10 @@ use crate::common::FloatFuncs;
     derive(serde::Serialize, serde::Deserialize),
     serde(transparent)
 )]
-pub struct Point(Coordinates<f64>);
+pub struct Point(console_core_geometry::Point<f64>);
 
 impl Deref for Point {
-    type Target = Coordinates<f64>;
+    type Target = console_core_geometry::Point<f64>;
 
     fn deref(&self) -> &Self::Target {
         &self.0
@@ -49,13 +48,13 @@ impl DerefMut for Point {
     }
 }
 
-impl From<Coordinates<f64>> for Point {
-    fn from(point: Coordinates<f64>) -> Self {
+impl From<console_core_geometry::Point<f64>> for Point {
+    fn from(point: console_core_geometry::Point<f64>) -> Self {
         Self::from_coordinates(point)
     }
 }
 
-impl From<Point> for Coordinates<f64> {
+impl From<Point> for console_core_geometry::Point<f64> {
     fn from(point: Point) -> Self {
         point.coordinates()
     }
@@ -88,11 +87,11 @@ impl schemars::JsonSchema for Point {
 }
 
 impl Point {
-    pub(crate) const fn from_coordinates(point: Coordinates<f64>) -> Self {
+    pub(crate) const fn from_coordinates(point: console_core_geometry::Point<f64>) -> Self {
         Self(point)
     }
 
-    pub(crate) const fn coordinates(self) -> Coordinates<f64> {
+    pub(crate) const fn coordinates(self) -> console_core_geometry::Point<f64> {
         self.0
     }
 
@@ -105,7 +104,7 @@ impl Point {
     /// Create a new `Point` with the provided `x` and `y` coordinates.
     #[inline(always)]
     pub const fn new(x: f64, y: f64) -> Self {
-        Self(Coordinates { x, y })
+        Self(console_core_geometry::Point { x, y })
     }
 
     /// Convert this point into a `Vec2`.

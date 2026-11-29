@@ -1,0 +1,21 @@
+[package]
+name = "console-operating-system-linux-resource-usage"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-operating-system-linux-battery.workspace = true
+console-resource-usage.workspace = true
+console-core-finite-numbers.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-atomic-writes.workspace = true
+console-core-external-programs.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-places.workspace = true
+console-battery.workspace = true
+
+[lints]
+workspace = true

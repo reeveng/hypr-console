@@ -18,10 +18,10 @@
 use console_core_arguments::{
   Command, CommandLine, Flag, NoSubcommand, Operands, Reason, Takes, ValidationError,
 };
+use console_core_geometry::Size;
 use console_core_internal_programs::{WALLPAPER_DROPPED, WALLPAPER_TAKE};
 use console_core_never::Never;
 use console_core_number_conversion::Float;
-use console_core_size::Size;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 

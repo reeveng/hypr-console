@@ -251,8 +251,9 @@ impl Mask {
 
   #[cfg(feature = "png-format")]
   pub fn decode_png(data: &[u8]) -> Result<Self, std::io::Error> {
-    let (dimensions, bytes) = console_core_png_files::decoded_greyscale(data)
-      .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    let (dimensions, bytes) =
+      console_core_portable_network_graphics_files::decoded_greyscale(data)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     let Ok(decoded_size) = IntSize::from_wh(dimensions.width, dimensions.height);
     let size = decoded_size.ok_or(std::io::ErrorKind::InvalidData)?;
     let Ok(image) = Self::from_vec(bytes, size);
@@ -269,8 +270,8 @@ impl Mask {
   pub fn encode_png(&self) -> Result<Vec<u8>, std::io::Error> {
     let Ok(width) = self.width();
     let Ok(height) = self.height();
-    console_core_png_files::encoded_greyscale(
-      console_core_size::Size { width, height },
+    console_core_portable_network_graphics_files::encoded_greyscale(
+      console_core_geometry::Size { width, height },
       &self.data,
     )
     .map_err(std::io::Error::other)

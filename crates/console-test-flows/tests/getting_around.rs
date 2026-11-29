@@ -18,7 +18,7 @@
 //! What this flow hands up rather than answering: whether the compositor did
 //! what it was asked, which is the device's; and whether a second picker
 //! replaces the first on the screen, which is a lock between two processes and
-//! is pressed as such in `console-panel/tests/the_lock.rs`. What is answered
+//! is pressed as such in `console-panel-user-interface/tests/the_lock.rs`. What is answered
 //! here is the daemon's half -- that the door it asks through is the one that
 //! keeps.
 

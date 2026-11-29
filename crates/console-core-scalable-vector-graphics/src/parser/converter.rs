@@ -11,7 +11,7 @@ use console_core_font_database::Database;
 use console_core_font_database::ID;
 use console_core_paths::PathBuilder;
 use console_core_scalable_vector_graphics_values::{
-  Length, LengthUnit as Unit, PaintOrderKind, TransformOrigin,
+  Length, LengthUnit, PaintOrderKind, TransformOrigin,
 };
 
 use super::svgtree::{self, AId, EId, FromValue, SvgNode};
@@ -665,23 +665,21 @@ fn document_background(
   svg: SvgNode,
 ) -> Result<Option<console_core_scalable_vector_graphics_values::Color>, console_core_never::Never>
 {
-  use console_core_scalable_vector_graphics_values::Paint as SvgPaint;
-
   let Ok(attribute) = svg.attribute::<&str>(AId::BackgroundColor);
   let source = match attribute {
     Some(source) => source,
     None => return Ok(None),
   };
 
-  match SvgPaint::from_str(source) {
-    Ok(SvgPaint::Color(color)) => Ok(Some(color)),
+  match console_core_scalable_vector_graphics_values::Paint::from_str(source) {
+    Ok(console_core_scalable_vector_graphics_values::Paint::Color(color)) => Ok(Some(color)),
     Ok(
-      SvgPaint::None
-      | SvgPaint::Inherit
-      | SvgPaint::CurrentColor
-      | SvgPaint::FuncIRI(..)
-      | SvgPaint::ContextFill
-      | SvgPaint::ContextStroke,
+      console_core_scalable_vector_graphics_values::Paint::None
+      | console_core_scalable_vector_graphics_values::Paint::Inherit
+      | console_core_scalable_vector_graphics_values::Paint::CurrentColor
+      | console_core_scalable_vector_graphics_values::Paint::FuncIRI(..)
+      | console_core_scalable_vector_graphics_values::Paint::ContextFill
+      | console_core_scalable_vector_graphics_values::Paint::ContextStroke,
     ) => Ok(None),
     Err(problem) => {
       console_core_logging::debug!("Ignoring SVG background color {source:?}: {problem}");
@@ -840,7 +838,7 @@ fn resolve_svg_size(svg: SvgNode, opt: &Options) -> Result<(Size, ViewportSizing
     use_size: (None, None),
     opt,
   };
-  let Ok(default_dimension) = Length::new(100.0, Unit::Percent);
+  let Ok(default_dimension) = Length::new(100.0, LengthUnit::Percent);
   let width = match author_width {
     Some(length) => length,
     None => default_dimension,
@@ -881,7 +879,7 @@ fn resolve_svg_size(svg: SvgNode, opt: &Options) -> Result<(Size, ViewportSizing
       let Ok(w) = units::convert_user_length(width, svg, AId::Width, &state);
       let Ok(h) = units::convert_user_length(height, svg, AId::Height, &state);
       let sizing = match (width.unit, height.unit) {
-        (Unit::Percent, _) | (_, Unit::Percent) => ViewportSizing::FromContentBounds,
+        (LengthUnit::Percent, _) | (_, LengthUnit::Percent) => ViewportSizing::FromContentBounds,
         (_, _) => ViewportSizing::Explicit,
       };
 
@@ -902,20 +900,20 @@ fn viewport_dimension(
   state: &State,
 ) -> Result<f32, console_core_never::Never> {
   match length.unit {
-    Unit::Percent => {
+    LengthUnit::Percent => {
       let Ok(percentage) = console_core_number_conversion::nearest_f32_from_f64(length.number);
 
       Ok(reference.0 * (percentage / 100.0))
     }
-    Unit::None
-    | Unit::Em
-    | Unit::Ex
-    | Unit::Px
-    | Unit::Inches
-    | Unit::Cm
-    | Unit::Mm
-    | Unit::Pt
-    | Unit::Pc => units::convert_user_length(length, node, attribute, state),
+    LengthUnit::None
+    | LengthUnit::Em
+    | LengthUnit::Ex
+    | LengthUnit::Px
+    | LengthUnit::Inches
+    | LengthUnit::Cm
+    | LengthUnit::Mm
+    | LengthUnit::Pt
+    | LengthUnit::Pc => units::convert_user_length(length, node, attribute, state),
   }
 }
 

@@ -604,8 +604,8 @@ impl ScalingList {
   )]
   pub fn factor(
     &self,
-    size_id: ::console_core_api_compatibility::NativeSize,
-    matrix_id: ::console_core_api_compatibility::NativeSize,
+    size_id: ::console_core_application_programming_interface_compatibility::NativeSize,
+    matrix_id: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<Vec<u8>, Never> {
     let [size4, size8, size16, size32] = &self.lists;
     let [dc16, dc32] = &self.dc;
@@ -791,8 +791,10 @@ pub struct StRps {
 impl StRps {
   pub fn num_delta_pocs(
     &self,
-  ) -> core::result::Result<::console_core_api_compatibility::NativeSize, console_core_never::Never>
-  {
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    console_core_never::Never,
+  > {
     Ok(self.s0.len().wrapping_add(self.s1.len()))
   }
 
@@ -805,9 +807,9 @@ impl StRps {
   )]
   pub fn parse(
     r: &mut BitReader,
-    idx: ::console_core_api_compatibility::NativeSize,
+    idx: ::console_core_application_programming_interface_compatibility::NativeSize,
     sets: &[StRps],
-    num_sets: ::console_core_api_compatibility::NativeSize,
+    num_sets: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> Result<StRps> {
     let Ok(position) = fixed_index(idx);
 

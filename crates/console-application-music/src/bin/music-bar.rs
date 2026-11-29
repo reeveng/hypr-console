@@ -31,7 +31,7 @@ use console_application_music::player;
 use console_core_arguments::{Command, Operands, ValidationError};
 use console_core_iteration::Step;
 use console_core_never::Never;
-use console_panel::door::{Up, is_open};
+use console_panel_user_interface::door::{Up, is_open};
 use console_program_contract::EventGroup;
 
 const EVERY: Duration = Duration::from_secs(10);

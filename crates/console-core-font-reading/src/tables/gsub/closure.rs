@@ -28,15 +28,15 @@ use crate::tables::layout::{
 
 mod ctx {
   use console_core_never::Never;
+  use font_types::GlyphId;
   use std::collections::HashMap;
-  use types::GlyphId;
 
   use crate::{
     collections::IntSet,
     tables::gsub::{SubstitutionLookup, SubstitutionLookupList},
   };
 
-  use super::GlyphClosure as _;
+  use super::GlyphClosure;
   use super::{ReadError, SubstitutionCardinality, TraversalBudget, VisitDecision};
 
   #[cfg(feature = "std")]
@@ -1997,7 +1997,6 @@ mod tests {
   };
 
   use super::*;
-  use font_test_data::closure as test_data;
 
   struct GlyphMap {
     to_gid: HashMap<&'static str, GlyphId>,
@@ -2073,8 +2072,8 @@ mod tests {
 
   #[test]
   fn smoke_test() -> Result<(), Failure> {
-    let gsub = get_gsub(test_data::SIMPLE)?;
-    let glyph_map = GlyphMap::new(test_data::SIMPLE_GLYPHS)?;
+    let gsub = get_gsub(font_test_data::closure::SIMPLE)?;
+    let glyph_map = GlyphMap::new(font_test_data::closure::SIMPLE_GLYPHS)?;
     let result = compute_closure(&gsub, &glyph_map, &["a"])?;
 
     check_closure(
@@ -2087,8 +2086,8 @@ mod tests {
 
   #[test]
   fn recursive() -> Result<(), Failure> {
-    let gsub = get_gsub(test_data::RECURSIVE)?;
-    let glyph_map = GlyphMap::new(test_data::RECURSIVE_GLYPHS)?;
+    let gsub = get_gsub(font_test_data::closure::RECURSIVE)?;
+    let glyph_map = GlyphMap::new(font_test_data::closure::RECURSIVE_GLYPHS)?;
     let result = compute_closure(&gsub, &glyph_map, &["a"])?;
     check_closure(&glyph_map, &result, &["a", "b", "c", "d"])?;
     Ok(())
@@ -2096,8 +2095,8 @@ mod tests {
 
   #[test]
   fn contextual_lookups_nop() -> Result<(), Failure> {
-    let gsub = get_gsub(test_data::CONTEXTUAL)?;
-    let glyph_map = GlyphMap::new(test_data::CONTEXTUAL_GLYPHS)?;
+    let gsub = get_gsub(font_test_data::closure::CONTEXTUAL)?;
+    let glyph_map = GlyphMap::new(font_test_data::closure::CONTEXTUAL_GLYPHS)?;
 
     let nop = compute_closure(&gsub, &glyph_map, &["three", "four", "e", "f"])?;
     check_closure(&glyph_map, &nop, &["three", "four", "e", "f"])?;
@@ -2106,8 +2105,8 @@ mod tests {
 
   #[test]
   fn contextual_lookups_chained_f1() -> Result<(), Failure> {
-    let gsub = get_gsub(test_data::CONTEXTUAL)?;
-    let glyph_map = GlyphMap::new(test_data::CONTEXTUAL_GLYPHS)?;
+    let gsub = get_gsub(font_test_data::closure::CONTEXTUAL)?;
+    let glyph_map = GlyphMap::new(font_test_data::closure::CONTEXTUAL_GLYPHS)?;
     let gsub6f1 = compute_closure(
       &gsub,
       &glyph_map,
@@ -2125,8 +2124,8 @@ mod tests {
 
   #[test]
   fn contextual_lookups_chained_f3() -> Result<(), Failure> {
-    let gsub = get_gsub(test_data::CONTEXTUAL)?;
-    let glyph_map = GlyphMap::new(test_data::CONTEXTUAL_GLYPHS)?;
+    let gsub = get_gsub(font_test_data::closure::CONTEXTUAL)?;
+    let glyph_map = GlyphMap::new(font_test_data::closure::CONTEXTUAL_GLYPHS)?;
     let gsub6f3 = compute_closure(&gsub, &glyph_map, &["space", "e"])?;
     check_closure(&glyph_map, &gsub6f3, &["space", "e", "e.2"])?;
 
@@ -2137,8 +2136,8 @@ mod tests {
 
   #[test]
   fn contextual_plain_f1() -> Result<(), Failure> {
-    let gsub = get_gsub(test_data::CONTEXTUAL)?;
-    let glyph_map = GlyphMap::new(test_data::CONTEXTUAL_GLYPHS)?;
+    let gsub = get_gsub(font_test_data::closure::CONTEXTUAL)?;
+    let glyph_map = GlyphMap::new(font_test_data::closure::CONTEXTUAL_GLYPHS)?;
     let gsub5f1 = compute_closure(&gsub, &glyph_map, &["a", "b"])?;
     check_closure(&glyph_map, &gsub5f1, &["a", "b", "a_b"])?;
     Ok(())
@@ -2146,8 +2145,8 @@ mod tests {
 
   #[test]
   fn contextual_plain_f3() -> Result<(), Failure> {
-    let gsub = get_gsub(test_data::CONTEXTUAL)?;
-    let glyph_map = GlyphMap::new(test_data::CONTEXTUAL_GLYPHS)?;
+    let gsub = get_gsub(font_test_data::closure::CONTEXTUAL)?;
+    let glyph_map = GlyphMap::new(font_test_data::closure::CONTEXTUAL_GLYPHS)?;
     let gsub5f3 = compute_closure(&gsub, &glyph_map, &["f", "g"])?;
     check_closure(&glyph_map, &gsub5f3, &["f", "g", "f.2"])?;
     Ok(())
@@ -2155,8 +2154,8 @@ mod tests {
 
   #[test]
   fn recursive_context() -> Result<(), Failure> {
-    let gsub = get_gsub(test_data::RECURSIVE_CONTEXTUAL)?;
-    let glyph_map = GlyphMap::new(test_data::RECURSIVE_CONTEXTUAL_GLYPHS)?;
+    let gsub = get_gsub(font_test_data::closure::RECURSIVE_CONTEXTUAL)?;
+    let glyph_map = GlyphMap::new(font_test_data::closure::RECURSIVE_CONTEXTUAL_GLYPHS)?;
 
     let nop = compute_closure(&gsub, &glyph_map, &["b", "B"])?;
     check_closure(&glyph_map, &nop, &["b", "B"])?;
@@ -2171,8 +2170,8 @@ mod tests {
 
   #[test]
   fn feature_variations() -> Result<(), Failure> {
-    let gsub = get_gsub(test_data::VARIATIONS_CLOSURE)?;
-    let glyph_map = GlyphMap::new(test_data::VARIATIONS_GLYPHS)?;
+    let gsub = get_gsub(font_test_data::closure::VARIATIONS_CLOSURE)?;
+    let glyph_map = GlyphMap::new(font_test_data::closure::VARIATIONS_GLYPHS)?;
 
     let input = compute_closure(&gsub, &glyph_map, &["a"])?;
     check_closure(&glyph_map, &input, &["a", "b", "c"])?;
@@ -2181,8 +2180,8 @@ mod tests {
 
   #[test]
   fn chain_context_format3() -> Result<(), Failure> {
-    let gsub = get_gsub(test_data::CHAIN_CONTEXT_FORMAT3_BITS)?;
-    let glyph_map = GlyphMap::new(test_data::CHAIN_CONTEXT_FORMAT3_BITS_GLYPHS)?;
+    let gsub = get_gsub(font_test_data::closure::CHAIN_CONTEXT_FORMAT3_BITS)?;
+    let glyph_map = GlyphMap::new(font_test_data::closure::CHAIN_CONTEXT_FORMAT3_BITS_GLYPHS)?;
 
     let nop = compute_closure(&gsub, &glyph_map, &["c", "z"])?;
     check_closure(&glyph_map, &nop, &["c", "z"])?;
@@ -2196,7 +2195,7 @@ mod tests {
   fn closure_ignore_unreachable_glyphs() -> Result<(), Failure> {
     let font = FontRef::new(font_test_data::closure::CONTEXT_ONLY_REACHABLE)?;
     let gsub = font.gsub()?;
-    let glyph_map = GlyphMap::new(test_data::CONTEXT_ONLY_REACHABLE_GLYPHS)?;
+    let glyph_map = GlyphMap::new(font_test_data::closure::CONTEXT_ONLY_REACHABLE_GLYPHS)?;
     let result = compute_closure(&gsub, &glyph_map, &["a", "b", "c", "d", "e", "f", "period"])?;
     check_closure(
       &glyph_map,
@@ -2208,8 +2207,8 @@ mod tests {
 
   #[test]
   fn cyclical_context() -> Result<(), Failure> {
-    let gsub = get_gsub(test_data::CYCLIC_CONTEXTUAL)?;
-    let glyph_map = GlyphMap::new(test_data::RECURSIVE_CONTEXTUAL_GLYPHS)?;
+    let gsub = get_gsub(font_test_data::closure::CYCLIC_CONTEXTUAL)?;
+    let glyph_map = GlyphMap::new(font_test_data::closure::RECURSIVE_CONTEXTUAL_GLYPHS)?;
 
     let nop = compute_closure(&gsub, &glyph_map, &["a", "b", "c"])?;
     check_closure(&glyph_map, &nop, &["a", "b", "c"])?;

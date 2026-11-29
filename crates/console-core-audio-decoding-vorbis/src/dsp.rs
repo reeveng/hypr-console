@@ -9,7 +9,7 @@
 use std::cmp::Ordering;
 
 use console_core_audio_decoding_interfaces::errors::{Error, decode_error};
-use console_core_frequency_transforms::{TransformError as TransformFault, mdct::Imdct};
+use console_core_frequency_transforms::{TransformError, mdct::Imdct};
 use console_core_never::Never;
 use console_core_number_conversion::index;
 
@@ -205,7 +205,7 @@ impl DspChannel {
 
     match imdct.imdct(spectrum, block_samples) {
       Ok(()) => {}
-      Err(TransformFault::Size | TransformFault::Spectrum | TransformFault::Output) => {
+      Err(TransformError::Size | TransformError::Spectrum | TransformError::Output) => {
         return decode_error("vorbis: block is not the size its transform was made for");
       }
     }

@@ -5,7 +5,6 @@
 
 #[cfg(feature = "schemars")]
 use alloc::string::String;
-use console_core_size::Size as Dimensions;
 use core::fmt;
 use core::ops::{Add, AddAssign, Deref, DerefMut, Div, DivAssign, Mul, MulAssign, Sub, SubAssign};
 
@@ -17,15 +16,15 @@ use crate::common::FloatFuncs;
 
 /// A 2D size with operations for curves and rectangles.
 ///
-/// Construct it with [`Size::new`] or convert it from a [`Dimensions<f64>`].
+/// Construct it with [`Size::new`] or convert it from a [`console_core_geometry::Size<f64>`].
 #[repr(transparent)]
 #[derive(Clone, Copy, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(from = "SizeFields", into = "SizeFields"))]
-pub struct Size(Dimensions<f64>);
+pub struct Size(console_core_geometry::Size<f64>);
 
 impl Deref for Size {
-    type Target = Dimensions<f64>;
+    type Target = console_core_geometry::Size<f64>;
 
     fn deref(&self) -> &Self::Target {
         &self.0
@@ -38,13 +37,13 @@ impl DerefMut for Size {
     }
 }
 
-impl From<Dimensions<f64>> for Size {
-    fn from(size: Dimensions<f64>) -> Self {
+impl From<console_core_geometry::Size<f64>> for Size {
+    fn from(size: console_core_geometry::Size<f64>) -> Self {
         Self(size)
     }
 }
 
-impl From<Size> for Dimensions<f64> {
+impl From<Size> for console_core_geometry::Size<f64> {
     fn from(size: Size) -> Self {
         size.0
     }
@@ -107,7 +106,7 @@ impl Size {
     /// Create a new `Size` with the provided `width` and `height`.
     #[inline(always)]
     pub const fn new(width: f64, height: f64) -> Self {
-        Self(Dimensions { width, height })
+        Self(console_core_geometry::Size { width, height })
     }
 
     /// Returns the max of `width` and `height`.
@@ -519,7 +518,7 @@ mod tests {
 
     #[test]
     fn shared_dimensions_can_be_read_and_changed_through_a_curve_size() {
-        let original = Dimensions {
+        let original = console_core_geometry::Size {
             width: 3.0,
             height: 5.0,
         };
@@ -528,8 +527,8 @@ mod tests {
 
         assert_eq!(size.to_rect(), Rect::new(0.0, 0.0, 7.0, 5.0));
         assert_eq!(
-            Dimensions::from(size),
-            Dimensions {
+            console_core_geometry::Size::from(size),
+            console_core_geometry::Size {
                 width: 7.0,
                 height: 5.0
             }

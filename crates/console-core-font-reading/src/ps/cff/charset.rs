@@ -3,11 +3,13 @@
 use crate::ps::string::Sid;
 use crate::{FontData, FontRead, GlyphId, ReadError};
 
-#[doc(inline)]
-pub use super::v1::{
-  CharsetFormat0 as Format0, CharsetFormat1 as Format1, CharsetFormat2 as Format2,
-  CharsetRange1 as Range1, CharsetRange2 as Range2, CustomCharset,
-};
+pub use super::v1::CustomCharset;
+
+pub type Format0<'a> = super::v1::CharsetFormat0<'a>;
+pub type Format1<'a> = super::v1::CharsetFormat1<'a>;
+pub type Format2<'a> = super::v1::CharsetFormat2<'a>;
+pub type Range1 = super::v1::CharsetRange1;
+pub type Range2 = super::v1::CharsetRange2;
 
 #[derive(Clone)]
 pub struct Charset<'a> {

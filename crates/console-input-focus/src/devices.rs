@@ -11,8 +11,9 @@ use std::os::fd::{AsFd, BorrowedFd};
 
 use console_core_never::Never;
 use console_core_words::Words;
-use console_input_event_devices::{AbsoluteAxisCode, Device, InputEvent};
+use console_input_event_devices::{AbsoluteAxisCode, InputEvent};
 use console_input_gamepad::finding::{self, DeviceInfo};
+use console_operating_system_linux::input::Device;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Words)]
 pub enum DeviceKind {

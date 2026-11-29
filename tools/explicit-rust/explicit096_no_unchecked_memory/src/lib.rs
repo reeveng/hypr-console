@@ -32,11 +32,13 @@
 #![warn(unused_extern_crates)]
 
 extern crate rustc_hir;
+extern crate rustc_span;
 
 use clippy_utils::diagnostics::span_lint_and_help;
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass, LintContext};
+use rustc_span::hygiene::DesugaringKind;
 
 dylint_linting::declare_late_lint! {
     /// EXPLICIT096: `from_raw_parts`, `Vec::set_len`, `mem::zeroed`,
@@ -89,7 +91,9 @@ fn promises(path: &str) -> Option<&'static str> {
 
 impl<'tcx> LateLintPass<'tcx> for Explicit096NoUncheckedMemory {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        if expr.span.in_external_macro(cx.sess().source_map()) {
+        if expr.span.is_desugaring(DesugaringKind::Await)
+            || expr.span.in_external_macro(cx.sess().source_map())
+        {
             return;
         }
 

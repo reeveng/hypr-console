@@ -10,22 +10,22 @@ use console_core_geometry::{Point, Size};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32};
-use console_panel::activity::{
-  self, Action, Art, Frame, KeyAction, Kind, Lane, LaneView, Page, Period, Press, Refresh, Rows,
-  Scope, Source, View, duration,
+use console_panel_user_interface::activity::{
+  self, Action, BrowserHistory, Frame, KeyAction, Kind, Lane, LaneView, Page, Period, Press,
+  Refresh, Scope, Source, Theme, View, duration,
 };
-use console_panel::canvas::Area;
-use console_panel::ui::surface::{
+use console_panel_user_interface::canvas::Area;
+use console_panel_user_interface::ui::surface::{
   Closed, Hover, Keysym, PointerEvent, RepaintHover, Scale, Surface, Window,
 };
 
 use crate::activity::{Span, read_history};
+use crate::history::{Bounds, RefreshHistory};
 use crate::report::Recorder;
 use crate::{APP_ID, DEFAULT_INTERVAL, Paths, Result, now};
 use calendar::{CURRENT_DAY, Day, local_days, time_range};
 
 const WINDOW_TITLE: &str = "Habits";
-const ART: &[u8] = include_bytes!("../../assets/woodland.jpg");
 
 #[derive(Clone, Copy, PartialEq)]
 enum RecorderState {
@@ -51,7 +51,6 @@ struct Dashboard {
   today_ticks: Vec<(u64, String)>,
   ticks: Vec<(u64, String)>,
   scroll: i32,
-  more: Rows,
   focus: Option<Action>,
   hover: Hover<(Area, Action)>,
   details: Option<(Period, String)>,
@@ -59,7 +58,10 @@ struct Dashboard {
 }
 
 impl Dashboard {
-  fn view(&self) -> std::result::Result<View<'_>, Never> {
+  fn view<'a>(
+    &'a self,
+    browser_history: BrowserHistory<'a>,
+  ) -> std::result::Result<View<'a>, Never> {
     let recorder = match (&self.recorder, self.recorder_state) {
       (Some(value), RecorderState::Current) => activity::Recorder::Current {
         status: &value.status,
@@ -75,7 +77,6 @@ impl Dashboard {
     let Ok(hover) = self.hover.target();
 
     Ok(View {
-      title: WINDOW_TITLE,
       source: self,
       recorder,
       day: self.day,
@@ -86,12 +87,30 @@ impl Dashboard {
       kind: self.kind,
       page: self.page,
       scroll: self.scroll,
-      more: self.more,
       focus: self.focus,
       hover: hover.map(|(_, action)| action),
       details: self.details.as_ref(),
       problem: self.problem,
+      browser_history,
     })
+  }
+
+  fn browser_bounds(&self) -> std::result::Result<Option<Bounds>, Never> {
+    Ok(
+      match (
+        self.calendar.first(),
+        self.calendar.iter().rev().nth(6),
+        self.calendar.last(),
+      ) {
+        (Some(month), Some(week), Some(today)) => Some(Bounds {
+          month: month.start,
+          week: week.start,
+          today: today.start,
+          end: today.end,
+        }),
+        (_, _, _) => None,
+      },
+    )
   }
 
   fn new(paths: &Paths) -> Result<Self> {
@@ -119,7 +138,6 @@ impl Dashboard {
       today_ticks,
       ticks,
       scroll: 0,
-      more: Rows::Summary,
       focus: None,
       hover: Hover::default(),
       details: None,
@@ -236,13 +254,6 @@ impl Dashboard {
           None => {}
         }
       }
-      Action::More => match self.more {
-        Rows::Summary => self.more = Rows::Expanded,
-        Rows::Expanded => {
-          self.more = Rows::Summary;
-          self.scroll = 0;
-        }
-      },
       Action::Segment { period, .. } => {
         let range = time_range(period)?;
         let Ok(seconds) = period.seconds();
@@ -323,7 +334,8 @@ fn timeline_ticks(day: &Day) -> Result<Vec<(u64, String)>> {
 
 pub fn open(paths: &Paths) -> Result<()> {
   let app = Dashboard::new(paths)?;
-  let art = Art::new(ART)?;
+  let theme = Theme::current()?;
+  let Ok(history) = RefreshHistory::new();
   let mut surface = Surface::connect()?;
   surface.show_window_sized(
     &Window {
@@ -334,7 +346,8 @@ pub fn open(paths: &Paths) -> Result<()> {
   )?;
   let starting = WindowSession {
     app,
-    art,
+    theme,
+    history,
     surface,
     frame: Frame::default(),
     drawing: Drawing::Needed,
@@ -359,8 +372,9 @@ enum Drawing {
 
 struct WindowSession {
   app: Dashboard,
-  art: Art<'static>,
+  theme: Theme,
   surface: Surface,
+  history: RefreshHistory,
   frame: Frame,
   drawing: Drawing,
   last_refresh: Instant,
@@ -403,6 +417,7 @@ impl WindowSession {
     }
 
     let Ok(()) = self.refresh(paths);
+    let Ok(()) = self.refresh_browser_history(paths);
     let Ok(target) = self.frame.targets.under_pointer(&self.surface);
     let Ok(feedback) = self.app.hover.observe(target);
 
@@ -428,15 +443,13 @@ impl WindowSession {
       None => {}
     }
 
-    let Ok(view) = self.app.view();
-    let Ok(next_frame) = activity::draw(&view, room, &self.art);
-    self.frame = next_frame;
+    let Ok(frame) = self.layout(room);
+    self.frame = frame;
 
     match self.app.scroll.cmp(&self.frame.max_scroll) {
       Ordering::Greater => {
         self.app.scroll = self.frame.max_scroll;
-        let Ok(scrolled_view) = self.app.view();
-        let Ok(scrolled) = activity::draw(&scrolled_view, room, &self.art);
+        let Ok(scrolled) = self.layout(room);
         self.frame = scrolled;
       }
       Ordering::Less | Ordering::Equal => {}
@@ -447,8 +460,7 @@ impl WindowSession {
 
     match feedback {
       Some(RepaintHover) => {
-        let Ok(current_view) = self.app.view();
-        let Ok(next) = activity::draw(&current_view, room, &self.art);
+        let Ok(next) = self.layout(room);
         self.frame = next;
       }
       None => {}
@@ -456,6 +468,38 @@ impl WindowSession {
 
     self.frame.paint(&mut self.surface, room)?;
     self.drawing = current;
+    Ok(())
+  }
+
+  fn layout(&self, room: Size<u32>) -> std::result::Result<Frame, Never> {
+    let Ok(bounds) = self.app.browser_bounds();
+    let Ok(browser_history) = self.history.view(self.app.scope, bounds);
+    let Ok(view) = self.app.view(browser_history);
+
+    activity::draw(&view, room, self.theme)
+  }
+
+  fn refresh_browser_history(&mut self, paths: &Paths) -> std::result::Result<(), Never> {
+    let Ok(available) = self.app.browser_bounds();
+    let bounds = match available {
+      Some(current) => current,
+      None => return Ok(()),
+    };
+    let at = Instant::now();
+    let Ok(received) = self.history.receive(bounds, at);
+
+    match self.app.page {
+      Page::Overview | Page::Timeline => {}
+      Page::BrowserHistory => {
+        let Ok(requested) = self.history.poll(paths, bounds, at);
+
+        match (received, requested) {
+          (Refresh::Changed, _) | (_, Refresh::Changed) => self.drawing = Drawing::Needed,
+          (Refresh::Unchanged, Refresh::Unchanged) => {}
+        }
+      }
+    }
+
     Ok(())
   }
 
@@ -533,11 +577,10 @@ impl WindowSession {
       }
     }
 
-    let Ok(change) = self.art.refresh();
-
-    match change {
-      Refresh::Changed => self.drawing = Drawing::Needed,
-      Refresh::Unchanged => {}
+    match self.theme.refresh() {
+      Ok(Refresh::Changed) => self.drawing = Drawing::Needed,
+      Ok(Refresh::Unchanged) => {}
+      Err(fault) => console_core_logging::debug!("Habits theme: {fault}"),
     }
 
     Ok(())

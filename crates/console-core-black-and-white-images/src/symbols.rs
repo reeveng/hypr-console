@@ -1,8 +1,8 @@
 //! Symbol dictionaries: the bitmaps text regions are made of, decoded a height class at a time.
 
-use console_core_fax_images::Color;
+use console_core_facsimile_images::Color;
 use console_core_geometry::{Point, Size};
-use console_core_mq_decoding::{Context, Decoder as Arithmetic};
+use console_core_mq_decoding::{Context, Decoder};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use std::cmp::Ordering;
@@ -30,7 +30,7 @@ const MAX_DICTIONARY_PIXELS: u64 = 1 << 26;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Entropy {
   Huffman,
-  Arithmetic,
+  Decoder,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,7 +89,7 @@ pub(crate) struct SymbolDictionary {
 
 fn parse_flags(word: u16) -> Result<Flags, DecodeError> {
   let entropy = match word & 0x0001 {
-    0 => Entropy::Arithmetic,
+    0 => Entropy::Decoder,
     _ => Entropy::Huffman,
   };
   let aggregation = match word & 0x0002 {
@@ -148,7 +148,7 @@ pub(crate) fn parse<'a>(reader: &mut Reader<'a>) -> Result<Header<'a>, DecodeErr
   let word = reader.u16()?;
   let flags = parse_flags(word)?;
   let adaptive = match flags.entropy {
-    Entropy::Arithmetic => {
+    Entropy::Decoder => {
       let Ok(count) = flags.template.adaptive_count();
 
       parse_adaptive(reader, count)?
@@ -193,7 +193,7 @@ struct Huffman<'a> {
 }
 
 struct Arithmetical<'a> {
-  decoder: Arithmetic<'a>,
+  decoder: Decoder<'a>,
   height: Integer,
   width: Integer,
   export: Integer,
@@ -203,7 +203,7 @@ struct Arithmetical<'a> {
 
 enum Coder<'a> {
   Huffman(Box<Huffman<'a>>),
-  Arithmetic(Box<Arithmetical<'a>>),
+  Decoder(Box<Arithmetical<'a>>),
 }
 
 fn coder<'a>(header: &Header<'a>, custom: &[&HuffmanTable]) -> Result<Coder<'a>, DecodeError> {
@@ -230,14 +230,14 @@ fn coder<'a>(header: &Header<'a>, custom: &[&HuffmanTable]) -> Result<Coder<'a>,
         reader,
       })))
     }
-    Entropy::Arithmetic => {
-      let Ok(decoder) = Arithmetic::new(header.data);
+    Entropy::Decoder => {
+      let Ok(decoder) = Decoder::new(header.data);
       let height = Integer::new()?;
       let width = Integer::new()?;
       let export = Integer::new()?;
       let aggregate = Integer::new()?;
 
-      Ok(Coder::Arithmetic(Box::new(Arithmetical {
+      Ok(Coder::Decoder(Box::new(Arithmetical {
         decoder,
         height,
         width,
@@ -336,7 +336,7 @@ impl Dictionary<'_, '_> {
   fn height_delta(&mut self) -> Result<i32, DecodeError> {
     match &mut self.coder {
       Coder::Huffman(huffman) => huffman.height.decode_in_band(&mut huffman.reader),
-      Coder::Arithmetic(arithmetical) => {
+      Coder::Decoder(arithmetical) => {
         in_band(arithmetical.height.decode(&mut arithmetical.decoder))
       }
     }
@@ -345,7 +345,7 @@ impl Dictionary<'_, '_> {
   fn width_delta(&mut self) -> Result<Option<i32>, DecodeError> {
     match &mut self.coder {
       Coder::Huffman(huffman) => huffman.width.decode(&mut huffman.reader),
-      Coder::Arithmetic(arithmetical) => arithmetical.width.decode(&mut arithmetical.decoder),
+      Coder::Decoder(arithmetical) => arithmetical.width.decode(&mut arithmetical.decoder),
     }
   }
 
@@ -370,7 +370,7 @@ impl Dictionary<'_, '_> {
 
       match (self.header.flags.entropy, self.header.flags.aggregation) {
         (Entropy::Huffman, Aggregation::Plain) => self.collective()?,
-        (Entropy::Huffman, Aggregation::Refined) | (Entropy::Arithmetic, _) => {}
+        (Entropy::Huffman, Aggregation::Refined) | (Entropy::Decoder, _) => {}
       }
     }
 
@@ -428,7 +428,7 @@ impl Dictionary<'_, '_> {
     };
 
     match (self.header.flags.entropy, self.header.flags.aggregation) {
-      (Entropy::Arithmetic, Aggregation::Plain) => {
+      (Entropy::Decoder, Aggregation::Plain) => {
         let mut region = Bitmap::white(size)?;
         let settings = Settings {
           template: self.header.flags.template,
@@ -438,7 +438,7 @@ impl Dictionary<'_, '_> {
         };
 
         match &mut self.coder {
-          Coder::Arithmetic(arithmetical) => generic::decode(
+          Coder::Decoder(arithmetical) => generic::decode(
             &mut region,
             &mut arithmetical.decoder,
             &mut self.generic,
@@ -463,7 +463,7 @@ impl Dictionary<'_, '_> {
   fn aggregate_count(&mut self) -> Result<i32, DecodeError> {
     match &mut self.coder {
       Coder::Huffman(huffman) => huffman.aggregate.decode_in_band(&mut huffman.reader),
-      Coder::Arithmetic(arithmetical) => {
+      Coder::Decoder(arithmetical) => {
         in_band(arithmetical.aggregate.decode(&mut arithmetical.decoder))
       }
     }
@@ -485,7 +485,7 @@ impl Dictionary<'_, '_> {
 
   fn text_integers(&mut self, length: u32) -> Result<(), DecodeError> {
     match &mut self.coder {
-      Coder::Arithmetic(arithmetical) => match arithmetical.text {
+      Coder::Decoder(arithmetical) => match arithmetical.text {
         Some(_) => Ok(()),
         None => {
           let integers = Integers::new(length)?;
@@ -554,11 +554,11 @@ impl Dictionary<'_, '_> {
         let bytes_2 = u32::try_from(bytes).map_err(|_| DecodeError::Overflow)?;
         let Ok(()) = huffman.reader.align();
         let data = huffman.reader.bytes(bytes_2)?;
-        let Ok(mut decoder) = Arithmetic::new(data);
+        let Ok(mut decoder) = Decoder::new(data);
 
         refinement::decode(&mut region, &mut decoder, refinement, &against, &settings)?;
       }
-      Coder::Arithmetic(arithmetical) => {
+      Coder::Decoder(arithmetical) => {
         let integers = arithmetical
           .text
           .as_mut()
@@ -632,12 +632,12 @@ impl Dictionary<'_, '_> {
 
         text::decode_with(source, &all, &settings, &mut region)?;
       }
-      Coder::Arithmetic(arithmetical) => {
+      Coder::Decoder(arithmetical) => {
         let integers = arithmetical
           .text
           .as_mut()
           .ok_or(DecodeError::InvalidSymbol)?;
-        let source = Source::Arithmetic {
+        let source = Source::Decoder {
           decoder: &mut arithmetical.decoder,
           integers,
           contexts: refinement,
@@ -671,7 +671,7 @@ impl Dictionary<'_, '_> {
           }
         }
       }
-      Coder::Arithmetic(_) => return Err(DecodeError::InvalidSymbol),
+      Coder::Decoder(_) => return Err(DecodeError::InvalidSymbol),
     }
 
     let mut offset = 0u32;
@@ -706,7 +706,7 @@ impl Dictionary<'_, '_> {
   fn run_length(&mut self) -> Result<u32, DecodeError> {
     let value = match &mut self.coder {
       Coder::Huffman(huffman) => huffman.export.decode_in_band(&mut huffman.reader),
-      Coder::Arithmetic(arithmetical) => {
+      Coder::Decoder(arithmetical) => {
         in_band(arithmetical.export.decode(&mut arithmetical.decoder))
       }
     };

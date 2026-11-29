@@ -1,9 +1,9 @@
 //! 2D affine transformations.
 
+use console_core_geometry::AffineTransform;
+use console_core_geometry::Point;
+use console_core_geometry::Size;
 use console_core_never::Never;
-use console_core_point::Point;
-use console_core_size::Size;
-use console_core_transform::AffineTransform;
 use core::ops::Mul;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

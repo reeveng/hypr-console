@@ -38,6 +38,9 @@ logging = ["console-core-portable-document-interpreter/logging"]
 name = "console_core_portable_document_rasterizer"
 path = "src/lib.rs"
 
+[dependencies]
+console-core-geometry.workspace = true
+
 [dependencies.console-core-never]
 workspace = true
 
@@ -57,9 +60,6 @@ workspace = true
 features = ["std"]
 
 [dependencies.console-core-picture-scaling]
-workspace = true
-
-[dependencies.console-core-size]
 workspace = true
 
 [dependencies.vello_cpu]

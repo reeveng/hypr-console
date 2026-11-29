@@ -1,6 +1,6 @@
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_picture_sizes::{PictureFormat, SizeError, format, size};
-use console_core_size::Size;
 
 fn a_png(drawn: Size<u32>) -> Result<Vec<u8>, Never> {
   let mut head = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();

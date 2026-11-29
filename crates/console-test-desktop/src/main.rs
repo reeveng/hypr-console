@@ -37,7 +37,7 @@
 //! `just alone` wraps a whole run the same way and this is not that. A scope
 //! made inside a scope is its sibling rather than its child, so the run's scope
 //! never reaches this one -- and it is this one that has to hold, because the
-//! panel tier is run as often by `cargo test -p console-panel` as by `just`.
+//! panel tier is run as often by `cargo test -p console-panel-user-interface` as by `just`.
 //! What a scope cannot answer is a run killed outright, which leaves its own
 //! standing; `session::swept` ends the scope of every stage whose pid is gone,
 //! by the same arithmetic that deletes the stage.

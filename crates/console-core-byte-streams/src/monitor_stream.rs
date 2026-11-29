@@ -1,4 +1,4 @@
-//! A stream that hands every byte read through it to a [`Monitor`] as it passes.
+//! A stream that hands every byte read through it to a [`Checksum`] as it passes.
 //!
 //! Skipped bytes are not handed on, which is what the formats that checksum a header and
 //! skip its padding expect.
@@ -8,14 +8,14 @@ use std::io;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 
-use super::{Monitor, ReadBytes};
+use super::{Checksum, ReadBytes};
 
-pub struct MonitorStream<B: ReadBytes, M: Monitor> {
+pub struct MonitorStream<B: ReadBytes, M: Checksum> {
   inner: B,
   monitor: M,
 }
 
-impl<B: ReadBytes, M: Monitor> MonitorStream<B, M> {
+impl<B: ReadBytes, M: Checksum> MonitorStream<B, M> {
   pub fn new(inner: B, monitor: M) -> Result<MonitorStream<B, M>, Never> {
     Ok(MonitorStream { inner, monitor })
   }
@@ -37,7 +37,7 @@ impl<B: ReadBytes, M: Monitor> MonitorStream<B, M> {
   }
 }
 
-impl<B: ReadBytes, M: Monitor> ReadBytes for MonitorStream<B, M> {
+impl<B: ReadBytes, M: Checksum> ReadBytes for MonitorStream<B, M> {
   #[inline(always)]
   fn read_byte(&mut self) -> io::Result<u8> {
     let byte = self.inner.read_byte()?;

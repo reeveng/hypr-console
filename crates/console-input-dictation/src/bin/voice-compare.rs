@@ -22,7 +22,6 @@ use std::time::Instant;
 
 use console_audio_streams::Recording;
 use console_core_atomic_writes::{Stored, read};
-use console_core_external_programs::Program as ExternalProgram;
 use console_core_never::Never;
 use console_input_dictation::comparing::{
   COMMAND, Candidate, CommandPath, Compare, CompareEffect, CompareEvent, Comparison, Found, Task,
@@ -302,7 +301,7 @@ fn here() -> Result<String, Never> {
 }
 
 fn stamped() -> Result<String, Never> {
-  let Ok(asking) = ExternalProgram::Date.arguments(&["+%Y-%m-%d-%H%M"]);
+  let Ok(asking) = console_core_external_programs::Program::Date.arguments(&["+%Y-%m-%d-%H%M"]);
 
   Ok(
     match console_core_external_programs::capture_output(&asking) {

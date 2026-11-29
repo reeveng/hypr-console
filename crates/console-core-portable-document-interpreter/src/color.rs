@@ -2,7 +2,7 @@
 
 use crate::cache::{Cache, CacheKey, Cached};
 use crate::interpret::state::Opacity;
-use console_core_icc::{Channels, ProfileColorSpace, ToSrgb};
+use console_core_international_color_consortium_profiles::{Channels, ProfileColorSpace, ToSrgb};
 use console_core_never::Never;
 use console_core_portable_document_functions::{Function, PdfSample};
 use console_core_portable_document_syntax::object;
@@ -1844,7 +1844,10 @@ impl Color {
   )
 )]
 static CMYK_TRANSFORM: LazyLock<Option<ICCProfile>> = LazyLock::new(|| {
-  let Ok(profile) = ICCProfile::new(console_core_icc::CGATS001_CMYK, 4);
+  let Ok(profile) = ICCProfile::new(
+    console_core_international_color_consortium_profiles::CGATS001_CMYK,
+    4,
+  );
   profile
 });
 

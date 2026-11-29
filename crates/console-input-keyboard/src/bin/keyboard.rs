@@ -55,10 +55,10 @@ use std::os::unix::net::UnixDatagram;
 use std::process::ExitCode;
 
 use console_core_color::palette::spent;
-use console_input_alphabets::{self as alphabets, Orientation as Holding};
-use console_input_focus::{self as claim, CONTROLLER, Claim, Received, Spans};
+use console_input_alphabets::Orientation;
+use console_input_focus::{CONTROLLER, Claim, Received, Spans};
 use console_input_keyboard::configuration::{self, Configuration};
-use console_input_keyboard::drawing::{BufferScale, Stride, Surface};
+use console_input_keyboard::drawing::Surface;
 use console_input_keyboard::gamepad::{self, Change, Element, KeyboardCommand};
 use console_input_keyboard::key_repeat::{KeyRepeat, Press, RepeatMode, TYPING};
 use console_input_keyboard::layout::{
@@ -72,6 +72,7 @@ use console_input_keyboard::surface::{
 use console_input_keyboard::typing::{self, After, Typist};
 use console_response_times::{Wait, Waiting};
 use console_screen::Shape;
+use console_wayland::scale::Scale;
 use std::time::Instant;
 
 #[path = "keyboard/preparing.rs"]
@@ -462,7 +463,7 @@ impl State<'_> {
 
   fn wants(&mut self, now: Instant) -> Result<(), Never> {
     let mut changes: Vec<Change> = Vec::new();
-    let mut unplugged: Vec<claim::DeviceKind> = Vec::new();
+    let mut unplugged: Vec<console_input_focus::DeviceKind> = Vec::new();
 
     match self.reading.as_mut() {
       Some(at_hand) => {
@@ -897,7 +898,8 @@ fn run(configuration: &Configuration, mut waiting: Waiting) -> Result<(), Unopen
   let worn = typist.last_alphabet;
   let Ok(language) = typist.next_language();
   let preparing = match predicted {
-    Some((size, scale)) => {
+    Some((size, _)) => {
+      let Ok(scale) = screen.scale();
       let view = KeyboardState {
         showing: typist.showing,
         held: typist.held,
@@ -982,7 +984,7 @@ fn taking(complained: &mut Logged) -> Result<Option<Reading>, Never> {
         eprintln!("console-keyboard: reading the {said} at {path}");
       }
 
-      let spans = match claim.spans(claim::DeviceKind::Pad) {
+      let spans = match claim.spans(console_input_focus::DeviceKind::Pad) {
         Ok(spans) => spans,
 
         Err(refused) => {
@@ -1036,7 +1038,7 @@ struct KeyboardState {
   pressed: Option<u32>,
   selected: Option<u32>,
   size: (u32, u32),
-  scale: i32,
+  scale: Scale,
   language: Option<LayoutKind>,
 }
 
@@ -1076,15 +1078,18 @@ impl KeyboardState {
 
       written
     });
-    let Ok(along) = fitted(device.width.saturating_mul(4));
-    let Ok(down) = fitted(device.height);
-    let mut onto = match Surface::new(pixels, Stride(along), down, BufferScale(self.scale)) {
+    let points = Size {
+      width: self.size.0,
+      height: self.size.1,
+    };
+    let frame = console_draw_painting::Frame { device, points };
+    let mut onto = match Surface::for_frame(pixels, frame) {
       Ok(Some(onto)) => onto,
       Ok(None) | Err(_) => return Ok(()),
     };
     let room = Size {
-      width: f64::from(self.size.0),
-      height: f64::from(self.size.1),
+      width: f64::from(points.width),
+      height: f64::from(points.height),
     };
     let Ok(keys) = layout_keys(layout, room);
     paint::keyboard(
@@ -1111,7 +1116,8 @@ fn left_on(shape: Shape) -> Result<Option<LayoutKind>, Never> {
     None => return Ok(None),
   };
 
-  let Ok(alphabet) = alphabets::wearing::read(&home_3, alphabets::wearing::SCREEN);
+  let Ok(alphabet) =
+    console_input_alphabets::wearing::read(&home_3, console_input_alphabets::wearing::SCREEN);
 
   let arrangement = match shape {
     Shape::Wider => alphabet.width,
@@ -1130,7 +1136,7 @@ fn keeps_its_own(showing: LayoutKind) -> Result<(), Never> {
   };
 
   let Ok(of) = of(showing);
-  let named = alphabets::EVERY
+  let named = console_input_alphabets::EVERY
     .iter()
     .find(|alphabet| alphabet.width == of.name || alphabet.upright == of.name);
 
@@ -1139,7 +1145,11 @@ fn keeps_its_own(showing: LayoutKind) -> Result<(), Never> {
     None => return Ok(()),
   };
 
-  match alphabets::wearing::remember(&home_3, alphabets::wearing::SCREEN, alphabet) {
+  match console_input_alphabets::wearing::remember(
+    &home_3,
+    console_input_alphabets::wearing::SCREEN,
+    alphabet,
+  ) {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!("could not remember the on-screen keyboard layout: {fault}")
@@ -1153,20 +1163,20 @@ fn orientation(configuration: &Configuration, shape: Shape) -> Result<(Vec<Strin
   let (given, holding, height) = match shape {
     Shape::Wider => (
       &configuration.landscape_layers,
-      Holding::Across,
+      Orientation::Across,
       configuration.landscape_height,
     ),
     Shape::Taller => (
       &configuration.layers,
-      Holding::Upright,
+      Orientation::Upright,
       configuration.height,
     ),
   };
 
   let asked = match ::core::primitive::bool::then_some(given.is_empty(), ()) {
     ::core::option::Option::Some(()) => {
-      let Ok(chosen) = alphabets::current();
-      let Ok(walk) = alphabets::walk(&chosen, holding);
+      let Ok(chosen) = console_input_alphabets::current();
+      let Ok(walk) = console_input_alphabets::walk(&chosen, holding);
 
       walk
     }
@@ -1296,6 +1306,44 @@ mod tests {
     scale: 2.5,
     transform: console_screen::Transform::Degrees90,
   };
+
+  #[test]
+  fn keyboard_scale_negotiation_replaces_a_frame_prepared_at_another_scale()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let Ok(geometry) = preparing::geometry(Some(HANDHELD), 201);
+    let (size, scale) = geometry.ok_or("the display supplies the keyboard geometry")?;
+    let Ok(device) = scale.device(Size {
+      width: size.0,
+      height: size.1,
+    });
+    let Ok(numerator) = scale.hundred_twentieths();
+    assert_eq!(numerator, 300);
+    assert_eq!(device.height, 503);
+
+    let first = KeyboardState {
+      showing: LayoutKind::Full,
+      held: 0,
+      pressed: None,
+      selected: None,
+      size,
+      scale,
+      language: None,
+    };
+    let changed = KeyboardState {
+      scale: Scale::ONE,
+      ..first
+    };
+    assert!(matches!(
+      first.plan(None, Some(first)),
+      Ok(DrawPlan::Recall)
+    ));
+    assert!(matches!(
+      changed.plan(Some(first), Some(first)),
+      Ok(DrawPlan::Paint(Keep::Resting))
+    ));
+
+    Ok(())
+  }
 
   #[test]
   fn the_board_stands_the_way_the_screen_does_and_not_always_across() {

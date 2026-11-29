@@ -6,7 +6,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, ExitStatus};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_events::ipc::{Client, Reply, Request, Trace, Workspace};
+use console_operating_system_linux::latch;
 use console_program_lifetime::threads;
-use console_waiting::latch;
 use console_waiting::{Outcome, Ready, Schedule, until};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde_json::json;
@@ -30,7 +30,11 @@ pub struct Runtime {
 
 impl Runtime {
   pub fn new() -> Result<Self, Failure> {
-    let directory = console_core_temporary_directories::fresh("ipc")?;
+    Self::named("ipc")
+  }
+
+  pub fn named(name: &str) -> Result<Self, Failure> {
+    let directory = console_core_temporary_directories::fresh(name)?;
 
     Ok(Self { directory })
   }
@@ -77,12 +81,23 @@ impl Process {
   pub fn pid(&self) -> Result<u32, Never> {
     Ok(self.child.id())
   }
+
+  pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+    self.child.try_wait()
+  }
 }
 
 impl Drop for Process {
   fn drop(&mut self) {
-    let _already_ended_or_killed = self.child.kill();
-    let _reaped = self.child.wait();
+    let reaped = self.try_wait();
+
+    match matches!(reaped, Ok(Some(_))).then_some(()) {
+      Some(()) => {}
+      None => {
+        let _already_ended_or_killed = self.child.kill();
+        let _reaped = self.child.wait();
+      }
+    }
   }
 }
 

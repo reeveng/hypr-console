@@ -34,7 +34,7 @@ pub enum GamepadError {
   Capture(serde_json::Error),
   CaptureTooLarge(u32),
   NoAxis(String, u16),
-  Device(console_input_event_devices::Unmade),
+  Device(console_operating_system_linux::input::Unmade),
   ListNodes(std::io::Error),
   NotAKeyName(String),
   NoSuchKey(String),

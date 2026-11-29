@@ -8,8 +8,8 @@
 //! things in two orders is a thumb that has to be told which one it is looking
 //! at.
 
+use console_application_settings::rows::tabs;
 use console_core_never::Never;
-use console_settings::rows::tabs;
 use console_status_bar::state::ALONG;
 
 fn tab_names() -> Result<Vec<String>, Never> {

@@ -6,9 +6,9 @@
 //! one kind of frame. A frame that only shows another is a different answer from the parse
 //! rather than a header with one flag set and every other field meaningless.
 
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_core_size::Size;
 use console_core_video_decoding_bitstream::{BitReader, FlagBit};
 
 use crate::boolcoder::BoolDecoder;

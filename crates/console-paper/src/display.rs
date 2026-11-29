@@ -19,7 +19,7 @@ use console_wayland::client::{
 };
 use console_wayland::protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use console_wayland::protocols_wlr::layer_shell::v1::client::{
-  zwlr_layer_shell_v1 as shell, zwlr_layer_surface_v1 as layer,
+  zwlr_layer_shell_v1, zwlr_layer_surface_v1,
 };
 use console_wayland::waiting;
 
@@ -38,7 +38,7 @@ pub struct Wall {
 struct Outputs {
   compositor: wl_compositor::WlCompositor,
   shm: wl_shm::WlShm,
-  shell: shell::ZwlrLayerShellV1,
+  shell: zwlr_layer_shell_v1::ZwlrLayerShellV1,
   viewporter: wp_viewporter::WpViewporter,
   active: BTreeMap<u32, Output>,
 }
@@ -47,7 +47,7 @@ struct Output {
   source: wl_output::WlOutput,
   registry_name: u32,
   surface: wl_surface::WlSurface,
-  layer: layer::ZwlrLayerSurfaceV1,
+  layer: zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
   viewport: wp_viewport::WpViewport,
   name: String,
   logical: Option<Size<i32>>,
@@ -209,14 +209,17 @@ impl Outputs {
     let layer = self.shell.get_layer_surface(
       &surface,
       Some(&source),
-      shell::Layer::Background,
+      zwlr_layer_shell_v1::Layer::Background,
       NAMESPACE.to_owned(),
       hand,
       name,
     );
     layer.set_size(0, 0);
     layer.set_anchor(
-      layer::Anchor::Top | layer::Anchor::Bottom | layer::Anchor::Left | layer::Anchor::Right,
+      zwlr_layer_surface_v1::Anchor::Top
+        | zwlr_layer_surface_v1::Anchor::Bottom
+        | zwlr_layer_surface_v1::Anchor::Left
+        | zwlr_layer_surface_v1::Anchor::Right,
     );
     layer.set_exclusive_zone(-1);
     let input = self.compositor.create_region(hand, ());
@@ -436,7 +439,7 @@ impl Dispatch<wl_output::WlOutput, u32> for Outputs {
   }
 }
 
-impl Dispatch<layer::ZwlrLayerSurfaceV1, u32> for Outputs {
+impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, u32> for Outputs {
   #[cfg_attr(
     dylint_lib = "explicit016_no_wildcard_arm",
     expect(
@@ -446,14 +449,14 @@ impl Dispatch<layer::ZwlrLayerSurfaceV1, u32> for Outputs {
   )]
   fn event(
     state: &mut Self,
-    layer: &layer::ZwlrLayerSurfaceV1,
-    event: layer::Event,
+    layer: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+    event: zwlr_layer_surface_v1::Event,
     key: &u32,
     _: &Connection,
     _: &QueueHandle<Self>,
   ) {
     match event {
-      layer::Event::Configure {
+      zwlr_layer_surface_v1::Event::Configure {
         serial,
         width,
         height,
@@ -474,7 +477,7 @@ impl Dispatch<layer::ZwlrLayerSurfaceV1, u32> for Outputs {
           _ => {}
         }
       }
-      layer::Event::Closed => {
+      zwlr_layer_surface_v1::Event::Closed => {
         state.active.remove(key);
       }
       _ => {}
@@ -527,6 +530,6 @@ delegate_noop!(Outputs: ignore wl_surface::WlSurface);
 delegate_noop!(Outputs: ignore wl_region::WlRegion);
 delegate_noop!(Outputs: ignore wl_shm::WlShm);
 delegate_noop!(Outputs: ignore wl_shm_pool::WlShmPool);
-delegate_noop!(Outputs: ignore shell::ZwlrLayerShellV1);
+delegate_noop!(Outputs: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
 delegate_noop!(Outputs: ignore wp_viewporter::WpViewporter);
 delegate_noop!(Outputs: ignore wp_viewport::WpViewport);

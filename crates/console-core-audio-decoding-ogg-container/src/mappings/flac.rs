@@ -4,10 +4,10 @@
 
 use std::cmp::Ordering;
 
-use console_core_audio_decoding_flac_and_vorbis_headers::flac::metadata::{
+use console_core_audio_decoding_free_lossless_audio_codec_and_vorbis_headers::flac::metadata::{
   MetadataBlockHeader, MetadataBlockType, StreamInfo, read_comment_block, read_picture_block,
 };
-use console_core_audio_decoding_flac_and_vorbis_headers::flac::read_coded_number;
+use console_core_audio_decoding_free_lossless_audio_codec_and_vorbis_headers::flac::read_coded_number;
 use console_core_audio_decoding_interfaces::codecs::{
   CODEC_TYPE_FLAC, CodecParameters, PacketIntegrity, VerificationCheck,
 };

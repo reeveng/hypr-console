@@ -28,7 +28,7 @@ use core::fmt;
 use core::mem::{offset_of, size_of};
 
 use console_core_never::Never;
-use console_kernel_heap::Bytes;
+use console_kernel_heap::ByteCount;
 
 #[cfg(kani)]
 #[path = "../proofs/interrupts.rs"]
@@ -48,7 +48,7 @@ pub const USER_SYSCALL: Vector = Vector(0x80);
 
 pub const VECTORS: u64 = 256;
 
-pub const STUB: Bytes = Bytes(16);
+pub const STUB: ByteCount = ByteCount(16);
 
 pub const TIMER: Vector = Vector(32);
 
@@ -115,7 +115,7 @@ pub struct Vector(pub u64);
 pub enum TableError {
   Empty,
   InvalidVector(Vector),
-  TooLong(Bytes),
+  TooLong(ByteCount),
   Overflow,
 }
 
@@ -385,7 +385,7 @@ impl Gate {
   }
 }
 
-pub fn table_pointer(base: Address, length: Bytes) -> Result<[u8; 10], TableError> {
+pub fn table_pointer(base: Address, length: ByteCount) -> Result<[u8; 10], TableError> {
   let last = length.0.checked_sub(1).ok_or(TableError::Empty)?;
   let limit = u16::try_from(last).map_err(|_too_long| TableError::TooLong(length))?;
   let [limit_low, limit_high] = limit.to_le_bytes();
@@ -396,7 +396,7 @@ pub fn table_pointer(base: Address, length: Bytes) -> Result<[u8; 10], TableErro
   ])
 }
 
-pub fn stack_top(start: Address, length: Bytes) -> Result<Address, TableError> {
+pub fn stack_top(start: Address, length: ByteCount) -> Result<Address, TableError> {
   let end = start.0.checked_add(length.0).ok_or(TableError::Overflow)?;
   let top = end
     .checked_sub(end.rem_euclid(STACK_ALIGNMENT))
@@ -533,7 +533,7 @@ impl fmt::Display for TableError {
       TableError::InvalidVector(Vector(vector)) => {
         write!(to, "interrupt vector {vector} is outside the table")
       }
-      TableError::TooLong(Bytes(length)) => write!(
+      TableError::TooLong(ByteCount(length)) => write!(
         to,
         "a table of {length} bytes is longer than the processor can be told"
       ),
@@ -673,16 +673,16 @@ mod tests {
 
   #[test]
   fn a_table_pointer_is_the_last_byte_then_the_address() -> Result<(), TableError> {
-    let gates = table_pointer(HANDLER, Bytes(4096))?;
+    let gates = table_pointer(HANDLER, ByteCount(4096))?;
 
     assert_eq!(
       gates,
       [0xff, 0x0f, 0xf0, 0xde, 0xbc, 0x9a, 0x78, 0x56, 0x34, 0x12]
     );
-    assert_eq!(table_pointer(HANDLER, Bytes(0)), Err(TableError::Empty));
+    assert_eq!(table_pointer(HANDLER, ByteCount(0)), Err(TableError::Empty));
     assert_eq!(
-      table_pointer(HANDLER, Bytes(65537)),
-      Err(TableError::TooLong(Bytes(65537)))
+      table_pointer(HANDLER, ByteCount(65537)),
+      Err(TableError::TooLong(ByteCount(65537)))
     );
 
     Ok(())
@@ -690,12 +690,15 @@ mod tests {
 
   #[test]
   fn a_stack_starts_at_its_aligned_end() -> Result<(), TableError> {
-    let top = stack_top(Address(0x1003), Bytes(0x4000))?;
+    let top = stack_top(Address(0x1003), ByteCount(0x4000))?;
 
     assert_eq!(top, Address(0x5000));
-    assert_eq!(stack_top(Address(0x1001), Bytes(8)), Err(TableError::Empty));
     assert_eq!(
-      stack_top(Address(u64::MAX), Bytes(16)),
+      stack_top(Address(0x1001), ByteCount(8)),
+      Err(TableError::Empty)
+    );
+    assert_eq!(
+      stack_top(Address(u64::MAX), ByteCount(16)),
       Err(TableError::Overflow)
     );
 

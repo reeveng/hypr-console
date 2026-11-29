@@ -2,7 +2,7 @@
 
 use console_core_localization::{Localized, text};
 use console_core_never::Never;
-use console_panel::icons::Icon;
+use console_panel_user_interface::icons::Icon;
 use serde::{Deserialize, Serialize};
 
 use crate::preferences::Item;

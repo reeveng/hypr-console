@@ -2,11 +2,11 @@ extern crate std;
 
 use super::*;
 
-const MACHINE: Bytes = Bytes(268_435_456);
+const MACHINE: ByteCount = ByteCount(268_435_456);
 
-const SHARE: Bytes = Bytes(1_048_576);
+const SHARE: ByteCount = ByteCount(1_048_576);
 
-const PAGE: Bytes = Bytes(4096);
+const PAGE: ByteCount = ByteCount(4096);
 
 fn first(handles: &[HandleValue]) -> Result<HandleValue, HandleError> {
   match handles.first() {
@@ -603,7 +603,7 @@ fn a_channel_delivers_the_maximum_number_of_handles_in_order() -> Result<(), Han
   let mut offered = [HandleValue(0); 65];
 
   for (size, slot) in (1..=MESSAGE_HANDLES_LIMIT).zip(&mut offered) {
-    let checked_value = kernel.create_memory(root, Bytes(u64::from(size)))?;
+    let checked_value = kernel.create_memory(root, ByteCount(u64::from(size)))?;
     *slot = checked_value;
   }
 
@@ -724,9 +724,9 @@ fn a_memory_span_returns_to_the_boot_reserve_after_its_last_handle_closes()
     root,
     root_job,
     ..
-  } = Kernel::boot_with_memory_backing(MACHINE, Bytes(8), 2)?;
-  let left = kernel.create_memory(root, Bytes(4))?;
-  let right = kernel.create_memory(root, Bytes(4))?;
+  } = Kernel::boot_with_memory_backing(MACHINE, ByteCount(8), 2)?;
+  let left = kernel.create_memory(root, ByteCount(4))?;
+  let right = kernel.create_memory(root, ByteCount(4))?;
   let rights = kernel.handle_rights(root, left)?;
   let copy = kernel.duplicate(root, left, rights)?;
   let left_contents = kernel.write_memory(root, left)?;
@@ -738,13 +738,13 @@ fn a_memory_span_returns_to_the_boot_reserve_after_its_last_handle_closes()
   let charged = kernel.budget(root, root_job)?;
 
   assert_eq!(
-    kernel.create_memory(root, Bytes(1)),
+    kernel.create_memory(root, ByteCount(1)),
     Err(HandleError::NoResources)
   );
   assert_eq!(kernel.budget(root, root_job), Ok(charged));
 
   kernel.close(root, copy)?;
-  let reused = kernel.create_memory(root, Bytes(4))?;
+  let reused = kernel.create_memory(root, ByteCount(4))?;
   let reused_contents = kernel.read_memory(root, reused)?;
   assert_eq!(reused_contents, &[0; 4]);
 
@@ -752,7 +752,7 @@ fn a_memory_span_returns_to_the_boot_reserve_after_its_last_handle_closes()
   assert_eq!(kept_contents, &[0x7f; 4]);
   kernel.close(root, reused)?;
   kernel.close(root, right)?;
-  let whole = kernel.create_memory(root, Bytes(8))?;
+  let whole = kernel.create_memory(root, ByteCount(8))?;
   let whole_contents = kernel.read_memory(root, whole)?;
   assert_eq!(whole_contents, &[0; 8]);
 
@@ -832,7 +832,7 @@ fn a_message_is_its_writers_until_it_is_read_and_then_nobodys() -> Result<(), Ha
     kernel.budget(root, writers),
     Ok(Budget {
       share: SHARE,
-      charged: Bytes(
+      charged: ByteCount(
         quiet
           .charged
           .0
@@ -849,14 +849,14 @@ fn a_message_is_its_writers_until_it_is_read_and_then_nobodys() -> Result<(), Ha
     kernel.budget(root, writers),
     Ok(Budget {
       share: SHARE,
-      charged: Bytes(quiet.charged.0.saturating_sub(HANDLE_COST.0))
+      charged: ByteCount(quiet.charged.0.saturating_sub(HANDLE_COST.0))
     })
   );
   assert_eq!(
     kernel.budget(root, readers),
     Ok(Budget {
       share: SHARE,
-      charged: Bytes(waiting.charged.0.saturating_add(HANDLE_COST.0))
+      charged: ByteCount(waiting.charged.0.saturating_add(HANDLE_COST.0))
     })
   );
 
@@ -889,7 +889,7 @@ fn a_reader_with_no_budget_for_what_a_message_carries_leaves_it_waiting_and_its_
     kernel.budget(root, root_job),
     Ok(Budget {
       share: before.share,
-      charged: Bytes(before.charged.0.saturating_add(MESSAGE_COST.0))
+      charged: ByteCount(before.charged.0.saturating_add(MESSAGE_COST.0))
     })
   );
   assert_eq!(

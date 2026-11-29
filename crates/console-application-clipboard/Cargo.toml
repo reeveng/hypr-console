@@ -24,7 +24,7 @@ console-core-number-conversion.workspace = true
 console-core-places.workspace = true
 console-core-state-machine.workspace = true
 console-operating-system-linux.workspace = true
-console-panel.workspace = true
+console-panel-user-interface.workspace = true
 console-waiting.workspace = true
 rustix.workspace = true
 serde = { version = "1", features = ["derive"] }

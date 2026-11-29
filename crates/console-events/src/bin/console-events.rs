@@ -1,10 +1,20 @@
+use std::io;
+use std::os::fd::AsFd;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes, read, run_main};
-use console_core_logging::{Severity, Sink, install};
+use console_core_effect::{Cause, Classified, Exit, LiveClock, Recovery};
+use console_core_logging::{LogDestination, Severity, install};
+use console_core_never::Never;
+use console_core_tracing::{Descriptor, SpanId};
 use console_events::ipc::{Client, Reply, Request, Trace};
-use console_events::{place, serving, sources};
+use console_events::{Unserved, place, serving};
+use console_operating_system_linux::{
+  program_lifetime::{StopSocket, stop_and_wait},
+  systemd,
+};
+use rustix::process::Pid;
 
 const TRACE: Flag = Flag {
   spelling: "--trace",
@@ -18,14 +28,26 @@ const PROBE: Flag = Flag {
   about: "send a versioned ping to the running relay",
 };
 
+const MANAGED: Flag = Flag {
+  spelling: "--managed",
+  takes: Takes::None,
+  about: "serve with the stop socket for this systemd invocation",
+};
+
+const STOP: Flag = Flag {
+  spelling: "--stop",
+  takes: Takes::Value("PID"),
+  about: "request shutdown and wait for the systemd main process",
+};
+
 const COMMAND: Command = Command {
   name: "console-events",
   about: "serve desktop events and shared workspace state",
-  flags: &[TRACE, PROBE],
+  flags: &[TRACE, PROBE, MANAGED, STOP],
   operands: Operands::None,
 };
 
-const TRACE_LOG: Sink = Sink {
+const RELAY_LOG: LogDestination = LogDestination {
   minimum: Severity::Info,
   write: |record| eprintln!("{record}"),
 };
@@ -36,25 +58,45 @@ fn main() -> ExitCode {
     &COMMAND,
     &words,
     |words_2| read(&COMMAND, words_2),
-    |line| -> Result<(), Box<dyn std::error::Error>> {
+    |line| -> Result<ExitCode, Box<dyn std::error::Error>> {
       let Ok(tracing) = line.presence(TRACE);
       let trace = match tracing {
         Presence::Present => {
-          install(&TRACE_LOG)?;
+          install(&RELAY_LOG)?;
 
           Trace::Enabled
         }
         Presence::Absent => Trace::Quiet,
       };
       let Ok(probing) = line.presence(PROBE);
+      let Ok(managed) = line.presence(MANAGED);
+      let Ok(stopping) = line.value(STOP);
 
-      match probing {
-        Presence::Present => probe(trace),
-        Presence::Absent => {
-          let socket = place::socket()?;
-          serving::serve_traced(&socket, sources::hold, trace)?;
+      match (probing, managed, stopping) {
+        (Presence::Present, Presence::Absent, None) => {
+          probe(trace)?;
 
-          Ok(())
+          Ok(ExitCode::SUCCESS)
+        }
+        (Presence::Absent, mode, None) => {
+          match trace {
+            Trace::Quiet => install(&RELAY_LOG)?,
+            Trace::Enabled => {}
+          }
+
+          let Ok(code) = relay(trace, mode);
+
+          Ok(code)
+        }
+        (Presence::Absent, Presence::Absent, Some(pid)) => {
+          stop(pid)?;
+
+          Ok(ExitCode::SUCCESS)
+        }
+        (Presence::Present, Presence::Present, None)
+        | (Presence::Present, _, Some(_))
+        | (Presence::Absent, Presence::Present, Some(_)) => {
+          Err(Box::from("choose one of --managed, --probe, and --stop"))
         }
       }
     },
@@ -63,9 +105,83 @@ fn main() -> ExitCode {
   code
 }
 
+const FATAL: u8 = 78;
+
+fn relay(trace: Trace, managed: Presence) -> Result<ExitCode, Never> {
+  let run = std::process::id();
+  let Ok(clock) = LiveClock::started();
+  let descriptor = Descriptor {
+    name: "event relay",
+    id: SpanId(u64::from(run)),
+    parent: None,
+  };
+  let served = serve(trace, managed, &clock, descriptor);
+
+  Ok(match served {
+    Ok(()) => ExitCode::SUCCESS,
+    Err(fault) => {
+      let Ok(classification) = fault.classification();
+      console_core_logging::error!(
+        "console-events: run={run} recovery={:?}: {fault}",
+        classification.recovery
+      );
+
+      match classification.recovery {
+        Recovery::Retryable => ExitCode::FAILURE,
+        Recovery::Fatal => ExitCode::from(FATAL),
+      }
+    }
+  })
+}
+
+fn serve(
+  trace: Trace,
+  managed: Presence,
+  clock: &LiveClock,
+  descriptor: Descriptor,
+) -> Result<(), Unserved> {
+  let socket = place::socket()?;
+  let stop = match managed {
+    Presence::Absent => None,
+    Presence::Present => {
+      let control =
+        systemd::stop_socket_path(rustix::process::getpid()).map_err(Unserved::Control)?;
+      let stop = StopSocket::bind(&control).map_err(Unserved::Control)?;
+
+      Some(stop)
+    }
+  };
+  let ended = serving::serve_live(
+    &socket,
+    trace,
+    clock,
+    descriptor,
+    stop.as_ref().map(AsFd::as_fd),
+  );
+
+  match ended {
+    Exit::Success(()) | Exit::Failure(Cause::Interrupt) => Ok(()),
+    Exit::Failure(Cause::Fail(fault)) => Err(fault),
+    Exit::Failure(cause) => Err(Unserved::Scope(Box::new(cause))),
+  }
+}
+
+fn stop(pid: &str) -> io::Result<()> {
+  match pid.is_empty().then_some(()) {
+    Some(()) => return Ok(()),
+    None => {}
+  }
+
+  let number = pid.parse::<u32>().map_err(io::Error::other)?;
+  let raw = i32::try_from(number).map_err(io::Error::other)?;
+  let main = Pid::from_raw(raw).ok_or(io::ErrorKind::InvalidInput)?;
+  let control = systemd::stop_socket_path(main)?;
+
+  stop_and_wait(&control, main, Duration::from_secs(4))
+}
+
 fn probe(trace: Trace) -> Result<(), Box<dyn std::error::Error>> {
-  let mut client = Client::session(trace)?;
-  let reply = client.call(Request::Ping, Duration::from_secs(1))?;
+  let reply = Client::request_session(Request::Ping, Duration::from_secs(1), trace)?;
 
   match reply {
     Reply::Pong => {

@@ -42,11 +42,14 @@ std = ["console-core-curve-geometry/std"]
 name = "console_core_paths"
 path = "src/lib.rs"
 
+[dependencies]
+console-core-geometry.workspace = true
+
 [dependencies.bytemuck]
 version = "1.24"
 
-[dependencies.console-core-api-compatibility]
-path = "../console-core-api-compatibility"
+[dependencies.console-core-application-programming-interface-compatibility]
+path = "../console-core-application-programming-interface-compatibility"
 
 [dependencies.console-core-curve-geometry]
 workspace = true
@@ -68,17 +71,5 @@ workspace = true
 [dependencies.console-core-number-conversion]
 workspace = true
 
-[dependencies.console-core-size]
-workspace = true
-
-[dependencies.console-core-point]
-workspace = true
-
-[dependencies.console-core-vector]
-workspace = true
-
-[dependencies.console-core-rectangle]
-workspace = true
-
-[dependencies.console-core-transform]
+[dependencies.console-core-single-instruction-multiple-data]
 workspace = true

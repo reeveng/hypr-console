@@ -14,7 +14,7 @@ name = "session-start"
 path = "src/bin/session-start.rs"
 
 [dependencies]
-console-bluetooth.workspace = true
+console-bluetooth-client.workspace = true
 console-bus.workspace = true
 console-compositor.workspace = true
 console-core-atomic-writes.workspace = true

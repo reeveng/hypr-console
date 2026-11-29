@@ -17,13 +17,13 @@ use console_core_web_engine::{
   encoded_request,
 };
 use console_kernel_handles::{
-  Boot, Bytes, Condition, HandleError, HandleValue, Kernel, Message, PolicyAction, ProcessId,
+  Boot, ByteCount, Condition, HandleError, HandleValue, Kernel, Message, PolicyAction, ProcessId,
   Right, Rights, WAITING_MESSAGES_LIMIT,
 };
 
 use crate::BROWSER_SHARE;
 
-const SITE_SHARE: Bytes = Bytes(960 * 1024);
+const SITE_SHARE: ByteCount = ByteCount(960 * 1024);
 
 const VIEWPORT: Size<u32> = Size {
   width: 640,
@@ -45,7 +45,7 @@ struct Renderer {
 }
 
 pub(super) fn run(
-  memory: Bytes,
+  memory: ByteCount,
   log: &mut impl FnMut(fmt::Arguments<'_>),
   present: &mut impl FnMut(Size<u32>, &[[u8; 4]]),
 ) -> Result<(), HandleError> {
@@ -70,7 +70,7 @@ pub(super) fn run(
   )
 )]
 fn steps(
-  memory: Bytes,
+  memory: ByteCount,
   log: &mut impl FnMut(fmt::Arguments<'_>),
   present: &mut impl FnMut(Size<u32>, &[[u8; 4]]),
 ) -> Result<(), SiteIsolationError> {
@@ -263,7 +263,7 @@ fn exercise_sandbox(
   resource: HandleValue,
   log: &mut impl FnMut(fmt::Arguments<'_>),
 ) -> Result<(), SiteIsolationError> {
-  let allocation = kernel.create_memory(renderer.process, Bytes(0))?;
+  let allocation = kernel.create_memory(renderer.process, ByteCount(0))?;
 
   match ::core::primitive::bool::then_some(
     kernel.replace_as_executable(renderer.process, allocation, resource)
@@ -558,12 +558,12 @@ mod tests {
       root,
       root_job,
       executable_resource: _,
-    } = Kernel::boot_with_memory_backing(crate::HOSTED_MEMORY, Bytes(4), 1)?;
+    } = Kernel::boot_with_memory_backing(crate::HOSTED_MEMORY, ByteCount(4), 1)?;
     let created = kernel.create_process(root, root_job)?;
     let renderer = Renderer::bootstrap(&mut kernel, created.id)?;
     let before = kernel.budget(root, root_job)?;
     let objects = kernel.object_count()?;
-    let frame = kernel.create_memory(renderer.process, Bytes(4))?;
+    let frame = kernel.create_memory(renderer.process, ByteCount(4))?;
     let pixels = kernel.write_memory(renderer.process, frame)?;
     let rgba = pixels.first_chunk_mut::<4>().ok_or(HandleError::BadState)?;
     *rgba = [10, 20, 30, 255];
@@ -593,7 +593,7 @@ mod tests {
       root,
       root_job,
       executable_resource: _,
-    } = Kernel::boot_with_memory_backing(crate::HOSTED_MEMORY, Bytes(8), 2)?;
+    } = Kernel::boot_with_memory_backing(crate::HOSTED_MEMORY, ByteCount(8), 2)?;
     let (sending, receiving) = kernel.create_channel(root)?;
     let before = kernel.budget(root, root_job)?;
     let objects = kernel.object_count()?;
@@ -601,10 +601,10 @@ mod tests {
     let Ok(writable) = Rights::from_rights(&[Right::Read, Right::Write, Right::Transfer]);
 
     for (line, rights, bytes, count) in [
-      ("frame 2 1", readable, Bytes(4), 1),
-      ("frame 1 1", writable, Bytes(4), 1),
-      ("frame 1 1", readable, Bytes(3), 1),
-      ("frame 1 1", readable, Bytes(4), 2),
+      ("frame 2 1", readable, ByteCount(4), 1),
+      ("frame 1 1", writable, ByteCount(4), 1),
+      ("frame 1 1", readable, ByteCount(3), 1),
+      ("frame 1 1", readable, ByteCount(4), 2),
     ] {
       let mut outgoing = MessageHandles::new();
 

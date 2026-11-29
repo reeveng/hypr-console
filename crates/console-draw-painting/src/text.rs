@@ -14,7 +14,9 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::marker::PhantomData;
 
-use console_core_path_rasterizer::{Color, ColorU8, Pixmap, PixmapPaint};
+use console_core_path_rasterizer::{
+  Color, ColorU8, FilterQuality, FloatRectangle, Pixmap, PixmapPaint, Transform,
+};
 
 use crate::raster::Canvas;
 use console_core_fonts::ICONS;
@@ -24,20 +26,22 @@ use console_core_number_conversion::{fitted, index, narrow_f32, toward_zero_u32}
 use console_core_shapes::{Font, Text, Weight};
 use console_core_text_layout::fontdb::{Database, Query};
 use console_core_text_layout::{
-  Attrs, Buffer, CacheKey, Family, FontSystem, GlyphCache, GlyphContent, Hinting, Metrics,
-  Shaping, Wrap,
+  Attrs, Buffer, CacheKey, Family, FontSystem, GlyphCache, GlyphContent, GlyphStretch, Hinting,
+  LayoutGlyph, LayoutRun, Metrics, PhysicalGlyph, ScaleFactor, Shaping, Wrap,
 };
 
 use crate::{Cannot, Run};
 
 const PAINT_LAYOUTS: u16 = 256;
 const CACHEABLE_TEXT_BYTES: u16 = 256;
+const CACHED_RASTER_SCALES: u8 = 8;
 
 struct TextSystem {
   fonts: FontSystem,
   icon_family: String,
   glyphs: GlyphCache,
-  surfaces: HashMap<(CacheKey, [u8; 4]), Glyph>,
+  surfaces: HashMap<(CacheKey, GlyphStretch, [u8; 4]), Glyph>,
+  raster_scales: Vec<Size<u32>>,
   layouts: Vec<Option<PaintLayout>>,
 }
 
@@ -312,7 +316,16 @@ impl Layout {
 
       for run in runs {
         for glyph in run.glyphs {
-          let Ok(physical) = glyph.physical((0.0, run.line_y), 1.0);
+          let Ok(physical) = glyph.physical_on_device(
+            Point {
+              x: 0.0,
+              y: run.line_y,
+            },
+            Size {
+              width: ScaleFactor(1.0),
+              height: ScaleFactor(1.0),
+            },
+          );
           let Ok(image) = system
             .glyphs
             .get_image(&mut system.fonts, physical.cache_key);
@@ -427,68 +440,180 @@ impl Layout {
     at: Point<f64>,
     ink: Color,
   ) -> Result<(), Cannot> {
-    let Ok(scale) = toward_zero_u32(f64::from(canvas.transform.sy.abs().ceil().max(1.0)));
-    let Ok(scale_2) = fitted::<_, u16>(scale);
-    let scale_3 = f32::from(scale_2.max(1));
-    let Ok(at_x) = narrow_f32(at.x);
-    let Ok(at_y) = narrow_f32(at.y);
-
+    let Ok(grid) = RasterGrid::new(canvas.transform, at);
+    let Ok(()) = system.prepare_grid(&grid);
+    let Ok(stretch) = grid.stretch();
+    let Ok(paint) = grid.paint();
     let Ok(runs) = self.0.layout_runs();
 
     for run in runs {
-      'glyphs: for glyph in run.glyphs {
-        let Ok(physical) = glyph.physical((0.0, run.line_y * scale_3), scale_3);
-        let image = system.image(physical.cache_key, ink)?;
-        let image_3 = match image {
-          Some(image_2) => image_2,
-          None => continue 'glyphs,
-        };
-        let Ok(x) =
-          narrow_f32(f64::from(physical.x.saturating_add(image_3.at.x)) / f64::from(scale_3));
-        let Ok(y) =
-          narrow_f32(f64::from(physical.y.saturating_sub(image_3.at.y)) / f64::from(scale_3));
-        let Ok(translated) = canvas
-          .transform
-          .pre_translate_by(console_core_paths::Point {
-            x: at_x + x,
-            y: at_y + y,
-          });
-        let inverse_scale = 1.0 / scale_3;
-        let Ok(transform) = translated.pre_scale_by(console_core_paths::ScaleFactors {
-          x: inverse_scale,
-          y: inverse_scale,
-        });
+      for glyph in run.glyphs {
+        let Ok(physical) = grid.place(&run, glyph);
+        let painted = system.image(physical.cache_key, stretch, ink)?;
 
-        let Ok(surface) = image_3.surface.as_ref();
-        let mask = canvas.clip.as_ref().and_then(|clip| {
-          let Ok(wide) = surface.width();
-          let Ok(tall) = surface.height();
-          let Ok(width) = narrow_f32(f64::from(wide));
-          let Ok(height) = narrow_f32(f64::from(tall));
-          let Ok(rectangle) =
-            console_core_path_rasterizer::FloatRectangle::from_xywh(0.0, 0.0, width, height);
-
-          match rectangle {
-            Some(bounds) => {
-              let Ok(mask) = clip.mask_for(bounds, transform);
-
-              mask
-            }
-            None => {
-              let Ok(mask) = clip.mask();
-
-              Some(mask)
-            }
+        match painted {
+          Some(image) => {
+            let position = Point {
+              x: physical.x.saturating_add(image.at.x),
+              y: physical.y.saturating_sub(image.at.y),
+            };
+            let Ok(transform) = grid.bitmap_transform(position);
+            let Ok(()) = image.draw(canvas, transform, &paint);
           }
-        });
-        let ::core::result::Result::Ok(()) =
-          canvas
-            .pixels
-            .draw_pixmap(0, 0, surface, &PixmapPaint::default(), transform, mask);
+          None => {}
+        }
       }
     }
 
     Ok(())
+  }
+}
+
+enum RasterGrid {
+  Device {
+    origin: Point<f32>,
+    scale: Size<ScaleFactor>,
+  },
+  Affine {
+    origin: Transform,
+    scale: ScaleFactor,
+  },
+}
+
+impl RasterGrid {
+  fn new(transform: Transform, at: Point<f64>) -> Result<Self, Never> {
+    let Ok(x) = narrow_f32(at.x);
+    let Ok(y) = narrow_f32(at.y);
+    let Ok(skew) = transform.has_skew();
+
+    Ok(match skew {
+      console_core_paths::HasSkewAnswer::No => {
+        let mut origin = console_core_paths::Point { x, y };
+        let Ok(()) = transform.map_point(&mut origin);
+
+        Self::Device {
+          origin: Point {
+            x: origin.x,
+            y: origin.y,
+          },
+          scale: Size {
+            width: ScaleFactor(transform.sx),
+            height: ScaleFactor(transform.sy),
+          },
+        }
+      }
+      console_core_paths::HasSkewAnswer::Yes => {
+        let Ok(origin) = transform.pre_translate_by(console_core_paths::Point { x, y });
+        let scale = transform.kx.hypot(transform.sy).ceil().max(1.0);
+
+        Self::Affine {
+          origin,
+          scale: ScaleFactor(scale),
+        }
+      }
+    })
+  }
+
+  fn place(&self, run: &LayoutRun<'_>, glyph: &LayoutGlyph) -> Result<PhysicalGlyph, Never> {
+    match *self {
+      Self::Device { origin, scale } => glyph.physical_on_device(
+        Point {
+          x: origin.x,
+          y: run.line_y.mul_add(scale.height.0, origin.y),
+        },
+        scale,
+      ),
+      Self::Affine { scale, .. } => glyph.physical((0.0, run.line_y * scale.0), scale),
+    }
+  }
+
+  fn stretch(&self) -> Result<GlyphStretch, Never> {
+    match *self {
+      Self::Device { scale, .. } => GlyphStretch::from_device_scale(scale),
+      Self::Affine { .. } => Ok(GlyphStretch::ONE),
+    }
+  }
+
+  fn scale_key(&self) -> Result<Size<u32>, Never> {
+    let scale = match *self {
+      Self::Device { scale, .. } => scale,
+      Self::Affine { scale, .. } => Size {
+        width: scale,
+        height: scale,
+      },
+    };
+
+    Ok(Size {
+      width: scale.width.0.to_bits(),
+      height: scale.height.0.to_bits(),
+    })
+  }
+
+  fn paint(&self) -> Result<PixmapPaint, Never> {
+    Ok(match self {
+      Self::Device { .. } => PixmapPaint::default(),
+      Self::Affine { .. } => PixmapPaint {
+        quality: FilterQuality::Bilinear,
+        ..PixmapPaint::default()
+      },
+    })
+  }
+
+  fn bitmap_transform(&self, at: Point<i32>) -> Result<Transform, Never> {
+    match *self {
+      Self::Device { .. } => {
+        let Ok(x) = narrow_f32(f64::from(at.x));
+        let Ok(y) = narrow_f32(f64::from(at.y));
+
+        Transform::from_translation(console_core_paths::Point { x, y })
+      }
+      Self::Affine { origin, scale } => {
+        let inverse = 1.0 / scale.0;
+        let Ok(x) = narrow_f32(f64::from(at.x) / f64::from(scale.0));
+        let Ok(y) = narrow_f32(f64::from(at.y) / f64::from(scale.0));
+        let Ok(translated) = origin.pre_translate_by(console_core_paths::Point { x, y });
+
+        translated.pre_scale_by(console_core_paths::ScaleFactors {
+          x: inverse,
+          y: inverse,
+        })
+      }
+    }
+  }
+}
+
+impl Glyph {
+  fn draw(
+    &self,
+    canvas: &mut Canvas<'_>,
+    transform: Transform,
+    paint: &PixmapPaint,
+  ) -> Result<(), Never> {
+    let Ok(surface) = self.surface.as_ref();
+    let mask = canvas.clip.as_ref().and_then(|clip| {
+      let Ok(wide) = surface.width();
+      let Ok(tall) = surface.height();
+      let Ok(width) = narrow_f32(f64::from(wide));
+      let Ok(height) = narrow_f32(f64::from(tall));
+      let Ok(rectangle) = FloatRectangle::from_xywh(0.0, 0.0, width, height);
+
+      match rectangle {
+        Some(bounds) => {
+          let Ok(mask) = clip.mask_for(bounds, transform);
+
+          mask
+        }
+        None => {
+          let Ok(mask) = clip.mask();
+
+          Some(mask)
+        }
+      }
+    });
+
+    canvas
+      .pixels
+      .draw_pixmap(0, 0, surface, paint, transform, mask)
   }
 }
 
@@ -538,11 +663,42 @@ impl TextSystem {
       icon_family,
       glyphs,
       surfaces: HashMap::new(),
+      raster_scales: Vec::new(),
       layouts,
     })
   }
 
-  fn image(&mut self, key: CacheKey, ink: Color) -> Result<Option<&Glyph>, Cannot> {
+  fn prepare_grid(&mut self, grid: &RasterGrid) -> Result<(), Never> {
+    let Ok(key) = grid.scale_key();
+
+    match self.raster_scales.contains(&key).then_some(()) {
+      Some(()) => return Ok(()),
+      None => {}
+    }
+
+    let Ok(count) = fitted::<_, u8>(self.raster_scales.len());
+
+    match (count >= CACHED_RASTER_SCALES).then_some(()) {
+      Some(()) => {
+        let Ok(glyphs) = GlyphCache::new();
+        self.glyphs = glyphs;
+        self.surfaces.clear();
+        self.raster_scales.clear();
+      }
+      None => {}
+    }
+
+    self.raster_scales.push(key);
+
+    Ok(())
+  }
+
+  fn image(
+    &mut self,
+    key: CacheKey,
+    stretch: GlyphStretch,
+    ink: Color,
+  ) -> Result<Option<&Glyph>, Cannot> {
     let Ok(tint) = ink.to_color_u8();
     let Ok(tint_red) = tint.red();
     let Ok(tint_green) = tint.green();
@@ -550,12 +706,14 @@ impl TextSystem {
     let Ok(tint_alpha) = tint.alpha();
     let tint_key = [tint_red, tint_green, tint_blue, tint_alpha];
 
-    let slot = match self.surfaces.entry((key, tint_key)) {
+    let slot = match self.surfaces.entry((key, stretch, tint_key)) {
       std::collections::hash_map::Entry::Occupied(image) => return Ok(Some(image.into_mut())),
       std::collections::hash_map::Entry::Vacant(slot) => slot,
     };
 
-    let Ok(image) = self.glyphs.get_image(&mut self.fonts, key);
+    let Ok(image) = self
+      .glyphs
+      .get_stretched_image(&mut self.fonts, key, stretch);
     let image_3 = match image {
       Some(image_2) => image_2,
       None => return Ok(None),
@@ -678,5 +836,165 @@ mod tests {
 
       Ok(())
     })
+  }
+
+  #[test]
+  fn fractional_frames_composite_the_device_mask_without_resampling()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let Ok(mut database) = Database::new();
+    let Ok(()) = database.load_font_data(
+      include_bytes!("../../console-core-text-layout/fonts/NotoSans-Regular.ttf").to_vec(),
+    );
+    let Ok(fonts) = FontSystem::new_with_locale_and_db(String::from("en-US"), database);
+    let Ok(mut system) = TextSystem::with_fonts(fonts);
+    let font = Font {
+      family: String::from("Noto Sans"),
+      height: 13,
+    };
+    let run = Run {
+      said: "H",
+      width: 40,
+      weight: Weight::Plain,
+    };
+    let Ok(layout) = build_layout(&mut system, run, &font, Style::Normal);
+    let Ok(mut runs) = layout.0.layout_runs();
+    let line = runs.next().ok_or("the fixture must lay out a line")?;
+    let glyph = line
+      .glyphs
+      .first()
+      .ok_or("the fixture must shape a glyph")?;
+    let device = Size {
+      width: 64,
+      height: 64,
+    };
+
+    for (sx, sy) in [
+      (0.75, 0.75),
+      (1.25, 1.25),
+      (1.5, 1.47),
+      (2.5, 2.5),
+      (3.0, 3.0),
+    ] {
+      let transform = Transform {
+        sx,
+        sy,
+        tx: 0.25,
+        ty: 0.125,
+        ..Transform::default()
+      };
+      let at = Point { x: 1.5, y: 2.75 };
+      let mut bytes = [0; 64 * 64 * 4];
+      let mut canvas = Canvas::new(&mut bytes, device, transform)?;
+      layout.draw_in(&mut system, &mut canvas, at, Color::BLACK)?;
+      drop(canvas);
+      let sample = MaskSample {
+        glyph,
+        origin: Point { x: 1.5, y: 2.75 },
+        line_y: LogicalBaseline(line.line_y),
+        transform,
+      };
+      let image = sample.rasterize(&mut system)?;
+      let actual = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| pixel.get(3).copied());
+      let expected = (0..64).flat_map(|y| (0..64).map(move |x| Point { x, y }));
+
+      for (alpha, point) in actual.zip(expected) {
+        let Ok(cover) = image.at(point);
+
+        assert_eq!(alpha, Some(cover), "device pixel {point:?} at {sx}x{sy}");
+      }
+    }
+
+    Ok(())
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit067_no_unit_less_quantity",
+    expect(
+      explicit067_no_unit_less_quantity,
+      reason = "the baseline is in logical pixels and uses the precision of the font layout"
+    )
+  )]
+  struct LogicalBaseline(f32);
+
+  struct MaskSample<'a> {
+    glyph: &'a LayoutGlyph,
+    origin: Point<f32>,
+    line_y: LogicalBaseline,
+    transform: Transform,
+  }
+
+  impl MaskSample<'_> {
+    fn rasterize<'a>(
+      &self,
+      system: &'a mut TextSystem,
+    ) -> Result<SampleImage<'a>, Box<dyn std::error::Error>> {
+      let glyph = self.glyph;
+      let Transform { sx, sy, tx, ty, .. } = self.transform;
+      let x = (glyph.x + glyph.font_size * glyph.x_offset + self.origin.x) * sx + tx;
+      let baseline = ((self.line_y.0 + self.origin.y) * sy + ty).round();
+      let y = baseline + (glyph.y - glyph.font_size * glyph.y_offset) * sy;
+      let Ok((key, device_x, device_y)) = CacheKey::new(
+        glyph.font_id,
+        glyph.glyph_id,
+        glyph.font_size * sy,
+        (x, y),
+        glyph.font_weight,
+        glyph.cache_key_flags,
+      );
+      let Ok(stretch) = GlyphStretch::from_device_scale(Size {
+        width: ScaleFactor(sx),
+        height: ScaleFactor(sy),
+      });
+      let Ok(image) = system
+        .glyphs
+        .get_stretched_image(&mut system.fonts, key, stretch);
+      let mask = image.as_ref().ok_or("a mask for the fixture glyph")?;
+      assert_eq!(mask.content, GlyphContent::Mask);
+      assert!(mask.data.iter().any(|cover| *cover != 0));
+
+      Ok(SampleImage {
+        top_left: Point {
+          x: device_x.saturating_add(mask.placement.left),
+          y: device_y.saturating_sub(mask.placement.top),
+        },
+        mask,
+      })
+    }
+  }
+
+  struct SampleImage<'a> {
+    top_left: Point<i32>,
+    mask: &'a console_core_text_layout::GlyphImage,
+  }
+
+  impl SampleImage<'_> {
+    fn at(&self, point: Point<i32>) -> Result<u8, Never> {
+      let column = u32::try_from(point.x.saturating_sub(self.top_left.x));
+      let row = u32::try_from(point.y.saturating_sub(self.top_left.y));
+      let (x, y) = match (column, row) {
+        (Ok(x), Ok(y)) => (x, y),
+        (Err(_left_of_mask), _) => return Ok(0),
+        (_, Err(_above_mask)) => return Ok(0),
+      };
+
+      match (x < self.mask.placement.width && y < self.mask.placement.height).then_some(()) {
+        Some(()) => {}
+        None => return Ok(0),
+      }
+
+      let Ok(offset) = index(
+        y.saturating_mul(self.mask.placement.width)
+          .saturating_add(x),
+      );
+
+      Ok(match self.mask.data.get(offset) {
+        Some(&sample) => sample,
+        None => 0,
+      })
+    }
   }
 }

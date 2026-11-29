@@ -1,55 +1,140 @@
-//! What a laptop needs before it can pretend to be a handheld.
-//!
-//!     sudo cargo run --bin allow-uinput
-//!  `console_input_gamepad::allowing` decides all of it. What is here is the
-//! user to name, which is the one the sudo came from rather than root.
+//! Build and run as the developer. Sudo runs only the uinput installer mode.
 
-use std::process::ExitCode;
+use std::fmt;
+use std::io;
+use std::path::Path;
+use std::process::{ExitCode, ExitStatus};
 
-use console_core_never::Never;
-use console_input_gamepad::allowing::{Allow, Allowing, Whoever};
-use console_operating_system_linux::program_runtime::Pure;
+use console_core_arguments::{
+  Command, Flag, Operands, Presence, Takes, ValidationError, run_main,
+};
+use console_core_external_programs::Program;
+use console_input_gamepad::allowing::{DEVICE, InstallError, InstallUinputConfiguration};
+use rustix::fs::{Access, access};
+
+const INSTALL: Flag = Flag {
+  spelling: "--install",
+  takes: Takes::None,
+  about: "apply the fixed uinput configuration as root",
+};
+
+const COMMAND: Command = Command {
+  name: "allow-uinput",
+  about: "configure /dev/uinput for the current developer",
+  flags: &[INSTALL],
+  operands: Operands::None,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Request {
+  Configure,
+  Install,
+}
+
+#[derive(Debug)]
+enum Error {
+  Installer(InstallError),
+  LocateInstaller(io::Error),
+  StartSudo(io::Error),
+  SudoExited(ExitStatus),
+  Access(io::Error),
+}
+
+impl fmt::Display for Error {
+  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::Installer(fault) => fault.fmt(to),
+      Self::LocateInstaller(fault) => write!(to, "could not locate the installer: {fault}"),
+      Self::StartSudo(fault) => write!(to, "could not start sudo: {fault}"),
+      Self::SudoExited(status) => write!(to, "sudo ended with {status}"),
+      Self::Access(fault) => write!(to, "the current account cannot access {DEVICE}: {fault}"),
+    }
+  }
+}
+
+fn request(words: &[String]) -> Result<Request, ValidationError> {
+  let line = console_core_arguments::read(&COMMAND, words)?;
+  let Ok(install) = line.presence(INSTALL);
+
+  Ok(match install {
+    Presence::Absent => Request::Configure,
+    Presence::Present => Request::Install,
+  })
+}
+
+fn run(request: Request) -> Result<(), Error> {
+  match (request, rustix::process::geteuid().is_root()) {
+    (Request::Install, _) | (Request::Configure, true) => {
+      InstallUinputConfiguration
+        .apply()
+        .map_err(Error::Installer)?;
+
+      println!("Configured {DEVICE}.");
+
+      Ok(())
+    }
+    (Request::Configure, false) => {
+      let executable = std::env::current_exe().map_err(Error::LocateInstaller)?;
+      let Ok(mut sudo) = Program::Sudo.command_from(Path::new("/usr/bin"));
+      let status = sudo
+        .arg("--")
+        .arg(executable)
+        .arg(INSTALL.spelling)
+        .env_clear()
+        .status()
+        .map_err(Error::StartSudo)?;
+
+      match status.success().then_some(()) {
+        Some(()) => {}
+        None => return Err(Error::SudoExited(status)),
+      }
+
+      access(DEVICE, Access::READ_OK | Access::WRITE_OK)
+        .map_err(|fault| Error::Access(io::Error::from(fault)))?;
+
+      println!("The current account can read and write {DEVICE}.");
+
+      Ok(())
+    }
+  }
+}
 
 fn main() -> ExitCode {
-  let Ok(uid) = whoami();
-  let Ok(whom) = sudoer();
-  let Ok(whoever) = Whoever::of(Some(&uid));
-  let opening = Allowing::Opening { whoever, whom };
-  let Ok(how) = console_operating_system_linux::program_runtime::run::<Allow, Pure>(
-    "allow-uinput",
-    &opening,
-    &mut Pure,
-  );
+  let arguments: Result<Vec<String>, _> = std::env::args_os()
+    .skip(1)
+    .map(|word| word.into_string())
+    .collect();
+  let words = match arguments {
+    Ok(decoded) => decoded,
+    Err(_invalid) => {
+      eprintln!("allow-uinput: arguments must be valid UTF-8");
 
-  how
-}
-
-fn whoami() -> Result<String, Never> {
-  let uid = rustix::process::getuid().as_raw();
-
-  Ok(uid.to_string())
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "SUDO_USER and USER are how a program run under sudo finds out whose desktop it is fixing, and this binary is the only one here that runs that way"
-  )
-)]
-fn sudoer() -> Result<Option<String>, Never> {
-  let from_sudo = match std::env::var("SUDO_USER") {
-    Ok(whom) => bool::then_some(!whom.is_empty(), whom),
-    Err(std::env::VarError::NotPresent | std::env::VarError::NotUnicode(_)) => None,
+      return ExitCode::from(2);
+    }
   };
 
-  match from_sudo {
-    Some(whom) => return Ok(Some(whom)),
-    None => {}
-  }
+  let Ok(code) = run_main(&COMMAND, &words, request, run);
 
-  Ok(match std::env::var("USER") {
-    Ok(whom) => bool::then_some(!whom.is_empty() && whom != "root", whom),
-    Err(std::env::VarError::NotPresent | std::env::VarError::NotUnicode(_)) => None,
-  })
+  code
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn the_installer_request_carries_no_operands() {
+    assert!(matches!(request(&[]), Ok(Request::Configure)));
+    assert!(matches!(
+      request(&["--install".to_owned()]),
+      Ok(Request::Install)
+    ));
+
+    for argument in ["/etc/sudoers", "/bin/sh", "--uid=1001", "--path=/tmp/rule"] {
+      assert!(matches!(
+        request(&["--install".to_owned(), argument.to_owned()]),
+        Err(_refused)
+      ));
+    }
+  }
 }

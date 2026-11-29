@@ -110,7 +110,18 @@ fn speaks_another_language(kind: rustc_hir::intravisit::FnKind<'_>) -> bool {
 // cannot ask for: a function that already says how it fails, told to say it
 // again in a way that cannot.
 fn returns_result(cx: &LateContext<'_>, def_id: rustc_hir::def_id::LocalDefId) -> bool {
-    let output = cx.tcx.fn_sig(def_id).skip_binder().output().skip_binder();
+    let returned = cx.tcx.fn_sig(def_id).skip_binder().output().skip_binder();
+    let output = if cx.tcx.asyncness(def_id).is_async() {
+        let Some(future) = cx.tcx.lang_items().future_trait() else {
+            return false;
+        };
+        let Some(output) = cx.get_associated_type(returned, future, rustc_span::sym::Output) else {
+            return false;
+        };
+        output
+    } else {
+        returned
+    };
 
     matches!(
         output.kind(),

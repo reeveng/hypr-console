@@ -36,8 +36,8 @@ use std::collections::BTreeSet;
 use console_awake::InhibitReason;
 use console_core_never::Never;
 use console_core_places::{APPLICATION, Base};
-use console_music_player::answers::{NAME, OBJECT, PLAYER, Status};
-use console_music_player::bookmark::NOTE;
+use console_music_service::answers::{NAME, OBJECT, PLAYER, Status};
+use console_music_service::bookmark::NOTE;
 use console_test_stages::checking::{Body, Check, CheckResult, Why, cannot, failed};
 use console_test_stages::device::{Device, Outcome, PATIENCE, Ready};
 

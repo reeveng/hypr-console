@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
-use console_browser_renderer::{self as frame, MAX_SIDE, invalid};
+use console_browser_renderer::{MAX_SIDE, invalid};
 use console_core_atomic_writes::whole;
 use console_core_external_programs::Program;
 use console_core_geometry::{Point, Size};
@@ -39,7 +39,7 @@ use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use serde_json::value::{RawValue, to_raw_value};
 use serde_json::{Map, Value, json};
 
-use console_browser_downloads::{self as downloads, Id, Name};
+use console_browser_downloads::{Id, Name};
 
 const MESSAGE_LIMIT: u64 = 32 * 1024 * 1024;
 const IO_WAIT: Duration = Duration::from_secs(15);
@@ -527,7 +527,7 @@ fn decode_message(bytes: &[u8]) -> io::Result<Message> {
         .get("url")
         .and_then(Value::as_str)
         .and_then(|address| {
-          let Ok(source) = downloads::source_site(address);
+          let Ok(source) = console_browser_downloads::source_site(address);
 
           source
         });
@@ -544,7 +544,9 @@ fn decode_message(bytes: &[u8]) -> io::Result<Message> {
             },
           ))
         }
-        (Some(Err(downloads::InvalidId)) | None, _) | (Some(Ok(_)), None) => Message::Ignored,
+        (Some(Err(console_browser_downloads::InvalidId)) | None, _) | (Some(Ok(_)), None) => {
+          Message::Ignored
+        }
       })
     }
     (Some("Browser.downloadProgress" | "Page.downloadProgress"), Some(mut params_6)) => {
@@ -557,7 +559,7 @@ fn decode_message(bytes: &[u8]) -> io::Result<Message> {
 
       Ok(match guid.as_deref().map(Id::parse) {
         Some(Ok(id)) => Message::Event(DevtoolsEvent::DownloadEnded(id, state)),
-        Some(Err(downloads::InvalidId)) | None => Message::Ignored,
+        Some(Err(console_browser_downloads::InvalidId)) | None => Message::Ignored,
       })
     }
     (Some("Target.targetCrashed"), Some(mut params_3)) => {
@@ -930,7 +932,7 @@ impl Chromium {
   fn event(&self, event: &Event, descriptor: Option<&OwnedFd>) -> io::Result<()> {
     let Ok(line) = encoded_event(event);
 
-    frame::send(self.channel.as_fd(), &line, descriptor)
+    console_browser_renderer::send(self.channel.as_fd(), &line, descriptor)
   }
 
   fn control(&mut self, pipe: &mut Pipe, request: Request) -> io::Result<()> {
@@ -1127,7 +1129,7 @@ impl Chromium {
       ::core::option::Option::None => {}
     }
 
-    let Ok(decoded) = console_core_file_urls::path(location);
+    let Ok(decoded) = console_core_file_uniform_resource_locators::path(location);
     let path = match decoded.filter(|candidate| candidate.is_absolute()) {
       Some(path) => path,
       None => return Ok(()),
@@ -1378,7 +1380,7 @@ impl Chromium {
       DevtoolsEvent::DownloadStarted(id, mut download) => {
         match { ::core::primitive::bool::then_some(download.site.is_none(), ()) } {
           ::core::option::Option::Some(()) => {
-            let Ok(site) = downloads::source_site(&self.address);
+            let Ok(site) = console_browser_downloads::source_site(&self.address);
             download.site = site.map(str::to_owned);
           }
           ::core::option::Option::None => {}
@@ -1439,7 +1441,13 @@ impl Chromium {
       (DownloadEnd::Completed, Some(staging)) => {
         let completed_at = SystemTime::now();
 
-        match downloads::publish(staging, &id, &name, site.as_deref(), completed_at) {
+        match console_browser_downloads::publish(
+          staging,
+          &id,
+          &name,
+          site.as_deref(),
+          completed_at,
+        ) {
           Ok(()) => DownloadState::Saved,
           Err(fault) => {
             console_core_logging::warn!("could not save browser download {filename:?}: {fault}");
@@ -1613,9 +1621,10 @@ impl Chromium {
   }
 
   fn publish_frame(&mut self, encoded: String) -> io::Result<()> {
-    let png = console_core_urls::forgiving_base64::decode_to_vec(encoded.as_bytes())
+    let png = console_core_uniform_resource_locators::base64::decode_to_vec(encoded.as_bytes())
       .map_err(io::Error::other)?;
-    let size = console_core_png_files::measured(&png).map_err(io::Error::other)?;
+    let size =
+      console_core_portable_network_graphics_files::measured(&png).map_err(io::Error::other)?;
 
     match (size.width > MAX_SIDE || size.height > MAX_SIDE || size != self.viewport).then_some(())
     {
@@ -1623,13 +1632,14 @@ impl Chromium {
       None => {}
     }
 
-    let picture = console_core_png_files::decoded(&png).map_err(io::Error::other)?;
+    let picture =
+      console_core_portable_network_graphics_files::decoded(&png).map_err(io::Error::other)?;
     let layout = FrameLayout::rgba(size)
       .map_err(|_invalid_layout| invalid("invalid Chromium frame dimensions"))?;
     let _pixels = layout
       .pixels(&picture.bytes)
       .map_err(|_wrong_buffer_length| invalid("Chromium sent a short frame"))?;
-    let frame_2 = frame::sealed(&picture.bytes)?;
+    let frame_2 = console_browser_renderer::sealed(&picture.bytes)?;
     self.event(&Event::Frame(size), Some(&frame_2))?;
     self.frame = Delivery::WaitingForRelease(None);
 
@@ -1637,7 +1647,7 @@ impl Chromium {
   }
 
   fn parent_request(&mut self, pipe: &mut Pipe) -> io::Result<()> {
-    let packet = frame::receive(self.channel.as_fd())?;
+    let packet = console_browser_renderer::receive(self.channel.as_fd())?;
 
     match packet.frame {
       Some(_) => return Err(invalid("an engine request carried memory")),
@@ -1645,10 +1655,12 @@ impl Chromium {
     }
 
     match packet.line.as_str() {
-      frame::RELEASED => match std::mem::replace(&mut self.frame, Delivery::Available) {
-        Delivery::WaitingForRelease(Some(frame)) => self.publish_frame(frame)?,
-        Delivery::Available | Delivery::WaitingForRelease(None) => {}
-      },
+      console_browser_renderer::RELEASED => {
+        match std::mem::replace(&mut self.frame, Delivery::Available) {
+          Delivery::WaitingForRelease(Some(frame)) => self.publish_frame(frame)?,
+          Delivery::Available | Delivery::WaitingForRelease(None) => {}
+        }
+      }
       line => {
         let Ok(request) = decoded_request(line);
 

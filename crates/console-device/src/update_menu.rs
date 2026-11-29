@@ -9,11 +9,11 @@ use console_core_external_programs::Program;
 use console_core_internal_programs::{CONFIRM_DOES, InternalProgram};
 use console_core_never::Never;
 use console_notifications::delivery::Options;
-use console_panel::card::{Build, Card, Door};
-use console_panel::handoff::{self, DrawnBy};
-use console_panel::page::{ActionOutcome, Aside, Handler, Page, Row, Rows};
-use console_panel::picker::{self, Again, Alone};
-use console_panel::surface;
+use console_panel_user_interface::card::{Build, Card, Door};
+use console_panel_user_interface::handoff::{self, DrawnBy};
+use console_panel_user_interface::page::{ActionOutcome, Aside, Handler, Page, Row, Rows};
+use console_panel_user_interface::picker::{self, Again, Alone};
+use console_panel_user_interface::surface;
 use console_program_lifetime::threads;
 
 mod commands;

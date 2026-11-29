@@ -56,7 +56,11 @@ use console_compositor::{Query, Request};
 use console_core_external_programs::{Program, shell};
 use console_core_internal_programs::InternalProgram;
 use console_core_number_conversion::fitted;
-pub use shell::quote as shell_quote;
+
+pub fn shell_quote(word: &str) -> Result<String, console_core_never::Never> {
+  shell::quote(word)
+}
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -643,17 +647,19 @@ impl<'watch> Device<'watch> {
   pub fn read_descriptions(
     &mut self,
     at: &str,
-  ) -> Result<Vec<console_panel::description::Description>, Never> {
+  ) -> Result<Vec<console_panel_user_interface::description::Description>, Never> {
     let Ok(console) = InternalProgram::Console.path();
     let Ok(said) = self.session_output(&[console, "device-runtime-file", "read", at]);
 
     Ok(
       said
         .lines()
-        .filter_map(|line| match console_panel::description::read(line) {
-          Ok(drew) => Some(drew),
-          Err(_not_a_draw) => None,
-        })
+        .filter_map(
+          |line| match console_panel_user_interface::description::read(line) {
+            Ok(drew) => Some(drew),
+            Err(_not_a_draw) => None,
+          },
+        )
         .collect(),
     )
   }
@@ -1905,8 +1911,10 @@ mod tests {
     let Ok(root) = root();
     let held = std::fs::read_to_string(root.join("desktop.conf"))?;
 
-    let Ok(services) =
-      console_core_ini_files::lines(&held, console_core_ini_files::Under("services"));
+    let Ok(services) = console_core_initialization_files::lines(
+      &held,
+      console_core_initialization_files::Under("services"),
+    );
 
     let mut named: Vec<String> = services
       .into_iter()

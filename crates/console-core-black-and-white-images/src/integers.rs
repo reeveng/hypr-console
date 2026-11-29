@@ -1,6 +1,6 @@
 //! The integer decoding procedure of A.2 and the symbol identifier decoding of A.3.
 
-use console_core_mq_decoding::{Context, Decoder as Arithmetic};
+use console_core_mq_decoding::{Context, Decoder};
 
 use crate::arithmetic;
 use crate::error::DecodeError;
@@ -25,10 +25,7 @@ impl Integer {
     })
   }
 
-  pub(crate) fn decode(
-    &mut self,
-    decoder: &mut Arithmetic<'_>,
-  ) -> Result<Option<i32>, DecodeError> {
+  pub(crate) fn decode(&mut self, decoder: &mut Decoder<'_>) -> Result<Option<i32>, DecodeError> {
     self.previous = 1;
 
     let sign = self.bit(decoder)?;
@@ -69,7 +66,7 @@ impl Integer {
     })
   }
 
-  fn bit(&mut self, decoder: &mut Arithmetic<'_>) -> Result<u32, DecodeError> {
+  fn bit(&mut self, decoder: &mut Decoder<'_>) -> Result<u32, DecodeError> {
     let bit = arithmetic::bit(decoder, &mut self.contexts, self.previous & 0x1FF)?;
     let shifted = self.previous.wrapping_shl(1) | bit;
 
@@ -81,7 +78,7 @@ impl Integer {
     Ok(bit)
   }
 
-  fn bits(&mut self, decoder: &mut Arithmetic<'_>, count: u32) -> Result<u32, DecodeError> {
+  fn bits(&mut self, decoder: &mut Decoder<'_>, count: u32) -> Result<u32, DecodeError> {
     let mut value = 0u32;
 
     for _place in 0..count {
@@ -107,7 +104,7 @@ impl Identifier {
     Ok(Identifier { contexts, length })
   }
 
-  pub(crate) fn decode(&mut self, decoder: &mut Arithmetic<'_>) -> Result<u32, DecodeError> {
+  pub(crate) fn decode(&mut self, decoder: &mut Decoder<'_>) -> Result<u32, DecodeError> {
     let mut previous = 1u32;
     let mask = 1u32
       .wrapping_shl(self.length.saturating_add(1))

@@ -34,6 +34,7 @@ This crate has one optional feature:
 #![deny(missing_docs)]
 
 use crate::renderer::Renderer;
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, toward_zero_u16};
 use console_core_portable_document_interpreter::Device;
@@ -47,7 +48,6 @@ use console_core_portable_document_interpreter::console_core_portable_document_s
 use console_core_portable_document_interpreter::util::{RectExt, TransformExt};
 use console_core_portable_document_interpreter::{BlendMode, Context};
 use console_core_portable_document_interpreter::{ClipPath, interpret_page};
-use console_core_size::Size;
 use kurbo::{Affine, Rect, Shape};
 use std::collections::HashMap;
 use std::ops::RangeInclusive;

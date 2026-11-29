@@ -163,7 +163,7 @@ impl Decoder {
   }
 
   pub fn with_threads(
-    threads: ::console_core_api_compatibility::NativeSize,
+    threads: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<Self, Never> {
     #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
     let Ok(pool) = {
@@ -234,7 +234,10 @@ impl Decoder {
 
   pub fn nal_length_size(
     &self,
-  ) -> core::result::Result<Option<::console_core_api_compatibility::NativeSize>, Never> {
+  ) -> core::result::Result<
+    Option<::console_core_application_programming_interface_compatibility::NativeSize>,
+    Never,
+  > {
     Ok(self.nal_length_size.map(|width| {
       let Ok(native) = index(width);
       native

@@ -1,0 +1,23 @@
+[package]
+name = "console-panel-user-interface-activity"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-color.workspace = true
+console-core-fonts.workspace = true
+console-core-geometry.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-shapes.workspace = true
+console-draw-surface.workspace = true
+console-panel-user-interface-canvas = { path = "../console-panel-user-interface-canvas" }
+console-panel-user-interface-icons = { path = "../console-panel-user-interface-icons" }
+console-panel-user-interface-list = { path = "../console-panel-user-interface-list" }
+console-panel-user-interface-strip = { path = "../console-panel-user-interface-strip" }
+console-panel-user-interface-theme = { path = "../console-panel-user-interface-theme" }
+
+[lints]
+workspace = true

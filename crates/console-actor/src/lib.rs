@@ -5,7 +5,7 @@
 //! `get` reads the state it holds. What two threads used to share behind a
 //! lock -- a panel draws on one and reads its rows on another -- is given one
 //! owner instead, so there is nothing to lock and the type of a request says
-//! exactly what can reach it. This was `console-panel`'s `actor` first, and
+//! exactly what can reach it. This was `console-panel-user-interface`'s `actor` first, and
 //! every card that holds a state still reads the way it did there.
 //!
 //! **The effects go back to whoever sent the request.** The actor decides and

@@ -14,7 +14,7 @@ pub fn automatic() -> Result<Automatic, Never> {
   let Ok(saved) = console_defaults::setting(KEY);
   Ok(match saved.as_deref() {
     Some("off") => Automatic::Off,
-    _ => Automatic::On,
+    Some(_) | None => Automatic::On,
   })
 }
 

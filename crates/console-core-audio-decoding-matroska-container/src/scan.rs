@@ -22,7 +22,7 @@ use console_core_never::Never;
 
 use crate::ebml::{ElementHeader, Walker};
 use crate::fault::{DecodeError, Invalid, MissingElement, Unsupported};
-use crate::ids;
+use crate::identifiers;
 use crate::segment::{
   InfoElement, TrackElement, read_cues, read_doc_type, read_info, read_seek_head, read_tags,
   read_tracks,
@@ -83,7 +83,7 @@ impl Scan {
 
   fn absorb(&mut self, id: u32, data: &[u8], segment_pos: u64) -> Result<(), DecodeError> {
     match id {
-      ids::SEEK_HEAD => {
+      identifiers::SEEK_HEAD => {
         let seeks = read_seek_head(data)?;
 
         self.visits.extend(seeks.into_iter().filter_map(|seek| {
@@ -92,17 +92,17 @@ impl Scan {
           visit
         }));
       }
-      ids::TRACKS => {
+      identifiers::TRACKS => {
         let tracks = read_tracks(data)?;
 
         self.tracks = Some(tracks);
       }
-      ids::INFO => {
+      identifiers::INFO => {
         let Ok(info) = read_info(data);
 
         self.info = Some(info);
       }
-      ids::CUES => {
+      identifiers::CUES => {
         let points = read_cues(data)?;
 
         self
@@ -112,7 +112,7 @@ impl Scan {
             position: segment_pos.saturating_add(point.cluster_position),
           }));
       }
-      ids::TAGS => {
+      identifiers::TAGS => {
         let revision = read_tags(data)?;
 
         let Ok(()) = self.metadata.push(revision);
@@ -126,7 +126,9 @@ impl Scan {
 
 fn visit_of(seek: &SeekEntry, segment_pos: u64) -> Result<Option<Visit>, Never> {
   Ok(match u32::try_from(seek.identifier) {
-    Ok(id @ (ids::TRACKS | ids::INFO | ids::TAGS | ids::CUES)) => Some(Visit {
+    Ok(
+      id @ (identifiers::TRACKS | identifiers::INFO | identifiers::TAGS | identifiers::CUES),
+    ) => Some(Visit {
       id,
       position: segment_pos.saturating_add(seek.position),
     }),
@@ -186,7 +188,7 @@ fn check_header(walker: &mut Walker) -> Result<(), DecodeError> {
   let header_2 = header.ok_or(DecodeError::EndOfStream)?;
 
   match header_2.id {
-    ids::EBML => {
+    identifiers::EBML => {
       let data = walker.read_payload(&header_2)?;
       let doc_type = read_doc_type(&data)?;
 
@@ -204,7 +206,7 @@ fn find_segment(walker: &mut Walker) -> Result<u64, DecodeError> {
 
   match first {
     Some(ElementHeader {
-      id: ids::SEGMENT,
+      id: identifiers::SEGMENT,
       data_pos,
       ..
     }) => Ok(data_pos),
@@ -220,14 +222,18 @@ fn absorb_header(
   segment_pos: u64,
 ) -> Result<Flow, DecodeError> {
   match header.id {
-    ids::SEEK_HEAD | ids::TRACKS | ids::INFO | ids::CUES | ids::TAGS => {
+    identifiers::SEEK_HEAD
+    | identifiers::TRACKS
+    | identifiers::INFO
+    | identifiers::CUES
+    | identifiers::TAGS => {
       let data = walker.read_payload(&header)?;
 
       scan.absorb(header.id, &data, segment_pos)?;
 
       Ok(Flow::Onward)
     }
-    ids::CLUSTER => {
+    identifiers::CLUSTER => {
       scan.current_cluster = Some(ClusterState {
         timestamp: None,
         end: header.end,

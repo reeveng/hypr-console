@@ -111,7 +111,7 @@ pub fn paths(album: &Album<'_>) -> Result<Vec<PathBuf>, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_music_player::tags::{self, Tags};
+  use console_music_service::tags::{self, Tags};
 
   #[test]
   fn compilation_tracks_follow_disc_and_track_numbers() {

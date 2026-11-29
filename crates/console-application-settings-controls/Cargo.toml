@@ -1,0 +1,19 @@
+[package]
+name = "console-application-settings-controls"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-controls.workspace = true
+console-core-localization.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-notifications.workspace = true
+console-panel-user-interface.workspace = true
+console-program-contract.workspace = true
+console-status-bar.workspace = true
+
+[lints]
+workspace = true

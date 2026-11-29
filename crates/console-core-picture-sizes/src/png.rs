@@ -7,8 +7,8 @@
 //! a PNG begins with, and the four after `\x89PNG` are what tells one that
 //! went through a text transfer from one that did not.
 
+use console_core_geometry::Size;
 use console_core_never::Never;
-use console_core_size::Size;
 
 use crate::{Signature, SizeError, four, signature};
 

@@ -12,7 +12,6 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use console_compositor::session as compositor_session;
 use console_compositor::{ActiveWorkspace, Clients, Layers, Monitors, Query, Question, Request};
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
@@ -62,11 +61,11 @@ impl Inside {
   pub fn new(environment: Vec<(String, String)>, at: Instance<'_>) -> Result<Self, Never> {
     let mut environment_2 = environment;
     environment_2.push((
-      compositor_session::DISPLAY.to_string(),
+      console_compositor::session::DISPLAY.to_string(),
       at.socket.to_string(),
     ));
     environment_2.push((
-      compositor_session::SIGNATURE.to_string(),
+      console_compositor::session::SIGNATURE.to_string(),
       at.signature.to_string(),
     ));
     Ok(Inside {
@@ -79,13 +78,13 @@ impl Inside {
   }
 
   fn control(&self) -> Result<Command, Never> {
-    let Ok(command) = compositor_session::control();
+    let Ok(command) = console_compositor::session::control();
 
     self.in_environment(command)
   }
 
   fn in_environment(&self, mut asking: Command) -> Result<Command, Never> {
-    asking.env_remove(compositor_session::SIGNATURE);
+    asking.env_remove(console_compositor::session::SIGNATURE);
 
     for (name, value) in &self.environment {
       asking.env(name, value);
@@ -184,7 +183,7 @@ impl Inside {
 
   pub fn make_the_screen(&self, screen: &Screen) -> Result<Outcome, Never> {
     let Ok(control) = self.control();
-    let Ok(created) = compositor_session::create_headless(control);
+    let Ok(created) = console_compositor::session::create_headless(control);
 
     match created {
       console_compositor::DispatchResult::Success => {}

@@ -17,7 +17,7 @@
 //! library, which is also why their example compiles and the Rust one does not.
 //!
 //! The answer at a site here is usually the same shape as the arithmetic
-//! modules in `console-panel`: the closure takes what it writes as an argument
+//! modules in `console-panel-user-interface`: the closure takes what it writes as an argument
 //! and the caller passes it, so the writing is at the call and a check can hand
 //! it something of its own.
 //!

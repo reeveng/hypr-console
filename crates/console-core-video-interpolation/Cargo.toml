@@ -8,12 +8,12 @@ description = "Fixed-point convolution for video subpixel interpolation."
 
 [lints]
 workspace = true
-[dependencies.console-core-api-compatibility]
+[dependencies.console-core-application-programming-interface-compatibility]
 workspace = true
 
 [dependencies.console-core-number-conversion]
 workspace = true
 
-[dependencies.console-core-simd]
+[dependencies.console-core-single-instruction-multiple-data]
 workspace = true
 

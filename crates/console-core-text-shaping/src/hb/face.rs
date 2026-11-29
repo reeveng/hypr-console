@@ -606,7 +606,7 @@ pub struct hb_font_t<'a> {
 
 impl<'a> crate::Shaper<'a> {
   pub(crate) fn from_font(font: &'a crate::font::FontInstance) -> Option<Self> {
-    let data = crate::font::_font_interop::_get_or_init_shaping_data(font, || {
+    let data = crate::font::interop::_get_or_init_shaping_data(font, || {
       Box::new(ShaperData::from_font(font))
     })
     .downcast_ref::<ShaperData>()?;

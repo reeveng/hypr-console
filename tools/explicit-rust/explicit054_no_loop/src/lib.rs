@@ -2,10 +2,12 @@
 #![warn(unused_extern_crates)]
 
 extern crate rustc_hir;
+extern crate rustc_span;
 
 use clippy_utils::diagnostics::span_lint_and_help;
 use rustc_hir::{Expr, ExprKind, LoopSource};
 use rustc_lint::{LateContext, LateLintPass, LintContext};
+use rustc_span::hygiene::DesugaringKind;
 
 dylint_linting::declare_late_lint! {
     /// EXPLICIT054: `loop` is forbidden. A `loop` runs until something inside
@@ -32,7 +34,9 @@ impl<'tcx> LateLintPass<'tcx> for Explicit054NoLoop {
             return;
         };
 
-        if expr.span.in_external_macro(cx.sess().source_map()) {
+        if expr.span.is_desugaring(DesugaringKind::Await)
+            || expr.span.in_external_macro(cx.sess().source_map())
+        {
             return;
         }
 

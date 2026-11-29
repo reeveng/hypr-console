@@ -2,6 +2,7 @@
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use super::{Error, ImageRef, ImageRefMut, PixelPosition, pixel_offset};
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{nearest_f32_from_u64, toward_zero_u8};
 use console_core_pixel_buffers::Rgba8;
@@ -10,7 +11,6 @@ use console_core_scalable_vector_graphics::filter::{
   DiffuseLighting, LightSource, SpecularLighting,
 };
 use console_core_scalable_vector_graphics::{ApproxEqUlps, ApproxZeroUlps, Color, ZeroProximity};
-use console_core_size::Size;
 
 const HALF: f32 = 1.0 / 2.0;
 const THIRD: f32 = 1.0 / 3.0;

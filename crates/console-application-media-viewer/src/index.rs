@@ -29,7 +29,7 @@
 //! someone filed by hand somewhere else, and the folder they opened is the
 //! way back to that.
 //!
-//! The heading itself is `console_panel::page`: what letter a row stands under
+//! The heading itself is `console_panel_user_interface::page`: what letter a row stands under
 //! is a question about a list on a screen rather than about media, and the
 //! music panel's folder asks it too.
 //!
@@ -146,8 +146,8 @@ pub fn under(
 
 pub fn sorted(mut found: Vec<Found>) -> Result<Vec<Found>, Never> {
   found.sort_by(|one, other| {
-    let Ok(first) = console_panel::page::sort_rank(&one.name);
-    let Ok(second) = console_panel::page::sort_rank(&other.name);
+    let Ok(first) = console_panel_user_interface::page::sort_rank(&one.name);
+    let Ok(second) = console_panel_user_interface::page::sort_rank(&other.name);
 
     first
       .cmp(&second)

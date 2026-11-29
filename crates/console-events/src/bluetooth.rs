@@ -28,21 +28,23 @@
 //! What is passed on is a line naming what changed, which nobody reads and
 //! anybody can, the way the pool passes every source's words on.
 //!
-//! **A connection that drops is made again**, by `keep`, and a bus that will
+//! **A connection that drops is made again**, with a retry schedule, and a bus that will
 //! not take one is said on the journal once until it does rather than once a
 //! round.
 
-use std::sync::mpsc::SyncSender;
+use std::{io, os::fd::OwnedFd};
 
-use console_bluetooth::objects::OBJECT_MANAGER;
-use console_bluetooth::{SERVICE, adapter, device};
+use crate::serving::Publisher;
+use crate::sources::{self, Worker};
+
+use console_bluetooth_client::objects::OBJECT_MANAGER;
+use console_bluetooth_client::{SERVICE, adapter, device};
 use console_bus::connection::{BUS, Bus, ConnectionError};
 use console_bus::messages::{Message, Value};
 use console_bus::properties;
-use console_core_iteration::{Endless, Step, iterate};
+use console_core_effect::LiveClock;
 use console_core_never::Never;
-use console_core_reconnect::{Round, keep};
-use console_program_contract::{Change, EventGroup};
+use console_program_contract::EventGroup;
 
 use crate::again::Worth;
 
@@ -155,8 +157,8 @@ fn line(message: &Message) -> Result<String, Never> {
   Ok(format!("{path}: {interface}.{member}"))
 }
 
-fn listening() -> Result<Bus, ConnectionError> {
-  let mut bus = Bus::system()?;
+fn listening(stop: &OwnedFd) -> Result<Bus, ConnectionError> {
+  let mut bus = Bus::system_until(stop)?;
   let Ok(rules) = rules();
 
   for rule in rules {
@@ -166,71 +168,19 @@ fn listening() -> Result<Bus, ConnectionError> {
   Ok(bus)
 }
 
-fn relayed(bus: &mut Bus, say: &SyncSender<Change>) -> Result<Round, Never> {
-  let ended = iterate((bus, say), |(listening, telling)| {
-    let message = match listening.receive() {
-      Ok(message) => message,
-      Err(why) => {
-        eprintln!("console-events: bluez stopped being heard: {why}; listening again");
+pub(crate) fn hold(clock: LiveClock, say: Publisher) -> io::Result<Worker> {
+  sources::bus(clock, EventGroup::Bluetooth, say, listening, |message| {
+    let Ok(asking) = worth(message);
 
-        return Ok(Step::Halt(Round::Another));
-      }
-    };
-
-    let Ok(asking) = worth(&message);
-
-    match asking {
+    Ok(match asking {
       Worth::Querying => {
-        let Ok(text) = line(&message);
+        let Ok(text) = line(message);
 
-        match telling.send(Change {
-          event_group: EventGroup::Bluetooth,
-          text,
-        }) {
-          Ok(()) => Ok(Step::Again((listening, telling))),
-          Err(_no_one_is_listening) => Ok(Step::Halt(Round::Finished)),
-        }
+        Some(text)
       }
-      Worth::Ignoring => Ok(Step::Again((listening, telling))),
-    }
-  });
-
-  Ok(match ended {
-    Ok(round) => round,
-    Err(Endless) => Round::Another,
+      Worth::Ignoring => None,
+    })
   })
-}
-
-pub fn hold(say: SyncSender<Change>) -> Result<(), Never> {
-  let mut said = false;
-
-  let Ok(()) = keep(move || {
-    let mut bus = match listening() {
-      Ok(bus) => bus,
-      Err(why) => {
-        match ::core::primitive::bool::then_some(said, ()) {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => {
-            eprintln!(
-              "console-events: the system bus would not let bluez be heard: {why}; \
-                             nothing is being told what Bluetooth is doing until it does"
-            );
-            said = true;
-          }
-        }
-
-        return Round::Another;
-      }
-    };
-
-    said = false;
-
-    let Ok(round) = relayed(&mut bus, &say);
-
-    round
-  });
-
-  Ok(())
 }
 
 #[cfg(test)]

@@ -8,10 +8,10 @@ use console_core_geometry::Size;
 use console_core_internal_programs::InternalProgram;
 use console_core_iteration::{Step, iterate};
 use console_core_number_conversion::index;
-use console_panel::keys::{self, Driving, Meaning};
-use console_panel::strip::{self, Stop};
-use console_panel::ui::shapes::Pixels;
-use console_panel::ui::surface::{
+use console_panel_user_interface::keys::{self, Driving, Meaning};
+use console_panel_user_interface::strip::{self, Stop};
+use console_panel_user_interface::ui::shapes::Pixels;
+use console_panel_user_interface::ui::surface::{
   Closed, Hover, KeyboardEvent, Keysym, PointerCursor, PointerEvent, RepaintHover, Scale,
   Surface, SurfaceError, Window,
 };
@@ -260,7 +260,7 @@ enum WindowChange {
 
 struct WindowState {
   pressed: Option<Action>,
-  hover: Hover<(console_panel::canvas::Area, Action)>,
+  hover: Hover<(console_panel_user_interface::canvas::Area, Action)>,
   shown: Drawing,
   layout: Option<Layout>,
 }

@@ -6,7 +6,6 @@ use console_core_never::Never;
 use console_core_path_rasterizer::{
   Color, CoverageMode, FillRule, Mask, MaskType, PathBuilder, Pixmap, Transform,
 };
-use console_core_scalable_vector_graphics::{Mask as SvgMask, MaskType as SvgMaskType};
 
 #[cfg_attr(
   dylint_lib = "explicit049_no_recursion",
@@ -16,7 +15,7 @@ use console_core_scalable_vector_graphics::{Mask as SvgMask, MaskType as SvgMask
   )
 )]
 pub(super) fn apply(
-  mask: &SvgMask,
+  mask: &console_core_scalable_vector_graphics::Mask,
   context: &Context<'_>,
   transform: Transform,
   target: &mut Pixmap,
@@ -66,8 +65,8 @@ pub(super) fn apply(
 
   let Ok(meaning) = mask.kind();
   let coverage = match meaning {
-    SvgMaskType::Luminance => MaskType::Luminance,
-    SvgMaskType::Alpha => MaskType::Alpha,
+    console_core_scalable_vector_graphics::MaskType::Luminance => MaskType::Luminance,
+    console_core_scalable_vector_graphics::MaskType::Alpha => MaskType::Alpha,
   };
   let Ok(view_2) = bitmap.as_ref();
   let Ok(alpha) = Mask::from_pixmap(view_2, coverage);

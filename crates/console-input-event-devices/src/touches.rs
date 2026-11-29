@@ -19,10 +19,8 @@
 use console_core_geometry::Point;
 use console_core_never::Never;
 
-use crate::codes::{AbsoluteAxisCode, EventType, PropType, SynchronizationCode};
-use crate::device::Device;
+use crate::codes::{AbsoluteAxisCode, EventType, SynchronizationCode};
 use crate::event::{InputEvent, events};
-use crate::kernel::AbsInfo;
 use crate::keys::KeyCode;
 
 const DOWN: i32 = 1;
@@ -56,9 +54,9 @@ enum Moved {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Span {
-  least: i32,
-  most: i32,
+pub struct Span {
+  pub least: i32,
+  pub most: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,46 +70,7 @@ pub struct Touchscreen {
 }
 
 impl Touchscreen {
-  pub fn of(device: &Device) -> Result<Option<Touchscreen>, Never> {
-    let direct = device.properties.contains(&PropType::DIRECT);
-    let touches = device.keys.contains(&KeyCode::BTN_TOUCH);
-
-    match (direct, touches) {
-      (true, true) => {}
-      (false, _) | (true, false) => return Ok(None),
-    }
-
-    let axes = match device.absolute() {
-      Ok(axes) => axes,
-      Err(_no_absolute_axes) => return Ok(None),
-    };
-    let span_of = |wanted: AbsoluteAxisCode| {
-      axes
-        .iter()
-        .find(|(axis, _)| *axis == wanted)
-        .map(|(_, info)| {
-          let Ok(span) = span(info);
-
-          span
-        })
-    };
-
-    Ok(
-      match (
-        span_of(AbsoluteAxisCode::ABS_X),
-        span_of(AbsoluteAxisCode::ABS_Y),
-      ) {
-        (Some(across), Some(down)) => {
-          let Ok(screen) = Touchscreen::new(across, down);
-
-          Some(screen)
-        }
-        (Some(_), None) | (None, _) => None,
-      },
-    )
-  }
-
-  fn new(across: Span, down: Span) -> Result<Touchscreen, Never> {
+  pub fn new(across: Span, down: Span) -> Result<Touchscreen, Never> {
     Ok(Touchscreen {
       x: across,
       y: down,
@@ -204,13 +163,6 @@ impl Touchscreen {
 
     Ok(Point { x: across, y: down })
   }
-}
-
-fn span(info: &AbsInfo) -> Result<Span, Never> {
-  Ok(Span {
-    least: info.minimum,
-    most: info.maximum,
-  })
 }
 
 fn along(value: i32, span: Span) -> Result<f64, Never> {

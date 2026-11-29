@@ -43,11 +43,11 @@
 //! for the next draw. A row not on the screen yet is below, because every page
 //! opens at its top.
 
+use console_application_settings::hours;
+use console_application_settings::rows::{configuration, where_you_are};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_panel::description::{Description, Standing};
-use console_settings::hours;
-use console_settings::rows::{configuration, where_you_are};
+use console_panel_user_interface::description::{Description, Standing};
 use console_test_stages::checking::{
   Body, Check, CheckResult, cannot, failed, happened, happened_handed,
 };
@@ -213,12 +213,12 @@ fn asked_for(stage: &mut Device, tab: &str) -> Result<Outcome, Never> {
 
   let Ok(_) = stage.exec_cmd(&format!(
     "CONSOLE_PANEL_TELLS=\"$XDG_RUNTIME_DIR/{TOLD}\" {} {tab}",
-    console_settings::WHO
+    console_application_settings::WHO
   ));
 
   stage.until(
     |seen| {
-      let Ok(where_) = seen.layer(console_settings::WHO);
+      let Ok(where_) = seen.layer(console_application_settings::WHO);
 
       Ok(match where_ {
         Some(_) => Ready::Yes,
@@ -358,7 +358,7 @@ fn first_row(stage: &mut Device) -> CheckResult {
   let first = card_3
     .lines
     .iter()
-    .find(|line| line.heading == console_panel::description::Heading::No);
+    .find(|line| line.heading == console_panel_user_interface::description::Heading::No);
   let Ok(on) = highlighted(&card_3);
 
   match (first, on) {

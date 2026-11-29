@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
 use console_core_places::Base;
-use console_weather::conditions::Weather;
+use console_weather_client::conditions::Weather;
 
 use crate::choose::{self, Outside, Picture, Turn};
 use crate::moon::Moon;

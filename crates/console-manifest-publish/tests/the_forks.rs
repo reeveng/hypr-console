@@ -162,6 +162,13 @@ fn a_vendored_fork_keeps_the_licence_it_came_with() -> Result<(), Box<dyn Error>
     let crate_name = Path::new(source)
       .file_name()
       .ok_or("vendored source path has no crate name")?;
+    #[cfg_attr(
+      dylint_lib = "explicit086_no_climbing_join",
+      expect(
+        explicit086_no_climbing_join,
+        reason = "file_name yields the final normal component of a path from the fixed VENDORED list"
+      )
+    )]
     let license = Path::new(ROOT)
       .join("docs/third-party")
       .join(crate_name)

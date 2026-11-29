@@ -74,6 +74,7 @@
 
 pub mod effect;
 pub mod event;
+pub mod file_changes;
 pub mod subscription;
 
 pub use effect::{

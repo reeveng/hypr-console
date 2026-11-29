@@ -169,6 +169,35 @@ fn compare(actual: &Inventory, permitted: &Inventory, message: &str) -> bool {
   equal_or_smaller
 }
 
+fn renamed_sources(base: &str) -> Result<BTreeMap<String, String>, Box<dyn Error>> {
+  let changes = git(&[
+    "diff",
+    "--name-status",
+    "-z",
+    "--find-renames",
+    base,
+    "HEAD",
+    "--",
+  ])?;
+  let text = std::str::from_utf8(&changes)?;
+  let mut fields = text.split_terminator('\0');
+  let mut renamed = BTreeMap::new();
+
+  while let Some(status) = fields.next() {
+    let from = fields
+      .next()
+      .ok_or_else(|| io::Error::other("missing changed path"))?;
+    if status.starts_with('R') {
+      let to = fields
+        .next()
+        .ok_or_else(|| io::Error::other("missing renamed path"))?;
+      renamed.insert(from.to_owned(), to.to_owned());
+    }
+  }
+
+  Ok(renamed)
+}
+
 fn run() -> Result<bool, Box<dyn Error>> {
   let args: Vec<_> = env::args().skip(1).collect();
   match args.as_slice() {
@@ -201,6 +230,14 @@ fn run() -> Result<bool, Box<dyn Error>> {
           } else {
             let previous = git(&["show", &format!("{base}:{BASELINE}")])?;
             let previous = baseline(std::str::from_utf8(&previous)?)?;
+            let renamed = renamed_sources(base)?;
+            let previous = previous
+              .into_iter()
+              .map(|((file, anchor), count)| {
+                let path = renamed.get(&file).cloned().unwrap_or(file);
+                ((path, anchor), count)
+              })
+              .collect();
             compare(&expected, &previous, "unsafe Rust baseline grew")
           }
         }

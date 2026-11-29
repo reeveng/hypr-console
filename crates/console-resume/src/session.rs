@@ -114,7 +114,7 @@ mod restoration;
 mod setup;
 mod tiling;
 
-use restoration::{Effect as RestoreEffect, Observed, Restoration, Targets};
+use restoration::{Observed, Restoration, Targets};
 
 const NO_SCREEN_NAMED: i64 = 0;
 
@@ -643,7 +643,7 @@ fn restore_windows(
     tags,
   };
   let Ok(initial) = Restoration::initial_transition(&targets, None);
-  let observing = initial.effects.contains(&RestoreEffect::Observe);
+  let observing = initial.effects.contains(&restoration::Effect::Observe);
   let mut observation = (Some(initial.state), observing);
   let Ok(patience) = Schedule::asking_every(adjusting_for, WINDOW_POLL);
 
@@ -681,8 +681,8 @@ fn restore_windows(
 
       for effect in next.effects {
         match effect {
-          RestoreEffect::Observe => *observe = true,
-          RestoreEffect::Place {
+          restoration::Effect::Observe => *observe = true,
+          restoration::Effect::Place {
             real,
             saved: saved_2,
           } => {
@@ -1338,11 +1338,11 @@ mod tests {
     assert_eq!(
       restored.effects,
       [
-        RestoreEffect::Place {
+        restoration::Effect::Place {
           real: newer,
           saved: &second
         },
-        RestoreEffect::Place {
+        restoration::Effect::Place {
           real: earlier,
           saved: &first
         },

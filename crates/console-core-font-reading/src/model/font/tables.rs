@@ -470,7 +470,7 @@ impl<'a> TableProvider<'a> for &'a FontTables {
     self.load_table()
   }
 
-  fn cvt(&self) -> Result<&'a [types::BigEndian<i16>], ReadError> {
+  fn cvt(&self) -> Result<&'a [font_types::BigEndian<i16>], ReadError> {
     let Ok(value_1) = Tag::new(b"cvt ");
 
     let cvt_data = self.cvt_data().ok_or(ReadError::TableIsMissing(value_1))?;

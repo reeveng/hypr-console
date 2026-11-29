@@ -1,0 +1,57 @@
+[package]
+name = "console-panel-service"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "console_panel_service"
+path = "src/lib.rs"
+
+[[bin]]
+name = "console-panels"
+path = "src/bin/console-panels.rs"
+
+[[bin]]
+name = "notifications-panel"
+path = "src/bin/notifications-panel.rs"
+
+[dependencies]
+console-actor.workspace = true
+console-concurrency.workspace = true
+console-core-iteration.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-input-mapping.workspace = true
+console-application-calculator.workspace = true
+console-application-calendar.workspace = true
+console-application-clipboard.workspace = true
+console-application-downloads.workspace = true
+console-application-files.workspace = true
+console-application-forecast.workspace = true
+console-launcher.workspace = true
+console-application-music.workspace = true
+console-core-internal-programs.workspace = true
+console-core-arguments.workspace = true
+console-core-bounded-reads.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-device.workspace = true
+console-events.workspace = true
+console-notifications.workspace = true
+console-panel-user-interface.workspace = true
+console-program-contract.workspace = true
+console-application-settings.workspace = true
+console-operating-system-linux.workspace = true
+console-application-task-manager.workspace = true
+console-application-media-viewer.workspace = true
+console-response-times.workspace = true
+console-waiting.workspace = true
+rustix.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+console-core-external-programs.workspace = true
+console-core-temporary-directories.workspace = true

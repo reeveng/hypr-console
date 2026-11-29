@@ -16,7 +16,7 @@
 //! the flags this stage types with, and neither is written down twice.
 
 use console_core_geometry::Size;
-use console_core_ini_files::{Key, Under, field};
+use console_core_initialization_files::{Key, Under, field};
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_number_conversion::whole_u32;

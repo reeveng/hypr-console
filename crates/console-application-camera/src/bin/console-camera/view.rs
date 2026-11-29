@@ -3,14 +3,16 @@ use std::convert::Infallible;
 use console_core_color::{Oklch, palette::Wearing};
 use console_core_fonts::TextStyle;
 use console_core_geometry::{Point, Size};
-use console_panel::ui::canvas::{self, Area, AreaLayout, Canvas, Interaction, Style};
-use console_panel::ui::painting::{self, Frame, Lines, Run};
-use console_panel::ui::shapes::{
+use console_panel_user_interface::ui::canvas::{
+  self, Area, AreaLayout, Canvas, Interaction, Style,
+};
+use console_panel_user_interface::ui::painting::{self, Frame, Lines, Run};
+use console_panel_user_interface::ui::shapes::{
   Edge, Panel, Picture, Pixels, Round, Shape, Text, Weight, hover_indicator,
 };
-use console_panel::ui::strip::{self, Button, Header};
-use console_panel::ui::surface::{Surface, SurfaceError};
-use console_panel::ui::theme;
+use console_panel_user_interface::ui::strip::{self, Button, Header};
+use console_panel_user_interface::ui::surface::{Surface, SurfaceError};
+use console_panel_user_interface::ui::theme;
 
 use super::Camera;
 
@@ -389,9 +391,9 @@ mod tests {
     );
 
     for mark in [
-      console_panel::marks::BEFORE,
-      console_panel::marks::AFTER,
-      console_panel::marks::SHUT,
+      console_panel_user_interface::marks::BEFORE,
+      console_panel_user_interface::marks::AFTER,
+      console_panel_user_interface::marks::SHUT,
     ] {
       assert!(
         layout

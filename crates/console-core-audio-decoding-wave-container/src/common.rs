@@ -14,7 +14,7 @@ use std::num::NonZeroU64;
 use console_core_audio_decoding_interfaces::audio::Channels;
 use console_core_audio_decoding_interfaces::codecs::{CodecParameters, CodecType};
 use console_core_audio_decoding_interfaces::errors::{
-  Error, Result as Fallible, SeekErrorKind, decode_error, end_of_stream_error, seek_error,
+  Error, SeekErrorKind, decode_error, end_of_stream_error, seek_error,
 };
 use console_core_audio_decoding_interfaces::formats::prelude::*;
 use console_core_audio_decoding_interfaces::meta::MetadataLog;
@@ -53,7 +53,7 @@ impl Chunks {
     &mut self,
     reader: &mut MediaSourceStream,
     recognize: fn([u8; 4]) -> Result<Option<T>, Never>,
-  ) -> Fallible<Option<Chunk<T>>> {
+  ) -> console_core_audio_decoding_interfaces::errors::Result<Option<Chunk<T>>> {
     for _ in 0..=self.len {
       let header = self.header(reader)?;
 
@@ -75,7 +75,10 @@ impl Chunks {
     Ok(None)
   }
 
-  pub fn finish(&mut self, reader: &mut MediaSourceStream) -> Fallible<()> {
+  pub fn finish(
+    &mut self,
+    reader: &mut MediaSourceStream,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<()> {
     match self.len.checked_sub(self.consumed) {
       Some(remaining) => {
         reader.ignore_bytes(u64::from(remaining))?;
@@ -93,7 +96,10 @@ impl Chunks {
     Ok(())
   }
 
-  fn header(&mut self, reader: &mut MediaSourceStream) -> Fallible<Option<([u8; 4], u32)>> {
+  fn header(
+    &mut self,
+    reader: &mut MediaSourceStream,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<Option<([u8; 4], u32)>> {
     match self.consumed & 1 {
       1 => {
         reader.read_u8()?;
@@ -141,7 +147,9 @@ pub struct Encoding {
   pub bits: Option<Bits>,
 }
 
-pub fn channels_for(count: u16) -> Fallible<Channels> {
+pub fn channels_for(
+  count: u16,
+) -> console_core_audio_decoding_interfaces::errors::Result<Channels> {
   32u32
     .checked_sub(u32::from(count))
     .and_then(|shift| u32::MAX.checked_shr(shift))
@@ -152,7 +160,10 @@ pub fn channels_for(count: u16) -> Fallible<Channels> {
     .ok_or(Error::DecodeError("riff: invalid channel count"))
 }
 
-pub fn fix_channel_mask(mask: u32, channels: u16) -> Fallible<u32> {
+pub fn fix_channel_mask(
+  mask: u32,
+  channels: u16,
+) -> console_core_audio_decoding_interfaces::errors::Result<u32> {
   let wanted = u32::from(channels);
   let held = mask.count_ones();
 
@@ -189,7 +200,10 @@ pub struct PacketInfo {
 }
 
 impl PacketInfo {
-  pub fn with_blocks(block_size: u16, frames_per_block: u64) -> Fallible<Option<Self>> {
+  pub fn with_blocks(
+    block_size: u16,
+    frames_per_block: u64,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<Option<Self>> {
     let per_block = NonZeroU64::new(frames_per_block)
       .ok_or(Error::DecodeError("riff: frames per block is 0"))?;
     let max_blocks = NonZeroU64::new(per_block.get().max(MAX_FRAMES_PER_PACKET) / per_block)
@@ -247,7 +261,7 @@ pub fn append_format_params(
   packet_info: Option<PacketInfo>,
   encoding: &Encoding,
   sample_rate: u32,
-) -> Fallible<()> {
+) -> console_core_audio_decoding_interfaces::errors::Result<()> {
   let (max_frames, frames_per_block) = match packet_info {
     Some(info) => {
       let Ok(max_frames) = info.max_frames_per_packet();
@@ -313,7 +327,9 @@ impl Stream {
     })
   }
 
-  pub fn next_packet(&mut self) -> Fallible<Packet> {
+  pub fn next_packet(
+    &mut self,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<Packet> {
     let pos = self.reader.pos();
     let info = self
       .packet_info
@@ -345,7 +361,10 @@ impl Stream {
     Ok(value_2)
   }
 
-  pub fn seek(&mut self, to: SeekTo) -> Fallible<SeekedTo> {
+  pub fn seek(
+    &mut self,
+    to: SeekTo,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<SeekedTo> {
     let info = self
       .packet_info
       .ok_or(Error::SeekError(SeekErrorKind::Unseekable))?;

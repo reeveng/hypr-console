@@ -11,8 +11,8 @@ use crate::{
   ps::{encoding::PredefinedEncoding, string::Sid},
 };
 
-#[doc(inline)]
-pub use super::v1::{EncodingRange1 as Range1, EncodingSupplement as Supplement};
+pub type Range1 = super::v1::EncodingRange1;
+pub type Supplement = super::v1::EncodingSupplement;
 
 #[derive(Clone)]
 pub enum Encoding<'a> {

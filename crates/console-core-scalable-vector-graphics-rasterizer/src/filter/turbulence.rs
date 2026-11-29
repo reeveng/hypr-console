@@ -2,13 +2,13 @@
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use super::{Error, ImageRefMut};
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{
   fitted, index, nearest_f32_from_f64, toward_zero_i32, toward_zero_u8, wrapped,
 };
 use console_core_scalable_vector_graphics::filter::TurbulenceKind;
 use console_core_scalable_vector_graphics::{ApproxZeroUlps, StitchTilesAnswer, ZeroProximity};
-use console_core_size::Size;
 
 const RANDOM_MAX: i32 = 2_147_483_647;
 const INITIAL_RANDOM_MAX: u32 = 2_147_483_646;

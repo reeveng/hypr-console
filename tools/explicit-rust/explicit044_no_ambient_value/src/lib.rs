@@ -64,7 +64,7 @@
 //! `OnceLock`s became one value `main` holds and hands to the callback that
 //! could not find it, the empty profile became a field, and the wallpaper's
 //! two say-it-once flags became a `Told` handed in, which is the shape
-//! `console-cpu-boost` already had. One was a fifth crate quietly deciding what
+//! `console-central-processing-unit-boost` already had. One was a fifth crate quietly deciding what
 //! marks the top of this tree, and it now asks `console_repository` like the
 //! other four.
 //!

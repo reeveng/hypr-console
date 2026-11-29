@@ -4,7 +4,7 @@ use std::io::Write;
 use std::process::Stdio;
 
 use console_core_external_programs::Program;
-use console_panel::activity::Period;
+use console_panel_user_interface::activity::Period;
 
 use crate::Result;
 

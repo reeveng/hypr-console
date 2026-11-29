@@ -47,6 +47,7 @@
 use std::path::PathBuf;
 
 use console_core_never::Never;
+pub use console_events_wire::{Change, EventGroup};
 
 use crate::effect::{Command, Task};
 use crate::subscription::Timer;
@@ -64,26 +65,6 @@ pub enum Event<E> {
 }
 
 pub type Elapsed = std::time::Duration;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Change {
-  pub event_group: EventGroup,
-  pub text: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum EventGroup {
-  Compositor,
-  Sound,
-  Network,
-  Wifi,
-  Bluetooth,
-  Battery,
-  Notifications,
-  Units,
-  Player,
-  Path(PathBuf),
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answer {

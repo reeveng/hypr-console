@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use console_core_epub_files::{Epub, ReadError};
+use console_core_electronic_publication_files::{Epub, ReadError};
 use console_core_never::Never;
 use console_core_zip_files::{Entry, ZipError};
 
@@ -83,7 +83,7 @@ impl Archive {
 
   pub fn text(&self, name: &str) -> Result<String, BookError> {
     let bytes = self.extract(name)?;
-    let Ok(text) = console_core_epub_files::utf8_with_replacement(&bytes);
+    let Ok(text) = console_core_electronic_publication_files::utf8_with_replacement(&bytes);
 
     Ok(text.into_owned())
   }

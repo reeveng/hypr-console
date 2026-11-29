@@ -167,9 +167,11 @@ fn thumbnail(cache: &Path, bytes: &[u8]) -> io::Result<Option<Vec<u8>>> {
     None => return Ok(None),
   }
 
+  let Ok(cores) = console_operating_system_linux::cpu::cores();
   let decoded = console_pictures::decoded(
+    cores,
     &path,
-    console_core_size::Size {
+    console_core_geometry::Size {
       width: SIDE,
       height: SIDE,
     },
@@ -180,9 +182,10 @@ fn thumbnail(cache: &Path, bytes: &[u8]) -> io::Result<Option<Vec<u8>>> {
     None => return Ok(None),
   };
   let Ok(size_3) = pixels.size();
-  let Ok(quality) = console_core_jpeg_files::Quality::percent(QUALITY);
-  let jpeg = console_core_jpeg_files::encoded(
-    &console_core_jpeg_files::Picture {
+  let Ok(quality) =
+    console_core_joint_photographic_experts_group_files::Quality::percent(QUALITY);
+  let jpeg = console_core_joint_photographic_experts_group_files::encoded(
+    &console_core_joint_photographic_experts_group_files::Picture {
       size: size_3,
       bytes: pixels.bytes,
     },
@@ -228,7 +231,7 @@ fn local_album(album: &Album<'_>, folders: &BTreeMap<&Path, Option<&Key>>) -> Re
     .tracks
     .iter()
     .find_map(|song| {
-      let Ok(picture) = console_music_player::art::picture(&song.path);
+      let Ok(picture) = console_music_service::art::picture(&song.path);
 
       picture
     })

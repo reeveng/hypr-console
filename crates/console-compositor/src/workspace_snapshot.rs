@@ -59,7 +59,7 @@ pub fn capture_with(plan: QueryPlan) -> Result<Snapshot, Error> {
 }
 
 #[cfg_attr(
-  dylint_lib = "explicit039_no_reading_the_clock",
+  all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
   expect(
     explicit039_no_reading_the_clock,
     reason = "these observations measure the socket and decoder at the I/O boundary"
@@ -102,7 +102,7 @@ pub fn capture_at(at: &Path, plan: QueryPlan) -> Result<(Snapshot, Timing), Erro
 }
 
 #[cfg_attr(
-  dylint_lib = "explicit039_no_reading_the_clock",
+  all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
   expect(
     explicit039_no_reading_the_clock,
     reason = "each direct query is timed at its socket and decoder boundaries"

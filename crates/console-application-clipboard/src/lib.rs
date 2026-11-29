@@ -8,8 +8,10 @@ use console_core_internal_programs::{
   CLIPBOARD_COPY_PNG, CLIPBOARD_COPY_TEXT, CLIPBOARD_READ_TEXT,
 };
 use console_core_never::Never;
-use console_panel::card::{Card, Door};
-use console_panel::page::{ActionOutcome, Aside, Handler, Page, Row, Rows, Subject};
+use console_panel_user_interface::card::{Card, Door};
+use console_panel_user_interface::page::{
+  ActionOutcome, Aside, Handler, Page, Row, Rows, Subject,
+};
 use console_waiting::{Outcome, Ready, Schedule, until};
 
 mod copying;

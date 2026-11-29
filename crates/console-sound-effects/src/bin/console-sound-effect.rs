@@ -14,6 +14,9 @@ use console_sound_effects::catalogue::{EVERY, Sound};
 use console_sound_effects::preview;
 use console_sound_effects::{Degree, SoundEffects};
 
+#[path = "console-sound-effect/playback_graph.rs"]
+mod playback_graph;
+
 const LIST: Flag = Flag {
   spelling: "--list",
   takes: Takes::None,
@@ -32,10 +35,22 @@ const WATCH_GAIN: Flag = Flag {
   about: "show the live leveling and limiter gain in dB by PipeWire node",
 };
 
+const PREPARE_GRAPHS: Flag = Flag {
+  spelling: "--prepare-playback-graphs",
+  takes: Takes::None,
+  about: "install the filter-chain templates used by WirePlumber",
+};
+
 const COMMAND: Command = Command {
   name: "console-sound-effect",
   about: "play SOUND from the catalogue, unless sound effects are off on the Sound tab",
-  flags: &[LIST, PREPARE_GAIN_METER, WATCH_GAIN, preview::DRAIN],
+  flags: &[
+    LIST,
+    PREPARE_GAIN_METER,
+    WATCH_GAIN,
+    PREPARE_GRAPHS,
+    preview::DRAIN,
+  ],
   operands: Operands::Optional("SOUND"),
 };
 
@@ -52,6 +67,16 @@ fn main() -> ExitCode {
   };
 
   let Ok(draining) = line.presence(preview::DRAIN);
+  let Ok(graphs) = line.presence(PREPARE_GRAPHS);
+
+  match graphs {
+    Presence::Present => {
+      let Ok(status) = playback_graph::prepare();
+
+      return status;
+    }
+    Presence::Absent => {}
+  }
 
   match draining {
     Presence::Present => {

@@ -293,8 +293,8 @@ mod tests {
       let named = format!("a song.{ending}");
 
       assert_eq!(
-        console_music_player::library::playable(Path::new(&named)),
-        Ok(console_music_player::library::Playable::Yes),
+        console_music_service::library::playable(Path::new(&named)),
+        Ok(console_music_service::library::Playable::Yes),
         "downloads calls .{ending} a sound and the music player does not list it"
       );
     }

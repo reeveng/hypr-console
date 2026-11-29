@@ -2,7 +2,7 @@
 
 use alloc::{string::String, vec::Vec};
 use core::fmt::{self, Write};
-use types::BoundingBox;
+use font_types::BoundingBox;
 
 pub trait OutlinePen {
   #[cfg_attr(

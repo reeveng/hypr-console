@@ -1,6 +1,6 @@
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::index;
-use console_core_size::Size;
 
 use crate::alpha_runs::AlphaRun;
 use crate::blitter::{Blitter, CoverageBlitter, Mask, SpanBlitter};

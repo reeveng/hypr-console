@@ -4,7 +4,7 @@
 
 use std::cmp::Ordering;
 
-use console_core_audio_decoding_flac_and_vorbis_headers::vorbis::vorbis_channels_to_channels;
+use console_core_audio_decoding_free_lossless_audio_codec_and_vorbis_headers::vorbis::vorbis_channels_to_channels;
 use console_core_audio_decoding_interfaces::codecs::{CODEC_TYPE_VORBIS, CodecParameters};
 use console_core_audio_decoding_interfaces::errors::{Result, decode_error, unsupported_error};
 use console_core_audio_decoding_interfaces::meta::MetadataBuilder;

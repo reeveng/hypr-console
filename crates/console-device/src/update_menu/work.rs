@@ -10,7 +10,7 @@ use console_core_state_machine::{
 };
 use console_operating_system_linux::program_lifetime::{ProcessIdentity, forked};
 use console_operating_system_linux::program_runtime::commands::finished;
-use console_panel::frames::{self, Notice};
+use console_panel_user_interface::frames::{self, Notice};
 use console_program_contract::ExitStatus;
 use console_program_lifetime::{Insistence, threads};
 

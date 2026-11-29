@@ -9,7 +9,7 @@ use std::ops::{Bound, Range, RangeBounds};
 use bytemuck::AnyBitPattern;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use types::{BigEndian, FixedSize, Scalar};
+use font_types::{BigEndian, FixedSize, Scalar};
 
 use crate::array::{ComputedArray, VarLenArray};
 use crate::read::{ComputeSize, FontReadWithArgs, ReadError};

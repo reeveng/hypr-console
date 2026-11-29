@@ -35,7 +35,7 @@ use console_architecture::Architecture;
 use console_architecture::facts::{self, Fact, Kind, LIBRARY, Ownership, Target};
 use console_architecture::units::{SERVICE, SERVICE_SUFFIX, Started};
 use console_core_external_programs::Program;
-use console_core_ini_files::{Key, field};
+use console_core_initialization_files::{Key, field};
 use console_core_internal_programs::APPS;
 use console_core_never::Never;
 use console_test_stages::checking::{Body, Check, CheckResult, cannot, failed};

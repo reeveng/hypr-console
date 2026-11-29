@@ -97,7 +97,7 @@ pub(super) fn fix(name: &str, flags: &[String]) -> io::Result<()> {
         "--all-targets",
         "--all-features",
         "-p",
-        "console-core-video-decoding-av1",
+        "console-core-video-decoding-aomedia-video-1",
         "-p",
         "console-core-video-decoding-advanced-video-coding",
         "-p",
@@ -122,7 +122,7 @@ pub(super) fn fix(name: &str, flags: &[String]) -> io::Result<()> {
       "explicit014_no_index_slice/av1-transform-bounds.toml",
       &[
         "-p",
-        "console-core-video-decoding-av1",
+        "console-core-video-decoding-aomedia-video-1",
         "--lib",
         "--all-features",
       ],
@@ -133,7 +133,7 @@ pub(super) fn fix(name: &str, flags: &[String]) -> io::Result<()> {
       SHADOW_CONFIG,
       &[
         "-p",
-        "console-core-video-decoding-av1",
+        "console-core-video-decoding-aomedia-video-1",
         "--all-targets",
         "--all-features",
       ],

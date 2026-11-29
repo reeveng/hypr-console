@@ -31,8 +31,10 @@ impl Path {
   )]
   pub fn len(
     &self,
-  ) -> core::result::Result<::console_core_api_compatibility::NativeSize, console_core_never::Never>
-  {
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    console_core_never::Never,
+  > {
     Ok(self.verbs.len())
   }
 

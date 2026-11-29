@@ -33,9 +33,8 @@ pub struct Watching {
 }
 
 impl Watching {
-  pub fn record(&mut self, said: &str) -> Result<(), Never> {
+  pub fn record(&mut self, reading: Charge, levels: Levels) -> Result<(), Never> {
     let Ok(completed) = self.reap();
-    let reading = Charge::of(said)?;
     self.reading = reading;
 
     let charge = match reading.percent {
@@ -52,7 +51,6 @@ impl Watching {
       (None, None) => None,
     };
 
-    let levels = Levels::here()?;
     let said_2 = alert(levels, charge, reading.filling, told)?;
 
     let number = match said_2.told {
@@ -151,7 +149,7 @@ mod tests {
   #[test]
   fn a_machine_with_no_battery_is_left_alone() {
     let mut watching = Watching::default();
-    let Ok(()) = watching.record("");
+    let Ok(()) = watching.record(Charge::default(), Levels::default());
     assert!(watching.doing.is_none());
   }
 

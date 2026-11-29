@@ -17,7 +17,7 @@ use console_wallpaper::keeping::{
   Chosen, Going, Input, Observation, Rendered, Sun, WallpaperEffect, WallpaperEvent,
 };
 use console_wallpaper::units::UnixSeconds;
-use console_weather::conditions::{self, Weather};
+use console_weather_client::conditions::{self, Weather};
 
 type Failure = Box<dyn Error>;
 type Script = Expected<WallpaperEvent, WallpaperEffect>;

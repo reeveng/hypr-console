@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
 use console_core_places::Base;
-use console_panel::icons::Icon;
+use console_panel_user_interface::icons::Icon;
 use serde::{Deserialize, Serialize};
 
 use crate::settings::SettingsTab;

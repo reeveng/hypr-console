@@ -26,7 +26,7 @@ mod residue;
 mod setup;
 mod window;
 
-use console_core_audio_decoding_flac_and_vorbis_headers::vorbis::vorbis_channels_to_channels;
+use console_core_audio_decoding_free_lossless_audio_codec_and_vorbis_headers::vorbis::vorbis_channels_to_channels;
 use console_core_audio_decoding_interfaces::audio::{
   AsAudioBufferRef, AudioBuffer, AudioBufferRef,
 };
@@ -39,7 +39,7 @@ use console_core_audio_decoding_interfaces::errors::{Error, decode_error, unsupp
 use console_core_audio_decoding_interfaces::formats::Packet;
 use console_core_audio_decoding_interfaces::support_codec;
 use console_core_byte_streams::{BitReaderRtl, BufReader, FlagBit, ReadBitsRtl};
-use console_core_frequency_transforms::{TransformError as TransformFault, mdct::Imdct};
+use console_core_frequency_transforms::{TransformError, mdct::Imdct};
 use console_core_number_conversion::fitted;
 
 use codebook::{VorbisCodebook, ilog};
@@ -287,13 +287,13 @@ impl Decoder for VorbisDecoder {
     let Ok(long_size) = blocks.size(Block::Long);
     let imdct_short = match Imdct::new(short_half) {
       Ok(imdct) => imdct,
-      Err(TransformFault::Size | TransformFault::Spectrum | TransformFault::Output) => {
+      Err(TransformError::Size | TransformError::Spectrum | TransformError::Output) => {
         return unsupported_error("vorbis: no transform of the short block size");
       }
     };
     let imdct_long = match Imdct::new(long_half) {
       Ok(imdct) => imdct,
-      Err(TransformFault::Size | TransformFault::Spectrum | TransformFault::Output) => {
+      Err(TransformError::Size | TransformError::Spectrum | TransformError::Output) => {
         return unsupported_error("vorbis: no transform of the long block size");
       }
     };

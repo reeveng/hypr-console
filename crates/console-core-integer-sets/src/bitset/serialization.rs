@@ -12,7 +12,7 @@ use core::marker::PhantomData;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 
-use super::page::{Page as Bitmap, WIDTH};
+use super::page::WIDTH;
 use super::{PageStart, U32Set};
 use crate::Emptiness;
 
@@ -141,7 +141,7 @@ impl<'de> serde::Deserialize<'de> for U32Set {
         .0
         .get(at)
         .ok_or_else(|| serde::de::Error::custom("page index is out of bounds"))?;
-      let Ok(bitmap) = Bitmap::from_words(storage.storage);
+      let Ok(bitmap) = super::page::Page::from_words(storage.storage);
       let Ok(emptiness) = bitmap.is_empty();
 
       match emptiness {

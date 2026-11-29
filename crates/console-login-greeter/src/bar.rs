@@ -30,7 +30,9 @@ use crate::greeting::GreeterEvent;
 fn read(item: StatusItem) -> Result<Option<Reading>, Never> {
   match item {
     StatusItem::Sound => read_level(),
-    StatusItem::Battery | StatusItem::Bluetooth | StatusItem::Network => item.reading().map(Some),
+    StatusItem::Battery | StatusItem::Bluetooth | StatusItem::Network => item
+      .reading(console_operating_system_linux::battery::charge)
+      .map(Some),
   }
 }
 

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use console_core_finite_numbers::PositiveF32;
 use console_core_never::Never;
-use console_core_scalable_vector_graphics_values::{AspectRatio, Length, LengthUnit as Unit};
+use console_core_scalable_vector_graphics_values::{AspectRatio, Length, LengthUnit};
 
 use crate::{
   ApproxZeroUlps, Color, Group, Node, NonEmptyString, NonZeroF32, NonZeroRect, Opacity, Size,
@@ -229,8 +229,8 @@ fn filter_definition_region(
   state: &converter::State,
   bbox: Option<NonZeroRect>,
 ) -> Result<NonZeroRect, FilterReferenceFault> {
-  let Ok(offset) = Length::new(-10.0, Unit::Percent);
-  let Ok(extent) = Length::new(120.0, Unit::Percent);
+  let Ok(offset) = Length::new(-10.0, LengthUnit::Percent);
+  let Ok(extent) = Length::new(120.0, LengthUnit::Percent);
   let Ok(x) = resolve_number(node, AId::X, units, state, offset);
   let Ok(y) = resolve_number(node, AId::Y, units, state, offset);
   let Ok(width) = resolve_number(node, AId::Width, units, state, extent);

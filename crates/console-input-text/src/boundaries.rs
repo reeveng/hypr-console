@@ -6,7 +6,7 @@ use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_text_boundaries::{ClusterKind, UnicodeSegmentation};
 
-pub fn count(text: &str) -> Result<u32, Never> {
+pub fn grapheme_count(text: &str) -> Result<u32, Never> {
   let Ok(graphemes) = text.graphemes(ClusterKind::Extended);
 
   fitted(graphemes.count())

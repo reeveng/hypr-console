@@ -40,20 +40,20 @@ default = [
 no-std-float = ["console-core-curve-geometry/libm", "console-core-paths/no-std-float"]
 png-format = [
     "std",
-    "dep:console-core-png-files",
+    "dep:console-core-portable-network-graphics-files",
     "dep:console-core-atomic-writes",
 ]
-simd = ["dep:console-core-simd"]
-std = ["console-core-curve-geometry/std", "console-core-logging/std", "console-core-paths/std", "console-core-simd?/std"]
+simd = ["console-core-single-instruction-multiple-data/portable-lanes"]
+std = ["console-core-curve-geometry/std", "console-core-logging/std", "console-core-paths/std", "console-core-single-instruction-multiple-data/std"]
 
 [lib]
 name = "console_core_path_rasterizer"
 path = "src/lib.rs"
 
-[dependencies.console-core-api-compatibility]
-workspace = true
+[dependencies]
+console-core-geometry.workspace = true
 
-[dependencies.console-core-circle]
+[dependencies.console-core-application-programming-interface-compatibility]
 workspace = true
 
 [dependencies.console-core-curve-geometry]
@@ -72,17 +72,10 @@ version = "1"
 [dependencies.console-core-logging]
 workspace = true
 
-[dependencies.console-core-size]
+[dependencies.console-core-single-instruction-multiple-data]
 workspace = true
 
-[dependencies.console-core-point]
-workspace = true
-
-[dependencies.console-core-simd]
-workspace = true
-optional = true
-
-[dependencies.console-core-png-files]
+[dependencies.console-core-portable-network-graphics-files]
 workspace = true
 optional = true
 

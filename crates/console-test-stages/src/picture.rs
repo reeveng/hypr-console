@@ -46,7 +46,7 @@ pub struct Picture {
 impl Picture {
   pub fn read(path: &Path) -> Result<Self, Error> {
     let bytes = std::fs::read(path).map_err(|fault| Error::Read(path.to_path_buf(), fault))?;
-    let picture = console_core_png_files::decoded(&bytes)
+    let picture = console_core_portable_network_graphics_files::decoded(&bytes)
       .map_err(|fault| Error::NotAPicture(path.to_path_buf(), fault))?;
     let Size { width, height } = picture.size;
     let Ok(pixels) = picture.pixels();
@@ -222,8 +222,9 @@ mod tests {
 
     let fresh = console_core_temporary_directories::fresh(&format!("picture-{named}"))?;
     let at = fresh.join("picture.png");
-    let png =
-      console_core_png_files::encoded(&console_core_png_files::Picture { size, bytes: rgba })?;
+    let png = console_core_portable_network_graphics_files::encoded(
+      &console_core_portable_network_graphics_files::Picture { size, bytes: rgba },
+    )?;
 
     console_core_atomic_writes::whole(&at, &png)?;
 

@@ -10,8 +10,8 @@ use console_core_bitmap_font::legacy::BASIC_LEGACY;
 use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition};
 use console_kernel::interrupts::{Address, USER_SYSCALL};
 use console_kernel_handles::{
-  Boot, Bytes, CreatedProcess, HandleError, HandleValue, Kernel, MappingAccess, ProcessId, Right,
-  Rights,
+  Boot, ByteCount, CreatedProcess, HandleError, HandleValue, Kernel, MappingAccess, ProcessId,
+  Right, Rights,
 };
 
 use super::paging::{FRAME_ADDRESS, Frame, Task};
@@ -198,7 +198,7 @@ impl Session {
       root,
       root_job: job,
       executable_resource: _,
-    } = Kernel::boot_with_memory_backing(Bytes(262_144), Bytes(0), 0)?;
+    } = Kernel::boot_with_memory_backing(ByteCount(262_144), ByteCount(0), 0)?;
     let Ok(()) = frame.scrub();
     let Ok(physical) = frame.identity_address();
     // SAFETY: The boot reservation keeps this initialized page exclusively

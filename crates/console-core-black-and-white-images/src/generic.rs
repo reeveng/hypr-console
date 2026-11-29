@@ -1,8 +1,8 @@
 //! Generic regions: a bitmap decoded pixel by pixel from the ones around it, or in fax's coding.
 
-use console_core_fax_images::Color;
+use console_core_facsimile_images::Color;
 use console_core_geometry::Point;
-use console_core_mq_decoding::{Context, Decoder as Arithmetic};
+use console_core_mq_decoding::{Context, Decoder};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -201,7 +201,7 @@ pub(crate) struct Settings<'a> {
 
 pub(crate) fn decode(
   bitmap: &mut Bitmap,
-  arithmetic: &mut Arithmetic<'_>,
+  arithmetic: &mut Decoder<'_>,
   contexts: &mut [Context],
   settings: &Settings<'_>,
 ) -> Result<(), DecodeError> {
@@ -232,7 +232,7 @@ pub(crate) fn decode(
 
 fn decode_row(
   bitmap: &mut Bitmap,
-  arithmetic: &mut Arithmetic<'_>,
+  arithmetic: &mut Decoder<'_>,
   contexts: &mut [Context],
   with: (&Neighbourhood, &Settings<'_>),
   y: u32,
@@ -278,7 +278,7 @@ fn decode_row(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Coding {
   Mmr,
-  Arithmetic,
+  Decoder,
 }
 
 #[derive(Debug, Clone)]
@@ -317,7 +317,7 @@ pub(crate) fn parse<'a>(
   let mut info = RegionInfo::parse(reader)?;
   let flags = reader.byte()?;
   let coding = match flags & 1 {
-    0 => Coding::Arithmetic,
+    0 => Coding::Decoder,
     _ => Coding::Mmr,
   };
   let Ok(template) = Template::from_bits(flags.wrapping_shr(1));
@@ -327,7 +327,7 @@ pub(crate) fn parse<'a>(
   };
   let adaptive = match coding {
     Coding::Mmr => [Point { x: 0, y: 0 }; 4],
-    Coding::Arithmetic => {
+    Coding::Decoder => {
       let Ok(count) = template.adaptive_count();
 
       parse_adaptive(reader, count)?
@@ -370,10 +370,10 @@ pub(crate) fn decode_region(header: &Header<'_>) -> Result<Bitmap, DecodeError> 
     Coding::Mmr => {
       let _read = crate::mmr::decode(&mut bitmap, header.data)?;
     }
-    Coding::Arithmetic => {
+    Coding::Decoder => {
       let Ok(bits) = header.settings.template.context_bits();
       let mut contexts = arithmetic::contexts(bits)?;
-      let Ok(mut decoder) = Arithmetic::new(header.data);
+      let Ok(mut decoder) = Decoder::new(header.data);
 
       decode(&mut bitmap, &mut decoder, &mut contexts, &header.settings)?;
     }

@@ -104,7 +104,7 @@ use core::fmt;
 
 use console_core_never::Never;
 use console_kernel_handles::{
-  Budget, Bytes, Condition, CreatedProcess, HandleError, HandleValue, Kernel, Message,
+  Budget, ByteCount, Condition, CreatedProcess, HandleError, HandleValue, Kernel, Message,
   PolicyAction, ProcessId, Right, Rights,
 };
 
@@ -119,7 +119,7 @@ pub struct Tab(u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sandbox {
-  pub share: Bytes,
+  pub share: ByteCount,
   pub replace_as_executable: PolicyAction,
 }
 
@@ -127,7 +127,7 @@ pub struct Sandbox {
 pub struct Opening<'denied> {
   pub by: ProcessId,
   pub under: HandleValue,
-  pub share: Bytes,
+  pub share: ByteCount,
   pub denied: &'denied [Condition],
 }
 

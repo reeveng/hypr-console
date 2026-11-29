@@ -40,7 +40,7 @@ impl Hvar<'_> {
 #[cfg(test)]
 mod tests {
   use crate::{FontRef, TableProvider, tables::variations::DeltaSetIndexMap};
-  use types::{F2Dot14, Fixed, GlyphId};
+  use font_types::{F2Dot14, Fixed, GlyphId};
 
   #[test]
   fn advance_deltas() -> Result<(), crate::ReadError> {

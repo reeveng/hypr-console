@@ -189,7 +189,7 @@ fn kernel_usb(esp: &Path, extras: &[&str], lockfile: Lockfile) -> io::Result<()>
       .args([
         "--quiet",
         "-p",
-        "console-tasks",
+        "console-development-tasks",
         "--example",
         "kernel-usb",
         "--",

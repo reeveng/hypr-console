@@ -38,7 +38,7 @@ use console_core_atomic_writes::Stored;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_u64};
 use console_location::Coordinates;
-use console_weather::conditions::Weather;
+use console_weather_client::conditions::Weather;
 
 pub const HOLD_SECONDS: f64 = 2.0 * 60.0 * 60.0;
 

@@ -11,7 +11,7 @@ use skrifa::Tag;
 use skrifa::bitmap::{BitmapData, BitmapFormat};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::prelude::LocationRef;
-use skrifa::raw::TableProvider as _;
+use skrifa::raw::TableProvider;
 use skrifa::raw::types::BoundingBox;
 
 use crate::text::OPSZ;

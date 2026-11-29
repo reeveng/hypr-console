@@ -22,7 +22,7 @@ mod codec;
 mod demux;
 pub mod ebml;
 mod error;
-use console_core_matroska_blocks::identifiers as ids;
+use console_core_matroska_blocks::identifiers;
 mod meta;
 mod segment;
 #[cfg(test)]
@@ -44,5 +44,5 @@ pub use track::{
 };
 
 pub mod element_ids {
-  pub use crate::ids::*;
+  pub use crate::identifiers::*;
 }

@@ -168,7 +168,7 @@ impl Engine<'_> {
 #[cfg(test)]
 mod tests {
   use super::super::{super::zone::ZonePointer, Engine, MockEngine, math};
-  use raw::types::F26Dot6;
+  use read_fonts::types::F26Dot6;
 
   #[test]
   fn measure_ppem_and_point_size() -> Result<(), crate::TestFailure> {

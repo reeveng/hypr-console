@@ -11,9 +11,10 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use console_core_never::Never;
-use console_input_event_devices::{AbsoluteAxisCode, Device};
+use console_input_event_devices::AbsoluteAxisCode;
 use console_input_gamepad::capture::{Axis, Capabilities, Descriptor, ROLES};
 use console_input_gamepad::finding;
+use console_operating_system_linux::input::Device;
 
 #[derive(Debug)]
 struct Unread(std::io::Error);

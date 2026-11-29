@@ -4,7 +4,7 @@ use std::process::Command;
 
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_program_contract::{Command as EffectCommand, Executable};
+use console_program_contract::Executable;
 
 const SENDER: Program = Program::NotifySend;
 
@@ -93,13 +93,17 @@ impl Options<'_> {
     Ok(options)
   }
 
-  pub fn effect(self, summary: &str, body: Option<&str>) -> Result<EffectCommand, Never> {
+  pub fn effect(
+    self,
+    summary: &str,
+    body: Option<&str>,
+  ) -> Result<console_program_contract::Command, Never> {
     let Ok(mut arguments) = self.flags();
     arguments.push("--".to_string());
     arguments.push(summary.to_string());
     arguments.extend(body.map(str::to_string));
 
-    Ok(EffectCommand {
+    Ok(console_program_contract::Command {
       program: Executable::External(SENDER),
       arguments,
     })

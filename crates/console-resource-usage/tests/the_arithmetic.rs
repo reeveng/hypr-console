@@ -13,8 +13,7 @@ use std::error::Error;
 
 use console_core_never::Never;
 use console_resource_usage::{
-  Hours, Moment, Seconds, Sleep, WattHours, dump_program, of, restarts_in, serialize,
-  usage_between, watts,
+  Hours, Moment, Seconds, Sleep, WattHours, of, serialize, usage_between, watts,
 };
 
 struct Reading {
@@ -140,33 +139,6 @@ fn a_dump_vacuumed_away_is_not_a_crash() -> Result<(), Box<dyn Error>> {
   assert_eq!(used.crashed, Vec::new());
 
   Ok(())
-}
-
-#[test]
-fn a_dump_is_named_for_the_program_even_with_a_dot_in_its_name() {
-  let dump =
-    "core.beam\\x2esmp.1000.0f4b9cfa000e476db9e4e1bd6226413b.739458.1789841676000000.zst";
-
-  assert_eq!(dump_program(dump), Ok(Some("beam.smp".to_string())));
-  assert_eq!(
-    dump_program("core.kew.1000.0f4b.12.1789841676000000"),
-    Ok(Some("kew".to_string()))
-  );
-  assert_eq!(
-    dump_program("core.1000.0f4b.12.1789841676000000.zst"),
-    Ok(None)
-  );
-  assert_eq!(dump_program("notes.txt"), Ok(None));
-}
-
-#[test]
-fn only_the_units_that_restarted_are_counted() {
-  let said = "Id=seascape.service\nNRestarts=0\n\nId=default.target\n\nId=console-panels.service\nNRestarts=4\n";
-
-  assert_eq!(
-    restarts_in(said),
-    Ok(vec![("console-panels.service".to_string(), 4.0)])
-  );
 }
 
 #[test]

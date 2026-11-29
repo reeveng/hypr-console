@@ -6,8 +6,8 @@
 #![forbid(unsafe_code)]
 
 use console_core_never::Never;
-use console_core_operation_slots::{InsertError, OperationSlot as Slot, SlotEntry};
-use console_kernel_handles::{Bytes, ProcessId};
+use console_core_operation_slots::{InsertError, SlotEntry};
+use console_kernel_handles::{ByteCount, ProcessId};
 
 #[cfg_attr(
   dylint_lib = "explicit051_no_machine_width",
@@ -267,13 +267,13 @@ pub struct Begin {
   pub operation: OperationId,
   pub target: TargetId,
   pub replies_from: Source,
-  pub reserved: Bytes,
+  pub reserved: ByteCount,
 }
 
 struct Pending {
   correlation: Correlation,
   replies_from: Source,
-  reserved: Bytes,
+  reserved: ByteCount,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -290,16 +290,16 @@ pub struct Completion<T> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Settlement<T> {
   Ignored,
-  Complete { value: T, refund: Bytes },
+  Complete { value: T, refund: ByteCount },
 }
 
 pub struct OperationSlot {
-  pending: Slot<Pending>,
+  pending: console_core_operation_slots::OperationSlot<Pending>,
 }
 
 impl OperationSlot {
   pub const EMPTY: Self = {
-    let Ok(pending) = Slot::vacant((), 0);
+    let Ok(pending) = console_core_operation_slots::OperationSlot::vacant((), 0);
 
     Self { pending }
   };

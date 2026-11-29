@@ -75,7 +75,7 @@ pdf = [
 
 [dependencies]
 cssparser = { version = "0.38.0", default-features = false, features = ["fast_match_byte"], optional = true }
-data-url = { package = "console-core-urls", path = "../../crates/console-core-urls", optional = true }
+data-url = { package = "console-core-uniform-resource-locators", path = "../../crates/console-core-uniform-resource-locators", optional = true }
 fontique = { version = "0.12.0", default-features = false, features = ["system"], optional = true }
 image = { version = "0.25.10", default-features = false, features = ["jpeg"], optional = true }
 krilla = { version = "0.8.2", default-features = false, optional = true }

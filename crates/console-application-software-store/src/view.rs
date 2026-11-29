@@ -7,11 +7,12 @@ use console_core_color::palette::Wearing;
 use console_core_external_programs::Installed;
 use console_core_geometry::Size;
 use console_core_number_conversion::fitted;
-use console_panel::storefront::{
-  self, Catalogue, DetailActions, Dialog, DialogBody, Entry, Introduction, Link, Message, Search,
+use console_panel_user_interface::storefront::{
+  self, Catalogue, DetailActions, Dialog, DialogBody, Entry, Filters, Introduction, Link,
+  Message, Search,
 };
-use console_panel::ui::canvas::Interaction;
-use console_panel::ui::theme;
+use console_panel_user_interface::ui::canvas::Interaction;
+use console_panel_user_interface::ui::theme;
 
 use crate::catalogue::{Category, Package, Source};
 use crate::{
@@ -97,8 +98,12 @@ fn draw_catalogue(
     PageView::Browse | PageView::Installed => String::new(),
   };
   let Ok(search) = search(shop);
-  let Ok(filters) = filters();
-  let Ok(introduction) = introduction(shop, page, &rows, &filters);
+  let Ok(options) = category_links();
+  let filters = (page == PageView::Browse).then_some(Filters {
+    options: &options,
+    selected: Action::Category(shop.category),
+  });
+  let Ok(introduction) = introduction(shop, page, &rows);
   let Ok(problem) = search_notice(shop, page);
   let advisory = (shop.nix_available == Installed::No).then_some(Message {
     title: "Nixpkgs search is unavailable",
@@ -107,7 +112,7 @@ fn draw_catalogue(
   let Ok(selected) = shop.page.index();
   let Ok(scroll) = shop.scroll_position();
   let view = Catalogue {
-    header: console_panel::strip::Header {
+    header: console_panel_user_interface::strip::Header {
       title: "Console Store",
       tabs: &["Browse", "Installed"],
       selected,
@@ -117,6 +122,7 @@ fn draw_catalogue(
       close: Action::Close,
     },
     search,
+    filters,
     notice: None,
     status: &status,
     advisory,
@@ -208,9 +214,7 @@ fn search_subtitle(shop: &Shop, rows: &[Package]) -> Result<String, Infallible> 
   })
 }
 
-type Filters = [(Link<'static, Action>, i32); 5];
-
-fn filters() -> Result<Filters, Infallible> {
+fn category_links() -> Result<[(Link<'static, Action>, i32); 5], Infallible> {
   let [all, media, creative, everyday, developer] = Category::EVERY.map(|category| {
     let Ok(label) = category.title();
     Link {
@@ -219,28 +223,24 @@ fn filters() -> Result<Filters, Infallible> {
     }
   });
   Ok([
-    (all, 77),
-    (media, 73),
-    (creative, 91),
-    (everyday, 92),
-    (developer, 102),
+    (all, 70),
+    (media, 90),
+    (creative, 112),
+    (everyday, 120),
+    (developer, 128),
   ])
 }
 
-fn introduction<'a>(
+fn introduction(
   shop: &Shop,
   page: PageView,
   rows: &[Package],
-  filters: &'a Filters,
-) -> Result<Introduction<'a, Action>, Infallible> {
+) -> Result<Introduction<'static, Action>, Infallible> {
   match (page, rows) {
-    (PageView::Browse, _) => Ok(Introduction::Featured {
-      title: "Featured apps",
-      filters,
-      selected: Action::Category(shop.category),
-    }),
     (PageView::Search | PageView::Installed, []) => empty(shop, page),
-    (PageView::Search | PageView::Installed, _) => Ok(Introduction::None),
+    (PageView::Browse, _) | (PageView::Search | PageView::Installed, [_, ..]) => {
+      Ok(Introduction::None)
+    }
   }
 }
 
@@ -307,7 +307,7 @@ fn entry<'a>(
   let Ok(icon) = category.mark();
   let indicator = match local {
     Some(_) => "✓",
-    None => console_panel::marks::INTO,
+    None => console_panel_user_interface::marks::INTO,
   };
   Ok(Entry {
     title: &item.title,

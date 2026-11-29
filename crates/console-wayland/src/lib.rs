@@ -9,6 +9,7 @@ pub mod keyboard;
 pub mod memory;
 pub mod pointer;
 pub mod registry;
+pub mod scale;
 #[cfg(feature = "surface")]
 pub mod surface;
 pub mod waiting;

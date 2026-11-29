@@ -4,7 +4,7 @@ use crate::table_ref::{MinByteRange, TopLevelTable};
 use crate::{FontData, FontRead, ReadError};
 use console_core_never::Never;
 use core::ops::Range;
-use types::{BigEndian, Compatible, FixedSize, Tag, Version16Dot16};
+use font_types::{BigEndian, Compatible, FixedSize, Tag, Version16Dot16};
 
 #[derive(Clone, Copy, Default, bytemuck::AnyBitPattern)]
 #[repr(C)]

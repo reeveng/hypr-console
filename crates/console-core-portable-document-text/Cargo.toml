@@ -11,10 +11,10 @@ name = "console_core_portable_document_text"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-geometry.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-core-size.workspace = true
 
 [dependencies.console-core-portable-document-rasterizer]
 path = "../console-core-portable-document-rasterizer"

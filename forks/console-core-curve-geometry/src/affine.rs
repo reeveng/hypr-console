@@ -3,9 +3,7 @@
 
 //! Affine transforms.
 
-use console_core_point::Point as Coordinates;
-use console_core_size::Size as Dimensions;
-use console_core_transform::AffineTransform;
+use console_core_geometry::AffineTransform;
 use core::ops::{Mul, MulAssign};
 
 use crate::{Point, Rect, Vec2};
@@ -64,7 +62,7 @@ impl Affine {
     /// with different scale values for x and y
     #[inline(always)]
     pub const fn scale_non_uniform(s_x: f64, s_y: f64) -> Affine {
-        let Ok(transform) = AffineTransform::scale(Dimensions { width: s_x, height: s_y });
+        let Ok(transform) = AffineTransform::scale(console_core_geometry::Size { width: s_x, height: s_y });
         Self(transform)
     }
 
@@ -111,7 +109,7 @@ impl Affine {
     #[inline(always)]
     pub fn translate<V: Into<Vec2>>(p: V) -> Affine {
         let p = p.into();
-        let Ok(transform) = AffineTransform::translate(Coordinates { x: p.x, y: p.y });
+        let Ok(transform) = AffineTransform::translate(console_core_geometry::Point { x: p.x, y: p.y });
         Self(transform)
     }
 

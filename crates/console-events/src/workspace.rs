@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::num::NonZeroU16;
+use std::ops::ControlFlow;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -13,15 +14,16 @@ use console_actor::{Actor, Booted, Completions, Scope, boot_buffered};
 use console_compositor::socket::{self, Socket};
 use console_compositor::workspace_snapshot::{self, QueryPlan, Snapshot};
 use console_concurrency::Latest;
+use console_core_effect::{Cause, Clock, Exit, LiveClock, acquire_release};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
-use console_core_reconnect::{Round, keep};
+use console_core_reconnect::{Round, Wait, retry_with};
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
-use console_waiting::latch;
+use console_operating_system_linux::latch;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
-use crate::ipc::{self, Workspace};
+use crate::ipc::Workspace;
 
 const INPUT_BYTES: u64 = 16 << 10;
 const TRANSITION_TIME: Duration = Duration::from_secs(1);
@@ -200,7 +202,6 @@ struct Captured {
 
 pub(crate) struct Subscription {
   pub(crate) updates: Receiver<Published>,
-  _running: File,
 }
 
 pub(crate) struct Published {
@@ -217,7 +218,7 @@ struct Work {
 
 struct Driver {
   actor: Actor<Source>,
-  _scope: Scope,
+  scope: Scope,
   completions: Completions<(), Effect>,
   work: Work,
   updates: SyncSender<Published>,
@@ -226,7 +227,9 @@ struct Driver {
 }
 
 impl Subscription {
-  pub(crate) fn start(wake: File) -> Result<Self, Box<dyn std::error::Error>> {
+  pub(crate) fn start(
+    wake: File,
+  ) -> Result<(Self, crate::sources::Worker), Box<dyn std::error::Error>> {
     let (tell, updates) = sync_channel(4);
     let stop = latch::pipe()?;
     let Booted {
@@ -235,30 +238,63 @@ impl Subscription {
       effects: _initial,
     } = boot_buffered::<Source>((), NonZeroU16::MIN)?;
     let Ok(completions) = Completions::new(NonZeroU16::MIN);
-    let work = Work::start()?;
-    let mut driver = Driver {
+    let work = match Work::start() {
+      Ok(work) => work,
+      Err(fault) => {
+        let Ok(()) = scope.close();
+
+        return Err(Box::new(fault));
+      }
+    };
+    let driver = Driver {
       actor,
-      _scope: scope,
+      scope,
       completions,
       work,
       updates: tell,
       wake,
       stopping: stop.waiting,
     };
-    let Ok(()) = keep(move || {
-      let Ok(round) = driver.round();
+    let Ok(clock) = LiveClock::started();
+    let Ok(running) = crate::sources::Worker::new(stop.saying, move || {
+      let Ok(resource) = acquire_release(
+        |_: &mut ()| Ok(driver),
+        |held: Driver, _exit: &Exit<(), crate::ipc::Error>| held.close(),
+      );
+      let ended = resource.scoped(&mut (), |_, source| source.run(&clock));
 
-      round
+      match ended {
+        Exit::Success(()) => Exit::Success(()),
+        Exit::Failure(cause) => {
+          let Ok(mapped) = cause.map_error(io::Error::other);
+
+          Exit::Failure(mapped)
+        }
+      }
     });
 
-    Ok(Self {
-      updates,
-      _running: stop.saying,
-    })
+    Ok((Self { updates }, running))
   }
 }
 
 impl Work {
+  fn close(self) -> Result<(), crate::ipc::Error> {
+    let Self {
+      capture,
+      captured,
+      ready,
+      worker,
+    } = self;
+    drop(capture);
+    drop(captured);
+    let finished = worker
+      .close()
+      .map_err(|_failed| io::Error::other("workspace snapshot capture worker failed"));
+    drop(ready);
+
+    finished.map_err(crate::ipc::Error::from)
+  }
+
   fn start() -> io::Result<Self> {
     let ready = latch::pipe()?;
     let (capture, tasks) = sync_channel::<Capture>(1);
@@ -317,6 +353,43 @@ enum Turn {
 }
 
 impl Driver {
+  #[must_use]
+  #[cfg_attr(
+    dylint_lib = "explicit002_infallible_result",
+    expect(
+      explicit002_infallible_result,
+      reason = "the workspace source records its interruption and release through Exit"
+    )
+  )]
+  fn run(&mut self, clock: &impl Clock) -> Exit<(), crate::ipc::Error> {
+    let Ok(ended) = retry_with(
+      self,
+      |worker| match worker.round() {
+        Ok(Round::Another) => ControlFlow::Continue(()),
+        Ok(Round::Finished) => ControlFlow::Break(Ok(())),
+      },
+      || clock.elapsed(),
+      |worker, gap| match crate::ipc::wait_for_stop(&worker.stopping, gap) {
+        Ok(Wait::Elapsed) => ControlFlow::Continue(()),
+        Ok(Wait::Interrupted) => ControlFlow::Break(Err(Cause::Interrupt)),
+        Err(fault) => ControlFlow::Break(Err(Cause::Fail(fault))),
+      },
+    );
+
+    match ended {
+      Some(Err(cause)) => Exit::Failure(cause),
+      Some(Ok(())) | None => Exit::Success(()),
+    }
+  }
+
+  fn close(self) -> Result<(), crate::ipc::Error> {
+    let Self { scope, work, .. } = self;
+    let captured = work.close();
+    let Ok(()) = scope.close();
+
+    captured
+  }
+
   fn round(&mut self) -> Result<Round, Never> {
     let mut stop = [PollFd::new(&self.stopping, PollFlags::IN)];
     let immediately = Timespec {
@@ -490,10 +563,10 @@ impl Driver {
   }
 
   #[cfg_attr(
-    dylint_lib = "explicit039_no_reading_the_clock",
+    all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
     expect(
       explicit039_no_reading_the_clock,
-      reason = "publication records the observation time at the driver's I/O edge"
+      reason = "publication observes the current time at the driver I/O boundary"
     )
   )]
   fn run_effects(
@@ -515,7 +588,7 @@ impl Driver {
       match effect {
         Effect::Connect => {
           let path = socket::socket(Socket::Events)?;
-          let stream = ipc::connected(&path)?;
+          let stream = console_operating_system_linux::unix_stream::connect(&path)?;
           stream.set_nonblocking(true)?;
           connected = Some(stream);
         }

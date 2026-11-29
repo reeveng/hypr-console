@@ -7,8 +7,8 @@ use console_core_geometry::Size;
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
-use console_panel::ui::painting::Frame;
-use console_panel::ui::surface::Visible;
+use console_panel_user_interface::ui::painting::Frame;
+use console_panel_user_interface::ui::surface::Visible;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Redraw {

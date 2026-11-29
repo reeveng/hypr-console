@@ -19,7 +19,7 @@ console-core-never.workspace = true
 console-core-places.workspace = true
 console-core-state-machine.workspace = true
 console-events.workspace = true
-console-panel.workspace = true
+console-panel-user-interface.workspace = true
 console-program-contract.workspace = true
 
 [lints]

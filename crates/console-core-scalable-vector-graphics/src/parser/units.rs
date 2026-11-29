@@ -1,4 +1,4 @@
-use console_core_scalable_vector_graphics_values::{Length, LengthUnit as Unit};
+use console_core_scalable_vector_graphics_values::{Length, LengthUnit};
 
 use super::converter;
 use super::svgtree::{AId, SvgNode};
@@ -17,25 +17,25 @@ pub(crate) fn convert_length(
     ::console_core_number_conversion::nearest_f32_from_f64(length.number);
 
   Ok(match length.unit {
-    Unit::None | Unit::Px => n,
-    Unit::Em => {
+    LengthUnit::None | LengthUnit::Px => n,
+    LengthUnit::Em => {
       n * ({
         let Ok(explicit_value) = resolve_font_size(node, state);
         explicit_value
       })
     }
-    Unit::Ex => {
+    LengthUnit::Ex => {
       n * ({
         let Ok(explicit_value) = resolve_font_size(node, state);
         explicit_value
       }) / 2.0
     }
-    Unit::Inches => n * dpi,
-    Unit::Cm => n * dpi / 2.54,
-    Unit::Mm => n * dpi / 25.4,
-    Unit::Pt => n * dpi / 72.0,
-    Unit::Pc => n * dpi / 6.0,
-    Unit::Percent => match object_units {
+    LengthUnit::Inches => n * dpi,
+    LengthUnit::Cm => n * dpi / 2.54,
+    LengthUnit::Mm => n * dpi / 25.4,
+    LengthUnit::Pt => n * dpi / 72.0,
+    LengthUnit::Pc => n * dpi / 6.0,
+    LengthUnit::Percent => match object_units {
       Units::ObjectBoundingBox => n / 100.0,
       Units::UserSpaceOnUse => {
         let Ok(base) = viewport_extent(aid, state);
@@ -153,15 +153,15 @@ fn font_size_for_node(
       let Ok(number) = console_core_number_conversion::nearest_f32_from_f64(length_2.number);
 
       match length_2.unit {
-        Unit::None | Unit::Px => number,
-        Unit::Em => number * inherited.0,
-        Unit::Ex => number * inherited.0 / 2.0,
-        Unit::Inches => number * dpi,
-        Unit::Cm => number * dpi / 2.54,
-        Unit::Mm => number * dpi / 25.4,
-        Unit::Pt => number * dpi / 72.0,
-        Unit::Pc => number * dpi / 6.0,
-        Unit::Percent => number * inherited.0 * 0.01,
+        LengthUnit::None | LengthUnit::Px => number,
+        LengthUnit::Em => number * inherited.0,
+        LengthUnit::Ex => number * inherited.0 / 2.0,
+        LengthUnit::Inches => number * dpi,
+        LengthUnit::Cm => number * dpi / 2.54,
+        LengthUnit::Mm => number * dpi / 25.4,
+        LengthUnit::Pt => number * dpi / 72.0,
+        LengthUnit::Pc => number * dpi / 6.0,
+        LengthUnit::Percent => number * inherited.0 * 0.01,
       }
     }
     None => {

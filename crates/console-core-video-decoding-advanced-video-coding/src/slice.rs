@@ -164,7 +164,7 @@ pub struct SliceHeader {
   pub slice_beta_offset_div2: i32,
   pub slice_group_change_cycle: u32,
 
-  pub header_bits: ::console_core_api_compatibility::NativeSize,
+  pub header_bits: ::console_core_application_programming_interface_compatibility::NativeSize,
 }
 
 const MAX_REFERENCE_COMMANDS: u8 = 66;

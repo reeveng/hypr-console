@@ -73,8 +73,10 @@ impl<'a> Dict<'a> {
   )]
   pub fn len(
     &self,
-  ) -> core::result::Result<::console_core_api_compatibility::NativeSize, console_core_never::Never>
-  {
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    console_core_never::Never,
+  > {
     let Ok(offsets) = self.offsets();
 
     Ok(offsets.map_or(0, FixedMap::len))

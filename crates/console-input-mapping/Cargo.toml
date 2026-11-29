@@ -10,8 +10,8 @@ name = "mapping-panel"
 path = "src/bin/mapping-panel.rs"
 
 [[bin]]
-name = "console-asking"
-path = "src/bin/console-asking.rs"
+name = "console-input-binding-prompt"
+path = "src/bin/console-input-binding-prompt.rs"
 
 [dependencies]
 console-core-bytes = { workspace = true, features = ["alloc"] }
@@ -30,7 +30,7 @@ console-core-external-programs.workspace = true
 console-input-bindings.workspace = true
 console-input-gamepad.workspace = true
 console-input-focus.workspace = true
-console-panel.workspace = true
+console-panel-user-interface.workspace = true
 console-button-guide.workspace = true
 console-onscreen.workspace = true
 console-core-color.workspace = true

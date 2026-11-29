@@ -50,8 +50,8 @@ LL |     let length: usize = data.len();
 error: `usize` is as wide as the machine, and the source never says how wide that is
   --> $DIR/private.rs:11:15
    |
-LL |     let held: console_core_api_compatibility::NativeSize = length;
-   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+LL |     let held: console_core_application_programming_interface_compatibility::NativeSize = length;
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
    = help: say the width: `u32` or `u64` for a count or a position, `i64` for a signed one. Where a library hands a `usize` over or wants one back, meet it there with a named conversion (`console_core_number_conversion::fitted`) and hold the quantity at the width it has
 

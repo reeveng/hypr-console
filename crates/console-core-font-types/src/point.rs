@@ -221,8 +221,8 @@ where
   }
 }
 
-impl<T> From<console_core_point::Point<T>> for Point<T> {
-  fn from(point: console_core_point::Point<T>) -> Self {
+impl<T> From<console_core_geometry::Point<T>> for Point<T> {
+  fn from(point: console_core_geometry::Point<T>) -> Self {
     Self {
       x: point.x,
       y: point.y,
@@ -230,7 +230,7 @@ impl<T> From<console_core_point::Point<T>> for Point<T> {
   }
 }
 
-impl<T> From<Point<T>> for console_core_point::Point<T> {
+impl<T> From<Point<T>> for console_core_geometry::Point<T> {
   fn from(point: Point<T>) -> Self {
     Self {
       x: point.x,

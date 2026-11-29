@@ -29,7 +29,7 @@ Type=oneshot
 # the next boot still wants the menu, because the menu is the only way back out
 # of one: Limine remembers the last entry booted and would otherwise return to
 # the snapshot, silently, for good.
-ExecCondition=/usr/bin/sh -c 'test "$(/usr/bin/findmnt -no FSROOT /)" = /@'
+ExecCondition=/usr/local/bin/console ordinary-root
 ExecStart=/usr/bin/bootctl set-timeout-oneshot menu-disabled
 # And the newest generation is good: it came up, so no later boot goes back
 # from it, and a way back armed on this try is taken back.

@@ -13,7 +13,7 @@
 //! The interpreter still owns document loading and rendering faults. Missing pages produce no
 //! text. Callers that isolate interpreter panics can keep doing so around extraction.
 
-use console_core_size::Size;
+use console_core_geometry::Size;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -1315,7 +1315,7 @@ fn spacing_between(
 mod tests {
   use super::*;
   use console_core_number_conversion::fixed_index;
-  use std::fmt::Write as _;
+  use std::fmt::Write;
 
   struct VerticalTextFixture<'a> {
     encoding: &'a str,

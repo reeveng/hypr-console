@@ -2,11 +2,11 @@
 //! clamping, for unscaled (step 16) and scaled references.
 
 use console_core_geometry::Point;
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
 use console_core_pixel_buffers::{RowLayout, RowLayoutError, copy_clamped_window};
-use console_core_simd::Simd;
-use console_core_size::Size;
+use console_core_single_instruction_multiple_data::Simd;
 use console_core_video_interpolation::{
   FilterTaps, TapSpanOutsideSource, convolve8, filter_8tap_u16_row, round_shift,
 };

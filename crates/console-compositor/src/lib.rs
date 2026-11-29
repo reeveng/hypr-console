@@ -75,10 +75,10 @@
 use std::fmt;
 use std::process::Command;
 
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, toward_zero_u32};
 use console_core_screen_orientation::Transform;
-use console_core_size::Size;
 use console_core_text_encodings::decode;
 use console_core_words::Words;
 
@@ -98,6 +98,7 @@ pub mod socket;
 pub mod theme_borders;
 #[cfg(feature = "toplevel-mapping")]
 pub mod thumbnails;
+mod tile_position;
 #[cfg(feature = "toplevel-mapping")]
 mod toplevel_mapping;
 pub mod workspace_snapshot;
@@ -329,6 +330,12 @@ pub fn ask_with<Q: Question>(command: Command, _question: Q) -> Result<Q::Reply,
     read_json(&said).map_err(|fault| HyprctlError::Parse(Q::ASKED, fault))?;
 
   Q::said(value)
+}
+
+pub fn query_live_text(query: Query) -> Result<String, HyprctlError> {
+  let Ok(command) = console_core_external_programs::Program::Hyprctl.command();
+
+  query_text(command, query)
 }
 
 pub fn query_text(command: Command, query: Query) -> Result<String, HyprctlError> {
@@ -1050,16 +1057,8 @@ impl TileChange {
         format!("hl.dsp.window.resize({{ x = {x}, y = {y}, relative = true }})")
       }
       Self::Place { column, edge } => {
-        let side = match column {
-          TileColumn::Left => "left",
-          TileColumn::Right => "right",
-        };
-        let split = match edge {
-          TileEdge::Above => "u",
-          TileEdge::Below => "d",
-        };
-        let script = include_str!("lua/tile_position.lua");
-        format!("({script})('{side}', '{split}')")
+        let Ok(dispatcher) = tile_position::dispatcher(column, edge);
+        dispatcher
       }
       Self::MoveToRoot => "hl.dsp.layout('movetoroot')".to_owned(),
       Self::ToggleSplit => "hl.dsp.layout('togglesplit')".to_owned(),
@@ -1081,10 +1080,8 @@ pub enum Action {
 
 impl Action {
   pub fn dispatch(self) -> Result<DispatchResult, Never> {
-    let Ok(lua) = self.dispatcher();
-
     match self {
-      Action::Tile(TileChange::Place { .. }) => request(Request::Script, &format!("({lua})()")),
+      Action::Tile(TileChange::Place { column, edge }) => tile_position::place(column, edge),
       Action::MoveWorkspace { .. }
       | Action::Focus(_)
       | Action::Tile(
@@ -1094,7 +1091,11 @@ impl Action {
         | TileChange::ToggleSplit,
       )
       | Action::CloseWindow
-      | Action::ToggleFullscreen => request(Request::Dispatch, &lua),
+      | Action::ToggleFullscreen => {
+        let Ok(lua) = self.dispatcher();
+
+        request(Request::Dispatch, &lua)
+      }
     }
   }
 

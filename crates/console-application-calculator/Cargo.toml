@@ -14,13 +14,17 @@ name = "console-application-calculator"
 path = "src/bin/calculator.rs"
 
 [dependencies]
+console-application-calculator-configuration.workspace = true
 console-core-arguments.workspace = true
 console-core-finite-numbers.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-state-machine.workspace = true
 console-core-words.workspace = true
-console-panel.workspace = true
+console-panel-user-interface.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+console-operating-system-linux.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true

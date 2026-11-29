@@ -40,7 +40,7 @@ use console_program_contract::{
   Answer, Change, Effect, Elapsed, Event, EventGroup, Exit, Fork, JobId, JobOwner, Subscription,
   Task, Timer,
 };
-use console_weather::conditions::{self, Weather};
+use console_weather_client::conditions::{self, Weather};
 
 use crate::choose::{self, Outside, Picture, Selection, Turn, Wanted};
 use crate::covered::{self, Covered, Worth};

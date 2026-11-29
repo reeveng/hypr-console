@@ -115,7 +115,7 @@ pub fn find_unit_quad_roots(
   b: f32,
   c: f32,
   roots: &mut [NormalizedF32Exclusive; 3],
-) -> Result<console_core_api_compatibility::NativeSize, Never> {
+) -> Result<console_core_application_programming_interface_compatibility::NativeSize, Never> {
   let Ok(count) = quadratic_roots(
     QuadraticPolynomial {
       quadratic: a,

@@ -9,7 +9,7 @@ use alloc::{vec, vec::Vec};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{checked_index, index, indices, wrapped};
-use console_core_simd::Simd;
+use console_core_single_instruction_multiple_data::Simd;
 
 const ONE: u16 = 256;
 const OPAQUE_ALPHA: u8 = 255;

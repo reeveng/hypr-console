@@ -2,4 +2,7 @@
 
 pub mod place;
 pub mod subscription;
-pub mod wire;
+
+pub mod wire {
+  pub use console_events_wire::*;
+}

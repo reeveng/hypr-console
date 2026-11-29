@@ -9,8 +9,8 @@
 //!
 //! Cargo says what it is doing as it does it -- a line per crate it starts --
 //! so the apply reads those as they go past and moves the strip on each one.
-//! The line is read through `console_how_far::plain`, because cargo is asked for color
-//! when a person is watching and the word it is being read for arrives wrapped
+//! The line is read through `console_terminal_progress::plain`, because Cargo
+//! emits color when a person is watching and the word being read arrives wrapped
 //! in escapes on exactly the runs where someone is looking at the bar.
 //!
 //! # Why it does not count toward a total
@@ -37,7 +37,7 @@ pub const A_TICK: f64 = 1.0 / 6.0;
 pub const PACE: f64 = 20.0;
 
 pub fn names_a_crate(line: &str) -> Result<Names, Never> {
-  let Ok(plain) = console_how_far::plain(line);
+  let Ok(plain) = console_terminal_progress::plain(line);
 
   let rest = match plain.trim_start().strip_prefix("Compiling ") {
     Some(rest) => rest,
@@ -80,8 +80,10 @@ mod tests {
   #[test]
   fn the_line_that_says_a_crate_has_been_started_is_the_one_that_is_counted() {
     assert_eq!(
-      names_a_crate("   Compiling console-panel v0.1.0 (/etc/console/crates/console-panel)"),
-      Ok(Names::ACrate("console-panel".to_string()))
+      names_a_crate(
+        "   Compiling console-panel-user-interface v0.1.0 (/etc/console/crates/console-panel-user-interface)"
+      ),
+      Ok(Names::ACrate("console-panel-user-interface".to_string()))
     );
     assert_eq!(
       names_a_crate("Compiling serde v1.0.0"),
@@ -106,8 +108,10 @@ mod tests {
   #[test]
   fn a_crate_started_in_color_is_the_same_crate() {
     assert_eq!(
-      names_a_crate("\u{1b}[0m\u{1b}[1m\u{1b}[32m   Compiling\u{1b}[0m console-panel v0.1.0"),
-      Ok(Names::ACrate("console-panel".to_string())),
+      names_a_crate(
+        "\u{1b}[0m\u{1b}[1m\u{1b}[32m   Compiling\u{1b}[0m console-panel-user-interface v0.1.0"
+      ),
+      Ok(Names::ACrate("console-panel-user-interface".to_string())),
       "cargo colors its own output and the line stopped being read"
     );
   }

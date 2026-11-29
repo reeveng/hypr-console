@@ -10,7 +10,7 @@
 
 use std::process::ExitCode;
 
-use console_panel::card::{App, open_app};
+use console_panel_user_interface::card::{App, open_app};
 
 fn main() -> ExitCode {
   let asked: Vec<String> = std::env::args().skip(1).collect();

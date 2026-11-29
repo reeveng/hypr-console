@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use console_core_external_programs::Program;
 use console_events::again::Worth;
-use console_panel::page::{ButtonStyle, Subject};
+use console_panel_user_interface::page::{ButtonStyle, Subject};
 use console_program_contract::Command;
 
 use super::*;
@@ -142,7 +142,7 @@ fn saved(id: u64, result: std::io::Result<()>) -> Result<Request, Never> {
 }
 
 fn play_album(start: &AlbumStart, showing: &dyn Showing) -> Result<(), Never> {
-  use console_music_player::library::{AlbumQueue, album_argument};
+  use console_music_service::library::{AlbumQueue, album_argument};
 
   let folder = folder()?;
   let songs = visible_songs(&folder)?;
@@ -181,7 +181,7 @@ fn task(
   job: Job,
 ) -> Result<(), Never> {
   let destination = held.clone();
-  let Ok(work) = console_panel::tasks::Task::of(command);
+  let Ok(work) = console_panel_user_interface::tasks::Task::of(command);
   let Ok(attributed) = work.from_application(console_notifications::Application("Music Library"));
   let Ok(with_completion) = attributed.then(move |answer| {
     let Ok(effects) = decided(
@@ -675,7 +675,7 @@ fn trash_track(
   };
   let Ok(url) = review::key(&absolute);
   let Ok(command) = console_gio::trash_command(&[url]);
-  let Ok(task) = console_panel::tasks::Task::of(command);
+  let Ok(task) = console_panel_user_interface::tasks::Task::of(command);
   let Ok(attributed) = task.from_application(application);
   let Ok(trashing) = attributed.then(|answer| match &answer.status {
     ExitStatus::Success => Ok(None),

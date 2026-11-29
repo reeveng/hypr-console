@@ -23,7 +23,7 @@ use console_core_never::Never;
 
 use crate::units::Fraction;
 use console_core_number_conversion::{Float, fitted, index, toward_zero_u64};
-use console_panel::icons::Icon;
+use console_panel_user_interface::icons::Icon;
 
 pub const STEP: u64 = 5;
 
@@ -319,8 +319,8 @@ mod tests {
     let Ok(buttons) = console_core_number_conversion::fitted::<_, i32>(SPEEDS.len());
     let across = buttons
       .saturating_add(1)
-      .saturating_mul(console_panel::strip::ANSWER);
-    let Ok(card) = console_panel::shape::part_of(1024);
+      .saturating_mul(console_panel_user_interface::strip::ANSWER);
+    let Ok(card) = console_panel_user_interface::shape::part_of(1024);
 
     assert!(
       across < card,

@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::{Moment, Seconds, WattHours};
 
-pub(super) const MAX_RECORD_BYTES: u64 = 1_048_576;
+pub const MAX_RECORD_BYTES: u64 = 1_048_576;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

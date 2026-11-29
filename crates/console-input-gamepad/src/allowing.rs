@@ -1,486 +1,317 @@
-//! Letting this machine make input devices without being root.
-//!
-//! Only the slower half of the tests needs this, and only on the machine the
-//! tests run on. The handheld is not touched by any of it: `just test` runs
-//! without it and covers what the daemons decide, and what this buys is the
-//! other half, where the devices are ones the kernel really published.
-//!
-//! Every step is asked before the next one is taken, which is `set -e` said in
-//! a way that can be pressed. The one exception is the group, which is allowed
-//! to fail: a machine with no `SUDO_USER` and no login name is one no one can
-//! be added for, and that is not a reason for the udev rule to have not been
-//! written.
-//!
-//! The last thing it does is ask for `/dev/uinput` and print what came back,
-//! because a rule that was written is not the same as a device that took it,
-//! and that listing is the only place a person can tell the two apart.
+//! The privileged operation for configuring uinput on a development machine.
 
-use console_core_bytes::Bytes;
-use console_core_external_programs::Program as ExternalProgram;
+use std::ffi::OsStr;
+use std::fmt;
+use std::fs::Permissions;
+use std::io;
+use std::num::NonZeroU32;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Stdio};
+use std::time::Duration;
+
+use console_core_atomic_writes::{Unwritten, whole_with_permissions};
+use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_core_state_machine::{Machine, Queue, Transition};
-use console_program_contract::{Command, Effect, Event, Exit, ExitStatus, FileWrite};
+use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
+use console_waiting::{Schedule, clock::LiveClock, until_some_handed_on_result};
 
-pub const MODULE: &str = "/etc/modules-load.d/uinput.conf";
+const MODULE: &str = "/etc/modules-load.d/uinput.conf";
+const RULE: &str = "/etc/udev/rules.d/99-uinput.rules";
+pub const DEVICE: &str = "/dev/uinput";
+const COMMAND_TIME: Duration = Duration::from_secs(30);
+const REAP_TIME: Duration = Duration::from_secs(1);
 
-pub const RULE: &str = "/etc/udev/rules.d/99-uinput.rules";
+const RULED: &str = "KERNEL==\"uinput\", SUBSYSTEM==\"misc\", TAG+=\"uaccess\", GROUP=\"input\", MODE=\"0660\", OPTIONS+=\"static_node=uinput\"\n";
 
-pub const RULED: &str = "\
-# /dev/uinput belongs to root and nothing else, which means a test that makes
-# an input device has to be root too. uaccess hands it to whoever is logged in
-# at the seat, the same way a sound card or a webcam is handed over, and the
-# group is the fallback for a session logind does not count as one.
-KERNEL==\"uinput\", SUBSYSTEM==\"misc\", TAG+=\"uaccess\", GROUP=\"input\", MODE=\"0660\", OPTIONS+=\"static_node=uinput\"
-";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Whoever {
-  Root,
-  Someone,
+#[derive(Debug)]
+pub enum InstallError {
+  NeedsRoot,
+  InvalidCaller,
+  MissingAclTool(io::Error),
+  Write(Unwritten),
+  Start(Program, io::Error),
+  Wait(Program, io::Error),
+  TimedOut(Program),
+  StopTimedOut(Program, io::Error),
+  Command(Program, ExitStatus),
 }
 
-impl Whoever {
-  pub fn of(uid: Option<&str>) -> Result<Self, Never> {
-    Ok(match uid {
-      Some("0") => Whoever::Root,
-      Some(_) | None => Whoever::Someone,
-    })
-  }
-}
+impl fmt::Display for InstallError {
+  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::NeedsRoot => to.write_str("the installer requires root privileges"),
+      Self::InvalidCaller => to.write_str("sudo supplied an invalid caller UID"),
+      Self::MissingAclTool(fault) => write!(to, "could not use /usr/bin/setfacl: {fault}"),
+      Self::Write(fault) => fault.fmt(to),
+      Self::Start(program, fault) => {
+        let Ok(name) = program.name();
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Allowing {
-  Opening {
-    whoever: Whoever,
-    whom: Option<String>,
-  },
-  Loading {
-    whom: Option<String>,
-  },
-  WritingModule {
-    whom: Option<String>,
-  },
-  WritingRule {
-    whom: Option<String>,
-  },
-  Reloading {
-    whom: Option<String>,
-  },
-  Triggering {
-    whom: Option<String>,
-  },
-  Grouping(String),
-  Listing,
-}
-
-pub struct Allow;
-
-impl Machine for Allow {
-  type Input = Allowing;
-  type State = Allowing;
-  type Request = Event<Never>;
-  type Effect = Effect<Never>;
-
-  fn initialize(
-    opening: &Allowing,
-    _previous: Option<Allowing>,
-    effects: &mut Effects,
-  ) -> Result<Allowing, Never> {
-    let Ok(opening_2) = Transition::without_effects(opening.clone());
-
-    opening_2.offered(effects)
-  }
-
-  fn handle(
-    state: Allowing,
-    event: Event<Never>,
-    effects: &mut Effects,
-  ) -> Result<Allowing, Never> {
-    let Ok(decided) = decide(&state, &event);
-
-    decided.offered(effects)
-  }
-}
-
-type Effects = Queue<Effect<Never>>;
-
-fn decide(
-  state: &Allowing,
-  event: &Event<Never>,
-) -> Result<Transition<Allowing, Effect<Never>>, Never> {
-  let Ok(turn) = match (state, event) {
-    (
-      Allowing::Opening {
-        whoever: Whoever::Someone,
-        ..
-      },
-      Event::Opened,
-    ) => Transition::new(
-      state.clone(),
-      vec![Effect::Stop(Exit::Failure(
-        "run this with sudo: sudo cargo run --bin allow-uinput".to_string(),
-      ))],
-    ),
-
-    (
-      Allowing::Opening {
-        whoever: Whoever::Root,
-        whom,
-      },
-      Event::Opened,
-    ) => {
-      let Ok(loading) = Command::external(ExternalProgram::Modprobe, &["uinput"]);
-
-      Transition::new(
-        Allowing::Loading { whom: whom.clone() },
-        vec![
-          Effect::Print("loading the uinput module, now and at every boot".to_string()),
-          Effect::Run(loading),
-        ],
-      )
-    }
-
-    (Allowing::Loading { whom }, Event::Replied(answer)) => match answer.status {
-      ExitStatus::Success => Transition::new(
-        Allowing::WritingModule { whom: whom.clone() },
-        vec![Effect::Write(FileWrite {
-          path: <::std::path::PathBuf as ::core::convert::From<&::core::primitive::str>>::from(
-            MODULE,
-          ),
-          contents: Bytes::from("uinput\n".to_string()),
-        })],
-      ),
-      ExitStatus::Failure(_) | ExitStatus::Interrupt => fail("the uinput module would not load"),
-    },
-
-    (Allowing::WritingModule { whom }, Event::Written(answer)) => {
-      match answer.path.as_path().cmp(std::path::Path::new(MODULE)) {
-        core::cmp::Ordering::Equal => {}
-        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
-          return Transition::without_effects(state.clone());
-        }
+        write!(to, "could not start {name}: {fault}")
       }
+      Self::Wait(program, fault) => {
+        let Ok(name) = program.name();
 
-      match &answer.result {
-        Ok(()) => Transition::new(
-          Allowing::WritingRule { whom: whom.clone() },
-          vec![Effect::Write(FileWrite {
-            path: <::std::path::PathBuf as ::core::convert::From<&::core::primitive::str>>::from(
-              RULE,
-            ),
-            contents: Bytes::from(RULED.to_string()),
-          })],
-        ),
-        Err(fault) => fail(&format!("could not write {MODULE}: {}", fault.detail)),
+        write!(to, "could not wait for {name}: {fault}")
       }
-    }
+      Self::TimedOut(program) => {
+        let Ok(name) = program.name();
 
-    (Allowing::WritingRule { whom }, Event::Written(answer)) => {
-      match answer.path.as_path().cmp(std::path::Path::new(RULE)) {
-        core::cmp::Ordering::Equal => {}
-        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
-          return Transition::without_effects(state.clone());
-        }
-      }
-
-      match &answer.result {
-        Ok(()) => {
-          let Ok(reloading) =
-            Command::external(ExternalProgram::Udevadm, &["control", "--reload-rules"]);
-
-          Transition::new(
-            Allowing::Reloading { whom: whom.clone() },
-            vec![
-              Effect::Print("granting the seat's own user a way in to /dev/uinput".to_string()),
-              Effect::Run(reloading),
-            ],
-          )
-        }
-        Err(fault) => fail(&format!("could not write {RULE}: {}", fault.detail)),
-      }
-    }
-
-    (Allowing::Reloading { whom }, Event::Replied(answer)) => match answer.status {
-      ExitStatus::Success => {
-        let Ok(triggering) = Command::external(
-          ExternalProgram::Udevadm,
-          &["trigger", "--name-match=uinput"],
-        );
-
-        Transition::new(
-          Allowing::Triggering { whom: whom.clone() },
-          vec![Effect::Run(triggering)],
+        write!(
+          to,
+          "{name} timed out after {} seconds",
+          COMMAND_TIME.as_secs()
         )
       }
-      ExitStatus::Failure(_) | ExitStatus::Interrupt => {
-        fail("udev would not read the rule that was just written")
+      Self::StopTimedOut(program, fault) => {
+        let Ok(name) = program.name();
+
+        write!(to, "{name} timed out and could not be reaped: {fault}")
       }
-    },
+      Self::Command(program, status) => {
+        let Ok(name) = program.name();
 
-    (Allowing::Triggering { whom }, Event::Replied(answer)) => match answer.status {
-      ExitStatus::Success => match whom {
-        Some(whom_2) => {
-          let Ok(grouping) =
-            Command::external(ExternalProgram::Usermod, &["-aG", "input", whom_2]);
-
-          Transition::new(
-            Allowing::Grouping(whom_2.clone()),
-            vec![Effect::Run(grouping)],
-          )
-        }
-        None => list_uinput("no one could be named to put in the input group"),
-      },
-      ExitStatus::Failure(_) | ExitStatus::Interrupt => {
-        fail("udev would not apply the rule to /dev/uinput")
+        write!(to, "{name} ended with {status}")
       }
-    },
+    }
+  }
+}
 
-    (Allowing::Grouping(whom), Event::Replied(answer)) => match answer.status {
-      ExitStatus::Success => list_uinput(&format!(
-        "{whom} is in the input group now, which counts from their next login"
-      )),
-      ExitStatus::Failure(_) | ExitStatus::Interrupt => list_uinput(&format!(
-        "{whom} could not be put in the input group; the udev rule is in either way"
-      )),
-    },
+impl std::error::Error for InstallError {}
 
-    (Allowing::Listing, Event::Replied(answer)) => Transition::new(
-      Allowing::Listing,
-      vec![
-        Effect::Print(answer.output.trim_end().to_string()),
-        Effect::Print("if that still says only root, log out and back in, or reboot".to_string()),
-        Effect::Stop(Exit::Success),
+pub struct InstallUinputConfiguration;
+
+impl InstallUinputConfiguration {
+  pub fn apply(self) -> Result<(), InstallError> {
+    match (
+      rustix::process::getuid().is_root(),
+      rustix::process::geteuid().is_root(),
+    ) {
+      (true, true) => {}
+      (false, _) | (true, false) => return Err(InstallError::NeedsRoot),
+    }
+
+    #[cfg_attr(
+      dylint_lib = "explicit026_env_read_once",
+      expect(
+        explicit026_env_read_once,
+        reason = "the root installer owns the optional SUDO_UID used for its device ACL"
+      )
+    )]
+    let sudo_uid = std::env::var_os("SUDO_UID");
+    let caller = caller(sudo_uid.as_deref())?;
+
+    configure(caller, &mut (), |(), step| perform(step))
+  }
+}
+
+fn caller(sudo_uid: Option<&OsStr>) -> Result<Option<NonZeroU32>, InstallError> {
+  let supplied = match sudo_uid {
+    Some(supplied) => supplied,
+    None => return Ok(None),
+  };
+  let spelled = supplied.to_str().ok_or(InstallError::InvalidCaller)?;
+  let uid = spelled
+    .parse::<u32>()
+    .map_err(|_invalid| InstallError::InvalidCaller)?;
+
+  match uid {
+    u32::MAX => Err(InstallError::InvalidCaller),
+    _ => Ok(NonZeroU32::new(uid)),
+  }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+  CheckAclTool,
+  LoadModule,
+  PersistModule,
+  InstallDeviceRule,
+  InstallCallerRule(NonZeroU32),
+  ReloadRules,
+  TriggerDevice,
+}
+
+fn configure<Host, E>(
+  caller: Option<NonZeroU32>,
+  host: &mut Host,
+  mut perform: impl FnMut(&mut Host, Step) -> Result<(), E>,
+) -> Result<(), E> {
+  match caller {
+    Some(_) => perform(host, Step::CheckAclTool)?,
+    None => {}
+  }
+
+  perform(host, Step::LoadModule)?;
+  perform(host, Step::PersistModule)?;
+  perform(host, Step::InstallDeviceRule)?;
+
+  match caller {
+    Some(uid) => perform(host, Step::InstallCallerRule(uid))?,
+    None => {}
+  }
+
+  perform(host, Step::ReloadRules)?;
+  perform(host, Step::TriggerDevice)
+}
+
+fn caller_rule(uid: NonZeroU32) -> Result<(PathBuf, String), Never> {
+  let path = PathBuf::from(format!("/etc/udev/rules.d/99-uinput-user-{uid}.rules"));
+  let rule = format!(
+    "KERNEL==\"uinput\", SUBSYSTEM==\"misc\", RUN+=\"/usr/bin/setfacl -m u:{uid}:rw {DEVICE}\"\n"
+  );
+
+  Ok((path, rule))
+}
+
+fn perform(step: Step) -> Result<(), InstallError> {
+  match step {
+    Step::CheckAclTool => rustix::fs::access("/usr/bin/setfacl", rustix::fs::Access::EXEC_OK)
+      .map_err(|fault| InstallError::MissingAclTool(io::Error::from(fault))),
+    Step::LoadModule => system_command(Program::Modprobe, &["uinput"]),
+    Step::PersistModule => write(Path::new(MODULE), "uinput\n"),
+    Step::InstallDeviceRule => write(Path::new(RULE), RULED),
+    Step::InstallCallerRule(uid) => {
+      let Ok((path, rule)) = caller_rule(uid);
+
+      write(&path, &rule)
+    }
+    Step::ReloadRules => system_command(Program::Udevadm, &["control", "--reload-rules"]),
+    Step::TriggerDevice => system_command(
+      Program::Udevadm,
+      &[
+        "trigger",
+        "--subsystem-match=misc",
+        "--name-match=uinput",
+        "--settle",
       ],
     ),
-
-    (_, _) => Transition::without_effects(state.clone()),
-  };
-
-  Ok(turn)
+  }
 }
 
-fn fail(why: &str) -> Result<Transition<Allowing, Effect<Never>>, Never> {
-  Transition::new(
-    Allowing::Opening {
-      whoever: Whoever::Root,
-      whom: None,
+fn write(path: &Path, text: &str) -> Result<(), InstallError> {
+  whole_with_permissions(path, text.as_bytes(), Permissions::from_mode(0o644))
+    .map_err(InstallError::Write)
+}
+
+fn system_command(program: Program, arguments: &[&str]) -> Result<(), InstallError> {
+  let Ok(mut command) = program.command_from(Path::new("/usr/bin"));
+  command
+    .args(arguments)
+    .env_clear()
+    .env("PATH", "/usr/bin")
+    .current_dir("/")
+    .stdin(Stdio::null());
+  let mut child = alongside(&mut command).map_err(|fault| InstallError::Start(program, fault))?;
+  let Ok(mut clock) = LiveClock::started();
+  let Ok(schedule) = Schedule::asking_every(COMMAND_TIME, Duration::from_millis(25));
+  let finished =
+    until_some_handed_on_result(&mut clock, schedule, &mut child, BoundToParent::try_wait)
+      .map_err(|fault| InstallError::Wait(program, fault))?;
+
+  match finished {
+    Some(status) => match status.success().then_some(()) {
+      Some(()) => Ok(()),
+      None => Err(InstallError::Command(program, status)),
     },
-    vec![Effect::Stop(Exit::Failure(why.to_string()))],
-  )
-}
-
-fn list_uinput(said: &str) -> Result<Transition<Allowing, Effect<Never>>, Never> {
-  let listing = Command::external(ExternalProgram::Ls, &["-l", "/dev/uinput"])?;
-
-  Transition::new(
-    Allowing::Listing,
-    vec![Effect::Print(said.to_string()), Effect::Run(listing)],
-  )
+    None => match child.terminate_within(REAP_TIME) {
+      Ok(_stopped) => Err(InstallError::TimedOut(program)),
+      Err(fault) => Err(InstallError::StopTimedOut(program, fault)),
+    },
+  }
 }
 
 #[cfg(test)]
 mod tests {
-  use console_core_state_machine::run;
-  use console_program_contract::Answer;
-
   use super::*;
 
-  fn answered(status: ExitStatus) -> Result<Event<Never>, Never> {
-    let Ok(ran) = Command::external(ExternalProgram::Modprobe, &["uinput"]);
+  #[test]
+  fn the_installer_applies_the_rule_before_reloading_and_triggering() -> Result<(), InstallError>
+  {
+    let parsed = caller(Some(OsStr::new("1000")))?;
+    let uid = parsed.ok_or(InstallError::InvalidCaller)?;
+    let mut carried = Vec::new();
+    let Ok(()) = configure(Some(uid), &mut carried, |steps, step| {
+      steps.push(step);
 
-    Ok(Event::Replied(Answer {
-      job: None,
-      command: ran,
-      output: String::new(),
-      error_output: String::new(),
-      status,
-    }))
-  }
+      Ok::<(), Never>(())
+    });
 
-  fn written(
-    path: &str,
-    result: Result<(), console_program_contract::WriteFailure>,
-  ) -> Result<Event<Never>, Never> {
-    Ok(Event::Written(console_program_contract::WriteAnswer {
-      path: <::std::path::PathBuf as ::core::convert::From<&::core::primitive::str>>::from(path),
-      result,
-    }))
-  }
+    assert_eq!(
+      carried,
+      [
+        Step::CheckAclTool,
+        Step::LoadModule,
+        Step::PersistModule,
+        Step::InstallDeviceRule,
+        Step::InstallCallerRule(uid),
+        Step::ReloadRules,
+        Step::TriggerDevice,
+      ],
+    );
 
-  fn opening(uid: &str, whom: Option<&str>) -> Result<Allowing, Never> {
-    let Ok(whoever) = Whoever::of(Some(uid));
-
-    Ok(Allowing::Opening {
-      whoever,
-      whom: whom.map(str::to_string),
-    })
-  }
-
-  fn asked(events: &[Event<Never>]) -> Result<Vec<Effect<Never>>, Never> {
-    let Ok(root) = opening("0", Some("someone"));
-    let Ok(said) = run::<Allow>(&root, events);
-
-    said.effects()
+    Ok(())
   }
 
   #[test]
-  fn without_root_it_writes_nothing_and_says_how_to_run_it() {
-    let Ok(someone) = opening("1000", None);
-    let Ok(said) = run::<Allow>(&someone, &[Event::Opened]);
-    let Ok(effects) = said.effects();
+  fn each_failure_stops_the_install_at_that_step() -> Result<(), InstallError> {
+    let parsed = caller(Some(OsStr::new("1000")))?;
+    let uid = parsed.ok_or(InstallError::InvalidCaller)?;
+    let steps = [
+      Step::CheckAclTool,
+      Step::LoadModule,
+      Step::PersistModule,
+      Step::InstallDeviceRule,
+      Step::InstallCallerRule(uid),
+      Step::ReloadRules,
+      Step::TriggerDevice,
+    ];
 
-    assert!(
-      effects
-        .iter()
-        .all(|effect| !matches!(effect, Effect::Write(_) | Effect::Run(_))),
-      "it reached for the machine without being root"
-    );
-    assert!(matches!(
-      effects.last(),
-      Some(Effect::Stop(Exit::Failure(_)))
-    ));
-  }
+    for (position, failed) in steps.iter().copied().enumerate() {
+      let mut carried = Vec::new();
+      let outcome = configure(Some(uid), &mut carried, |carried_steps, step| {
+        carried_steps.push(step);
 
-  #[test]
-  fn the_rule_is_only_written_once_the_module_has_loaded() {
-    let Ok(well) = answered(ExitStatus::Success);
-    let Ok(first) = asked(&[Event::Opened]);
+        match (step == failed).then_some(()) {
+          Some(()) => Err(step),
+          None => Ok(()),
+        }
+      });
 
-    assert!(
-      first
-        .iter()
-        .all(|effect| !matches!(effect, Effect::Write(_))),
-      "the rule was written before the module was known to load"
-    );
-
-    let Ok(module_written) = written(MODULE, Ok(()));
-    let Ok(after) = asked(&[Event::Opened, well, module_written]);
-    let written: Vec<&FileWrite> = after
-      .iter()
-      .filter_map(|effect| match effect {
-        Effect::Write(writing) => Some(writing),
-        Effect::Run(_)
-        | Effect::Stream(_)
-        | Effect::Fork(_)
-        | Effect::Interrupt(_)
-        | Effect::Prompt(_)
-        | Effect::Spawn(_)
-        | Effect::Subscribe(_)
-        | Effect::Unsubscribe(_)
-        | Effect::Notify(_)
-        | Effect::Print(_)
-        | Effect::Stop(_)
-        | Effect::Custom(_) => None,
-      })
-      .collect();
-
-    assert_eq!(written.len(), 2);
-    assert_eq!(
-      written.first().map(|writing| writing.path.as_path()),
-      Some(MODULE.as_ref())
-    );
-    assert_eq!(
-      written.last().map(|writing| writing.path.as_path()),
-      Some(RULE.as_ref())
-    );
-    assert_eq!(
-      after
-        .iter()
-        .filter(|effect| matches!(effect, Effect::Run(_)))
-        .count(),
-      1
-    );
-  }
-
-  #[test]
-  fn a_write_failure_stops_before_reloading_udev() -> Result<(), Never> {
-    let well = answered(ExitStatus::Success)?;
-    let fault = console_program_contract::WriteFailure {
-      stage: console_program_contract::WriteStage::Replace,
-      detail: "permission denied".to_string(),
-    };
-    let module_failed = written(MODULE, Err(fault.clone()))?;
-    let module_written = written(MODULE, Ok(()))?;
-    let rule_failed = written(RULE, Err(fault))?;
-
-    for events in [
-      vec![Event::Opened, well.clone(), module_failed],
-      vec![Event::Opened, well.clone(), module_written, rule_failed],
-    ] {
-      let effects = asked(&events)?;
-      assert_eq!(
-        effects
-          .iter()
-          .filter(|effect| matches!(effect, Effect::Run(_)))
-          .count(),
-        1
-      );
-      assert!(
-        matches!(effects.last(), Some(Effect::Stop(Exit::Failure(message))) if message.contains("permission denied"))
-      );
+      assert_eq!(outcome, Err(failed));
+      assert_eq!(Some(carried.as_slice()), steps.get(..=position));
     }
 
     Ok(())
   }
 
   #[test]
-  fn a_module_that_will_not_load_stops_before_anything_is_written() {
-    let Ok(badly) = answered(ExitStatus::Failure(Some(1)));
-    let Ok(said) = asked(&[Event::Opened, badly]);
-
-    assert!(
-      said
-        .iter()
-        .all(|effect| !matches!(effect, Effect::Write(_)))
+  fn caller_rules_only_grant_the_named_numeric_user_access_to_uinput() -> Result<(), InstallError>
+  {
+    let parsed = caller(Some(OsStr::new("1000")))?;
+    let uid = parsed.ok_or(InstallError::InvalidCaller)?;
+    let Ok((path, rule)) = caller_rule(uid);
+    assert_eq!(
+      path,
+      Path::new("/etc/udev/rules.d/99-uinput-user-1000.rules")
     );
-    assert!(matches!(said.last(), Some(Effect::Stop(Exit::Failure(_)))));
-  }
-
-  #[test]
-  fn a_group_that_will_not_take_the_user_is_not_a_failure() {
-    let Ok(well) = answered(ExitStatus::Success);
-    let Ok(badly) = answered(ExitStatus::Failure(Some(1)));
-    let Ok(module_written) = written(MODULE, Ok(()));
-    let Ok(rule_written) = written(RULE, Ok(()));
-    let Ok(said) = asked(&[
-      Event::Opened,
-      well.clone(),
-      module_written,
-      rule_written,
-      well.clone(),
-      well.clone(),
-      badly,
-      well,
-    ]);
-
-    assert_eq!(said.last(), Some(&Effect::Stop(Exit::Success)));
-  }
-
-  #[test]
-  fn a_machine_with_no_one_to_name_still_gets_the_rule() {
-    let Ok(well) = answered(ExitStatus::Success);
-    let Ok(root) = opening("0", None);
-    let Ok(module_written) = written(MODULE, Ok(()));
-    let Ok(rule_written) = written(RULE, Ok(()));
-    let Ok(said) = run::<Allow>(
-      &root,
-      &[
-        Event::Opened,
-        well.clone(),
-        module_written,
-        rule_written,
-        well.clone(),
-        well.clone(),
-        well,
-      ],
+    assert_eq!(
+      rule,
+      "KERNEL==\"uinput\", SUBSYSTEM==\"misc\", RUN+=\"/usr/bin/setfacl -m u:1000:rw /dev/uinput\"\n"
     );
-    let Ok(effects) = said.effects();
 
-    assert!(
-      effects
-        .iter()
-        .any(|effect| matches!(effect, Effect::Write(_)))
-    );
-    assert_eq!(effects.last(), Some(&Effect::Stop(Exit::Success)));
+    let missing = caller(None)?;
+    let root = caller(Some(OsStr::new("0")))?;
+    assert_eq!(missing, None);
+    assert_eq!(root, None);
+
+    for invalid in ["", "--root", "1000 /etc/passwd", "4294967295"] {
+      assert!(matches!(
+        caller(Some(OsStr::new(invalid))),
+        Err(InstallError::InvalidCaller)
+      ));
+    }
+
+    Ok(())
   }
 }

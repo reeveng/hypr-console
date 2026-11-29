@@ -1,0 +1,458 @@
+use super::*;
+
+use std::collections::VecDeque;
+use std::future::pending;
+use std::io::{Read, Write};
+use std::os::fd::AsFd;
+use std::os::unix::net::UnixListener;
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::time::Duration;
+
+use console_core_effect::async_effect::TestClock;
+use console_core_effect::{Fiber, StopReason};
+use console_core_tracing::{Descriptor, Observation, Phase, SpanId};
+use console_waiting::until_some_handed_on_result;
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+use crate::Unserved;
+use crate::ipc::Trace;
+use crate::serving;
+use crate::socket_effect::FRAME_TIME;
+use crate::sources::{Origin, Subscribed, Workers};
+use console_operating_system_linux::latch;
+
+const LIMIT: Duration = Duration::from_secs(2);
+type Relay = Fiber<std::fs::File, (), Unserved>;
+type Failure = Box<dyn std::error::Error>;
+
+fn relay(
+  socket: PathBuf,
+  sources: impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed> + Send + 'static,
+) -> Result<(Relay, Receiver<()>, Receiver<Observation>), Failure> {
+  let stopped = latch::pipe()?;
+  let (done, joined) = sync_channel(1);
+  let (record, traced) = sync_channel(2);
+  let relay = Fiber::start(stopped.saying, move || {
+    let ended = serving::scoped(
+      &socket,
+      sources,
+      Trace::Quiet,
+      &console_core_effect::TestClock::default(),
+      Some(stopped.waiting.as_fd()),
+      Some((
+        Descriptor {
+          name: "relay test",
+          id: SpanId(1),
+          parent: None,
+        },
+        |observation| {
+          let _recorded = record.try_send(observation);
+        },
+      )),
+    );
+    let _recorded = done.try_send(());
+
+    ended
+  })?;
+
+  Ok((relay, joined, traced))
+}
+
+fn subscribe(socket: &std::path::Path) -> Result<UnixStream, Failure> {
+  let Ok(schedule) = Schedule::asking_every(LIMIT, Duration::from_millis(5));
+  let Ok(mut clock) = LiveClock::started();
+  let connected =
+    until_some_handed_on_result(
+      &mut clock,
+      schedule,
+      &mut (),
+      |_| match UnixStream::connect(socket) {
+        Ok(stream) => Ok(Some(stream)),
+        Err(fault) => match (fault.kind() == io::ErrorKind::NotFound
+          || fault.kind() == io::ErrorKind::ConnectionRefused)
+          .then_some(())
+        {
+          Some(()) => Ok(None),
+          None => Err(fault),
+        },
+      },
+    )?;
+  let mut subscriber = connected.ok_or("the relay did not start listening")?;
+  subscriber.write_all(b"subscribe compositor\n")?;
+
+  Ok(subscriber)
+}
+
+fn assert_socket_removed(socket: &std::path::Path) -> Result<(), Failure> {
+  let entry = std::fs::symlink_metadata(socket);
+  assert!(matches!(entry, Err(fault) if fault.kind() == io::ErrorKind::NotFound));
+
+  Ok(())
+}
+
+#[test]
+fn stopping_the_relay_joins_a_connected_silent_compositor() -> Result<(), Failure> {
+  let directory = console_core_temporary_directories::private("relay-silent")?;
+  let socket = directory.join("relay");
+  let compositor = directory.join("compositor");
+  let upstream = UnixListener::bind(&compositor)?;
+  let Ok(clock) = LiveClock::started();
+  let (mut relay, joined, traced) = relay(socket.clone(), move |_, publisher| {
+    let path = compositor.clone();
+    start(clock, move || Ok::<_, io::Error>(path.clone()), publisher).map(Subscribed::Worker)
+  })?;
+  let _subscriber = subscribe(&socket)?;
+  let mut watched = [PollFd::new(&upstream, PollFlags::IN)];
+  let timeout = Timespec::try_from(LIMIT).map_err(io::Error::other)?;
+  assert_eq!(poll(&mut watched, Some(&timeout)), Ok(1));
+  let (mut peer, _address) = upstream.accept()?;
+  peer.set_read_timeout(Some(LIMIT))?;
+  let started = traced.recv_timeout(LIMIT)?;
+  assert_eq!(started.phase, Phase::Started);
+
+  let Ok(()) = relay.request_interrupt();
+
+  match joined.recv_timeout(LIMIT) {
+    Ok(()) => {}
+    Err(fault) => {
+      drop(peer);
+      return Err(Failure::from(fault));
+    }
+  }
+
+  assert!(matches!(relay.join(), Exit::Failure(Cause::Interrupt)));
+  #[cfg_attr(
+    dylint_lib = "explicit057_no_unbounded_wait",
+    expect(
+      explicit057_no_unbounded_wait,
+      reason = "the test sets the peer's read timeout before asking the relay to stop"
+    )
+  )]
+  let end = peer.read(&mut [0]).map(|count| count == 0)?;
+  assert!(end);
+  assert_socket_removed(&socket)?;
+  let finished = traced.recv_timeout(LIMIT)?;
+  assert_eq!(
+    finished.phase,
+    Phase::Finished {
+      duration: Duration::ZERO
+    }
+  );
+
+  Ok(())
+}
+
+#[test]
+fn stopping_the_relay_wakes_a_disconnected_compositor_in_backoff() -> Result<(), Failure> {
+  let directory = console_core_temporary_directories::private("relay-backoff")?;
+  let socket = directory.join("relay");
+  let missing = directory.join("missing");
+  let clock = TestClock::default();
+  let waiting = clock.clone();
+  let (mut relay, joined, _) = relay(socket.clone(), move |_, publisher| {
+    let place = missing.clone();
+    let open = connection(move || Ok::<_, io::Error>(place.clone()));
+    let readiness = shared_readiness()?;
+    start_with(
+      Runtime::with_test_clock(clock.clone()),
+      open,
+      publisher,
+      readiness,
+      report,
+    )
+    .map(Subscribed::Worker)
+  })?;
+  let _subscriber = subscribe(&socket)?;
+  waiting.wait_for_sleepers(1, LIMIT)?;
+
+  let Ok(()) = relay.request_interrupt();
+  joined.recv_timeout(LIMIT)?;
+  assert!(matches!(relay.join(), Exit::Failure(Cause::Interrupt)));
+  assert_socket_removed(&socket)?;
+
+  Ok(())
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "the test observes the same readiness registration as the scoped worker to coordinate assertions"
+  )
+)]
+fn start_test(
+  clock: &TestClock,
+  open: Effect<UnixStream, Fault>,
+  say: Publisher,
+  readiness: &Arc<Readiness>,
+  observe: impl Fn(WorkerEvent<'_, Fault>) -> Result<(), Never> + Send + Sync + 'static,
+) -> io::Result<Workers> {
+  let worker = start_with(
+    Runtime::with_test_clock(clock.clone()),
+    open,
+    say,
+    Arc::clone(readiness),
+    observe,
+  )?;
+  let Ok(mut workers) = Workers::with_shutdown_budget(LIMIT);
+  worker.fork_in(&mut workers, Origin::Group(EventGroup::Compositor))?;
+  Ok(workers)
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "the test observes the same readiness registration as the scoped worker to coordinate assertions"
+  )
+)]
+fn shared_readiness() -> io::Result<Arc<Readiness>> {
+  let readiness = Readiness::new()?;
+
+  Ok(Arc::new(readiness))
+}
+
+fn single_connection(socket: UnixStream) -> io::Result<Effect<UnixStream, Fault>> {
+  socket.set_nonblocking(true)?;
+  let pending = Mutex::new(Some(socket));
+  Ok(Effect::from_async(move |_| {
+    let available = pending.lock().take().ok_or(Fault::Closed);
+    ready(available)
+  }))
+}
+
+fn assert_readable(fd: impl AsFd) -> Result<(), Failure> {
+  let mut watched = [PollFd::new(&fd, PollFlags::IN)];
+  let timeout = Timespec::try_from(LIMIT)?;
+  assert_eq!(poll(&mut watched, Some(&timeout)), Ok(1));
+  Ok(())
+}
+
+fn send_bytes(peer: &UnixStream, bytes: &[u8]) -> io::Result<()> {
+  let complete = rustix::io::write(peer, bytes).map(|sent| sent == bytes.len())?;
+  assert!(complete);
+
+  Ok(())
+}
+
+fn assert_peer_closed(peer: &UnixStream) -> Result<(), Failure> {
+  assert_readable(peer)?;
+  let eof = rustix::io::read(peer, &mut [0]).map(|read| read == 0)?;
+  assert!(eof);
+  Ok(())
+}
+
+fn assert_interrupted(workers: Workers) -> Result<(), Never> {
+  let Ok(exits) = workers.close();
+  assert!(matches!(
+    exits.as_slice(),
+    [(_, Exit::Failure(Cause::Interrupt))]
+  ));
+
+  Ok(())
+}
+
+#[test]
+fn stopping_the_read_closes_the_compositor_stream() -> Result<(), Failure> {
+  let (stream, peer) = UnixStream::pair()?;
+  let wake = latch::pipe()?;
+  let Ok((publisher, _events)) = serving::publication_channel(wake.saying);
+  let clock = TestClock::default();
+  let readiness = shared_readiness()?;
+  let open = single_connection(stream)?;
+  let workers = start_test(&clock, open, publisher, &readiness, report)?;
+
+  let _ticket = readiness.wait_until_reading(None, LIMIT)?;
+  let Ok(()) = assert_interrupted(workers);
+  assert_peer_closed(&peer)
+}
+
+struct Released(SyncSender<()>);
+
+impl Drop for Released {
+  fn drop(&mut self) {
+    let _reported = self.0.try_send(());
+  }
+}
+
+#[test]
+fn stopping_the_relay_interrupts_connection_setup() -> Result<(), Failure> {
+  let (enter, entered) = sync_channel(1);
+  let (release, released) = sync_channel(1);
+  let open = Effect::from_async(move |_| {
+    let opened = enter.clone();
+    let abandoned = release.clone();
+    async move {
+      let _opening = Released(abandoned);
+      opened
+        .try_send(())
+        .map_err(|fault| Fault::Locating(io::Error::other(fault)))?;
+      pending().await
+    }
+  });
+  let wake = latch::pipe()?;
+  let Ok((publisher, _events)) = serving::publication_channel(wake.saying);
+  let clock = TestClock::default();
+  let readiness = shared_readiness()?;
+  let workers = start_test(&clock, open, publisher, &readiness, report)?;
+  entered.recv_timeout(LIMIT)?;
+  let Ok(()) = assert_interrupted(workers);
+  released.recv_timeout(LIMIT)?;
+  Ok(())
+}
+
+#[test]
+fn stopping_during_backoff_prevents_another_compositor_attempt() -> Result<(), Failure> {
+  let (announce, attempts) = sync_channel(4);
+  let open = Effect::from_async(move |_| {
+    let _announced = announce.try_send(());
+    ready(Err(Fault::Opening(
+      PathBuf::from("compositor"),
+      io::Error::from(io::ErrorKind::ConnectionRefused),
+    )))
+  });
+  let wake = latch::pipe()?;
+  let Ok((publisher, _events)) = serving::publication_channel(wake.saying);
+  let clock = TestClock::default();
+  let readiness = shared_readiness()?;
+  let workers = start_test(&clock, open, publisher, &readiness, report)?;
+
+  clock.wait_for_sleepers(1, LIMIT)?;
+  let Ok(()) = assert_interrupted(workers);
+  clock.adjust(LONGEST);
+  assert_eq!(attempts.try_iter().count(), 1);
+  Ok(())
+}
+
+#[test]
+fn a_partial_compositor_frame_has_one_deadline_and_closes_before_retry() -> Result<(), Failure> {
+  let (stream, peer) = UnixStream::pair()?;
+  let wake = latch::pipe()?;
+  let Ok((publisher, publications)) = serving::publication_channel(wake.saying);
+  let clock = TestClock::default();
+  let readiness = shared_readiness()?;
+  let open = single_connection(stream)?;
+  let workers = start_test(&clock, open, publisher, &readiness, report)?;
+
+  send_bytes(&peer, b"workspacev2>>2")?;
+  clock.wait_for_sleepers(1, LIMIT)?;
+  let first = readiness.wait_until_reading(None, LIMIT)?;
+  let half = FRAME_TIME / 2;
+  clock.adjust(half);
+  send_bytes(&peer, b",2")?;
+  let _rearmed = readiness.wait_until_reading(Some(first), LIMIT)?;
+  clock.adjust(FRAME_TIME.saturating_sub(half));
+  clock.wait_for_sleepers(1, LIMIT)?;
+  assert_peer_closed(&peer)?;
+  assert!(matches!(
+    publications.try_recv(),
+    Err(std::sync::mpsc::TryRecvError::Empty)
+  ));
+  let Ok(()) = assert_interrupted(workers);
+
+  Ok(())
+}
+
+#[test]
+fn the_compositor_disconnects_retries_recovers_and_stops() -> Result<(), Failure> {
+  let (first, first_peer) = UnixStream::pair()?;
+  let (recovered, peer) = UnixStream::pair()?;
+  first.set_nonblocking(true)?;
+  recovered.set_nonblocking(true)?;
+  drop(first_peer);
+
+  let script = Mutex::new(VecDeque::from([
+    Ok(first),
+    Err(Fault::Opening(
+      PathBuf::from("compositor"),
+      io::Error::from(io::ErrorKind::ConnectionRefused),
+    )),
+    Ok(recovered),
+  ]));
+  let open = Effect::from_async(move |_| {
+    let step = script.lock().pop_front();
+    ready(match step {
+      Some(action) => action,
+      None => Err(Fault::Locating(io::Error::from(
+        io::ErrorKind::InvalidInput,
+      ))),
+    })
+  });
+  let (state, observed) = sync_channel(4);
+  let wake = latch::pipe()?;
+  let Ok((publisher, publications)) = serving::publication_channel(wake.saying);
+  let clock = TestClock::default();
+  let readiness = shared_readiness()?;
+  let workers = start_test(&clock, open, publisher, &readiness, move |event| {
+    match event {
+      WorkerEvent::Recovered {
+        restarts,
+        at,
+        outage,
+      } => {
+        let _observed = state.try_send((restarts, at, outage));
+      }
+      WorkerEvent::Retrying { .. } | WorkerEvent::Stopped { .. } => {}
+    }
+
+    Ok(())
+  })?;
+
+  clock.wait_for_sleepers(1, LIMIT)?;
+  clock.adjust(FIRST);
+  clock.wait_for_sleepers(1, LIMIT)?;
+  clock.adjust(FIRST.saturating_mul(2));
+  let elapsed = FIRST.saturating_mul(3);
+  let recovering = observed.recv_timeout(LIMIT)?;
+  assert_eq!(recovering, (2, elapsed, elapsed));
+  let _ticket = readiness.wait_until_reading(None, LIMIT)?;
+  send_bytes(&peer, b"workspacev2>>2,2\r\n")?;
+  assert_readable(&wake.waiting)?;
+  let change = publications.try_recv()?;
+  assert_eq!(change.event_group, EventGroup::Compositor);
+  assert_eq!(change.text, "workspacev2>>2,2");
+
+  let Ok(()) = assert_interrupted(workers);
+  assert_peer_closed(&peer)
+}
+
+#[test]
+fn missing_compositor_configuration_stops_without_retrying() -> Result<(), Failure> {
+  let wake = latch::pipe()?;
+  let Ok((publisher, _publications)) = serving::publication_channel(wake.saying);
+  let clock = TestClock::default();
+  let (terminal, stopped) = sync_channel(1);
+  let open = connection(|| Err::<PathBuf, _>(io::Error::from(io::ErrorKind::NotFound)));
+  let readiness = shared_readiness()?;
+  let workers = start_test(&clock, open, publisher, &readiness, move |event| {
+    match event {
+      WorkerEvent::Stopped {
+        restarts, reason, ..
+      } => {
+        let _reported = terminal.try_send((restarts, reason));
+      }
+      WorkerEvent::Retrying { .. } | WorkerEvent::Recovered { .. } => {}
+    }
+
+    Ok(())
+  })?;
+
+  let reported = stopped.recv_timeout(LIMIT)?;
+  assert_eq!(reported, (0, StopReason::Fatal));
+  let Ok(exits) = workers.close();
+  let failure = match exits.as_slice() {
+    [(_, Exit::Failure(Cause::Sequential(first, last)))]
+      if matches!(first.as_ref(), Cause::Interrupt) =>
+    {
+      last.as_ref()
+    }
+    [(_, Exit::Failure(cause))] => cause,
+    other => {
+      return Err(Failure::from(io::Error::other(format!(
+        "unexpected compositor exit {other:?}"
+      ))));
+    }
+  };
+  assert!(matches!(failure, Cause::Fail(fault) if fault.kind() == io::ErrorKind::InvalidInput));
+  Ok(())
+}

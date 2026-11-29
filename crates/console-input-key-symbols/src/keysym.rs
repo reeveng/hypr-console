@@ -18,8 +18,7 @@ use crate::syms;
 use console_core_number_conversion::FromBytes;
 use console_core_number_conversion::fitted;
 use console_core_number_conversion::index;
-use console_core_perfect_hash::Hash as PhfHash;
-use console_core_perfect_hash::Map as PhfMap;
+use console_core_perfect_hash::{Hash, Map};
 use generated::NAME_TO_IDX;
 use std::fmt::Debug;
 use std::fmt::Display;
@@ -109,9 +108,9 @@ impl KeysymData {
   }
 }
 
-fn looked_up<K>(map: &PhfMap<K, u16>, key: &K) -> Result<Option<&'static KeysymData>, Never>
+fn looked_up<K>(map: &Map<K, u16>, key: &K) -> Result<Option<&'static KeysymData>, Never>
 where
-  K: ?Sized + PhfHash,
+  K: ?Sized + Hash,
 {
   let Ok(found) = map.candidate(key);
 

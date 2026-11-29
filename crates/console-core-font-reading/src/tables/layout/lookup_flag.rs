@@ -87,8 +87,8 @@ impl LookupFlag {
   }
 }
 
-impl types::Scalar for LookupFlag {
-  type Raw = <u16 as types::Scalar>::Raw;
+impl font_types::Scalar for LookupFlag {
+  type Raw = <u16 as font_types::Scalar>::Raw;
 
   fn to_raw(self) -> Result<Self::Raw, Never> {
     self.0.to_raw()

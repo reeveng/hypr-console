@@ -27,8 +27,8 @@ mod jpeg;
 mod png;
 mod webp;
 
+use console_core_geometry::Size;
 use console_core_never::Never;
-use console_core_size::Size;
 use console_core_words::Words;
 use std::fmt;
 

@@ -2,12 +2,12 @@
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use super::{BlurDeviation, Error, ImageAxis, ImageRefMut};
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{
   index, nearest_f32_from_f64, nearest_f32_from_u64, toward_zero_u8, toward_zero_u32,
 };
 use console_core_pixel_buffers::Rgba8;
-use console_core_size::Size;
 
 type Radii = [u32; 5];
 

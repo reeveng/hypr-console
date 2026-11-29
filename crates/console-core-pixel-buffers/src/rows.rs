@@ -8,7 +8,7 @@
 //! callback may convert samples, and repeated edge rows reuse the copied
 //! samples. The destination layout is checked before any writes.
 
-use console_core_api_compatibility::NativeSize;
+use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{checked_index, fitted, fixed_index, index, indices};
@@ -89,10 +89,9 @@ impl RowLayout {
     })
   }
 
-  /// The contiguous span containing the first through last sample.
   #[inline]
-  pub fn span(&self) -> Range<u64> {
-    self.hull.clone()
+  pub fn span(&self) -> Result<Range<u64>, Never> {
+    Ok(self.hull.clone())
   }
 
   #[inline]

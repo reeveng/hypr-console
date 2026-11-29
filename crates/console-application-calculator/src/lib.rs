@@ -11,4 +11,8 @@ mod arithmetic;
 pub mod card;
 pub mod sum;
 
-pub use card::{COMMAND, WHO, card, door};
+pub use card::{COMMAND, WHO, card, card_with_format, door};
+
+pub mod configuration {
+  pub use console_application_calculator_configuration::*;
+}

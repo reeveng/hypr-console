@@ -27,11 +27,9 @@
 //! whether `console-program-contract` was anywhere in the crate graph, which is
 //! true of nearly everything here and put the apply engine at the top of the
 //! list -- a program whose printing is its whole job, drawing pacman's line
-//! through `console-how-far`, and which has a `Said::Doing` of its own that has
-//! nothing to do with any of this. So the question is asked of what the crate
-//! names. That is answered for the whole crate rather than at the line, which
-//! is why this is a stateful pass and why what it reports carries the node it
-//! was written at.
+//! through `console-terminal-progress`, with a `Said::Doing` of its own.
+//! The rule checks what the crate names. The pass keeps state for the whole
+//! crate and reports each finding at its source node.
 //!
 //! Naming the crate turned out not to be speaking it either, and the tree said
 //! so on the first reading: five of the seven sites were `Topic`, which is the

@@ -1,0 +1,263 @@
+//! Browser visit counts stay in memory and use the dashboard's local day boundaries.
+
+mod profiles;
+mod reader;
+mod schedule;
+
+use std::collections::BTreeMap;
+use std::num::NonZeroU32;
+use std::path::Path;
+use std::sync::Mutex;
+
+use console_concurrency::Cores;
+use console_core_external_programs::Program;
+use console_core_never::Never;
+use console_core_number_conversion::fitted;
+use console_panel_user_interface::activity::{BrowserHistory, Coverage, Scope, VisitedPage};
+use serde::Deserialize;
+
+pub use schedule::RefreshHistory;
+
+use profiles::Profile;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bounds {
+  pub month: u64,
+  pub week: u64,
+  pub today: u64,
+  pub end: u64,
+}
+
+pub enum History {
+  NoProfiles,
+  NoReader,
+  Unreadable,
+  Read {
+    rankings: Rankings,
+    coverage: Coverage,
+  },
+}
+
+impl History {
+  pub fn view(&self, scope: Scope) -> Result<BrowserHistory<'_>, Never> {
+    Ok(match self {
+      Self::NoProfiles => BrowserHistory::Message("No supported browser profiles found"),
+      Self::NoReader => {
+        BrowserHistory::Message("Browser history requires the system SQLite reader")
+      }
+      Self::Unreadable => BrowserHistory::Message("Could not read browser history"),
+      Self::Read { rankings, coverage } => BrowserHistory::Pages {
+        ranked: match scope {
+          Scope::Today => &rankings.today,
+          Scope::Week => &rankings.week,
+          Scope::Month => &rankings.month,
+        },
+        coverage: *coverage,
+      },
+    })
+  }
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Bucket {
+  Today,
+  Week,
+  Month,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Count {
+  url: Box<str>,
+  title: Box<str>,
+  bucket: Bucket,
+  visits: u64,
+}
+
+#[derive(Default)]
+struct PageCounts {
+  title: Box<str>,
+  today: u64,
+  week: u64,
+  month: u64,
+}
+
+impl PageCounts {
+  fn add(&mut self, count: Count) -> Result<(), Never> {
+    let better_title =
+      !count.title.is_empty() && (self.title.is_empty() || count.title < self.title);
+
+    match better_title.then_some(()) {
+      Some(()) => self.title = count.title,
+      None => {}
+    }
+
+    self.month = self.month.saturating_add(count.visits);
+
+    match count.bucket {
+      Bucket::Today => {
+        self.today = self.today.saturating_add(count.visits);
+        self.week = self.week.saturating_add(count.visits);
+      }
+      Bucket::Week => self.week = self.week.saturating_add(count.visits),
+      Bucket::Month => {}
+    }
+
+    Ok(())
+  }
+}
+
+#[derive(Default)]
+pub struct Rankings {
+  today: Vec<VisitedPage>,
+  week: Vec<VisitedPage>,
+  month: Vec<VisitedPage>,
+}
+
+#[derive(Default)]
+struct Collection {
+  pages: BTreeMap<Box<str>, PageCounts>,
+  finished: u32,
+  successful: u32,
+}
+
+impl Collection {
+  fn record(&mut self, outcome: Result<Vec<Count>, reader::Failure>) -> Result<(), Never> {
+    self.finished = self.finished.saturating_add(1);
+    let counts = match outcome {
+      Ok(rows) => rows,
+      Err(fault) => {
+        console_core_logging::debug!("Habits browser history: {fault}");
+        return Ok(());
+      }
+    };
+    self.successful = self.successful.saturating_add(1);
+
+    for mut count in counts {
+      let url = std::mem::take(&mut count.url);
+      let parsed = match url::Url::parse(&url) {
+        Ok(parsed) => parsed,
+        Err(_invalid_visit_url) => continue,
+      };
+
+      match (parsed.scheme(), parsed.host()) {
+        ("http" | "https", Some(_)) => {}
+        (_, _) => continue,
+      }
+
+      let Ok(()) = self.pages.entry(url).or_default().add(count);
+    }
+
+    Ok(())
+  }
+
+  fn snapshot(&self, coverage: Coverage) -> Result<History, Never> {
+    let Ok(rankings) = self.rankings();
+
+    Ok(History::Read { rankings, coverage })
+  }
+
+  fn rankings(&self) -> Result<Rankings, Never> {
+    let mut rankings = Rankings::default();
+
+    for (url, page) in &self.pages {
+      for (ranked, visits) in [
+        (&mut rankings.today, page.today),
+        (&mut rankings.week, page.week),
+        (&mut rankings.month, page.month),
+      ] {
+        match visits {
+          0 => {}
+          _ => ranked.push(VisitedPage {
+            url: url.clone(),
+            title: page.title.clone(),
+            visits,
+          }),
+        }
+      }
+    }
+
+    for ranked in [&mut rankings.today, &mut rankings.week, &mut rankings.month] {
+      ranked.sort_unstable_by(|left, right| {
+        right
+          .visits
+          .cmp(&left.visits)
+          .then_with(|| left.url.cmp(&right.url))
+      });
+    }
+
+    Ok(rankings)
+  }
+}
+
+fn read(
+  home: &Path,
+  config: &Path,
+  bounds: Bounds,
+  publish: impl Fn(History) -> Result<(), Never> + Sync,
+) -> Result<History, Never> {
+  let Ok(profiles) = profiles::find(home, config);
+
+  match profiles.as_slice() {
+    [] => return Ok(History::NoProfiles),
+    [_, ..] => {}
+  }
+
+  let sqlite = match Program::Sqlite3.provide() {
+    Ok(command) => command,
+    Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
+      Some(()) => return Ok(History::NoReader),
+      None => {
+        console_core_logging::warn!("Habits could not start the system SQLite reader: {fault}");
+        return Ok(History::Unreadable);
+      }
+    },
+  };
+  let Ok(cores) = Cores::limited(NonZeroU32::MIN.saturating_add(3));
+  let Ok(profile_count) = fitted::<_, u32>(profiles.len());
+  let collected = Mutex::new(Collection::default());
+  let scanned = console_concurrency::for_each(cores, &profiles, |profile: &Profile| {
+    let outcome = reader::counts(sqlite.get_program(), profile, bounds);
+    #[cfg_attr(
+      dylint_lib = "explicit057_no_unbounded_wait",
+      expect(
+        explicit057_no_unbounded_wait,
+        reason = "scoped readers contend only while merging finite query results and publishing an in-memory snapshot"
+      )
+    )]
+    let mut current = collected.lock().map_err(|_| ScanPoisoned)?;
+    let Ok(()) = current.record(outcome);
+
+    match (current.finished < profile_count && !current.pages.is_empty()).then_some(()) {
+      Some(()) => {
+        let Ok(partial) = current.snapshot(Coverage::Loading);
+        let Ok(()) = publish(partial);
+      }
+      None => {}
+    }
+
+    Ok::<(), ScanPoisoned>(())
+  });
+
+  match scanned {
+    Ok(_) => {}
+    Err(fault) => console_core_logging::warn!("Habits browser history scan: {fault}"),
+  }
+
+  match collected.into_inner() {
+    Ok(current) => match current.successful {
+      0 => Ok(History::Unreadable),
+      count => match (count == profile_count).then_some(()) {
+        Some(()) => current.snapshot(Coverage::Complete),
+        None => current.snapshot(Coverage::Incomplete),
+      },
+    },
+    Err(_poisoned) => {
+      console_core_logging::warn!("Habits browser history results were interrupted");
+      Ok(History::Unreadable)
+    }
+  }
+}
+
+struct ScanPoisoned;

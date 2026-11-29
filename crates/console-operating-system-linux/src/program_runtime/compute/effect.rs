@@ -1,0 +1,606 @@
+//! Async access to compute. The service's owner thread serializes jobs and owns its Vulkan session.
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::io;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar};
+use std::thread;
+
+use console_core_effect::async_effect::{Deferred, deferred};
+use console_core_effect::{AsyncLayer, Effect};
+use console_core_never::Never;
+use console_core_number_conversion::fitted;
+use console_core_synchronization::nonpoison::{Mutex, wait_while};
+
+use super::{
+  Backend, Map, MapKernel, MapProgram, MapStage, Reduction, Router, RoutingPolicy, Target,
+  Vulkan, Workload,
+};
+
+const MAX_PENDING: u32 = 64;
+
+#[derive(Debug)]
+pub enum ComputeError {
+  Dispatch(io::Error),
+  QueueFull,
+  Closed,
+}
+
+impl fmt::Display for ComputeError {
+  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::Dispatch(fault) => fault.fmt(to),
+      Self::QueueFull => to.write_str("the compute queue is full"),
+      Self::Closed => to.write_str("the compute service closed"),
+    }
+  }
+}
+
+impl std::error::Error for ComputeError {
+  fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+    match self {
+      Self::Dispatch(fault) => Some(fault),
+      Self::QueueFull | Self::Closed => None,
+    }
+  }
+}
+
+impl From<io::Error> for ComputeError {
+  fn from(fault: io::Error) -> Self {
+    Self::Dispatch(fault)
+  }
+}
+
+#[derive(Clone, Copy)]
+pub enum VulkanMode {
+  Require,
+  Prefer,
+  Automatic(RoutingPolicy),
+}
+
+type Script = dyn FnMut(Workload, Backend) -> io::Result<()> + Send;
+
+enum Placement<'device> {
+  Fixed(Target<'device>),
+  Prefer(&'device Vulkan),
+  Routed(Router<'device>),
+  Scripted(Box<Script>),
+}
+
+impl Placement<'_> {
+  fn run<T>(
+    &mut self,
+    workload: Workload,
+    ticket: &Ticket,
+    work: &impl Fn(Target<'_>) -> io::Result<T>,
+  ) -> io::Result<T> {
+    let execute = |target: Target<'_>| {
+      ticket.check()?;
+      work(target)
+    };
+
+    match self {
+      Self::Fixed(target) => execute(*target),
+      Self::Prefer(device) => prefer(device, |gpu, backend| match backend {
+        Backend::Vulkan => execute(Target::RequireVulkan(gpu)),
+        Backend::Cpu | Backend::SerialCpu => execute(Target::Cpu),
+      }),
+      Self::Routed(router) => router.run(workload, execute).map(|routed| routed.value),
+      Self::Scripted(script) => prefer(script, |scripted, backend| {
+        ticket.check()?;
+        scripted(workload, backend)?;
+        work(Target::Cpu)
+      }),
+    }
+  }
+}
+
+fn prefer<S, T>(
+  state: &mut S,
+  execute: impl Fn(&mut S, Backend) -> io::Result<T>,
+) -> io::Result<T> {
+  match execute(state, Backend::Vulkan) {
+    Ok(value) => Ok(value),
+    Err(fault) => match matches!(
+      fault.kind(),
+      io::ErrorKind::InvalidInput | io::ErrorKind::Interrupted
+    )
+    .then_some(())
+    {
+      Some(()) => Err(fault),
+      None => {
+        console_core_logging::debug!("using CPU compute: {fault}");
+        execute(state, Backend::Cpu)
+      }
+    },
+  }
+}
+
+#[derive(Default)]
+struct Ticket(AtomicBool);
+
+impl Ticket {
+  fn check(&self) -> io::Result<()> {
+    match self.0.load(Ordering::SeqCst).then_some(()) {
+      Some(()) => Err(io::Error::from(io::ErrorKind::Interrupted)),
+      None => Ok(()),
+    }
+  }
+}
+
+type Dispatch = dyn FnOnce(&mut Placement<'_>, &Ticket) + Send;
+
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "the owner and submitter share a cancellation token for exactly one job"
+  )
+)]
+struct Job {
+  ticket: Arc<Ticket>,
+  execute: Box<Dispatch>,
+}
+
+enum State {
+  Open(VecDeque<Job>),
+  Closed,
+}
+
+struct Mailbox {
+  jobs: Mutex<State>,
+  ready: Condvar,
+}
+
+impl Mailbox {
+  fn submit(&self, job: Job) -> Result<(), ComputeError> {
+    let mut state = self.jobs.lock();
+
+    match &mut *state {
+      State::Open(jobs) => {
+        let Ok(pending) = fitted::<_, u32>(jobs.len());
+
+        match (pending < MAX_PENDING).then_some(()) {
+          Some(()) => {
+            jobs.push_back(job);
+            self.ready.notify_one();
+
+            Ok(())
+          }
+          None => Err(ComputeError::QueueFull),
+        }
+      }
+      State::Closed => Err(ComputeError::Closed),
+    }
+  }
+
+  fn take(&self) -> Result<Option<Job>, Never> {
+    let mut state = wait_while(&self.ready, self.jobs.lock(), |state| match state {
+      State::Open(jobs) => jobs.is_empty(),
+      State::Closed => false,
+    });
+
+    Ok(match &mut *state {
+      State::Open(jobs) => jobs.pop_front(),
+      State::Closed => None,
+    })
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit081_no_shared_ownership",
+    expect(
+      explicit081_no_shared_ownership,
+      reason = "abandon identifies the same ticket held by the queued or active job"
+    )
+  )]
+  fn abandon(&self, ticket: &Arc<Ticket>) -> Result<(), Never> {
+    ticket.0.store(true, Ordering::SeqCst);
+    let removed = {
+      let mut state = self.jobs.lock();
+
+      match &mut *state {
+        State::Open(jobs) => match jobs.iter().position(|job| Arc::ptr_eq(&job.ticket, ticket)) {
+          Some(at) => jobs.remove(at),
+          None => None,
+        },
+        State::Closed => None,
+      }
+    };
+    drop(removed);
+
+    Ok(())
+  }
+
+  fn close(&self) -> Result<(), Never> {
+    let queued = core::mem::replace(&mut *self.jobs.lock(), State::Closed);
+    self.ready.notify_one();
+    drop(queued);
+
+    Ok(())
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "the submitter can cancel the owning worker's queued or active job on drop"
+  )
+)]
+struct Request<'a, T> {
+  mailbox: &'a Mailbox,
+  ticket: Arc<Ticket>,
+  reply: Deferred<Result<T, ComputeError>>,
+}
+
+impl<T> Drop for Request<'_, T> {
+  fn drop(&mut self) {
+    let Ok(()) = self.mailbox.abandon(&self.ticket);
+  }
+}
+
+struct Owner<'a> {
+  mailbox: &'a Mailbox,
+}
+
+impl Drop for Owner<'_> {
+  fn drop(&mut self) {
+    let Ok(()) = self.mailbox.close();
+  }
+}
+
+#[doc = "Service required by async compute effects. Install one layer for the lifetime of the consumers."]
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "the worker owns the device. The layer and async requests share its bounded mailbox"
+  )
+)]
+pub struct Compute {
+  mailbox: Arc<Mailbox>,
+  stopped: Mutex<Option<Deferred<()>>>,
+}
+
+impl Compute {
+  #[cfg_attr(
+    dylint_lib = "explicit002_infallible_result",
+    expect(
+      explicit002_infallible_result,
+      reason = "this builds a lazy compute recipe. Dispatch and resource failures surface when the recipe runs"
+    )
+  )]
+  pub fn cpu_layer() -> AsyncLayer<Self, ComputeError> {
+    Self::layer(|mailbox| serve(mailbox, Placement::Fixed(Target::Cpu)))
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit002_infallible_result",
+    expect(
+      explicit002_infallible_result,
+      reason = "this builds a lazy compute recipe. Dispatch and resource failures surface when the recipe runs"
+    )
+  )]
+  pub fn serial_cpu_layer() -> AsyncLayer<Self, ComputeError> {
+    Self::layer(|mailbox| serve(mailbox, Placement::Fixed(Target::SerialCpu)))
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit002_infallible_result",
+    expect(
+      explicit002_infallible_result,
+      reason = "this builds a lazy compute recipe. Dispatch and resource failures surface when the recipe runs"
+    )
+  )]
+  pub fn vulkan_layer(worker: PathBuf, mode: VulkanMode) -> AsyncLayer<Self, ComputeError> {
+    Self::layer(move |mailbox| {
+      let Ok(device) = Vulkan::new(worker.clone());
+      let placement = match mode {
+        VulkanMode::Require => Placement::Fixed(Target::RequireVulkan(&device)),
+        VulkanMode::Prefer => Placement::Prefer(&device),
+        VulkanMode::Automatic(policy) => {
+          let Ok(router) = Router::new(Some(&device), policy);
+          Placement::Routed(router)
+        }
+      };
+      serve(mailbox, placement)
+    })
+  }
+
+  #[doc = "Scripts backend attempts on the same owner as a live service."]
+  #[doc = "Each successful attempt uses the CPU kernel for its result."]
+  #[cfg_attr(
+    dylint_lib = "explicit002_infallible_result",
+    expect(
+      explicit002_infallible_result,
+      reason = "this builds a lazy compute recipe. Dispatch and resource failures surface when the recipe runs"
+    )
+  )]
+  pub fn scripted_layer<S>(
+    make: impl Fn() -> S + Send + Sync + 'static,
+  ) -> AsyncLayer<Self, ComputeError>
+  where
+    S: FnMut(Workload, Backend) -> io::Result<()> + Send + 'static,
+  {
+    Self::layer(move |mailbox| serve(mailbox, Placement::Scripted(Box::new(make()))))
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit081_no_shared_ownership",
+    expect(
+      explicit081_no_shared_ownership,
+      reason = "a reusable layer retains the immutable factory while the acquired owner launches"
+    )
+  )]
+  #[cfg_attr(
+    dylint_lib = "explicit002_infallible_result",
+    expect(
+      explicit002_infallible_result,
+      reason = "this builds a lazy compute recipe. Dispatch and resource failures surface when the recipe runs"
+    )
+  )]
+  fn layer(
+    drive: impl Fn(&Mailbox) -> Result<(), Never> + Send + Sync + 'static,
+  ) -> AsyncLayer<Self, ComputeError> {
+    let run_owner = Arc::new(drive);
+    let open = Effect::from_async(move |_| {
+      let run = Arc::clone(&run_owner);
+      async move { Self::start(run).map_err(ComputeError::from) }
+    });
+    AsyncLayer::new(Effect::acquire_release(open, |service| async move {
+      service.close().await
+    }))
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit081_no_shared_ownership",
+    expect(
+      explicit081_no_shared_ownership,
+      reason = "the owner thread and scoped service hold the two sides of the compute mailbox"
+    )
+  )]
+  fn start(
+    drive: Arc<impl Fn(&Mailbox) -> Result<(), Never> + Send + Sync + 'static>,
+  ) -> io::Result<Self> {
+    let mailbox = Arc::new(Mailbox {
+      jobs: Mutex::new(State::Open(VecDeque::new())),
+      ready: Condvar::new(),
+    });
+    let receiving = Arc::clone(&mailbox);
+    let (done, stopped) = deferred();
+    let worker = thread::Builder::new()
+      .name(String::from("console-compute"))
+      .spawn(move || {
+        let owner = Owner {
+          mailbox: &receiving,
+        };
+        let Ok(()) = drive(&receiving);
+        drop(owner);
+        done.complete(());
+      })?;
+    let Ok(()) = console_program_lifetime::threads::let_go(worker);
+
+    Ok(Self {
+      mailbox,
+      stopped: Mutex::new(Some(stopped)),
+    })
+  }
+
+  async fn close(&self) -> Result<(), ComputeError> {
+    let Ok(()) = self.mailbox.close();
+    let stopped = self.stopped.lock().take();
+
+    match stopped {
+      Some(ended) => ended.await.ok_or(ComputeError::Closed),
+      None => Ok(()),
+    }
+  }
+
+  #[doc = "Submit reusable, owned work through the selected service. The closure runs on the compute owner."]
+  #[cfg_attr(
+    dylint_lib = "explicit081_no_shared_ownership",
+    expect(
+      explicit081_no_shared_ownership,
+      reason = "the immutable recipe can submit work repeatedly and the owner holds the pending work until dispatch"
+    )
+  )]
+  #[cfg_attr(
+    dylint_lib = "explicit002_infallible_result",
+    expect(
+      explicit002_infallible_result,
+      reason = "this builds a lazy compute recipe. Dispatch and resource failures surface when the recipe runs"
+    )
+  )]
+  pub fn execute<T>(
+    workload: Workload,
+    work: impl Fn(Target<'_>) -> io::Result<T> + Send + Sync + 'static,
+  ) -> Effect<T, ComputeError, Self>
+  where
+    T: Send + 'static,
+  {
+    let operation = Arc::new(work);
+    Effect::from_async(move |service: Arc<Self>| {
+      let requested = Arc::clone(&operation);
+      async move { service.request(workload, requested).await }
+    })
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit081_no_shared_ownership",
+    expect(
+      explicit081_no_shared_ownership,
+      reason = "the caller and compute worker share a cancellation token for this request only"
+    )
+  )]
+  async fn request<T>(
+    &self,
+    workload: Workload,
+    work: Arc<impl Fn(Target<'_>) -> io::Result<T> + Send + Sync + 'static>,
+  ) -> Result<T, ComputeError>
+  where
+    T: Send + 'static,
+  {
+    let (send, reply) = deferred();
+    let ticket = Arc::new(Ticket::default());
+    let job = Job {
+      ticket: Arc::clone(&ticket),
+      execute: Box::new(move |backend, current_ticket| {
+        let result = backend
+          .run(workload, current_ticket, &*work)
+          .map_err(ComputeError::from);
+        let answer = match current_ticket.check() {
+          Ok(()) => result,
+          Err(interrupted) => Err(ComputeError::from(interrupted)),
+        };
+        send.complete(answer);
+      }),
+    };
+    self.mailbox.submit(job)?;
+    let mut request = Request {
+      mailbox: &self.mailbox,
+      ticket,
+      reply,
+    };
+    let answer = (&mut request.reply).await.ok_or(ComputeError::Closed)?;
+
+    answer
+  }
+}
+
+impl Drop for Compute {
+  fn drop(&mut self) {
+    let Ok(()) = self.mailbox.close();
+  }
+}
+
+fn serve(mailbox: &Mailbox, mut placement: Placement<'_>) -> Result<(), Never> {
+  #[cfg_attr(
+    dylint_lib = "explicit055_no_unbounded_loop",
+    expect(
+      explicit055_no_unbounded_loop,
+      reason = "the owning worker ends when the scoped compute service closes its mailbox"
+    )
+  )]
+  let pending = core::iter::from_fn(|| {
+    let Ok(job) = mailbox.take();
+
+    job
+  });
+
+  for job in pending {
+    (job.execute)(&mut placement, &job.ticket);
+  }
+
+  Ok(())
+}
+
+#[doc = "A portable map program with an owned shader path."]
+pub struct Program {
+  pub kernel: &'static MapKernel,
+  pub spirv: Option<PathBuf>,
+}
+
+impl Program {
+  fn borrowed(&self) -> Result<MapProgram<'_>, Never> {
+    Ok(MapProgram {
+      kernel: self.kernel,
+      spirv: self.spirv.as_deref(),
+    })
+  }
+}
+
+pub struct MapWork {
+  pub workload: Workload,
+  pub program: Program,
+  pub input: Vec<u32>,
+  pub dimensions: [u32; 3],
+  pub parameters: [u32; 2],
+}
+
+impl MapWork {
+  fn borrowed(&self) -> Result<Map<'_>, Never> {
+    let Ok(program) = self.program.borrowed();
+
+    Ok(Map {
+      program,
+      input: &self.input,
+      dimensions: self.dimensions,
+      parameters: self.parameters,
+    })
+  }
+}
+
+pub struct Stage {
+  pub program: Program,
+  pub parameters: [u32; 2],
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit002_infallible_result",
+  expect(
+    explicit002_infallible_result,
+    reason = "this builds a lazy compute recipe. Dispatch and resource failures surface when the recipe runs"
+  )
+)]
+pub fn map(work: MapWork) -> Effect<Vec<u32>, ComputeError, Compute> {
+  map_pipeline(work, Vec::new())
+}
+
+#[doc = "Dispatch all stages in a single batch with a single final readback."]
+#[cfg_attr(
+  dylint_lib = "explicit002_infallible_result",
+  expect(
+    explicit002_infallible_result,
+    reason = "this builds a lazy compute recipe. Dispatch and resource failures surface when the recipe runs"
+  )
+)]
+pub fn map_pipeline(
+  work: MapWork,
+  stages: Vec<Stage>,
+) -> Effect<Vec<u32>, ComputeError, Compute> {
+  Compute::execute(work.workload, move |target| {
+    let pipeline: Vec<_> = stages
+      .iter()
+      .map(|stage| {
+        let Ok(program) = stage.program.borrowed();
+
+        MapStage {
+          program,
+          parameters: stage.parameters,
+        }
+      })
+      .collect();
+    let Ok(mapped) = work.borrowed();
+
+    super::map_pipeline(target, mapped, &pipeline)
+  })
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit002_infallible_result",
+  expect(
+    explicit002_infallible_result,
+    reason = "this builds a lazy compute recipe. Dispatch and resource failures surface when the recipe runs"
+  )
+)]
+pub fn map_reduce(
+  work: MapWork,
+  pairs: Program,
+  empty: u32,
+) -> Effect<u32, ComputeError, Compute> {
+  Compute::execute(work.workload, move |target| {
+    let Ok(mapped) = work.borrowed();
+    let Ok(reducing) = pairs.borrowed();
+
+    super::map_reduce(
+      target,
+      mapped,
+      Reduction {
+        pairs: reducing,
+        empty,
+      },
+    )
+  })
+}

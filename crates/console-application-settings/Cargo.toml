@@ -1,0 +1,113 @@
+[package]
+name = "console-application-settings"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "console_application_settings"
+path = "src/lib.rs"
+
+[[bin]]
+name = "settings-panel"
+path = "src/bin/settings-panel.rs"
+
+[[bin]]
+name = "console-machine"
+path = "src/bin/console-machine.rs"
+
+[[bin]]
+name = "settings-login-pattern"
+path = "src/bin/settings-login-pattern.rs"
+
+[[bin]]
+name = "console-update-pattern"
+path = "src/bin/console-update-pattern.rs"
+
+[[bin]]
+name = "console-battery"
+path = "src/bin/console-battery.rs"
+
+[[bin]]
+name = "console-wifi"
+path = "src/bin/console-wifi.rs"
+
+[[bin]]
+name = "console-brightness"
+path = "src/bin/console-brightness.rs"
+
+[[bin]]
+name = "console-volume"
+path = "src/bin/console-volume.rs"
+
+[[bin]]
+name = "console-hotkey"
+path = "src/bin/console-hotkey.rs"
+
+[[bin]]
+name = "console-scale"
+path = "src/bin/console-scale.rs"
+
+[dependencies]
+console-operating-system-linux.workspace = true
+console-application-settings-battery = { path = "../console-application-settings-battery" }
+console-application-settings-books = { path = "../console-application-settings-books" }
+console-application-settings-controls = { path = "../console-application-settings-controls" }
+console-application-settings-display = { path = "../console-application-settings-display" }
+console-application-settings-general = { path = "../console-application-settings-general" }
+console-application-settings-language = { path = "../console-application-settings-language" }
+console-application-settings-navigation = { path = "../console-application-settings-navigation" }
+console-application-settings-network = { path = "../console-application-settings-network" }
+console-application-settings-notifications = { path = "../console-application-settings-notifications" }
+console-application-settings-security = { path = "../console-application-settings-security" }
+console-application-settings-sound = { path = "../console-application-settings-sound" }
+console-application-settings-status-bar = { path = "../console-application-settings-status-bar" }
+console-application-settings-theme = { path = "../console-application-settings-theme" }
+console-application-settings-wallpaper = { path = "../console-application-settings-wallpaper" }
+console-battery.workspace = true
+console-bus.workspace = true
+console-compositor.workspace = true
+console-core-arguments.workspace = true
+console-core-atomic-writes.workspace = true
+console-core-color.workspace = true
+console-core-external-programs.workspace = true
+console-core-geometry.workspace = true
+console-core-internal-programs.workspace = true
+console-core-iteration.workspace = true
+console-core-localization.workspace = true
+console-core-logging.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-places.workspace = true
+console-core-state-machine.workspace = true
+console-core-words.workspace = true
+console-events.workspace = true
+console-home-screen.workspace = true
+console-input-event-devices.workspace = true
+console-lock-screen.workspace = true
+console-login-greeter.workspace = true
+console-login-pattern.workspace = true
+console-login-window.workspace = true
+console-night-light.workspace = true
+console-notifications.workspace = true
+console-panel-user-interface.workspace = true
+console-program-contract.workspace = true
+console-screen.workspace = true
+console-sound-effects.workspace = true
+console-status-bar.workspace = true
+console-waiting.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+console-core-controls.workspace = true
+console-application-books.workspace = true
+console-default-applications.workspace = true
+console-response-times.workspace = true
+console-bluetooth-client = { workspace = true, features = ["written"] }
+console-core-initialization-files.workspace = true
+console-core-temporary-directories.workspace = true
+
+[lints]
+workspace = true

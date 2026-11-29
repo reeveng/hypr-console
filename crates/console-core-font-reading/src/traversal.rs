@@ -15,7 +15,7 @@ use std::{fmt::Debug, ops::Deref};
 
 use console_core_integer_sets::Emptiness;
 use console_core_never::Never;
-use types::{
+use font_types::{
   BigEndian, F2Dot14, FWord, Fixed, GlyphId16, GlyphId24, Int24, LongDateTime, MajorMinor,
   NameId, Nullable, Offset16, Offset24, Offset32, Scalar, Tag, UfWord, Uint24, Version16Dot16,
 };

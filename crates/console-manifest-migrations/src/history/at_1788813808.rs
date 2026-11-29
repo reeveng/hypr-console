@@ -3,7 +3,7 @@
 //! `/usr/local/bin/kew` was a fork carried as a binary, for the same reason the
 //! session keeper was: what it is built from is upstream's, and this tree does
 //! not publish other people's work as its own. What plays music now is
-//! `music-player`, built here out of `crates/console-music-player` like
+//! `music-player`, built here out of `crates/console-music-service` like
 //! everything else, so `[files]` stopped naming the fork -- and every machine
 //! that ever applied the old manifest is still holding it.
 //!

@@ -32,6 +32,25 @@ pub fn command(
   Ok(asking)
 }
 
+pub fn capture(words: &[&str]) -> std::io::Result<String> {
+  let Ok(mut asking) = command(words);
+  let output = asking.env("LC_ALL", "C").output()?;
+
+  match output.status.success().then_some(()) {
+    Some(()) => String::from_utf8(output.stdout).map_err(std::io::Error::other),
+    None => {
+      let Ok(name) = CLIENT.name();
+      let diagnostic = String::from_utf8(output.stderr).map_err(std::io::Error::other)?;
+
+      Err(std::io::Error::other(format!(
+        "{name} {}: {}",
+        output.status,
+        diagnostic.trim()
+      )))
+    }
+  }
+}
+
 pub fn monitor_session(rules: &[String]) -> Result<Command, Never> {
   let Ok(mut buffering) = Program::Stdbuf.command();
   let Ok(words) = arguments(["--user", "monitor"]);

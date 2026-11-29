@@ -5,7 +5,7 @@
 #[cfg(feature = "agl")]
 use super::agl;
 use alloc::vec::Vec;
-use types::GlyphId;
+use font_types::GlyphId;
 
 const VARIANT_BIT: u32 = 0x80000000;
 

@@ -1,11 +1,10 @@
 use super::*;
-use font_test_data::layout as test_data;
 
 #[test]
 fn example_1_scripts() -> ::core::result::Result<(), crate::read::ReadError> {
   let table = ScriptList::read(<crate::font_data::FontData<'_> as ::core::convert::From<
     &[::core::primitive::u8],
-  >>::from(test_data::SCRIPTS))?;
+  >>::from(font_test_data::layout::SCRIPTS))?;
   assert_eq!(table.script_count(), Ok(3));
   let Ok(value_1) = Tag::new(b"hani");
 
@@ -43,7 +42,7 @@ fn example_1_scripts() -> ::core::result::Result<(), crate::read::ReadError> {
 fn example_2_scripts_and_langs() -> ::core::result::Result<(), crate::test_support::Failure> {
   let table = Script::read(<crate::font_data::FontData<'_> as ::core::convert::From<
     &[::core::primitive::u8],
-  >>::from(test_data::SCRIPTS_AND_LANGUAGES))?;
+  >>::from(font_test_data::layout::SCRIPTS_AND_LANGUAGES))?;
   let def_sys = crate::test_support::fixture_value(
     match table.default_lang_sys() {
       ::core::result::Result::Ok(read_value) => read_value,
@@ -82,7 +81,7 @@ fn example_2_scripts_and_langs() -> ::core::result::Result<(), crate::test_suppo
 fn example_3_featurelist_and_feature() -> ::core::result::Result<(), crate::read::ReadError> {
   let table = FeatureList::read(<crate::font_data::FontData<'_> as ::core::convert::From<
     &[::core::primitive::u8],
-  >>::from(test_data::FEATURELIST_AND_FEATURE))?;
+  >>::from(font_test_data::layout::FEATURELIST_AND_FEATURE))?;
   assert_eq!(table.feature_count(), Ok(3));
   let Ok(feature_records) = table.feature_records();
   let turkish_liga_record = &*match <[_]>::get(&*feature_records, 0) {

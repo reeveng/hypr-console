@@ -258,7 +258,7 @@ pub fn normalize14(point: Point<i32>) -> Result<Point<i32>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use raw::types::{F2Dot14, Fixed};
+  use read_fonts::types::{F2Dot14, Fixed};
 
   const FLOAT_TOLERANCE: f32 = 1e-4;
 

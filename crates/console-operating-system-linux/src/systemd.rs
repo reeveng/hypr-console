@@ -3,8 +3,57 @@
 use console_core_external_programs::{Installed, Program, installed};
 use console_core_never::Never;
 use std::ffi::{OsStr, OsString};
+use std::io;
+use std::path::PathBuf;
 use std::process::Command;
 use std::process::Stdio;
+
+use rustix::process::Pid;
+
+#[doc = "The stop socket for one service invocation, in its systemd runtime directory."]
+pub fn stop_socket_path(process: Pid) -> io::Result<PathBuf> {
+  let Ok(runtime) = console_core_places::application_runtime();
+  let directory = runtime.ok_or_else(|| {
+    io::Error::new(
+      io::ErrorKind::InvalidInput,
+      "missing absolute XDG_RUNTIME_DIR",
+    )
+  })?;
+  #[cfg_attr(
+    dylint_lib = "explicit026_env_read_once",
+    expect(
+      explicit026_env_read_once,
+      reason = "each service command reads its systemd invocation ID once at startup"
+    )
+  )]
+  let invocation = std::env::var("INVOCATION_ID")
+    .map_err(|fault| io::Error::new(io::ErrorKind::InvalidInput, fault))?;
+  let valid = invocation.len() == 32 && invocation.bytes().all(|digit| digit.is_ascii_hexdigit());
+
+  match valid.then_some(()) {
+    Some(()) => {}
+    None => {
+      return Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "expected a 32-digit INVOCATION_ID",
+      ));
+    }
+  }
+
+  let id = u128::from_str_radix(&invocation, 16)
+    .map_err(|fault| io::Error::new(io::ErrorKind::InvalidInput, fault))?;
+  let pid = process.as_raw_pid();
+  #[cfg_attr(
+    dylint_lib = "explicit086_no_climbing_join",
+    expect(
+      explicit086_no_climbing_join,
+      reason = "the invocation ID and PID are formatted from integers"
+    )
+  )]
+  let socket = directory.join("stop").join(format!("{id:032x}-{pid}.sock"));
+
+  Ok(socket)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wrapped {

@@ -27,12 +27,11 @@ console-core-fonts.workspace = true
 console-core-words.workspace = true
 console-defaults.workspace = true
 console-core-external-programs.workspace = true
-console-core-geometry.workspace = true
-console-core-line = { workspace = true, features = ["std"] }
+console-core-geometry = { workspace = true, features = ["std"] }
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-arguments.workspace = true
 console-core-never.workspace = true
-console-core-epub-files.workspace = true
+console-core-electronic-publication-files.workspace = true
 console-core-markup-tokens.workspace = true
 console-core-iteration.workspace = true
 console-events.workspace = true
@@ -40,14 +39,14 @@ console-program-contract.workspace = true
 console-core-number-conversion.workspace = true
 console-core-internal-programs.workspace = true
 console-core-places.workspace = true
-console-core-png-files.workspace = true
+console-core-portable-network-graphics-files.workspace = true
 console-core-portable-document-rasterizer.workspace = true
 console-core-portable-document-text.workspace = true
 console-core-state-machine.workspace = true
 console-core-zip-files.workspace = true
 console-core-text-boundaries.workspace = true
 console-input-text.workspace = true
-console-panel.workspace = true
+console-panel-user-interface.workspace = true
 console-pictures.workspace = true
 console-program-lifetime.workspace = true
 

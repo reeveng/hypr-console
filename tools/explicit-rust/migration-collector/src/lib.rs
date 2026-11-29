@@ -32,7 +32,7 @@ fn selected_source(name: &str) -> bool {
             .any(|package| name.contains(&format!("{package}/"))),
         Err(_) => {
             name.contains("crates/console-core-video-decoding-")
-                || name.contains("crates/console-core-jpeg-2000-files/")
+                || name.contains("crates/console-core-joint-photographic-experts-group-2000-files/")
         }
     }
 }

@@ -4,7 +4,7 @@ use console_core_paths::StrictNum;
 use std::fmt::Display;
 use std::io::Write;
 
-use console_core_extensible_markup_writer::{Error as XmlFault, XmlWriter};
+use console_core_extensible_markup_writer::XmlWriter;
 use console_core_scalable_vector_graphics_values::{FontFamily, parse_font_families};
 
 use crate::parser::{AId, EId};
@@ -19,7 +19,10 @@ impl Tree {
       reason = "Parsed scene trees have bounded nested groups and documents before serialization"
     )
   )]
-  pub fn to_string(&self, opt: &WriteOptions) -> Result<String, XmlFault> {
+  pub fn to_string(
+    &self,
+    opt: &WriteOptions,
+  ) -> Result<String, console_core_extensible_markup_writer::Error> {
     convert(self, opt)
   }
 }
@@ -88,7 +91,10 @@ impl Default for WriteOptions {
     reason = "Only bounded input groups and independent embedded SVG trees reenter serialization"
   )
 )]
-pub(crate) fn convert(tree: &Tree, opt: &WriteOptions) -> Result<String, XmlFault> {
+pub(crate) fn convert(
+  tree: &Tree,
+  opt: &WriteOptions,
+) -> Result<String, console_core_extensible_markup_writer::Error> {
   let Ok(mut xml) = XmlWriter::new(console_core_extensible_markup_writer::Options {
     attribute_quote: opt.attribute_quote,
     indent: opt.indent,
@@ -131,7 +137,7 @@ pub(crate) fn convert(tree: &Tree, opt: &WriteOptions) -> Result<String, XmlFaul
 fn write_color_matrix_values(
   kind: &filter::ColorMatrixKind,
   xml: &mut XmlWriter,
-) -> Result<(), XmlFault> {
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   match kind {
     filter::ColorMatrixKind::Matrix(values) => {
       xml.write_svg_attribute(AId::Type, "matrix")?;
@@ -156,7 +162,7 @@ fn write_color_matrix_values(
 fn write_composite_coefficients(
   operator: filter::CompositeOperator,
   xml: &mut XmlWriter,
-) -> Result<(), XmlFault> {
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   match operator {
     filter::CompositeOperator::Arithmetic { k1, k2, k3, k4 } => {
       xml.write_svg_attribute(AId::K1, &k1)?;
@@ -178,7 +184,7 @@ fn write_filter_image_reference(
   image: &filter::Image,
   opt: &WriteOptions,
   xml: &mut XmlWriter,
-) -> Result<(), XmlFault> {
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   let child = match image.root.children.first() {
     Some(child) => child,
     None => return Ok(()),
@@ -204,7 +210,7 @@ fn write_filter_image_target<'a>(
   written: &mut std::collections::HashSet<&'a str>,
   opt: &WriteOptions,
   xml: &mut XmlWriter,
-) -> Result<(), XmlFault> {
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   let Ok(root) = image.root();
   let child = match root.children.first() {
     Some(child) => child,
@@ -225,7 +231,11 @@ fn write_filter_image_target<'a>(
     reason = "Filter-image roots were resolved under the same conversion depth budget as drawing nodes"
   )
 )]
-fn write_filters(tree: &Tree, opt: &WriteOptions, xml: &mut XmlWriter) -> Result<(), XmlFault> {
+fn write_filters(
+  tree: &Tree,
+  opt: &WriteOptions,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   let mut written_fe_image_nodes = std::collections::HashSet::new();
 
   let Ok(filters) = tree.filters();
@@ -568,7 +578,7 @@ fn write_text_chunk(
   destination: ElementDestination,
   opt: &WriteOptions,
   xml: &mut XmlWriter,
-) -> Result<(), XmlFault> {
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   match &chunk.text_flow {
     TextFlow::Path(text_path) => write_text_path_start(text_path, opt, xml)?,
     TextFlow::Linear => {}
@@ -636,7 +646,7 @@ fn write_text_path_start(
   path: &TextPath,
   opt: &WriteOptions,
   xml: &mut XmlWriter,
-) -> Result<(), XmlFault> {
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   xml.start_svg_element(EId::TextPath)?;
   let prefix = match opt.id_prefix.as_deref() {
     Some(prefix) => prefix,
@@ -660,7 +670,7 @@ fn write_channel(
   xml: &mut XmlWriter,
   attribute: AId,
   channel: filter::ColorChannel,
-) -> Result<(), XmlFault> {
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   let value = match channel {
     filter::ColorChannel::R => "R",
     filter::ColorChannel::G => "G",
@@ -683,7 +693,7 @@ fn write_defs(
   opt: &WriteOptions,
   xml: &mut XmlWriter,
   text_paths: impl Iterator<Item = Path>,
-) -> Result<(), XmlFault> {
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   xml.start_svg_element(EId::Defs)?;
 
   write_gradients(tree, opt, xml)?;
@@ -781,7 +791,11 @@ fn write_defs(
   Ok(())
 }
 
-fn write_gradients(tree: &Tree, opt: &WriteOptions, xml: &mut XmlWriter) -> Result<(), XmlFault> {
+fn write_gradients(
+  tree: &Tree,
+  opt: &WriteOptions,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   let Ok(linear_gradients) = tree.linear_gradients();
 
   for lg in linear_gradients {
@@ -871,7 +885,7 @@ fn write_elements(
   destination: ElementDestination,
   opt: &WriteOptions,
   xml: &mut XmlWriter,
-) -> Result<(), XmlFault> {
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   for n in &parent.children {
     write_element(n, destination, opt, xml)?;
   }
@@ -891,7 +905,7 @@ fn write_element(
   destination: ElementDestination,
   opt: &WriteOptions,
   xml: &mut XmlWriter,
-) -> Result<(), XmlFault> {
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   match node {
     Node::Path(p) => {
       write_path(p, destination, Transform::default(), None, opt, xml)?;
@@ -1072,7 +1086,7 @@ fn write_group_element(
   destination: ElementDestination,
   opt: &WriteOptions,
   xml: &mut XmlWriter,
-) -> Result<(), XmlFault> {
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   match destination {
     ElementDestination::ClipPath => {
       for child in &g.children {
@@ -1187,55 +1201,96 @@ fn write_group_element(
 }
 
 trait XmlWriterExt {
-  fn start_svg_element(&mut self, id: EId) -> Result<(), XmlFault>;
+  fn start_svg_element(
+    &mut self,
+    id: EId,
+  ) -> Result<(), console_core_extensible_markup_writer::Error>;
 
   fn write_svg_attribute<V: Display + ?Sized>(
     &mut self,
     id: AId,
     value: &V,
-  ) -> Result<(), XmlFault>;
+  ) -> Result<(), console_core_extensible_markup_writer::Error>;
 
-  fn write_id_attribute(&mut self, id: &str, opt: &WriteOptions) -> Result<(), XmlFault>;
+  fn write_id_attribute(
+    &mut self,
+    id: &str,
+    opt: &WriteOptions,
+  ) -> Result<(), console_core_extensible_markup_writer::Error>;
 
-  fn write_color(&mut self, id: AId, color: Color) -> Result<(), XmlFault>;
+  fn write_color(
+    &mut self,
+    id: AId,
+    color: Color,
+  ) -> Result<(), console_core_extensible_markup_writer::Error>;
 
-  fn write_units(&mut self, id: AId, units: Units, def: Units) -> Result<(), XmlFault>;
+  fn write_units(
+    &mut self,
+    id: AId,
+    units: Units,
+    def: Units,
+  ) -> Result<(), console_core_extensible_markup_writer::Error>;
 
   fn write_transform(
     &mut self,
     id: AId,
     units: Transform,
     opt: &WriteOptions,
-  ) -> Result<(), XmlFault>;
+  ) -> Result<(), console_core_extensible_markup_writer::Error>;
 
-  fn write_visibility(&mut self, value: Visibility) -> Result<(), XmlFault>;
+  fn write_visibility(
+    &mut self,
+    value: Visibility,
+  ) -> Result<(), console_core_extensible_markup_writer::Error>;
 
-  fn write_func_iri(&mut self, aid: AId, id: &str, opt: &WriteOptions) -> Result<(), XmlFault>;
+  fn write_func_iri(
+    &mut self,
+    aid: AId,
+    id: &str,
+    opt: &WriteOptions,
+  ) -> Result<(), console_core_extensible_markup_writer::Error>;
 
-  fn write_rect_attrs(&mut self, r: NonZeroRect) -> Result<(), XmlFault>;
+  fn write_rect_attrs(
+    &mut self,
+    r: NonZeroRect,
+  ) -> Result<(), console_core_extensible_markup_writer::Error>;
 
-  fn write_numbers(&mut self, aid: AId, list: &[f32]) -> Result<(), XmlFault>;
+  fn write_numbers(
+    &mut self,
+    aid: AId,
+    list: &[f32],
+  ) -> Result<(), console_core_extensible_markup_writer::Error>;
 
-  fn write_image_data(&mut self, kind: &ImageKind) -> Result<(), XmlFault>;
+  fn write_image_data(
+    &mut self,
+    kind: &ImageKind,
+  ) -> Result<(), console_core_extensible_markup_writer::Error>;
 
-  fn write_filter_input(&mut self, id: AId, input: &filter::Input) -> Result<(), XmlFault>;
+  fn write_filter_input(
+    &mut self,
+    id: AId,
+    input: &filter::Input,
+  ) -> Result<(), console_core_extensible_markup_writer::Error>;
 
   fn write_filter_primitive_attrs(
     &mut self,
     parent_rect: NonZeroRect,
     fe: &filter::Primitive,
-  ) -> Result<(), XmlFault>;
+  ) -> Result<(), console_core_extensible_markup_writer::Error>;
 
   fn write_filter_transfer_function(
     &mut self,
     eid: EId,
     fe: &filter::TransferFunction,
-  ) -> Result<(), XmlFault>;
+  ) -> Result<(), console_core_extensible_markup_writer::Error>;
 }
 
 impl XmlWriterExt for XmlWriter {
   #[inline(never)]
-  fn start_svg_element(&mut self, id: EId) -> Result<(), XmlFault> {
+  fn start_svg_element(
+    &mut self,
+    id: EId,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     self.start_element({
       let Ok(explicit_value) = id.to_str();
       explicit_value
@@ -1249,7 +1304,7 @@ impl XmlWriterExt for XmlWriter {
     &mut self,
     id: AId,
     value: &V,
-  ) -> Result<(), XmlFault> {
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     self.write_attribute(
       {
         let Ok(explicit_value) = id.to_str();
@@ -1262,7 +1317,11 @@ impl XmlWriterExt for XmlWriter {
   }
 
   #[inline(never)]
-  fn write_id_attribute(&mut self, id: &str, opt: &WriteOptions) -> Result<(), XmlFault> {
+  fn write_id_attribute(
+    &mut self,
+    id: &str,
+    opt: &WriteOptions,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     match opt.id_prefix {
       Some(ref prefix) => {
         let full_id = format!("{}{}", prefix, id);
@@ -1277,7 +1336,11 @@ impl XmlWriterExt for XmlWriter {
   }
 
   #[inline(never)]
-  fn write_color(&mut self, id: AId, c: Color) -> Result<(), XmlFault> {
+  fn write_color(
+    &mut self,
+    id: AId,
+    c: Color,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     let Ok([r1, r2]) = hex::encode_byte(c.red, hex::Case::Lower);
     let Ok([g1, g2]) = hex::encode_byte(c.green, hex::Case::Lower);
     let Ok([b1, b2]) = hex::encode_byte(c.blue, hex::Case::Lower);
@@ -1295,7 +1358,12 @@ impl XmlWriterExt for XmlWriter {
     Ok(())
   }
 
-  fn write_units(&mut self, id: AId, units: Units, def: Units) -> Result<(), XmlFault> {
+  fn write_units(
+    &mut self,
+    id: AId,
+    units: Units,
+    def: Units,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     match ::core::primitive::bool::then_some(units != def, ()) {
       ::core::option::Option::Some(()) => {
         self.write_attribute(
@@ -1317,7 +1385,7 @@ impl XmlWriterExt for XmlWriter {
     id: AId,
     ts: Transform,
     opt: &WriteOptions,
-  ) -> Result<(), XmlFault> {
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     match DefaultValue::from(ts == Transform::default()) {
       DefaultValue::Custom => {
         self.write_attribute_raw(
@@ -1348,7 +1416,10 @@ impl XmlWriterExt for XmlWriter {
     Ok(())
   }
 
-  fn write_visibility(&mut self, value: Visibility) -> Result<(), XmlFault> {
+  fn write_visibility(
+    &mut self,
+    value: Visibility,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     match value {
       Visibility::Hidden | Visibility::Collapse => {
         self.write_attribute(
@@ -1365,7 +1436,12 @@ impl XmlWriterExt for XmlWriter {
     Ok(())
   }
 
-  fn write_func_iri(&mut self, aid: AId, id: &str, opt: &WriteOptions) -> Result<(), XmlFault> {
+  fn write_func_iri(
+    &mut self,
+    aid: AId,
+    id: &str,
+    opt: &WriteOptions,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     let prefix = match opt.id_prefix.as_deref() {
       ::core::option::Option::Some(explicit_present) => explicit_present,
       ::core::option::Option::None => "",
@@ -1381,7 +1457,10 @@ impl XmlWriterExt for XmlWriter {
     Ok(())
   }
 
-  fn write_rect_attrs(&mut self, r: NonZeroRect) -> Result<(), XmlFault> {
+  fn write_rect_attrs(
+    &mut self,
+    r: NonZeroRect,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     self.write_svg_attribute(
       AId::X,
       &({
@@ -1404,7 +1483,11 @@ impl XmlWriterExt for XmlWriter {
     Ok(())
   }
 
-  fn write_numbers(&mut self, aid: AId, list: &[f32]) -> Result<(), XmlFault> {
+  fn write_numbers(
+    &mut self,
+    aid: AId,
+    list: &[f32],
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     self.write_attribute_raw(
       {
         let Ok(explicit_value) = aid.to_str();
@@ -1428,7 +1511,11 @@ impl XmlWriterExt for XmlWriter {
     Ok(())
   }
 
-  fn write_filter_input(&mut self, id: AId, input: &filter::Input) -> Result<(), XmlFault> {
+  fn write_filter_input(
+    &mut self,
+    id: AId,
+    input: &filter::Input,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     self.write_attribute(
       {
         let Ok(explicit_value) = id.to_str();
@@ -1448,7 +1535,7 @@ impl XmlWriterExt for XmlWriter {
     &mut self,
     parent_rect: NonZeroRect,
     fe: &filter::Primitive,
-  ) -> Result<(), XmlFault> {
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     let Ok(parent_x) = parent_rect.x();
     let Ok(filter_x) = fe.rect().and_then(|rect| rect.x());
 
@@ -1554,7 +1641,7 @@ impl XmlWriterExt for XmlWriter {
     &mut self,
     eid: EId,
     fe: &filter::TransferFunction,
-  ) -> Result<(), XmlFault> {
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     self.start_svg_element(eid)?;
 
     match fe {
@@ -1598,7 +1685,10 @@ impl XmlWriterExt for XmlWriter {
       reason = "Embedded SVG trees share the parser's bound on nested document depth"
     )
   )]
-  fn write_image_data(&mut self, kind: &ImageKind) -> Result<(), XmlFault> {
+  fn write_image_data(
+    &mut self,
+    kind: &ImageKind,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     let svg_string;
     let (mime, data) = match kind {
       ImageKind::JPEG(data) => ("jpeg", data.as_slice()),
@@ -1658,7 +1748,7 @@ fn write_base_grad(
   g: &BaseGradient,
   opt: &WriteOptions,
   xml: &mut XmlWriter,
-) -> Result<(), XmlFault> {
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   xml.write_units(AId::GradientUnits, g.units, Units::ObjectBoundingBox)?;
   xml.write_transform(AId::GradientTransform, g.transform, opt)?;
 
@@ -1693,7 +1783,7 @@ fn write_path(
   clip_path: Option<&str>,
   opt: &WriteOptions,
   xml: &mut XmlWriter,
-) -> Result<(), XmlFault> {
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   xml.start_svg_element(EId::Path)?;
 
   match ::core::primitive::bool::then_some(!path.id.is_empty(), ()) {
@@ -1798,7 +1888,7 @@ fn write_fill(
   destination: ElementDestination,
   opt: &WriteOptions,
   xml: &mut XmlWriter,
-) -> Result<(), XmlFault> {
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   match fill {
     Some(fill_2) => {
       write_paint(AId::Fill, &fill_2.paint, opt, xml)?;
@@ -1834,7 +1924,7 @@ fn write_stroke(
   stroke: &Option<Stroke>,
   opt: &WriteOptions,
   xml: &mut XmlWriter,
-) -> Result<(), XmlFault> {
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   match stroke {
     Some(stroke_2) => {
       write_paint(AId::Stroke, &stroke_2.paint, opt, xml)?;
@@ -1905,7 +1995,7 @@ fn write_paint(
   paint: &Paint,
   opt: &WriteOptions,
   xml: &mut XmlWriter,
-) -> Result<(), XmlFault> {
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   match paint {
     Paint::Color(c) => xml.write_color(aid, *c)?,
     Paint::LinearGradient(lg) => {
@@ -1925,7 +2015,10 @@ fn write_paint(
   Ok(())
 }
 
-fn write_light_source(light: &filter::LightSource, xml: &mut XmlWriter) -> Result<(), XmlFault> {
+fn write_light_source(
+  light: &filter::LightSource,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   match light {
     filter::LightSource::DistantLight(light_2) => {
       xml.start_svg_element(EId::FeDistantLight)?;
@@ -2030,7 +2123,7 @@ fn write_font_families(
   xml: &mut XmlWriter,
   families: &[FontFamily],
   attribute_quote: AttributeQuote,
-) -> Result<(), XmlFault> {
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   let font_family_to_str = |font_family: &FontFamily| match font_family {
     FontFamily::Monospace => "monospace".to_string(),
     FontFamily::Serif => "serif".to_string(),
@@ -2071,7 +2164,7 @@ fn write_span(
   xml: &mut XmlWriter,
   chunk: &TextChunk,
   span: &TextSpan,
-) -> Result<(), XmlFault> {
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   xml.start_svg_element(EId::Tspan)?;
 
   write_font_families(xml, &span.font.families, opt.attribute_quote)?;
@@ -2232,7 +2325,11 @@ fn write_span(
   let Ok(end) = console_core_number_conversion::index(span.byte_range.end);
   let cur_text = match chunk.text.get(start..end) {
     Some(text) => text,
-    None => return Err(XmlFault::Formatting(std::fmt::Error)),
+    None => {
+      return Err(console_core_extensible_markup_writer::Error::Formatting(
+        std::fmt::Error,
+      ));
+    }
   };
 
   xml.write_text(&cur_text.replace('&', "&amp;"))?;

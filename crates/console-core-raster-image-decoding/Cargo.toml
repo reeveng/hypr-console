@@ -7,12 +7,12 @@ license.workspace = true
 description = "Shared format selection and pixel decoding for raster images."
 
 [dependencies]
-console-core-gif-files.workspace = true
-console-core-jpeg-files.workspace = true
+console-core-geometry.workspace = true
+console-core-graphics-interchange-format-files.workspace = true
+console-core-joint-photographic-experts-group-files.workspace = true
 console-core-picture-sizes.workspace = true
 console-core-pixel-buffers.workspace = true
-console-core-png-files.workspace = true
-console-core-size.workspace = true
+console-core-portable-network-graphics-files.workspace = true
 console-core-webp-files.workspace = true
 
 [lints]

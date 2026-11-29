@@ -5,8 +5,8 @@ use std::io;
 use std::path::Path;
 
 use console_core_never::Never;
-use console_music_player::library::{DiskPresence, disk_presence};
-use console_music_player::{loudness, selection::Selection};
+use console_music_service::library::{DiskPresence, disk_presence};
+use console_music_service::{loudness, selection::Selection};
 
 use crate::{album_art, albums, looking::Song, review, suggestions};
 

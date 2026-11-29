@@ -29,9 +29,9 @@
 //! encoded. The frames are muxed to neither blend nor dispose, so a rectangle
 //! painted over the still leaves the rest of the still exactly where it was.
 
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index};
-use console_core_size::Size;
 
 const THE_FIRST_FRAME: u32 = 0;
 

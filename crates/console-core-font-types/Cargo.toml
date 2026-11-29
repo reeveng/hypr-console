@@ -11,9 +11,9 @@ bytemuck = ["dep:bytemuck"]
 serde = ["dep:serde"]
 
 [dependencies]
+console-core-geometry.workspace = true
 console-core-bytes.workspace = true
 console-core-never.workspace = true
-console-core-point.workspace = true
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
 bytemuck = { version = "1.14.0", features = ["derive", "min_const_generics"], optional = true }
 serde = { version = "1.0", features = ["derive"], optional = true, default-features = false }

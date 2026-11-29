@@ -16,7 +16,7 @@ use console_core_never::Never;
 use console_core_number_conversion::toward_zero_u32;
 
 use crate::fault::{DecodeError, MissingElement, Unsupported};
-use crate::ids;
+use crate::identifiers;
 
 #[derive(Debug)]
 pub(crate) struct AudioElement {
@@ -58,7 +58,7 @@ pub(crate) fn read_doc_type(data: &[u8]) -> Result<String, DecodeError> {
 
   for child in Children::from(data) {
     match child.id {
-      ids::DOC_TYPE => {
+      identifiers::DOC_TYPE => {
         let Ok(read) = string(child.data);
 
         doc_type = Some(read);
@@ -72,7 +72,7 @@ pub(crate) fn read_doc_type(data: &[u8]) -> Result<String, DecodeError> {
 
 pub(crate) fn read_tracks(data: &[u8]) -> Result<Vec<TrackElement>, DecodeError> {
   Children::from(data)
-    .filter(|child| child.id == ids::TRACK_ENTRY)
+    .filter(|child| child.id == identifiers::TRACK_ENTRY)
     .map(|child| read_track(child.data))
     .collect()
 }
@@ -88,33 +88,33 @@ fn read_track(data: &[u8]) -> Result<TrackElement, DecodeError> {
 
   for child in Children::from(data) {
     match child.id {
-      ids::TRACK_NUMBER => {
+      identifiers::TRACK_NUMBER => {
         let Ok(read) = uint(child.data);
 
         number = Some(read);
       }
-      ids::TRACK_UID => {
+      identifiers::TRACK_UID => {
         let Ok(read) = uint(child.data);
 
         uid = Some(read);
       }
-      ids::LANGUAGE => {
+      identifiers::LANGUAGE => {
         let Ok(read) = string(child.data);
 
         language = Some(read);
       }
-      ids::CODEC_ID => {
+      identifiers::CODEC_ID => {
         let Ok(read) = string(child.data);
 
         codec_id = Some(read);
       }
-      ids::CODEC_PRIVATE => codec_private = Some(Box::from(child.data)),
-      ids::AUDIO => {
+      identifiers::CODEC_PRIVATE => codec_private = Some(Box::from(child.data)),
+      identifiers::AUDIO => {
         let Ok(parsed) = read_audio(child.data);
 
         audio = Some(parsed);
       }
-      ids::DEFAULT_DURATION => {
+      identifiers::DEFAULT_DURATION => {
         let Ok(read) = uint(child.data);
 
         default_duration = Some(read);
@@ -154,12 +154,12 @@ pub(crate) fn read_info(data: &[u8]) -> Result<InfoElement, Never> {
 
   for child in Children::from(data) {
     match child.id {
-      ids::TIMESTAMP_SCALE => {
+      identifiers::TIMESTAMP_SCALE => {
         let Ok(read) = uint(child.data);
 
         timestamp_scale = Some(read);
       }
-      ids::DURATION => {
+      identifiers::DURATION => {
         let Ok(read) = float(child.data);
 
         duration = Some(read);
@@ -194,7 +194,7 @@ pub(crate) fn read_seek_head(data: &[u8]) -> Result<Vec<SeekEntry>, DecodeError>
 
 pub(crate) fn read_cues(data: &[u8]) -> Result<Vec<CuePointElement>, DecodeError> {
   Children::from(data)
-    .filter(|child| child.id == ids::CUE_POINT)
+    .filter(|child| child.id == identifiers::CUE_POINT)
     .map(|child| read_cue_point(child.data))
     .collect()
 }
@@ -205,12 +205,12 @@ fn read_cue_point(data: &[u8]) -> Result<CuePointElement, DecodeError> {
 
   for child in Children::from(data) {
     match child.id {
-      ids::CUE_TIME => {
+      identifiers::CUE_TIME => {
         let Ok(read) = uint(child.data);
 
         time = Some(read);
       }
-      ids::CUE_TRACK_POSITIONS => {
+      identifiers::CUE_TRACK_POSITIONS => {
         let position = read_cue_track_positions(child.data)?;
 
         cluster_position = Some(position);
@@ -246,8 +246,8 @@ pub(crate) fn read_block_group(data: &[u8]) -> Result<BlockGroupElement, DecodeE
 
   for child in Children::from(data) {
     match child.id {
-      ids::BLOCK => block = Some(Box::from(child.data)),
-      ids::BLOCK_DURATION => {
+      identifiers::BLOCK => block = Some(Box::from(child.data)),
+      identifiers::BLOCK_DURATION => {
         let Ok(read) = uint(child.data);
 
         duration = Some(read);
@@ -267,8 +267,8 @@ pub(crate) fn read_block_group(data: &[u8]) -> Result<BlockGroupElement, DecodeE
 pub(crate) fn read_tags(data: &[u8]) -> Result<MetadataRevision, DecodeError> {
   let Ok(mut metadata) = MetadataBuilder::new();
 
-  for tag in Children::from(data).filter(|child| child.id == ids::TAG) {
-    for simple in Children::from(tag.data).filter(|child| child.id == ids::SIMPLE_TAG) {
+  for tag in Children::from(data).filter(|child| child.id == identifiers::TAG) {
+    for simple in Children::from(tag.data).filter(|child| child.id == identifiers::SIMPLE_TAG) {
       let (name, value) = read_simple_tag(simple.data)?;
 
       let Ok(value_1) = Tag::new(None, &name, value);
@@ -288,17 +288,17 @@ fn read_simple_tag(data: &[u8]) -> Result<(String, Value), DecodeError> {
 
   for child in Children::from(data) {
     match child.id {
-      ids::TAG_NAME => {
+      identifiers::TAG_NAME => {
         let Ok(read) = string(child.data);
 
         name = Some(read);
       }
-      ids::TAG_STRING => {
+      identifiers::TAG_STRING => {
         let Ok(read) = string(child.data);
 
         value = Some(Value::String(read));
       }
-      ids::TAG_BINARY => value = Some(Value::Binary(Box::from(child.data))),
+      identifiers::TAG_BINARY => value = Some(Value::Binary(Box::from(child.data))),
       _ => {}
     }
   }

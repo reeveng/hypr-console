@@ -1,5 +1,5 @@
 use crate::StrictNum;
-use console_core_rectangle::Bounds;
+use console_core_geometry::Bounds;
 use core::convert::TryFrom;
 
 use crate::{FiniteF32, IntSize, LengthU32, Point, SaturateRound, Size, Transform};
@@ -753,9 +753,9 @@ impl FloatRectangle {
   pub fn from_points(
     points: &[Point],
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    use crate::f32x4_t::f32x4;
+    use console_core_single_instruction_multiple_data::Float32x4;
 
-    let (initial, paired) = match points {
+    let (initial, paired): (Float32x4, _) = match points {
       [] => return Ok(None),
       [Point { x, y }] => return Self::from_xywh(*x, *y, 0.0, 0.0),
       [first, second] => {
@@ -771,23 +771,29 @@ impl FloatRectangle {
         return Self::from_ltrb(left, top, right, bottom);
       }
       [first, second, rest @ ..] => match points.chunks_exact(2).remainder() {
-        [] => (f32x4([first.x, first.y, second.x, second.y]), rest),
+        [] => (
+          Float32x4::from([first.x, first.y, second.x, second.y]),
+          rest,
+        ),
         _ => {
           let remaining = match points.split_first() {
             Some((_, remaining)) => remaining,
             None => return Ok(None),
           };
 
-          (f32x4([first.x, first.y, first.x, first.y]), remaining)
+          (
+            Float32x4::from([first.x, first.y, first.x, first.y]),
+            remaining,
+          )
         }
       },
     };
     let mut min = initial;
     let mut max = initial;
-    let mut accum = f32x4::default();
+    let mut accum = Float32x4::default();
 
     for [first, second] in paired.as_chunks::<2>().0 {
-      let xy = f32x4([first.x, first.y, second.x, second.y]);
+      let xy = Float32x4::from([first.x, first.y, second.x, second.y]);
       accum *= xy;
       let Ok(minimum) = min.min(xy);
       let Ok(maximum) = max.max(xy);
@@ -795,15 +801,18 @@ impl FloatRectangle {
       max = maximum;
     }
 
-    match ::core::primitive::bool::then_some(accum * f32x4::default() != f32x4::default(), ()) {
+    match ::core::primitive::bool::then_some(
+      accum * Float32x4::default() != Float32x4::default(),
+      (),
+    ) {
       ::core::option::Option::Some(()) => {
         return Ok(None);
       }
       ::core::option::Option::None => {}
     }
 
-    let [min_x0, min_y0, min_x1, min_y1] = min.0;
-    let [max_x0, max_y0, max_x1, max_y1] = max.0;
+    let [min_x0, min_y0, min_x1, min_y1] = <[f32; 4]>::from(min);
+    let [max_x0, max_y0, max_x1, max_y1] = <[f32; 4]>::from(max);
 
     Self::from_ltrb(
       min_x0.min(min_x1),

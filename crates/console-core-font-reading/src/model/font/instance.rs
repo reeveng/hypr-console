@@ -14,7 +14,7 @@ use core::{
   str::FromStr,
   sync::atomic::{self, AtomicU32},
 };
-use types::{Fixed, Tag};
+use font_types::{Fixed, Tag};
 
 pub struct FontInstance {
   font: Font,
@@ -398,7 +398,7 @@ where
   Ok(())
 }
 
-pub type NormalizedCoord = types::F2Dot14;
+pub type NormalizedCoord = font_types::F2Dot14;
 
 #[derive(Copy, Clone, PartialEq, Debug)]
 #[cfg_attr(

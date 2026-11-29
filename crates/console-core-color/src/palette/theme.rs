@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 
-use console_core_atomic_writes::{self as writes, Stored};
+use console_core_atomic_writes::Stored;
 use console_core_never::Never;
 use console_core_places::Base;
 
@@ -257,7 +257,7 @@ impl ThemeSettings {
       ::core::option::Option::None => return Ok(Self::default()),
     };
 
-    let Ok(stored) = writes::read(&at);
+    let Ok(stored) = console_core_atomic_writes::read(&at);
 
     match stored {
       Stored::Text(written) => Self::read(&written),
@@ -275,7 +275,8 @@ impl ThemeSettings {
       at.ok_or_else(|| io::Error::other("Console's configuration directory is unavailable"))?;
 
     let Ok(written) = self.serialize();
-    writes::whole_with_folders(&at_2, written.as_bytes()).map_err(io::Error::other)
+    console_core_atomic_writes::whole_with_folders(&at_2, written.as_bytes())
+      .map_err(io::Error::other)
   }
 
   fn read(written: &str) -> Result<Self, Never> {

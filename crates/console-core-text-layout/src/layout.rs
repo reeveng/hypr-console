@@ -74,6 +74,33 @@ pub struct PhysicalGlyph {
 }
 
 impl LayoutGlyph {
+  #[doc = "Resolve a glyph on the device grid from the line's device-space baseline."]
+  pub fn physical_on_device(
+    &self,
+    baseline: console_core_geometry::Point<f32>,
+    scale: console_core_geometry::Size<crate::ScaleFactor>,
+  ) -> Result<PhysicalGlyph, console_core_never::Never> {
+    let x = self.x + self.font_size * self.x_offset;
+    let y = self.y - self.font_size * self.y_offset;
+    let Ok((cache_key, device_x, device_y)) = CacheKey::new(
+      self.font_id,
+      self.glyph_id,
+      self.font_size * scale.height.0,
+      (
+        x.mul_add(scale.width.0, baseline.x),
+        y.mul_add(scale.height.0, (baseline.y + 0.5).floor()),
+      ),
+      self.font_weight,
+      self.cache_key_flags,
+    );
+
+    Ok(PhysicalGlyph {
+      cache_key,
+      x: device_x,
+      y: device_y,
+    })
+  }
+
   pub fn physical(
     &self,
     offset: (f32, f32),

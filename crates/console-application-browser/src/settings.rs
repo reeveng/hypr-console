@@ -6,8 +6,8 @@ use console_core_geometry::{Point, Rectangle, Size};
 use console_core_highlight::{Actions, Heading, Press, Resolution, under};
 use console_core_number_conversion::fitted;
 use console_input_key_symbols::Keysym;
-use console_panel::ui::painting::{self, Frame};
-use console_panel::ui::shapes::{Edge, Shape, hover_indicator};
+use console_panel_user_interface::ui::painting::{self, Frame};
+use console_panel_user_interface::ui::shapes::{Edge, Shape, hover_indicator};
 
 use crate::reader::{Mode, TextSize};
 use crate::renderer::Renderer;
@@ -377,7 +377,7 @@ impl Settings {
 
     match target {
       Some(area) => {
-        let Ok(size) = console_panel::canvas::AreaLayout::pixel_size(area);
+        let Ok(size) = console_panel_user_interface::canvas::AreaLayout::pixel_size(area);
         let Ok(indicator) = hover_indicator(area.origin, size, (palette.pink, palette.night));
         shapes.extend(indicator);
       }

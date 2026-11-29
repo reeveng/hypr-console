@@ -26,7 +26,7 @@ use console_core_number_conversion::{Float, index, whole_u64, wrapped};
 use crate::clusters::finish_tracks;
 use crate::ebml::width;
 use crate::error::{Error, Invalid, NotMatroska, Unsupported, Warning};
-use crate::ids::{
+use crate::identifiers::{
   DOC_TYPE, DOC_TYPE_READ_VERSION, DOC_TYPE_VERSION, EBML_MAX_ID_LENGTH, EBML_MAX_SIZE_LENGTH,
   SEGMENT,
 };

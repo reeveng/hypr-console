@@ -21,5 +21,5 @@ RemainAfterExit=yes
 # Only a boot of the ordinary root counts. A snapshot is a machine from before
 # the generations it would be counting, and writing into it is writing into the
 # way back.
-ExecCondition=/usr/bin/sh -c 'test "$(/usr/bin/findmnt -no FSROOT /)" = /@'
+ExecCondition=/usr/local/bin/console ordinary-root
 ExecStart=/usr/local/bin/console boot-started

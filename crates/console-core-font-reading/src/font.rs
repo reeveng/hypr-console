@@ -6,7 +6,7 @@
 use crate::{Emptiness, FontData, FontRead, ReadError, TTCHeader, TableDirectory, TableRecord};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use types::{CFF_SFNT_VERSION, TRUE_SFNT_VERSION, TT_SFNT_VERSION, TTC_HEADER_TAG, Tag};
+use font_types::{CFF_SFNT_VERSION, TRUE_SFNT_VERSION, TT_SFNT_VERSION, TTC_HEADER_TAG, Tag};
 
 #[derive(Clone)]
 pub enum FileRef<'a> {

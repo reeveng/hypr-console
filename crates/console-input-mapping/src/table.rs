@@ -58,12 +58,14 @@ pub fn special_workspaces() -> Result<Vec<String>, Never> {
   let Ok(table) = Table::of(&jobs);
   let Ok(every) = table.every();
 
-  Ok(every
-    .filter_map(|(job, _)| match &job.action {
-      MappedAction::SpecialWorkspace(name) => Some(name.clone()),
-      MappedAction::Builtin(_) => None,
-    })
-    .collect())
+  Ok(
+    every
+      .filter_map(|(job, _)| match &job.action {
+        MappedAction::SpecialWorkspace(name) => Some(name.clone()),
+        MappedAction::Builtin(_) => None,
+      })
+      .collect(),
+  )
 }
 
 fn read_at(path: &Path) -> Result<Tasks, Unmapped> {

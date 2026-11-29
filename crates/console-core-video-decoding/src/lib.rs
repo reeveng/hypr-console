@@ -17,10 +17,6 @@ use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_parallel_execution::Workers;
-use console_core_video_decoding_advanced_video_coding as avc;
-use console_core_video_decoding_av1 as av1;
-use console_core_video_decoding_high_efficiency_video_coding as hevc;
-use console_core_video_decoding_vp9 as vp9;
 use console_core_video_planes::Plane;
 
 mod frame;
@@ -37,10 +33,10 @@ pub enum Codec {
 
 #[derive(Debug)]
 pub enum DecodeFault {
-  Avc(avc::Error),
-  Hevc(hevc::Error),
-  Vp9(vp9::Error),
-  Av1(av1::Error),
+  Avc(console_core_video_decoding_advanced_video_coding::Error),
+  Hevc(console_core_video_decoding_high_efficiency_video_coding::Error),
+  Vp9(console_core_video_decoding_vp9::Error),
+  Av1(console_core_video_decoding_aomedia_video_1::Error),
 }
 
 impl std::fmt::Display for DecodeFault {
@@ -59,33 +55,38 @@ impl std::error::Error for DecodeFault {}
 pub struct Decoder(Backend);
 
 enum Backend {
-  Avc(Box<avc::Decoder>),
-  Hevc(Box<hevc::Decoder>),
-  Vp9(Box<vp9::Decoder>),
-  Av1(av1::Decoder),
+  Avc(Box<console_core_video_decoding_advanced_video_coding::Decoder>),
+  Hevc(Box<console_core_video_decoding_high_efficiency_video_coding::Decoder>),
+  Vp9(Box<console_core_video_decoding_vp9::Decoder>),
+  Av1(console_core_video_decoding_aomedia_video_1::Decoder),
 }
 
 impl Decoder {
   pub fn for_codec(codec: &Codec, workers: &impl Workers) -> Result<Decoder, DecodeFault> {
     let backend = match codec {
       Codec::Avc(record) => {
-        let decoder = avc::Decoder::from_avcc(record).map_err(DecodeFault::Avc)?;
+        let decoder =
+          console_core_video_decoding_advanced_video_coding::Decoder::from_avcc(record)
+            .map_err(DecodeFault::Avc)?;
         Backend::Avc(Box::new(decoder))
       }
       Codec::Hevc(record) => {
-        let decoder = hevc::Decoder::from_hvcc(record).map_err(DecodeFault::Hevc)?;
+        let decoder =
+          console_core_video_decoding_high_efficiency_video_coding::Decoder::from_hvcc(record)
+            .map_err(DecodeFault::Hevc)?;
         Backend::Hevc(Box::new(decoder))
       }
       Codec::Vp9 => {
-        let Ok(decoder) = vp9::Decoder::new();
+        let Ok(decoder) = console_core_video_decoding_vp9::Decoder::new();
         Backend::Vp9(Box::new(decoder))
       }
       Codec::Av1 => {
-        let mut settings = av1::Settings::default();
+        let mut settings = console_core_video_decoding_aomedia_video_1::Settings::default();
         settings.threads = 0;
         settings.max_frame_delay = 0;
-        let decoder = av1::Decoder::with_workers(settings, workers)
-          .map_err(|fault| DecodeFault::Av1(fault.decompose().0))?;
+        let decoder =
+          console_core_video_decoding_aomedia_video_1::Decoder::with_workers(settings, workers)
+            .map_err(|fault| DecodeFault::Av1(fault.decompose().0))?;
         Backend::Av1(decoder)
       }
     };
@@ -163,7 +164,9 @@ fn h273((matrix, full_range): (u8, bool)) -> Result<Colour, Never> {
   })
 }
 
-fn from_avc(picture: avc::Picture) -> Result<Decoded, Never> {
+fn from_avc(
+  picture: console_core_video_decoding_advanced_video_coding::Picture,
+) -> Result<Decoded, Never> {
   let Ok(colour) = h273((picture.color.matrix, picture.color.full_range));
   let Ok(luma) = fitted::<_, u32>(picture.y_stride);
   let Ok(chroma) = fitted::<_, u32>(picture.uv_stride);
@@ -198,7 +201,9 @@ fn planes_of(planes: [Plane; 3], depth: u32) -> Result<Planes, Never> {
   })
 }
 
-fn from_hevc(picture: hevc::Picture) -> Result<Decoded, Never> {
+fn from_hevc(
+  picture: console_core_video_decoding_high_efficiency_video_coding::Picture,
+) -> Result<Decoded, Never> {
   let Ok(colour) = h273((picture.color.matrix, picture.color.full_range));
   let Ok(luma) = fitted::<_, u32>(picture.y_stride);
   let Ok(chroma) = fitted::<_, u32>(picture.uv_stride);
@@ -221,7 +226,7 @@ fn from_hevc(picture: hevc::Picture) -> Result<Decoded, Never> {
   })
 }
 
-fn from_vp9(picture: vp9::Picture) -> Result<Decoded, Never> {
+fn from_vp9(picture: console_core_video_decoding_vp9::Picture) -> Result<Decoded, Never> {
   let matrix = match picture.color.color_space {
     2 => Matrix::Bt709,
     1 | 3 | 4 => Matrix::Bt601,
@@ -256,22 +261,25 @@ fn from_vp9(picture: vp9::Picture) -> Result<Decoded, Never> {
   })
 }
 
-fn av1_matrix(matrix: av1::MatrixCoefficients) -> Result<Matrix, Never> {
+fn av1_matrix(
+  matrix: console_core_video_decoding_aomedia_video_1::MatrixCoefficients,
+) -> Result<Matrix, Never> {
   Ok(match matrix {
-    av1::MatrixCoefficients::Identity => Matrix::Rgb,
-    av1::MatrixCoefficients::BT709 => Matrix::Bt709,
-    av1::MatrixCoefficients::BT470BG
-    | av1::MatrixCoefficients::BT601
-    | av1::MatrixCoefficients::SMPTE240
-    | av1::MatrixCoefficients::FCC => Matrix::Bt601,
-    av1::MatrixCoefficients::BT2020NCL | av1::MatrixCoefficients::BT2020CL => Matrix::Bt2020,
-    av1::MatrixCoefficients::Unspecified
-    | av1::MatrixCoefficients::Reserved
-    | av1::MatrixCoefficients::YCgCo
-    | av1::MatrixCoefficients::SMPTE2085
-    | av1::MatrixCoefficients::ChromaDerivedNCL
-    | av1::MatrixCoefficients::ChromaDerivedCL
-    | av1::MatrixCoefficients::ICtCp => Matrix::Unsaid,
+    console_core_video_decoding_aomedia_video_1::MatrixCoefficients::Identity => Matrix::Rgb,
+    console_core_video_decoding_aomedia_video_1::MatrixCoefficients::BT709 => Matrix::Bt709,
+    console_core_video_decoding_aomedia_video_1::MatrixCoefficients::BT470BG
+    | console_core_video_decoding_aomedia_video_1::MatrixCoefficients::BT601
+    | console_core_video_decoding_aomedia_video_1::MatrixCoefficients::SMPTE240
+    | console_core_video_decoding_aomedia_video_1::MatrixCoefficients::FCC => Matrix::Bt601,
+    console_core_video_decoding_aomedia_video_1::MatrixCoefficients::BT2020NCL
+    | console_core_video_decoding_aomedia_video_1::MatrixCoefficients::BT2020CL => Matrix::Bt2020,
+    console_core_video_decoding_aomedia_video_1::MatrixCoefficients::Unspecified
+    | console_core_video_decoding_aomedia_video_1::MatrixCoefficients::Reserved
+    | console_core_video_decoding_aomedia_video_1::MatrixCoefficients::YCgCo
+    | console_core_video_decoding_aomedia_video_1::MatrixCoefficients::SMPTE2085
+    | console_core_video_decoding_aomedia_video_1::MatrixCoefficients::ChromaDerivedNCL
+    | console_core_video_decoding_aomedia_video_1::MatrixCoefficients::ChromaDerivedCL
+    | console_core_video_decoding_aomedia_video_1::MatrixCoefficients::ICtCp => Matrix::Unsaid,
   })
 }
 
@@ -286,7 +294,7 @@ fn tight<T: Copy>(rows: impl Iterator<Item = impl AsRef<[T]>>) -> Result<Vec<T>,
 }
 
 fn av1_samples<Pixel: Copy>(
-  planes: [Option<av1::PlaneView<'_, Pixel>>; 3],
+  planes: [Option<console_core_video_decoding_aomedia_video_1::PlaneView<'_, Pixel>>; 3],
 ) -> Result<[Vec<Pixel>; 3], Never> {
   Ok(planes.map(|plane| match plane {
     Some(view) => {
@@ -298,13 +306,15 @@ fn av1_samples<Pixel: Copy>(
   }))
 }
 
-fn from_av1(frame: &av1::Frame) -> Result<Decoded, DecodeFault> {
+fn from_av1(
+  frame: &console_core_video_decoding_aomedia_video_1::Frame,
+) -> Result<Decoded, DecodeFault> {
   let colour = frame.color_info().map_err(DecodeFault::Av1)?;
   let Ok(matrix) = av1_matrix(colour.matrix_coefficients);
 
   let range = match colour.color_range {
-    av1::ColorRange::Full => Range::Full,
-    av1::ColorRange::Limited => Range::Studio,
+    console_core_video_decoding_aomedia_video_1::ColorRange::Full => Range::Full,
+    console_core_video_decoding_aomedia_video_1::ColorRange::Limited => Range::Studio,
   };
 
   let Ok(width) = frame.width();
@@ -313,7 +323,7 @@ fn from_av1(frame: &av1::Frame) -> Result<Decoded, DecodeFault> {
 
   let frame_planes = frame.planes().map_err(DecodeFault::Av1)?;
   let planes = match frame_planes {
-    av1::Planes::Depth8(planes) => {
+    console_core_video_decoding_aomedia_video_1::Planes::Depth8(planes) => {
       let Ok(luma) = planes.y();
       let Ok(blue) = planes.u();
       let Ok(red) = planes.v();
@@ -321,7 +331,7 @@ fn from_av1(frame: &av1::Frame) -> Result<Decoded, DecodeFault> {
 
       Planes::Eight(samples)
     }
-    av1::Planes::Depth16(planes) => {
+    console_core_video_decoding_aomedia_video_1::Planes::Depth16(planes) => {
       let Ok(luma) = planes.y();
       let Ok(blue) = planes.u();
       let Ok(red) = planes.v();
@@ -349,7 +359,10 @@ fn from_av1(frame: &av1::Frame) -> Result<Decoded, DecodeFault> {
   })
 }
 
-fn av1_ready(decoder: &mut av1::Decoder, into: &mut Vec<Decoded>) -> Result<(), DecodeFault> {
+fn av1_ready(
+  decoder: &mut console_core_video_decoding_aomedia_video_1::Decoder,
+  into: &mut Vec<Decoded>,
+) -> Result<(), DecodeFault> {
   let taken =
     console_core_iteration::iterate((&mut *decoder, &mut *into), |(decoder_2, into_2)| {
       Ok(match decoder_2.get_frame() {
@@ -372,7 +385,7 @@ fn av1_ready(decoder: &mut av1::Decoder, into: &mut Vec<Decoded>) -> Result<(), 
 }
 
 fn av1_fed(
-  decoder: &mut av1::Decoder,
+  decoder: &mut console_core_video_decoding_aomedia_video_1::Decoder,
   unit: &[u8],
   pts: i64,
 ) -> Result<Vec<Decoded>, DecodeFault> {
@@ -390,16 +403,20 @@ fn av1_fed(
         },
         Ok(None) => Step::Halt(Ok(())),
         Err(fault) => match fault.decompose().0 {
-          av1::Error::NeedMoreData => match av1_ready(decoder_2, ready_2) {
-            Ok(()) => Step::Again((decoder_2, ready_2)),
-            Err(fault_2) => Step::Halt(Err(fault_2)),
-          },
-          fault_3 @ (av1::Error::InvalidSettings(_)
-          | av1::Error::InitFailed
-          | av1::Error::OutOfMemory
-          | av1::Error::InvalidData
-          | av1::Error::Cancelled
-          | av1::Error::Other(_)) => Step::Halt(Err(DecodeFault::Av1(fault_3))),
+          console_core_video_decoding_aomedia_video_1::Error::NeedMoreData => {
+            match av1_ready(decoder_2, ready_2) {
+              Ok(()) => Step::Again((decoder_2, ready_2)),
+              Err(fault_2) => Step::Halt(Err(fault_2)),
+            }
+          }
+          fault_3 @ (console_core_video_decoding_aomedia_video_1::Error::InvalidSettings(_)
+          | console_core_video_decoding_aomedia_video_1::Error::InitFailed
+          | console_core_video_decoding_aomedia_video_1::Error::OutOfMemory
+          | console_core_video_decoding_aomedia_video_1::Error::InvalidData
+          | console_core_video_decoding_aomedia_video_1::Error::Cancelled
+          | console_core_video_decoding_aomedia_video_1::Error::Other(_)) => {
+            Step::Halt(Err(DecodeFault::Av1(fault_3)))
+          }
         },
       })
     });
@@ -417,16 +434,17 @@ fn av1_fed(
 
 #[cfg(test)]
 mod plane_tests {
-  use super::{Planes, hevc, planes_of, tight, vp9};
+  use super::{Planes, planes_of, tight};
 
   #[test]
   fn both_decoders_hand_back_the_same_sample_storage() {
-    let luma: hevc::Plane = vp9::Plane::U16(vec![1023, 512]);
+    let luma: console_core_video_decoding_high_efficiency_video_coding::Plane =
+      console_core_video_decoding_vp9::Plane::U16(vec![1023, 512]);
     let Ok(planes) = planes_of(
       [
         luma,
-        vp9::Plane::U16(vec![256]),
-        hevc::Plane::U16(vec![768]),
+        console_core_video_decoding_vp9::Plane::U16(vec![256]),
+        console_core_video_decoding_high_efficiency_video_coding::Plane::U16(vec![768]),
       ],
       10,
     );

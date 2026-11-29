@@ -1,0 +1,29 @@
+[package]
+name = "console-application-settings-security"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-application-settings-controls = { path = "../console-application-settings-controls" }
+console-core-controls.workspace = true
+console-core-external-programs.workspace = true
+console-core-geometry.workspace = true
+console-core-internal-programs.workspace = true
+console-core-logging.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-state-machine.workspace = true
+console-input-event-devices.workspace = true
+console-lock-screen.workspace = true
+console-login-greeter.workspace = true
+console-login-pattern.workspace = true
+console-login-window.workspace = true
+console-notifications.workspace = true
+console-panel-user-interface.workspace = true
+console-program-contract.workspace = true
+console-response-times.workspace = true
+
+[lints]
+workspace = true

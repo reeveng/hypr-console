@@ -32,7 +32,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
 use crate::library::{Thing, visible_name};
-use console_music_player::tags::{Album, Tags};
+use console_music_service::tags::{Album, Tags};
 
 const MAX_RECORDS: u32 = 65_536;
 const MAX_FIELD_BYTES: u32 = 64 * 1024;
@@ -81,8 +81,8 @@ impl FileRevision {
     })
   }
 
-  pub fn file(self) -> Result<console_music_player::loudness::FileId, Never> {
-    Ok(console_music_player::loudness::FileId {
+  pub fn file(self) -> Result<console_music_service::loudness::FileId, Never> {
+    Ok(console_music_service::loudness::FileId {
       device: self.device,
       inode: self.inode,
     })
@@ -289,7 +289,7 @@ pub fn serialize_records<'a>(songs: impl IntoIterator<Item = &'a Song>) -> Resul
       let (path_key, path) = match song.path.to_str() {
         Some(text) => ("path", text.to_owned()),
         None => {
-          let Ok(url) = console_core_file_urls::url(&song.path);
+          let Ok(url) = console_core_file_uniform_resource_locators::url(&song.path);
 
           ("path_url", url)
         }
@@ -432,7 +432,7 @@ pub fn parse(said: &str) -> Result<Vec<Song>, Never> {
       IndexedSong::Other(_ignored) => continue,
     };
     let location = match recorded.path.0.as_str() {
-      "" => console_core_file_urls::path(&recorded.path_url.0)?,
+      "" => console_core_file_uniform_resource_locators::path(&recorded.path_url.0)?,
       text => Some(PathBuf::from(text)),
     };
 
@@ -558,7 +558,7 @@ pub fn ranked<'a>(songs: &'a [Song], word: &str) -> Result<Vec<&'a Song>, Never>
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_music_player::tags::Tagged;
+  use console_music_service::tags::Tagged;
 
   fn tree(at: &Path) -> Result<Vec<Thing>, Never> {
     let of = |folders: &[&str], songs: &[&str]| {

@@ -11,7 +11,7 @@ use console_core_never::Never;
 use console_kernel::interrupts::Address;
 use console_kernel::memory::{Frames, Heap, MEBIBYTE, MemoryMap};
 use console_kernel::screen::Presentation;
-use console_kernel::{Bytes, Exit};
+use console_kernel::{ByteCount, Exit};
 
 use crate::acpi;
 use crate::allocator;
@@ -73,9 +73,16 @@ pub extern "efiapi" fn efi_main(image: *const c_void, system: *const SystemTable
 
   let before_handover = alloc::vec![0x5a_u8; 64];
   let Ok(acpi_root) = firmware::acpi_root(system);
+  let Ok(calculator_configuration) = firmware::configuration::calculator(system);
 
   match firmware::exit_boot_services(image) {
-    Ok(map) => own(&serial, map, before_handover, acpi_root),
+    Ok(map) => own(
+      &serial,
+      map,
+      before_handover,
+      acpi_root,
+      calculator_configuration,
+    ),
     Err(error) => stop(format_args!("boot services handoff failed: {error}")),
   }
 }
@@ -92,6 +99,7 @@ fn own(
   map: MemoryMap<'static>,
   before_handover: Vec<u8>,
   acpi_root: Option<acpi::Root>,
+  calculator_configuration: firmware::configuration::Calculator,
 ) -> ! {
   // SAFETY: nothing the firmware installed may interrupt the kernel once boot services are gone, and `cli` touches no memory.
   unsafe { core::arch::asm!("cli", options(nomem, nostack)) };
@@ -120,6 +128,17 @@ fn own(
   }
 
   let Ok(()) = heap_check(serial);
+
+  #[cfg(feature = "effect-smoke")]
+  match firmware::effect_smoke::run() {
+    Ok(()) => {
+      let Ok(()) = say(
+        serial,
+        format_args!("console-kernel: Native Effect scoped retry completed"),
+      );
+    }
+    Err(error) => stop(format_args!("native Effect scoped retry failed: {error}")),
+  }
 
   let owned = match usable {
     Ok(bytes) => {
@@ -154,7 +173,14 @@ fn own(
 
       let Ok(machine) = machine();
 
-      match generation::run(acpi_root, machine, reserved, trap_stack, calculator) {
+      match generation::run(
+        acpi_root,
+        machine,
+        reserved,
+        trap_stack,
+        calculator,
+        calculator_configuration,
+      ) {
         Ok(()) => exit(GENERATION_EXIT),
         Err(error) => stop(format_args!("USB keyboard stopped: {error}")),
       }
@@ -198,7 +224,7 @@ fn own(
     ),
   );
 
-  run(serial, Bytes(owned), reserved, trap_stack, acpi_root)
+  run(serial, ByteCount(owned), reserved, trap_stack, acpi_root)
 }
 
 fn say(_serial: &Serial, line: fmt::Arguments<'_>) -> Result<(), Never> {
@@ -315,7 +341,7 @@ fn heap_check(serial: &Serial) -> Result<(), Never> {
 
 fn run(
   serial: &Serial,
-  memory: Bytes,
+  memory: ByteCount,
   reserved: &mut Reserved,
   trap_stack: Address,
   acpi_root: Option<acpi::Root>,

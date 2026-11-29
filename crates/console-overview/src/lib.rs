@@ -23,7 +23,9 @@
 //! means and what the compositor is asked for. The binary draws what it says
 //! and carries it out.
 
-pub use console_compositor::thumbnails as pictures;
+pub mod pictures {
+  pub use console_compositor::thumbnails::*;
+}
 
 use std::collections::BTreeMap;
 

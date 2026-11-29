@@ -41,6 +41,11 @@ use console_kernel::screen::{Panel, Pixels};
 
 use crate::acpi;
 
+#[cfg(feature = "effect-smoke")]
+pub(crate) mod effect_smoke;
+
+pub(super) mod configuration;
+
 pub type Status = u64;
 
 pub const SUCCESS: Status = 0;

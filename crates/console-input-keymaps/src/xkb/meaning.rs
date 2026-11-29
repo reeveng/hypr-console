@@ -5,7 +5,7 @@ mod generated;
 
 use crate::xkb::interner::Interned;
 use crate::xkb::interner::Interner;
-use console_core_perfect_hash::Map as PhfMap;
+use console_core_perfect_hash::Map;
 pub(crate) use generated::Meaning;
 use hashbrown::HashMap;
 use hashbrown::hash_map::Entry;

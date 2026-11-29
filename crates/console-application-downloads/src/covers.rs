@@ -15,9 +15,9 @@
 use std::path::Path;
 
 use console_core_external_programs::Program;
-use console_core_jpeg_files::{JpegError, Quality};
+use console_core_geometry::Size;
+use console_core_joint_photographic_experts_group_files::{JpegError, Quality};
 use console_core_never::Never;
-use console_core_size::Size;
 use console_pictures::PictureError;
 
 pub const SIDE: u32 = 128;
@@ -85,7 +85,9 @@ impl std::fmt::Display for Unshrunk {
 impl std::error::Error for Unshrunk {}
 
 pub fn shrunk(from: &Path, to: &Path) -> Result<(), Unshrunk> {
+  let Ok(cores) = console_operating_system_linux::cpu::cores();
   let read = console_pictures::decoded(
+    cores,
     from,
     Size {
       width: SIDE,
@@ -95,12 +97,13 @@ pub fn shrunk(from: &Path, to: &Path) -> Result<(), Unshrunk> {
   .map_err(Unshrunk::Unread)?;
   let pixels = read.ok_or(Unshrunk::NotAPicture)?;
   let Ok(size) = pixels.size();
-  let picture = console_core_jpeg_files::Picture {
+  let picture = console_core_joint_photographic_experts_group_files::Picture {
     size,
     bytes: pixels.bytes,
   };
   let Ok(quality) = Quality::percent(QUALITY);
-  let jpeg = console_core_jpeg_files::encoded(&picture, quality).map_err(Unshrunk::Unwritable)?;
+  let jpeg = console_core_joint_photographic_experts_group_files::encoded(&picture, quality)
+    .map_err(Unshrunk::Unwritable)?;
 
   console_core_atomic_writes::whole(to, &jpeg).map_err(Unshrunk::Unwritten)
 }
@@ -120,14 +123,15 @@ mod tests {
       height: 200,
     };
     let rgba = vec![200_u8; 240_000];
-    let png =
-      console_core_png_files::encoded(&console_core_png_files::Picture { size, bytes: rgba })?;
+    let png = console_core_portable_network_graphics_files::encoded(
+      &console_core_portable_network_graphics_files::Picture { size, bytes: rgba },
+    )?;
 
     console_core_atomic_writes::whole(&from, &png)?;
     shrunk(&from, &to)?;
 
     let jpeg = std::fs::read(&to)?;
-    let measured = console_core_jpeg_files::measured(&jpeg)?;
+    let measured = console_core_joint_photographic_experts_group_files::measured(&jpeg)?;
 
     assert_eq!(
       measured,

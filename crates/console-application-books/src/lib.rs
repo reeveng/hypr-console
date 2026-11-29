@@ -7,7 +7,7 @@
 //! the browser's own engine -- a JavaScript runtime and a web view carried to
 //! draw paragraphs. What is here instead is the same library drawn out of the
 //! shapes every surface on this machine is drawn out of, and a book read as
-//! what it is: a zip of pages, read by `console-core-epub-files`, cut into
+//! what it is: a zip of pages, read by `console-core-electronic-publication-files`, cut into
 //! paragraphs by [`flow`] and into pages by [`pages`], with the text engine breaking the
 //! lines.
 //!
@@ -34,7 +34,7 @@ pub mod portable_document;
 pub mod progress;
 pub mod reading;
 
-pub use console_core_epub_files::publication;
+pub use console_core_electronic_publication_files::publication;
 
 pub mod markup {
   pub use console_core_markup_tokens::*;

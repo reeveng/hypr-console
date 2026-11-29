@@ -1,0 +1,24 @@
+[package]
+name = "console-application-settings-wallpaper"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-application-settings-controls = { path = "../console-application-settings-controls" }
+console-application-settings-navigation = { path = "../console-application-settings-navigation" }
+console-core-atomic-writes.workspace = true
+console-core-external-programs.workspace = true
+console-core-internal-programs.workspace = true
+console-core-logging.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-notifications.workspace = true
+console-panel-user-interface.workspace = true
+console-paper.workspace = true
+console-program-contract.workspace = true
+console-wallpaper.workspace = true
+
+[lints]
+workspace = true

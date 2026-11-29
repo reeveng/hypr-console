@@ -1,4 +1,4 @@
-use console_core_fax_images::Color;
+use console_core_facsimile_images::Color;
 use console_core_geometry::Size;
 
 use crate::error::DecodeError;

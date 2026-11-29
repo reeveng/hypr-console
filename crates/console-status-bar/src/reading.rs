@@ -19,15 +19,15 @@
 
 use crate::settings::SettingsTab;
 use console_battery::{Charge, Filling};
-use console_bluetooth::adapter::Power;
-use console_bluetooth::device::Connection;
-use console_bluetooth::objects::{self, Objects};
+use console_bluetooth_client::adapter::Power;
+use console_bluetooth_client::device::Connection;
+use console_bluetooth_client::objects::{self, Objects};
 use console_bus::connection::Bus;
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, whole_u32};
-use console_panel::door::Up;
-use console_panel::running::run_output;
+use console_panel_user_interface::door::Up;
+use console_panel_user_interface::running::run_output;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Tone {
@@ -97,10 +97,13 @@ impl StatusItem {
     })
   }
 
-  pub fn reading(self) -> Result<Reading, Never> {
+  pub fn reading(
+    self,
+    observe_charge: impl FnOnce() -> Result<String, Never>,
+  ) -> Result<Reading, Never> {
     match self {
       StatusItem::Battery => {
-        let said = console_battery::charge()?;
+        let Ok(said) = observe_charge();
 
         battery(&said)
       }
@@ -446,8 +449,8 @@ mod tests {
   use super::*;
   use std::error::Error;
 
-  use console_bluetooth::objects::written::{self, managed, object, set};
-  use console_bluetooth::{adapter, device};
+  use console_bluetooth_client::objects::written::{self, managed, object, set};
+  use console_bluetooth_client::{adapter, device};
   use console_bus::messages::Truth;
   use console_bus::properties::{InterfaceName, PropertyName};
 

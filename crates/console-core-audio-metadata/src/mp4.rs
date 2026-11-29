@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::io::{Read, Seek};
 use std::time::Duration;
 
-use console_core_iso_media_boxes::{BoxHeader, Children};
+use console_core_base_media_boxes::{BoxHeader, Children};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 

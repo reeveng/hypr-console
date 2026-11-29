@@ -11,9 +11,8 @@ use console_core_path_rasterizer::{
 use console_core_paths::{Point, ScaleFactors};
 use console_core_scalable_vector_graphics::console_core_paths::{StrictNormalized, StrictNum};
 use console_core_scalable_vector_graphics::{
-  BaseGradient, FillRule as SvgFillRule, IsVisibleAnswer, LinearGradient as SvgLinearGradient,
-  Opacity, Paint as SvgPaint, PaintOrder, Path, Pattern as SvgPattern,
-  RadialGradient as SvgRadialGradient, SpreadMethod, UseShapeAntialiasingAnswer,
+  BaseGradient, IsVisibleAnswer, Opacity, PaintOrder, Path, SpreadMethod,
+  UseShapeAntialiasingAnswer,
 };
 
 #[cfg_attr(
@@ -86,8 +85,8 @@ pub(super) fn fill_path(
 
   let Ok(fill_rule) = fill_3.rule();
   let rule = match fill_rule {
-    SvgFillRule::NonZero => FillRule::Winding,
-    SvgFillRule::EvenOdd => FillRule::EvenOdd,
+    console_core_scalable_vector_graphics::FillRule::NonZero => FillRule::Winding,
+    console_core_scalable_vector_graphics::FillRule::EvenOdd => FillRule::EvenOdd,
   };
   let Ok(opacity) = fill_3.opacity();
   let Ok(source) = fill_3.paint();
@@ -187,26 +186,26 @@ struct PaintSetup<'a> {
   )
 )]
 fn with_paint(
-  paint: &SvgPaint,
+  paint: &console_core_scalable_vector_graphics::Paint,
   setup: PaintSetup<'_>,
   shape: ShapePaint<'_>,
   target: &mut PixmapMut<'_>,
 ) -> Result<(), Never> {
   let tile;
   let shader = match paint {
-    SvgPaint::Color(rgb) => {
+    console_core_scalable_vector_graphics::Paint::Color(rgb) => {
       let Ok(color) = Color::from_rgba8(rgb.red, rgb.green, rgb.blue, setup.opacity.to_u8());
       Some(Shader::SolidColor(color))
     }
-    SvgPaint::LinearGradient(gradient) => {
+    console_core_scalable_vector_graphics::Paint::LinearGradient(gradient) => {
       let Ok(converted) = convert_linear_gradient(gradient, setup.opacity);
       converted
     }
-    SvgPaint::RadialGradient(gradient) => {
+    console_core_scalable_vector_graphics::Paint::RadialGradient(gradient) => {
       let Ok(converted) = convert_radial_gradient(gradient, setup.opacity);
       converted
     }
-    SvgPaint::Pattern(pattern) => {
+    console_core_scalable_vector_graphics::Paint::Pattern(pattern) => {
       let Ok(rendered) = render_pattern_pixmap(pattern, setup.context, setup.transform);
       let (canvas, placement) = match rendered {
         Some(tile_2) => tile_2,
@@ -248,7 +247,7 @@ fn with_paint(
 }
 
 fn convert_linear_gradient(
-  gradient: &SvgLinearGradient,
+  gradient: &console_core_scalable_vector_graphics::LinearGradient,
   opacity: Opacity,
 ) -> Result<Option<Shader<'static>>, Never> {
   let Ok((mode, stops)) = convert_base_gradient(gradient, opacity);
@@ -268,7 +267,7 @@ fn convert_linear_gradient(
 }
 
 fn convert_radial_gradient(
-  gradient: &SvgRadialGradient,
+  gradient: &console_core_scalable_vector_graphics::RadialGradient,
   opacity: Opacity,
 ) -> Result<Option<Shader<'static>>, Never> {
   let Ok((mode, stops)) = convert_base_gradient(gradient, opacity);
@@ -325,7 +324,7 @@ fn convert_base_gradient(
   )
 )]
 fn render_pattern_pixmap(
-  pattern: &SvgPattern,
+  pattern: &console_core_scalable_vector_graphics::Pattern,
   context: &Context<'_>,
   transform: Transform,
 ) -> Result<Option<(Pixmap, Transform)>, Never> {

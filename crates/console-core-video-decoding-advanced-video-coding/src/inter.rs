@@ -642,9 +642,9 @@ mod tests {
   }
 
   fn reference_taps(samples: [i32; 6]) -> Result<i32, Never> {
-    use core::num::Wrapping as W;
-    let [a, b, c, d, e, f] = samples.map(W);
-    Ok((a - W(5) * b + W(20) * c + W(20) * d - W(5) * e + f).0)
+    use core::num::Wrapping;
+    let [a, b, c, d, e, f] = samples.map(Wrapping);
+    Ok((a - Wrapping(5) * b + Wrapping(20) * c + Wrapping(20) * d - Wrapping(5) * e + f).0)
   }
 
   fn reference_horizontal(plane: Plane<'_>, at: Point<i32>) -> Result<i32, Never> {

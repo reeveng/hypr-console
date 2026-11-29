@@ -59,7 +59,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro::TokenStream;
-use proc_macro2::TokenStream as Written;
 use quote::{ToTokens, format_ident, quote};
 use syn::punctuated::Punctuated;
 use syn::{Data, DeriveInput, Error, Fields, Ident, LitStr, MetaNameValue, Token, Variant};
@@ -92,7 +91,7 @@ struct Word {
   over: Vec<(Ident, LitStr)>,
 }
 
-fn expand_derive(asked: &DeriveInput) -> Result<Written, Error> {
+fn expand_derive(asked: &DeriveInput) -> Result<proc_macro2::TokenStream, Error> {
   let held = match &asked.data {
     Data::Enum(held) => Ok(&held.variants),
     Data::Struct(_) | Data::Union(_) => Err(Error::new_spanned(

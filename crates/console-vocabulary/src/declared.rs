@@ -8,7 +8,7 @@
 //! button the heading is what says so.
 //!
 //! The headings are the point rather than decoration, which is why this reads
-//! the file with `console-core-ini-files` and keeps which heading a word came
+//! the file with `console-core-initialization-files` and keeps which heading a word came
 //! from. A flat list of allowed words would answer the gate and tell a reader
 //! nothing; a list under headings is where a family of words too close together
 //! is visible as a family.
@@ -22,7 +22,7 @@
 //! that let every crate say it would be the vocabulary working against itself:
 //! the word arrives declared, and nothing asks why drawing or music is spelling
 //! the kernel's word at all. So a line may name where its word belongs --
-//! `backlight = crates/console-settings` -- and then the word is this tree's in
+//! `backlight = crates/console-application-settings` -- and then the word is this tree's in
 //! that place and undeclared everywhere else. What matches is the front of the
 //! path, so a crate, a directory or one file all say themselves; a word with
 //! nothing after it is a word the whole tree decided on, which is most of them.
@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use console_core_ini_files::{Under, lines, without_a_comment};
+use console_core_initialization_files::{Under, lines, without_a_comment};
 use console_core_never::Never;
 
 pub const WORDS: &str = "words.conf";
@@ -85,7 +85,7 @@ impl Declared {
   pub fn read(at: &Path) -> Result<Declared, Unread> {
     let said =
       std::fs::read_to_string(at).map_err(|fault| Unread::Reading(at.to_path_buf(), fault))?;
-    let Ok(headings) = console_core_ini_files::headings(&said);
+    let Ok(headings) = console_core_initialization_files::headings(&said);
     let mut held: BTreeMap<String, String> = BTreeMap::new();
     let mut scope: BTreeMap<String, Vec<String>> = BTreeMap::new();
 

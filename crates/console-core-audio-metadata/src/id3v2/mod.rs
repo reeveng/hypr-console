@@ -35,7 +35,7 @@ use frames::{Body, Flags, Frame, FrameContent, Parsed};
 use header::{Unsynchronisation, Version};
 use timestamp::Timestamp;
 
-pub(crate) use header::{Header, read as read_header};
+pub(crate) use header::{Header, read_header};
 pub(crate) use write::written;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

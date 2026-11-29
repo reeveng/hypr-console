@@ -2,7 +2,7 @@
 //! The statement form `match (condition).then_some(())` accepts a `Some(())`
 //! block followed by a `None` block and evaluates the condition once.
 
-use std::fmt::{self, Write as _};
+use std::fmt::{self, Write};
 use std::io;
 
 use console_core_never::Never;

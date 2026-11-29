@@ -4,9 +4,9 @@
 use alloc::vec::Vec;
 
 use console_core_geometry::Size;
-use console_core_urls::DataUrl;
+use console_core_uniform_resource_locators::DataUrl;
 use console_core_web_engine::FrameLayout;
-use console_kernel_handles::{Bytes, HandleError};
+use console_kernel_handles::{ByteCount, HandleError};
 
 use crate::screen::{DOTS, glyph};
 
@@ -16,14 +16,14 @@ const MARGIN: u64 = CELL;
 const PAPER: [u8; 4] = [255; 4];
 const INK: [u8; 4] = [0, 0, 0, 255];
 
-pub(super) fn frame_bytes(size: Size<u32>) -> Result<Bytes, HandleError> {
+pub(super) fn frame_bytes(size: Size<u32>) -> Result<ByteCount, HandleError> {
   match ::core::primitive::bool::then_some(size.width == 0 || size.height == 0, ()) {
     ::core::option::Option::Some(()) => return Err(HandleError::BadState),
     ::core::option::Option::None => {}
   }
 
   FrameLayout::rgba(size)
-    .map(|frame| Bytes(frame.bytes))
+    .map(|frame| ByteCount(frame.bytes))
     .map_err(|_invalid_layout| HandleError::NoResources)
 }
 

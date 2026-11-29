@@ -24,7 +24,6 @@ use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_state_machine::{Machine, Transition};
 use console_draw_painting::Cannot;
-use console_input_event_devices::devices::{Devices, Ready};
 use console_input_event_devices::touches::ScreenTouch;
 use console_login_greeter::bar;
 use console_login_greeter::display::{Display, Mapping, Unshown};
@@ -38,6 +37,7 @@ use console_login_window::protocol::{
   Buffered, REPLY_BYTES, Reader, ToGreeter, line_from_greeter, to_greeter,
 };
 use console_login_window::way_in::FELL;
+use console_operating_system_linux::input::devices::{Devices, Ready};
 use console_program_contract::{Effect, Event, Exit};
 use console_status_bar::clock::{self, Standing};
 use console_status_bar::lock_screen::LockScreenBarEvent;

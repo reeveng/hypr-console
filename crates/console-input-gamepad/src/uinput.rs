@@ -5,9 +5,9 @@
 //! you is reading them, and `press a` clicks whatever the pointer is on.
 
 use console_input_event_devices::{
-  AbsInfo, AbsoluteAxisCode, BusType, EventType, InputEvent, InputId, KeyCode, MiscCode,
-  PropType, RelativeAxisCode, Setup, VirtualDevice,
+  AbsoluteAxisCode, BusType, EventType, InputEvent, KeyCode, MiscCode, PropType, RelativeAxisCode,
 };
+use console_operating_system_linux::input::{AbsInfo, InputId, Setup, VirtualDevice};
 use std::collections::BTreeMap;
 
 use crate::GamepadError;

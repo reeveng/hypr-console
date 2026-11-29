@@ -6,7 +6,7 @@
 //! asks it the same way.
 //!
 //! A crate of its own, and a small one, because of who has to ask. It began
-//! inside `console-panel`, which is the panel drawn in GTK, and the controller
+//! inside `console-panel-user-interface`, which is the panel drawn in GTK, and the controller
 //! daemon needs the same answer: what a button means depends on what is in
 //! front of you, and the compositor is the one thing that knows. A daemon that
 //! reads a pad twenty times a second should not be carrying a toolkit to find
@@ -124,7 +124,7 @@ pub fn up(layers: &[console_compositor::Layer], namespace: &str) -> Result<Up, N
   })
 }
 
-pub use console_compositor::Frame as Standing;
+pub type Standing = console_compositor::Frame;
 
 pub fn layer_state(
   layers: &[console_compositor::Layer],
@@ -160,7 +160,7 @@ pub const NOTIFICATION: &str = "console-notify";
 
 pub const KEYBOARD: &str = "console-keyboard";
 
-pub const ASKING: &str = "console-asking";
+pub const INPUT_BINDING_PROMPT: &str = "console-input-binding-prompt";
 
 pub const CONTROL_CENTER: &str = "console-control-center";
 

@@ -16,14 +16,13 @@ default = ["threads"]
 threads = ["dep:console-concurrency"]
 
 [dependencies]
-console-core-api-compatibility.workspace = true
+console-core-application-programming-interface-compatibility.workspace = true
 console-core-geometry.workspace = true
-console-core-size.workspace = true
 console-core-logging.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-pixel-buffers.workspace = true
-console-core-simd = { workspace = true, features = ["std"] }
+console-core-single-instruction-multiple-data = { workspace = true, features = ["std"] }
 console-core-video-interpolation.workspace = true
 console-core-video-inverse-transforms.workspace = true
 console-core-video-planes.workspace = true

@@ -99,7 +99,7 @@ impl Searches {
       }),
     );
 
-    console_panel::frames::tell(console_panel::frames::Notice::Rows)
+    console_panel_user_interface::frames::tell(console_panel_user_interface::frames::Notice::Rows)
   }
 
   pub(crate) fn cancel(&self, tab: u32, id: SearchId) -> Result<(), Never> {
@@ -436,7 +436,9 @@ fn publish(
         let Ok(()) = keep_result(kind, &looked);
       }
       Effect::Custom(DownloadsEffect::Refresh) => {
-        let Ok(()) = console_panel::frames::tell(console_panel::frames::Notice::Rows);
+        let Ok(()) = console_panel_user_interface::frames::tell(
+          console_panel_user_interface::frames::Notice::Rows,
+        );
       }
       Effect::Custom(
         DownloadsEffect::Replace(_)

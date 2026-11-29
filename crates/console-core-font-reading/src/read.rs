@@ -1,6 +1,6 @@
 //! The requirements a font record supplies to its byte reader.
 
-use types::{FixedSize, Scalar, Tag};
+use font_types::{FixedSize, Scalar, Tag};
 
 use crate::font_data::FontData;
 

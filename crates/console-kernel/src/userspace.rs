@@ -12,8 +12,8 @@ use core::fmt;
 
 use console_kernel::interrupts::{Address, KERNEL_DATA, USER_CODE, USER_DATA, USER_SYSCALL};
 use console_kernel_handles::{
-  Boot, Bytes, CreatedProcess, HandleError, HandleValue, Kernel, MappingAccess, ProcessId, Right,
-  Rights,
+  Boot, ByteCount, CreatedProcess, HandleError, HandleValue, Kernel, MappingAccess, ProcessId,
+  Right, Rights,
 };
 
 pub use paging::Reserved;
@@ -506,7 +506,7 @@ pub fn check(memory: &mut Reserved, stack: Address) -> Result<(), Error> {
     root,
     root_job,
     executable_resource: _,
-  } = Kernel::boot_with_memory_backing(Bytes(262_144), Bytes(0), 0)?;
+  } = Kernel::boot_with_memory_backing(ByteCount(262_144), ByteCount(0), 0)?;
   let browser_process = kernel.create_process(root, root_job)?;
   let mut renderer = Task {
     id: root,

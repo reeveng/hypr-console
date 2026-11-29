@@ -34,7 +34,7 @@ use std::time::Duration;
 use console_compositor::session::{InstanceStatus, responds};
 use console_compositor::socket::{self, Socket};
 use console_core_never::Never;
-use console_panel::description::{Description, KeyboardFocus};
+use console_panel_user_interface::description::{Description, KeyboardFocus};
 use console_waiting::Schedule;
 
 use crate::{Process, process_presence, runtime, stages};
@@ -169,7 +169,11 @@ fn last_told(at: &Path) -> Result<Option<Description>, Never> {
   };
 
   Ok(
-    match read.lines().last().map(console_panel::description::read) {
+    match read
+      .lines()
+      .last()
+      .map(console_panel_user_interface::description::read)
+    {
       Some(Ok(told)) => Some(told),
       Some(Err(unread)) => {
         eprintln!("console-desktop: {}: {unread}", at.display());

@@ -5,7 +5,7 @@ use crate::{FontData, FontReadWithArgs, ReadArgs, ReadError};
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use core::ops::Range;
-use types::{BigEndian, FixedSize, GlyphId, Tag};
+use font_types::{BigEndian, FixedSize, GlyphId, Tag};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Copy, bytemuck::AnyBitPattern)]
 #[repr(C)]

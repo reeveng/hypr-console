@@ -6,7 +6,7 @@ use crate::table_ref::{MinByteRange, TopLevelTable};
 use crate::{FontData, FontReadWithArgs, ReadArgs, ReadError};
 use console_core_never::Never;
 use core::ops::Range;
-use types::{BigEndian, GlyphId, Tag};
+use font_types::{BigEndian, GlyphId, Tag};
 
 #[derive(Clone, Default)]
 pub struct Vmtx<'a> {

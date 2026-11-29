@@ -481,7 +481,7 @@ fn trashed_report(data: &Path, root: &Path) -> io::Result<Vec<u8>> {
   let info_name = format!("{id_text}.trashinfo");
   let information = RelativePath::new(Path::new(&info_name)).map_err(io::Error::other)?;
   let info = fs::read_to_string(trash.join("info").join(information))?;
-  let Ok(path) = console_core_file_urls::escaped(&original);
+  let Ok(path) = console_core_file_uniform_resource_locators::escaped(&original);
   let location = format!("Path={path}");
   let original_removed = match fs::metadata(&original) {
     Ok(_) => false,

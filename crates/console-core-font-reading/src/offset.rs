@@ -2,7 +2,7 @@
 
 use crate::{FontData, FontRead, FontReadWithArgs, ReadError};
 use console_core_never::Never;
-use types::{Nullable, Offset16, Offset24, Offset32};
+use font_types::{Nullable, Offset16, Offset24, Offset32};
 
 pub trait Offset: Copy {
   fn to_u64(self) -> Result<u64, Never>;

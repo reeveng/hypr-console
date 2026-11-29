@@ -49,13 +49,13 @@ use console_content_types::Table;
 use console_core_internal_programs::InternalProgram;
 use console_core_places::Folder;
 use console_default_applications::editors::{self, Application};
-use console_panel::card::Card;
-use console_panel::icons::Icon;
-use console_panel::page::{
+use console_panel_user_interface::card::Card;
+use console_panel_user_interface::icons::Icon;
+use console_panel_user_interface::page::{
   ActionOutcome, Answer, Aside, Confirmation, Handler, Heading, Initial, Page, Picture, Row,
   Rows, Showing, Subject,
 };
-use console_panel::tasks::Task;
+use console_panel_user_interface::tasks::Task;
 use console_program_contract::Command;
 use console_program_contract::{Effect, Event};
 

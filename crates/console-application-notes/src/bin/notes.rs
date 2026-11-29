@@ -3,8 +3,8 @@
 //!     notes
 //!     notes ~/Notes/Groceries.md
 //!
-//! The notes are a list the way the files are one: New Note at the top and
-//! every note under it, newest first, each with how it begins under its title.
+//! New Note is in the toolbar. The notes are listed newest first, each with
+//! how it begins under its title.
 //! The d-pad walks it, A opens what it is standing on, Y offers to put a note
 //! in the trash, and B closes the app.
 //!
@@ -21,8 +21,8 @@
 //!
 //! Diagrams opens a preview of the note's fenced Mermaid blocks. F5 or Y
 //! switches between preview and writing; arrows and shoulders walk the
-//! diagrams, and B returns to writing. A finger can use the header and the
-//! Previous and Next buttons. The source stays in the note, so another editor
+//! diagrams, and B returns to writing. A finger can use the toolbar and the
+//! arrows below the preview. The source stays in the note, so another editor
 //! can read and change it too.
 //!
 //! It is an app, and holds the lock an app holds: asked for again it is
@@ -49,25 +49,31 @@ use console_core_atomic_writes::read_text;
 use console_core_color::Oklch;
 use console_core_color::palette::{Wearing, WearingError};
 use console_core_fonts::{EM, LETTERS};
-use console_core_geometry::{Point, Size};
+use console_core_geometry::{Containment, Point, Size};
 use console_core_internal_programs::{InternalProgram, KEYBOARD_AUTOMATIC_SHOW};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, toward_zero_i32, whole_u32};
 use console_input_text::area::row_at;
-use console_panel::keys::{Driving, Meaning, meaning};
-use console_panel::ui::canvas::{
+use console_panel_user_interface::keys::{Driving, Meaning, meaning};
+use console_panel_user_interface::ui::canvas::{
   self, Area, AreaLayout, Canvas, Interaction, ROW_RADIUS, RowTone,
 };
-use console_panel::ui::field::{
+use console_panel_user_interface::ui::field::{
   Editor, Row, TextArea, Typed, Way, area, clipboard, gesture, menu,
 };
-use console_panel::ui::painting::Run;
-use console_panel::ui::shapes::{Edge, Font, Panel, Picture, Pixels, Round, Shape, Text, Weight};
-use console_panel::ui::surface::standing::{Closed, PointerEvent, SurfaceError, Window};
-use console_panel::ui::surface::{Activation, KeyPress, KeyPressKind, Keysym, Surface};
-use console_panel::ui::{list, strip, theme};
-use console_panel::window::{self, Responder, Update, handle_input, merge};
+use console_panel_user_interface::ui::painting::Run;
+use console_panel_user_interface::ui::shapes::{
+  Edge, Font, Panel, Picture, Pixels, Round, Shape, Text, Weight,
+};
+use console_panel_user_interface::ui::surface::standing::{
+  Closed, PointerEvent, SurfaceError, Window,
+};
+use console_panel_user_interface::ui::surface::{
+  Activation, KeyPress, KeyPressKind, Keysym, Surface,
+};
+use console_panel_user_interface::ui::{list, marks, strip, theme};
+use console_panel_user_interface::window::{self, Responder, Update, handle_input, merge};
 
 const TITLE: &str = "Notes";
 
@@ -75,13 +81,13 @@ const NEW_NOTE: &str = "New Note";
 
 const PLACEHOLDER: &str = "Title";
 
-const BACK: &str = "\u{2039}  Notes";
-
 const TRASHED: &str = "It goes to the trash";
 
 const ROW: u32 = (EM * 4).unsigned_abs();
 
 const HEADER: u32 = strip::CONTENT_TOP.unsigned_abs();
+
+const COMMAND_WIDTH: i32 = EM * 8;
 
 const WORDS: u32 = EM.unsigned_abs();
 
@@ -145,8 +151,10 @@ enum Choice {
   Exit,
 }
 
-#[derive(Clone, Copy)]
-enum PageAction {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Control {
+  Close,
+  NewNote,
   Back,
   ToggleDiagrams,
   Step(i32),
@@ -491,8 +499,8 @@ impl App {
     Ok(match &self.view {
       View::Page(note) => match &note.mode {
         PageMode::Writing(area::Focus::Editing) => {
-          let Ok(edge) = fitted::<_, i32>(READING_EDGE);
-          Some((Point { x: edge, y: edge }, room))
+          let Ok(top) = fitted::<_, i32>(HEADER);
+          Some((Point { x: 0, y: top }, room))
         }
         PageMode::Writing(area::Focus::Reading) | PageMode::Diagrams(_) => None,
       },
@@ -502,9 +510,9 @@ impl App {
 
   fn clipboard_replied(
     &mut self,
-    focus: console_panel::ui::surface::KeyboardFocus,
+    focus: console_panel_user_interface::ui::surface::KeyboardFocus,
   ) -> Result<Update, Never> {
-    use console_panel::ui::surface::KeyboardFocus;
+    use console_panel_user_interface::ui::surface::KeyboardFocus;
 
     match focus {
       KeyboardFocus::Elsewhere => {
@@ -543,13 +551,11 @@ impl App {
   fn list_pointer(&mut self, event: PointerEvent, room: Size<u32>) -> Result<Update, Never> {
     match event {
       PointerEvent::Down { at } => {
-        let Ok(width) = fitted::<u32, i32>(room.width);
-        let Ok(header) = strip::window_area(width);
-        let Ok(close) = strip::close_area(header);
+        let Ok(action) = self.control_at(at, room);
 
-        match close.contains_point(Point::from(at)) {
-          Ok(console_core_geometry::Containment::Inside) => return Ok(Update::Exit),
-          Ok(console_core_geometry::Containment::Outside) => {}
+        match action {
+          Some(control) => return self.control(control),
+          None => {}
         }
       }
       PointerEvent::Moved { .. }
@@ -559,7 +565,7 @@ impl App {
       | PointerEvent::Left => {}
     }
 
-    self.on_list(room, |list, shown| list.pointed(event, shown))
+    self.on_list(room, |list, shown| list.pointed(event, shown, room))
   }
 
   fn on_list(
@@ -836,7 +842,7 @@ impl App {
 
     match key {
       Keysym::F5 | Keysym::F18 | Keysym::XF86Launch9 => {
-        return self.page_action(Activation::Focused, Some(PageAction::ToggleDiagrams));
+        return self.control(Control::ToggleDiagrams);
       }
       _ => {}
     }
@@ -851,10 +857,10 @@ impl App {
           return Ok(Update::Redraw);
         }
         PageMode::Writing(area::Focus::Reading) => {
-          return self.page_action(Activation::Focused, Some(PageAction::Back));
+          return self.control(Control::Back);
         }
         PageMode::Diagrams(_) => {
-          return self.page_action(Activation::Focused, Some(PageAction::ToggleDiagrams));
+          return self.control(Control::ToggleDiagrams);
         }
       },
       _ => {}
@@ -869,14 +875,12 @@ impl App {
 
     match &mut writing.mode {
       PageMode::Diagrams(_) => {
-        let action = match key {
-          Keysym::Left | Keysym::Up | Keysym::Page_Up => Some(PageAction::Step(-1)),
-          Keysym::Right | Keysym::Down | Keysym::Page_Down => Some(PageAction::Step(1)),
-          Keysym::Return | Keysym::KP_Enter => Some(PageAction::ToggleDiagrams),
-          _ => None,
+        return match key {
+          Keysym::Left | Keysym::Up | Keysym::Page_Up => self.control(Control::Step(-1)),
+          Keysym::Right | Keysym::Down | Keysym::Page_Down => self.control(Control::Step(1)),
+          Keysym::Return | Keysym::KP_Enter => self.control(Control::ToggleDiagrams),
+          _ => Ok(Update::None),
         };
-
-        return self.page_action(Activation::Focused, action);
       }
       PageMode::Writing(area::Focus::Editing) => {}
       PageMode::Writing(area::Focus::Reading) => match key {
@@ -964,22 +968,19 @@ impl App {
     }
 
     let Ok(()) = self.clipboard.cancel();
-    let Ok(edge) = fitted::<u32, i32>(READING_EDGE);
+    let Ok(action) = self.control_at(at, room);
 
-    match ::core::primitive::bool::then_some(at_2.y < edge, ()) {
-      ::core::option::Option::Some(()) => {
+    match action {
+      Some(control) => {
         let Ok(()) = self.selection.cancel();
-        let Ok(across) = fitted::<i32, u32>(at_2.x.max(0));
-
-        let action =
-          match ::core::primitive::bool::then_some(across >= room.width.saturating_div(2), ()) {
-            ::core::option::Option::Some(()) => PageAction::ToggleDiagrams,
-            ::core::option::Option::None => PageAction::Back,
-          };
-
-        return self.page_action(Activation::At(action), None);
+        return self.control(control);
       }
-      ::core::option::Option::None => {}
+      None => {}
+    }
+
+    match (at.1 < f64::from(HEADER)).then_some(()) {
+      Some(()) => return Ok(Update::None),
+      None => {}
     }
 
     let appearance = self.appearance;
@@ -990,7 +991,7 @@ impl App {
     };
 
     match &mut writing.mode {
-      PageMode::Diagrams(_) => return self.diagram_tap(at_2, room),
+      PageMode::Diagrams(_) => return Ok(Update::None),
       PageMode::Writing(_) => {
         let Ok(()) = writing.focus(area::Focus::Editing);
       }
@@ -1016,42 +1017,32 @@ impl App {
     writing.edited(typed, &self.folder)
   }
 
-  fn diagram_tap(&mut self, at: Point<i32>, room: Size<u32>) -> Result<Update, Never> {
-    let Ok(down) = fitted::<i32, u32>(at.y.max(0));
-    let footer = room.height.saturating_sub(READING_EDGE);
+  fn control_at(&self, at: (f64, f64), room: Size<u32>) -> Result<Option<Control>, Never> {
+    let in_header = (at.1 < f64::from(HEADER)).then_some(());
+    let in_footer = (at.1 >= f64::from(room.height.saturating_sub(HEADER))).then_some(());
 
-    match down.cmp(&footer) {
-      Ordering::Less => Ok(Update::None),
-      Ordering::Equal | Ordering::Greater => {
-        let Ok(across) = fitted::<i32, u32>(at.x.max(0));
-        let step = match across.cmp(&room.width.saturating_div(2)) {
-          Ordering::Less => -1,
-          Ordering::Equal | Ordering::Greater => 1,
-        };
-
-        self.page_action(Activation::At(PageAction::Step(step)), None)
+    match (&self.view, in_header, in_footer) {
+      (_, Some(()), _) | (View::Page(_), _, Some(())) => {
+        let Ok(canvas) = self.controls(room);
+        canvas.frame.targets.action(Point::from(at))
       }
+      _ => Ok(None),
     }
   }
 
-  fn page_action(
-    &mut self,
-    activation: Activation<PageAction>,
-    focused: Option<PageAction>,
-  ) -> Result<Update, Never> {
-    let Ok(action) = activation.resolve(|| focused, Some);
-
+  fn control(&mut self, action: Control) -> Result<Update, Never> {
     match action {
-      Some(PageAction::Back) => self.back(),
-      Some(PageAction::ToggleDiagrams) => self.toggle_diagrams(),
-      Some(PageAction::Step(by)) => match &mut self.view {
+      Control::Close => Ok(Update::Exit),
+      Control::NewNote => self.open(None),
+      Control::Back => self.back(),
+      Control::ToggleDiagrams => self.toggle_diagrams(),
+      Control::Step(by) => match &mut self.view {
         View::Page(writing) => match &mut writing.mode {
           PageMode::Diagrams(preview) => preview.step(by),
           PageMode::Writing(_) => Ok(Update::None),
         },
         View::List(_) => Ok(Update::None),
       },
-      None => Ok(Update::None),
     }
   }
 
@@ -1076,7 +1067,7 @@ impl App {
       1.. => {}
     }
 
-    list.first = position.first.min(last);
+    list.first = position.first.min(list.selected).max(1);
 
     self.view = View::List(list);
 
@@ -1088,6 +1079,13 @@ impl App {
       View::Page(writing) => writing,
       View::List(_) => return Ok(None),
     };
+
+    match writing.mode {
+      PageMode::Writing(area::Focus::Editing) => {
+        let Ok(()) = hide_keyboard();
+      }
+      PageMode::Writing(area::Focus::Reading) | PageMode::Diagrams(_) => {}
+    }
 
     let at = match &writing.at {
       Some(at) => at.clone(),
@@ -1275,7 +1273,7 @@ impl List {
       folder: folder.to_path_buf(),
       notes,
       selected,
-      first: 0,
+      first: 1,
       prompt: Prompt::None,
       pressed: None,
     })
@@ -1338,11 +1336,15 @@ impl List {
     })
   }
 
-  fn pointed(&mut self, event: PointerEvent, shown: Visible) -> Result<Choice, Never> {
+  fn pointed(
+    &mut self,
+    event: PointerEvent,
+    shown: Visible,
+    room: Size<u32>,
+  ) -> Result<Choice, Never> {
     Ok(match event {
       PointerEvent::Down { at } => {
-        let Ok(at_2) = point_of(at);
-        let Ok(row) = self.row_under(at_2);
+        let Ok(row) = self.row_under(at, shown, room);
 
         self.pressed = row;
 
@@ -1366,9 +1368,15 @@ impl List {
       PointerEvent::Scrolled { by } => {
         let Ok(last) = self.last();
         let Ok(step) = toward_zero_i32(by.signum());
-        let Ok(()) = self.stand_on(self.selected.saturating_add_signed(step).min(last), shown);
 
-        Choice::Stay(Update::Redraw)
+        match last {
+          0 => Choice::Stay(Update::None),
+          1.. => {
+            let row = self.selected.saturating_add_signed(step).clamp(1, last);
+            let Ok(()) = self.stand_on(row, shown);
+            Choice::Stay(Update::Redraw)
+          }
+        }
       }
       PointerEvent::Left => {
         self.pressed = None;
@@ -1379,21 +1387,25 @@ impl List {
     })
   }
 
-  fn row_under(&self, at: Point<i32>) -> Result<Option<u32>, Never> {
-    let Ok(down) = fitted::<i32, u32>(at.y.max(0));
+  fn row_under(
+    &self,
+    at: (f64, f64),
+    Visible(shown): Visible,
+    room: Size<u32>,
+  ) -> Result<Option<u32>, Never> {
+    let Ok(point) = point_of(at);
+    let slot = match point.y.max(0).cast_unsigned().checked_sub(HEADER) {
+      Some(into) => into.saturating_div(ROW),
+      None => return Ok(None),
+    };
+    let row = self.first.saturating_add(slot);
     let Ok(last) = self.last();
+    let Ok(width) = fitted::<_, i32>(room.width);
+    let Ok(header) = strip::window_area(width);
+    let Ok(area) = row_area(header, slot);
+    let Ok(contains) = area.contains_point(Point::from(at));
 
-    Ok(match down.checked_sub(HEADER) {
-      Some(into) => {
-        let row = self.first.saturating_add(into.saturating_div(ROW));
-
-        match ::core::primitive::bool::then_some(row > last, ()) {
-          ::core::option::Option::Some(()) => None,
-          ::core::option::Option::None => Some(row),
-        }
-      }
-      None => None,
-    })
+    Ok((slot < shown && row <= last && contains == Containment::Inside).then_some(row))
   }
 
   fn stand_on(&mut self, row: u32, shown: Visible) -> Result<(), Never> {
@@ -1401,10 +1413,13 @@ impl List {
 
     self.selected = row;
 
-    self.first = match (row < self.first, row >= self.first.saturating_add(shown_2)) {
-      (true, _) => row,
-      (false, true) => row.saturating_add(1).saturating_sub(shown_2),
-      (false, false) => self.first,
+    self.first = match (
+      row.max(1).cmp(&self.first),
+      row.cmp(&self.first.saturating_add(shown_2)),
+    ) {
+      (Ordering::Less, _) => row.max(1),
+      (_, Ordering::Equal | Ordering::Greater) => row.saturating_add(1).saturating_sub(shown_2),
+      (_, Ordering::Less) => self.first,
     };
 
     Ok(())
@@ -1449,7 +1464,7 @@ impl List {
 
     *self = List {
       selected: self.selected.min(last),
-      first: self.first,
+      first: self.first.min(last).max(1),
       ..listed
     };
 
@@ -1461,6 +1476,57 @@ impl List {
 mod navigation_tests {
   use super::*;
 
+  const ROOM: Size<u32> = Size {
+    width: 960,
+    height: 600,
+  };
+
+  fn app_in(folder: PathBuf, view: View) -> Result<App, WearingError> {
+    let Ok(appearance) = Appearance::current();
+    let Ok(palette) = console_core_color::palette::read(include_str!(
+      "../../../../files/usr/local/lib/console/palette.sh"
+    ));
+    let wearing = Wearing::out_of(&palette)?;
+    Ok(App {
+      folder,
+      wearing,
+      appearance,
+      clipboard: clipboard::Clipboard::default(),
+      edit_menu: menu::Menu::default(),
+      selection: gesture::Gesture::default(),
+      view,
+    })
+  }
+
+  #[test]
+  fn toolbar_buttons_work_in_the_list_editor_and_preview()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let folder = console_core_temporary_directories::fresh("notes-toolbar")?;
+    let Ok(list) = List::of(&folder, None);
+    let mut app = app_in(folder, View::List(list))?;
+    let y = f64::from(strip::WINDOW_TOP.saturating_add(strip::HEIGHT.saturating_div(2)));
+    let close = PointerEvent::Down { at: (920.0, y) };
+    let command = PointerEvent::Down { at: (820.0, y) };
+    let back = PointerEvent::Down { at: (40.0, y) };
+    let empty = PointerEvent::Down { at: (480.0, y) };
+
+    assert_eq!(app.pointer_event(close, ROOM), Ok(Update::Exit));
+    assert_eq!(app.pointer_event(command, ROOM), Ok(Update::Redraw));
+    assert!(matches!(&app.view, View::Page(note) if note.at.is_none()));
+    assert_eq!(app.pointer_event(close, ROOM), Ok(Update::Exit));
+    assert_eq!(app.pointer_event(empty, ROOM), Ok(Update::None));
+    assert_eq!(app.pointer_event(command, ROOM), Ok(Update::Redraw));
+    assert!(matches!(&app.view, View::Page(note) if matches!(note.mode, PageMode::Diagrams(_))));
+    assert_eq!(app.pointer_event(close, ROOM), Ok(Update::Exit));
+    assert_eq!(app.pointer_event(command, ROOM), Ok(Update::Redraw));
+    assert!(matches!(&app.view, View::Page(note) if matches!(note.mode, PageMode::Writing(_))));
+    assert_eq!(app.pointer_event(back, ROOM), Ok(Update::Redraw));
+    assert!(matches!(app.view, View::List(_)));
+    assert_eq!(app.key_pressed(Keysym::Return, ROOM), Ok(Update::Redraw));
+    assert!(matches!(&app.view, View::Page(note) if note.at.is_none()));
+    Ok(())
+  }
+
   #[test]
   fn escape_leaves_the_note_editor_before_restoring_the_list_viewport()
   -> Result<(), Box<dyn std::error::Error>> {
@@ -1471,20 +1537,10 @@ mod navigation_tests {
       console_core_atomic_writes::whole(&at, format!("# Note {row}\n").as_bytes())?;
     }
 
-    let Ok(appearance) = Appearance::current();
     let Ok(area) = TextArea::holding("");
-    let Ok(palette) = console_core_color::palette::read(include_str!(
-      "../../../../files/usr/local/lib/console/palette.sh"
-    ));
-    let wearing = Wearing::out_of(&palette)?;
-    let mut app = App {
+    let mut app = app_in(
       folder,
-      wearing,
-      appearance,
-      clipboard: clipboard::Clipboard::default(),
-      edit_menu: menu::Menu::default(),
-      selection: gesture::Gesture::default(),
-      view: View::Page(Box::new(OpenNote {
+      View::Page(Box::new(OpenNote {
         at: None,
         known: String::new(),
         area,
@@ -1494,16 +1550,12 @@ mod navigation_tests {
           selected: 5,
         },
       })),
-    };
-    let room = Size {
-      width: 960,
-      height: 600,
-    };
-    let Ok(_) = app.key_pressed(Keysym::Escape, room);
+    )?;
+    let Ok(_) = app.key_pressed(Keysym::Escape, ROOM);
     assert!(
       matches!(&app.view, View::Page(note) if matches!(note.mode, PageMode::Writing(area::Focus::Reading)))
     );
-    let Ok(_) = app.key_pressed(Keysym::Escape, room);
+    let Ok(_) = app.key_pressed(Keysym::Escape, ROOM);
     let list = match app.view {
       View::List(list) => list,
       View::Page(_) => {
@@ -1544,7 +1596,7 @@ fn rows_of(area: &TextArea, appearance: Appearance, room: Size<u32>) -> Result<V
   let wrap = |paragraph: u32, said: &str| -> Vec<String> {
     let Ok(style) = style_of(paragraph);
     let Ok((font, weight)) = appearance.styled(style);
-    let Ok(lines) = console_panel::ui::painting::wrapped(
+    let Ok(lines) = console_panel_user_interface::ui::painting::wrapped(
       Run {
         said,
         weight,
@@ -1584,7 +1636,7 @@ fn text_height(room: Size<u32>) -> Result<u32, Never> {
   Ok(
     room
       .height
-      .saturating_sub(READING_EDGE.saturating_mul(2))
+      .saturating_sub(HEADER.saturating_add(READING_EDGE))
       .saturating_sub(WORDS),
   )
 }
@@ -1661,7 +1713,7 @@ fn placed(layout: &Layout, rows: &[Row]) -> Result<Vec<Placement>, Never> {
     None => return Ok(Vec::new()),
   };
 
-  let mut top = READING_EDGE;
+  let mut top = HEADER;
   let mut found = Vec::new();
 
   for index in page {
@@ -1688,7 +1740,7 @@ fn small_width(said: &str) -> Result<u32, Never> {
     family: LETTERS.to_string(),
     height: SMALL,
   };
-  let Ok(measured) = console_panel::ui::painting::measure_text(
+  let Ok(measured) = console_panel_user_interface::ui::painting::measure_text(
     Run {
       said,
       weight: Weight::Plain,
@@ -1749,6 +1801,163 @@ fn editor_lines(
   )
 }
 
+fn window_canvas(
+  room: Size<u32>,
+  wearing: &Wearing,
+  focus: Option<Control>,
+) -> Result<Canvas<Control>, Never> {
+  let Ok(width) = fitted::<_, i32>(room.width);
+  let Ok(height) = fitted::<_, i32>(room.height);
+  let root = Area {
+    origin: Point { x: 0, y: 0 },
+    size: Size { width, height },
+  };
+  Canvas::new(
+    root,
+    canvas::Style::from(wearing),
+    Interaction { focus, hover: None },
+  )
+}
+
+fn toolbar_areas(header: Area, close: Area, leading_width: i32) -> Result<(Area, Area), Never> {
+  let right = close
+    .origin
+    .x
+    .saturating_sub(strip::GAP)
+    .max(header.origin.x);
+  let free = right.saturating_sub(header.origin.x);
+  let reserved = leading_width.min(free.saturating_div(2));
+  let width = free
+    .saturating_sub(reserved)
+    .saturating_sub(strip::GAP)
+    .clamp(0, COMMAND_WIDTH);
+
+  let command = Area {
+    origin: Point {
+      x: right.saturating_sub(width),
+      ..header.origin
+    },
+    size: Size {
+      width,
+      ..header.size
+    },
+  };
+  let leading = Area {
+    size: Size {
+      width: command
+        .origin
+        .x
+        .saturating_sub(header.origin.x)
+        .saturating_sub(strip::GAP)
+        .max(0),
+      ..header.size
+    },
+    ..header
+  };
+  Ok((leading, command))
+}
+
+impl App {
+  fn controls(&self, room: Size<u32>) -> Result<Canvas<Control>, Never> {
+    let focus = match &self.view {
+      View::List(List { selected: 0, .. }) => Some(Control::NewNote),
+      View::List(_) | View::Page(_) => None,
+    };
+    let Ok(mut canvas) = window_canvas(room, &self.wearing, focus);
+    let Ok(width) = fitted::<_, i32>(room.width);
+    let Ok(header) = strip::window_area(width);
+    let Ok(close) = strip::close_area(header);
+
+    match &self.view {
+      View::List(_) => {
+        let Ok((title, command)) = toolbar_areas(header, close, EM.saturating_mul(4));
+        let Ok(()) = strip::title(&mut canvas.frame.shapes, title, TITLE, &self.wearing);
+        let Ok(()) = strip::Button::Ready(Control::NewNote).place(
+          &mut canvas,
+          command,
+          NEW_NOTE,
+          &self.wearing,
+        );
+      }
+      View::Page(note) => {
+        let Ok((mut back, command)) = toolbar_areas(header, close, strip::HEIGHT);
+        back.size.width = back.size.width.min(strip::HEIGHT);
+        let Ok(()) = strip::Button::Ready(Control::Back).place(
+          &mut canvas,
+          back,
+          marks::BEFORE,
+          &self.wearing,
+        );
+        let label = match &note.mode {
+          PageMode::Writing(_) => "Diagrams",
+          PageMode::Diagrams(preview) => {
+            let Ok(()) = diagram_controls(&mut canvas, header, preview, room, &self.wearing);
+            "Back to Note"
+          }
+        };
+        let Ok(()) = strip::Button::Ready(Control::ToggleDiagrams).place(
+          &mut canvas,
+          command,
+          label,
+          &self.wearing,
+        );
+      }
+    }
+
+    let Ok(()) =
+      strip::Button::Ready(Control::Close).place(&mut canvas, close, marks::SHUT, &self.wearing);
+    Ok(canvas)
+  }
+}
+
+fn diagram_controls(
+  canvas: &mut Canvas<Control>,
+  header: Area,
+  preview: &Preview,
+  room: Size<u32>,
+  wearing: &Wearing,
+) -> Result<(), Never> {
+  let Ok(count) = fitted::<_, u32>(preview.sources.len());
+  let top = room.height.saturating_sub(HEADER);
+
+  match (count > 1 && top >= HEADER).then_some(()) {
+    Some(()) => {}
+    None => return Ok(()),
+  }
+
+  let Ok(y) = fitted::<_, i32>(top);
+  let footer = Area {
+    origin: Point { y, ..header.origin },
+    ..header
+  };
+  let Ok(next) = strip::close_area(footer);
+  let previous = Area {
+    size: Size {
+      width: strip::HEIGHT.min(footer.size.width.saturating_div(2)),
+      ..footer.size
+    },
+    ..footer
+  };
+
+  for (area, label, step, enabled) in [
+    (previous, marks::BEFORE, -1, preview.selected > 0),
+    (
+      next,
+      marks::AFTER,
+      1,
+      preview.selected.saturating_add(1) < count,
+    ),
+  ] {
+    let button = match enabled.then_some(()) {
+      Some(()) => strip::Button::Ready(Control::Step(step)),
+      None => strip::Button::Disabled,
+    };
+    let Ok(()) = button.place(canvas, area, label, wearing);
+  }
+
+  Ok(())
+}
+
 fn draw(app: &App, surface: &mut Surface) -> Result<(), Never> {
   let Ok(room) = logical_size(surface);
 
@@ -1756,9 +1965,11 @@ fn draw(app: &App, surface: &mut Surface) -> Result<(), Never> {
     View::List(list) => list_shapes(list, &app.wearing, room),
     View::Page(writing) => page_shapes(writing, &app.wearing, app.appearance, room),
   };
+  let Ok(mut controls) = app.controls(room);
+  shapes.append(&mut controls.frame.shapes);
   let Ok(()) = app.edit_menu.paint(&mut shapes, &app.wearing);
 
-  let Ok(painting) = console_panel::ui::painting::painter(room, &shapes, "notes");
+  let Ok(painting) = console_panel_user_interface::ui::painting::painter(room, &shapes, "notes");
 
   match surface.draw(painting) {
     Ok(()) => {}
@@ -1800,47 +2011,29 @@ fn words(
   }))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ListControl {
-  Close,
+fn row_area(header: Area, slot: u32) -> Result<Area, Never> {
+  let Ok(y) = fitted::<u32, i32>(HEADER.saturating_add(slot.saturating_mul(ROW)));
+  Ok(Area {
+    origin: Point { y, ..header.origin },
+    size: Size {
+      height: ROW.saturating_sub(strip::GAP.unsigned_abs()).cast_signed(),
+      ..header.size
+    },
+  })
 }
 
 fn list_shapes(list: &List, wearing: &Wearing, room: Size<u32>) -> Result<Vec<Shape>, Never> {
   let Ok(fill) = theme::Surface::Window.color(wearing);
   let Ok(ground) = background(room, fill);
   let Ok(width) = fitted::<u32, i32>(room.width);
-  let Ok(height) = fitted::<u32, i32>(room.height);
-  let root = Area {
-    origin: Point { x: 0, y: 0 },
-    size: Size { width, height },
-  };
-  let Ok(mut canvas) = Canvas::new(
-    root,
-    canvas::Style::from(wearing),
-    Interaction {
-      focus: None,
-      hover: None,
-    },
-  );
+  let Ok(mut canvas) = window_canvas(room, wearing, None);
   canvas.frame.shapes.push(ground);
   let Ok(header) = strip::window_area(width);
-  let Ok(()) = strip::title_bar(&mut canvas, header, TITLE, ListControl::Close, wearing);
   let Ok(Visible(shown)) = shown(room);
-  let Ok(shown_2) = console_core_number_conversion::index(shown);
   let Ok(last) = list.last();
 
-  for (row, top) in (list.first..=last)
-    .take(shown_2)
-    .zip((0_u32..).map(|step| HEADER.saturating_add(step.saturating_mul(ROW))))
-  {
-    let Ok(y) = fitted::<u32, i32>(top);
-    let area = Area {
-      origin: Point { y, ..header.origin },
-      size: Size {
-        height: ROW.saturating_sub(strip::GAP.unsigned_abs()).cast_signed(),
-        ..header.size
-      },
-    };
+  for (slot, row) in (0..shown).zip(list.first..=last) {
+    let Ok(area) = row_area(header, slot);
     let Ok(()) = note_row(&mut canvas, list, row, area, wearing);
   }
 
@@ -1848,7 +2041,7 @@ fn list_shapes(list: &List, wearing: &Wearing, room: Size<u32>) -> Result<Vec<Sh
 }
 
 fn note_row(
-  canvas: &mut Canvas<ListControl>,
+  canvas: &mut Canvas<Control>,
   list: &List,
   row: u32,
   area: Area,
@@ -1857,7 +2050,7 @@ fn note_row(
   let Ok(note) = list.note(row);
   let (title, opening) = match note {
     Some(record) => (record.title.as_str(), record.opening.as_str()),
-    None => (NEW_NOTE, ""),
+    None => return Ok(()),
   };
   let tone = match ((row == list.selected).then_some(()), list.prompt) {
     (Some(()), Prompt::None) => RowTone::Focused,
@@ -1908,16 +2101,8 @@ fn page_shapes(
   let Ok(paper) = appearance.ground(wearing);
   let Ok(ink) = appearance.ink(wearing);
   let Ok(ground) = background(room, paper);
-  let Ok(back) = words(
-    BACK,
-    (WORDS, WORDS),
-    (SMALL, Weight::Plain),
-    (MEASURING, ink),
-  );
-  let mut shapes = vec![ground, back];
-  let Ok(button) = diagram_button("Diagrams", ink, room);
-
-  shapes.push(button);
+  let Ok(chrome) = toolbar_background(room, wearing);
+  let mut shapes = vec![ground, chrome];
 
   let Ok(rows) = rows_of(&writing.area, appearance, room);
   let Ok(layout) = layout(&writing.area, &rows, appearance, room);
@@ -1967,22 +2152,6 @@ fn page_shapes(
   Ok(shapes)
 }
 
-fn diagram_button(label: &str, ink: Oklch, room: Size<u32>) -> Result<Shape, Never> {
-  let Ok(wide) = small_width(label);
-  let across = room
-    .width
-    .saturating_sub(wide)
-    .saturating_sub(WORDS)
-    .max(room.width.saturating_div(2));
-
-  words(
-    label,
-    (across, WORDS),
-    (SMALL, Weight::Plain),
-    (room.width.saturating_sub(across), ink),
-  )
-}
-
 fn diagram_shapes(
   preview: &Preview,
   wearing: &Wearing,
@@ -1992,19 +2161,10 @@ fn diagram_shapes(
   let Ok(paper) = appearance.ground(wearing);
   let Ok(ink) = appearance.ink(wearing);
   let Ok(ground) = background(room, paper);
-  let Ok(back) = words(
-    BACK,
-    (WORDS, WORDS),
-    (SMALL, Weight::Plain),
-    (MEASURING, ink),
-  );
-  let Ok(edit) = diagram_button("Back to note", ink, room);
-  let mut shapes = vec![ground, back, edit];
+  let Ok(chrome) = toolbar_background(room, wearing);
+  let mut shapes = vec![ground, chrome];
   let Ok(column) = appearance::column(room);
-  let available = room
-    .height
-    .saturating_sub(READING_EDGE.saturating_mul(2))
-    .max(1);
+  let available = room.height.saturating_sub(HEADER.saturating_mul(2)).max(1);
 
   match &preview.image {
     Ok(pixels) => {
@@ -2019,7 +2179,7 @@ fn diagram_shapes(
           .saturating_add(column.width.saturating_sub(width).saturating_div(2)),
       );
       let Ok(y) = fitted::<u32, i32>(
-        READING_EDGE.saturating_add(available.saturating_sub(height).saturating_div(2)),
+        HEADER.saturating_add(available.saturating_sub(height).saturating_div(2)),
       );
       let at = Point { x, y };
       let size = Size {
@@ -2039,12 +2199,14 @@ fn diagram_shapes(
     }
     Err(fault) => {
       let said = match ::core::primitive::bool::then_some(preview.sources.is_empty(), ()) {
-                ::core::option::Option::Some(()) => "Add a Mermaid block to your note, then open Diagrams:\n\n```mermaid\nflowchart LR\n  Idea --> Note\n```".to_string(),
-                ::core::option::Option::None => fault.to_string(),
-            };
+        ::core::option::Option::Some(()) => {
+          "Add a fenced Mermaid block to the note to preview it here.".to_string()
+        }
+        ::core::option::Option::None => fault.to_string(),
+      };
       let Ok(message) = words(
         &said,
-        (column.left, READING_EDGE),
+        (column.left, HEADER),
         (WORDS, Weight::Plain),
         (column.width, ink),
       );
@@ -2055,54 +2217,34 @@ fn diagram_shapes(
 
   let Ok(count) = fitted::<_, u32>(preview.sources.len());
 
-  match ::core::primitive::bool::then_some(count > 0, ()) {
+  match (count > 0 && room.height.saturating_sub(HEADER) >= HEADER).then_some(()) {
     ::core::option::Option::Some(()) => {
       let folio = format!("{} of {count}", preview.selected.saturating_add(1));
       let Ok(wide) = small_width(&folio);
       let across = room.width.saturating_sub(wide).saturating_div(2);
-      let foot = room
-        .height
-        .saturating_sub(READING_EDGE)
-        .saturating_add(WORDS);
+      let foot = room.height.saturating_sub(HEADER).saturating_add(
+        strip::HEIGHT
+          .unsigned_abs()
+          .saturating_sub(SMALL)
+          .saturating_div(2),
+      );
       let Ok(number) = words(&folio, (across, foot), (SMALL, Weight::Plain), (wide, ink));
 
       shapes.push(number);
-
-      match ::core::primitive::bool::then_some(preview.selected > 0, ()) {
-        ::core::option::Option::Some(()) => {
-          let Ok(previous) = words(
-            "‹ Previous",
-            (column.left, foot),
-            (SMALL, Weight::Plain),
-            (column.width.saturating_div(3), ink),
-          );
-
-          shapes.push(previous);
-        }
-        ::core::option::Option::None => {}
-      }
-
-      match ::core::primitive::bool::then_some(preview.selected.saturating_add(1) < count, ()) {
-        ::core::option::Option::Some(()) => {
-          let Ok(wide_2) = small_width("Next ›");
-          let across_2 = column
-            .left
-            .saturating_add(column.width)
-            .saturating_sub(wide_2);
-          let Ok(next) = words(
-            "Next ›",
-            (across_2, foot),
-            (SMALL, Weight::Plain),
-            (wide_2, ink),
-          );
-
-          shapes.push(next);
-        }
-        ::core::option::Option::None => {}
-      }
     }
     ::core::option::Option::None => {}
   }
 
   Ok(shapes)
+}
+
+fn toolbar_background(room: Size<u32>, wearing: &Wearing) -> Result<Shape, Never> {
+  let Ok(fill) = theme::Surface::Window.color(wearing);
+  background(
+    Size {
+      height: HEADER.min(room.height),
+      ..room
+    },
+    fill,
+  )
 }

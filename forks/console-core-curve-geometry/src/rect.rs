@@ -3,7 +3,7 @@
 
 //! A rectangle.
 
-use console_core_rectangle::{Bounds, Containment};
+use console_core_geometry::{Bounds, Containment};
 use core::fmt;
 use core::ops::{Add, Sub};
 
@@ -846,7 +846,7 @@ impl fmt::Display for Rect {
 #[cfg(test)]
 mod tests {
     use crate::{Point, Rect, Shape};
-    use console_core_rectangle::Bounds;
+    use console_core_geometry::Bounds;
 
     #[test]
     fn curve_rectangles_expose_the_shared_bounds() {

@@ -19,9 +19,11 @@ pub mod system {
   pub use console_package_manager_pacman::applications;
 
   pub use console_package_manager_pacman::{
-    Ownership, PacmanOutput as InstallOutput, Removal, explicit, install_with, installed,
-    mark_explicit, owner, remove, unmet_dependencies,
+    Ownership, PacmanOutput, Removal, explicit, install_with, installed, mark_explicit, owner,
+    remove, unmet_dependencies,
   };
+
+  pub type InstallOutput = PacmanOutput;
 }
 
 #[cfg(feature = "tools")]
@@ -32,4 +34,6 @@ pub mod tools {
 }
 
 #[cfg(feature = "flatpak")]
-pub use console_package_manager_flatpak as flatpak;
+pub mod flatpak {
+  pub use console_package_manager_flatpak::*;
+}

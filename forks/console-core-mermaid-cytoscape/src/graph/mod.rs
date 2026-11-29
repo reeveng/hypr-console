@@ -131,7 +131,7 @@ pub enum Anchor {
     Bottom,
 }
 
-pub type Point = console_core_point::Point<f64>;
+pub type Point = console_core_geometry::Point<f64>;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LayoutRect {

@@ -11,7 +11,6 @@ use crate::interpret::state::State;
 use crate::{CMapResolverFn, CacheKey, FontResolverFn, InterpreterSettings, Paint};
 use console_core_font_encodings::{mac_expert, mac_os_roman, mac_roman, standard, win_ansi};
 use console_core_font_metrics::GlyphId;
-use console_core_glyph_names as glyph_names;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use console_core_portable_document_syntax::object::Name;
@@ -905,7 +904,7 @@ impl Default for FallbackFontQuery {
 pub(crate) fn glyph_name_to_unicode(
   name: &str,
 ) -> core::result::Result<Option<char>, console_core_never::Never> {
-  match glyph_names::get(name) {
+  match console_core_glyph_names::get(name) {
     Ok(Some(unicode)) => return Ok(unicode.chars().next()),
     Ok(None) => {}
   }

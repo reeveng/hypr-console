@@ -19,6 +19,14 @@
 //! It takes a thread that answers nothing. A `JoinHandle<T>` let go is an answer
 //! no one will ever read, and a thread computing something for a caller that is
 //! not going to collect it is a different fault with a better fix.
+//!
+//! A [`Fiber`] drops its stop signal before joining. Its shutdown deadline
+//! hands recovery to the process supervisor if the worker fails to exit.
+
+mod scope;
+
+pub use crate::{Cause, Defect, Exit, Resource, acquire_release};
+pub use scope::{Fiber, Scope, ScopeStatus};
 
 use console_core_never::Never;
 use std::thread::JoinHandle;

@@ -21,7 +21,7 @@ let
     CARGO_PROFILE_DEV_DEBUG = "0";
     CARGO_PROFILE_TEST_DEBUG = "0";
     # The all-features tests use portable_simd and Linux uses CommandExt::setsid.
-    RUSTC_BOOTSTRAP = "console_core_path_rasterizer,console_operating_system_linux";
+    RUSTC_BOOTSTRAP = "console_core_path_rasterizer,console_core_single_instruction_multiple_data,console_operating_system_linux";
     doCheck = false;
     auditable = false;
     dontFixup = true;

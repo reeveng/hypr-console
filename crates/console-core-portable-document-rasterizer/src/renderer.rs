@@ -1,4 +1,5 @@
 use crate::{ScaleFactor, derive_settings};
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{
   fitted, index, nearest_f32_from_f64, nearest_f32_from_u64, toward_zero_u8, toward_zero_u16,
@@ -14,7 +15,6 @@ use console_core_portable_document_interpreter::{
   BlendMode, CacheKey, ClipPath, Device, FillRule, GlyphDrawMode, ImageData, Interpolation,
   LumaData, MaskType, Paint, PaintOperation, PathDrawMode, RgbData, SoftMask, StrokeProps,
 };
-use console_core_size::Size;
 use kurbo::{Affine, BezPath, Point, Rect, Shape, Vec2};
 use std::collections::HashMap;
 use std::sync::Arc;

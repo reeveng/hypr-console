@@ -12,7 +12,6 @@
 use std::cmp::Ordering;
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
 
-use console_core_bytes::Cursor as ByteCursor;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -35,12 +34,12 @@ pub(crate) fn read_into(reader: &mut impl Read, bytes: &mut [u8]) -> Result<(), 
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Cursor<'a> {
-  bytes: ByteCursor<'a>,
+  bytes: console_core_bytes::Cursor<'a>,
 }
 
 impl<'a> Cursor<'a> {
   pub(crate) fn new(bytes: &'a [u8]) -> Result<Cursor<'a>, Never> {
-    let Ok(cursor) = ByteCursor::new(bytes);
+    let Ok(cursor) = console_core_bytes::Cursor::new(bytes);
 
     Ok(Cursor { bytes: cursor })
   }

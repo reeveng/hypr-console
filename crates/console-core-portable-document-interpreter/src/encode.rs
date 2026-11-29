@@ -6,13 +6,12 @@ use crate::pattern::ShadingPattern;
 use crate::shading::{
   GradientExtension, GradientGeometry, ShadingFunction, ShadingType, Triangle,
 };
-use console_core_circle::Circle;
+use console_core_geometry::Circle;
+use console_core_geometry::Vector2;
+use console_core_geometry::Winding;
 use console_core_never::Never;
 use console_core_number_conversion::nearest_f32_from_f64;
 use console_core_perfect_hash::collections::FixedMap;
-use console_core_point::Point as Coordinates;
-use console_core_triangle::{Triangle as GeometryTriangle, Winding};
-use console_core_vector::Vector2;
 use kurbo::{Affine, Point};
 
 #[derive(Debug)]
@@ -199,9 +198,9 @@ fn encode_axial_shading(
       let new_x1 = x_1 - x_0;
       let new_y1 = y_1 - y_0;
 
-      let Ok(first) = Circle::new(Coordinates::default(), f64::from(r0));
+      let Ok(first) = Circle::new(console_core_geometry::Point::default(), f64::from(r0));
       let Ok(last) = Circle::new(
-        Coordinates {
+        console_core_geometry::Point {
           x: f64::from(new_x1),
           y: f64::from(new_y1),
         },
@@ -230,11 +229,11 @@ fn sample_triangles(
   let mut map = FixedMap::default();
 
   for triangle in triangles {
-    let geometry = GeometryTriangle::from(triangle);
-    let transformed = GeometryTriangle::from(
+    let geometry = console_core_geometry::Triangle::from(triangle);
+    let transformed = console_core_geometry::Triangle::from(
       geometry
         .vertices
-        .map(|vertex| Coordinates::from(transform * Point::from(vertex))),
+        .map(|vertex| console_core_geometry::Point::from(transform * Point::from(vertex))),
     );
     let Ok(bounds) = transformed.bounds();
     let Ok(prepared) = transformed.barycentric();
@@ -245,7 +244,7 @@ fn sample_triangles(
 
     for y in top..bottom {
       for x in left..right {
-        let point = Coordinates {
+        let point = console_core_geometry::Point {
           x: f64::from(x),
           y: f64::from(y),
         };
@@ -486,7 +485,8 @@ fn radial_pos(
   [min_extend, max_extend]: [GradientExtension; 2],
 ) -> Result<Option<f32>, Never> {
   let Ok(distance) = Vector2::<f64>::between([first.center, last.center]);
-  let Ok(from_first) = Vector2::<f64>::between([first.center, Coordinates::from(pos)]);
+  let Ok(from_first) =
+    Vector2::<f64>::between([first.center, console_core_geometry::Point::from(pos)]);
   let Ok(axis) = distance.try_map(nearest_f32_from_f64);
   let Ok(offset) = from_first.try_map(nearest_f32_from_f64);
   let Ok(r0) = nearest_f32_from_f64(first.radius);
@@ -587,8 +587,8 @@ mod tests {
 
   #[test]
   fn radial_samples_follow_the_centers_and_radii() {
-    let Ok(first) = Circle::new(Coordinates::from((4.0, 5.0)), 1.0);
-    let Ok(last) = Circle::new(Coordinates::from((6.0, 5.0)), 3.0);
+    let Ok(first) = Circle::new(console_core_geometry::Point::from((4.0, 5.0)), 1.0);
+    let Ok(last) = Circle::new(console_core_geometry::Point::from((6.0, 5.0)), 3.0);
     let circles = [first, last];
     let stop = [GradientExtension::Stop; 2];
 

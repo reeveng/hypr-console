@@ -25,7 +25,7 @@ pub fn arguments(target: &str) -> Result<Vec<String>, Never> {
 
 fn show_item_call(path: &Path) -> ::core::result::Result<Message, ::console_core_never::Never> {
   const FILE_MANAGER: &str = "org.freedesktop.FileManager1";
-  let Ok(uri) = console_core_file_urls::url(path);
+  let Ok(uri) = console_core_file_uniform_resource_locators::url(path);
   let Ok(call) = Message::call(&Whom {
     to: FILE_MANAGER,
     at: "/org/freedesktop/FileManager1",

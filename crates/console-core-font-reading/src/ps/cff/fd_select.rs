@@ -1,12 +1,14 @@
 //! Parsing for CFF FDSelect tables.
 
-use types::GlyphId;
+use font_types::GlyphId;
 
-#[doc(inline)]
-pub use super::v1::{
-  FdSelect, FdSelectFormat0 as Format0, FdSelectFormat3 as Format3, FdSelectFormat4 as Format4,
-  FdSelectRange3 as Range3, FdSelectRange4 as Range4,
-};
+pub use super::v1::FdSelect;
+
+pub type Format0<'a> = super::v1::FdSelectFormat0<'a>;
+pub type Format3<'a> = super::v1::FdSelectFormat3<'a>;
+pub type Format4<'a> = super::v1::FdSelectFormat4<'a>;
+pub type Range3 = super::v1::FdSelectRange3;
+pub type Range4 = super::v1::FdSelectRange4;
 
 impl FdSelect<'_> {
   #[must_use]

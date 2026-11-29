@@ -19,9 +19,9 @@ use crate::probs::{Counts, FrameContext, adapt_coef_probs, adapt_noncoef_probs};
 use crate::tables::*;
 use crate::tile::{FrameShared, ProbabilityCounts, RefUse, TileBand, TileDecoder};
 use crate::{ColorInfo, DecodeQuality, Picture, Plane};
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
-use console_core_size::Size;
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
@@ -322,7 +322,7 @@ impl Decoder {
   }
 
   pub fn with_threads(
-    threads: ::console_core_api_compatibility::NativeSize,
+    threads: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> std::result::Result<Self, Never> {
     let Ok(count) = fixed_index(threads);
     Self::for_threads(count)
@@ -352,8 +352,10 @@ impl Decoder {
 
   pub fn threads(
     &self,
-  ) -> core::result::Result<::console_core_api_compatibility::NativeSize, console_core_never::Never>
-  {
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    console_core_never::Never,
+  > {
     #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
     return index(self.threads);
 

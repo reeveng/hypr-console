@@ -4,9 +4,9 @@ use crate::CacheKey;
 use crate::cache::Cache;
 use crate::color::{ColorComponents, ColorSpace};
 use crate::util::{Nearness, RectExt};
+use console_core_geometry::{Weights, Winding};
 use console_core_never::Never;
 use console_core_number_conversion::{nearest_f32_from_f64, nearest_f32_from_u64};
-use console_core_point::Point as Coordinates;
 use console_core_portable_document_functions::{
   Function, Interpolation, PdfSample, Values, interpolate,
 };
@@ -20,7 +20,6 @@ use console_core_portable_document_syntax::object::dict::keys::{
   DECODE, DOMAIN, EXTEND, FUNCTION, MATRIX, SHADING_TYPE, VERTICES_PER_ROW,
 };
 use console_core_portable_document_syntax::object::{Object, PdfBoolean};
-use console_core_triangle::{Triangle as GeometryTriangle, Weights, Winding};
 use kurbo::{Affine, BezPath, CubicBez, ParamCurve, Point, Shape};
 use std::sync::Arc;
 
@@ -487,9 +486,12 @@ pub struct Triangle {
   pub p2: TriangleVertex,
 }
 
-impl From<&Triangle> for GeometryTriangle<f64> {
+impl From<&Triangle> for console_core_geometry::Triangle<f64> {
   fn from(triangle: &Triangle) -> Self {
-    Self::from([triangle.p0.point, triangle.p1.point, triangle.p2.point].map(Coordinates::from))
+    Self::from(
+      [triangle.p0.point, triangle.p1.point, triangle.p2.point]
+        .map(console_core_geometry::Point::from),
+    )
   }
 }
 
@@ -499,9 +501,9 @@ impl Triangle {
   }
 
   pub fn interpolate(&self, pos: Point) -> Result<ColorComponents, Never> {
-    let shape = GeometryTriangle::from(self);
+    let shape = console_core_geometry::Triangle::from(self);
     let Ok(prepared) = shape.barycentric();
-    let Ok(weights) = prepared.weights_at(Coordinates::from(pos));
+    let Ok(weights) = prepared.weights_at(console_core_geometry::Point::from(pos));
 
     self.interpolate_weights(weights)
   }
@@ -529,7 +531,8 @@ impl Triangle {
   }
 
   pub fn contains_point(&self, pos: Point) -> Result<crate::Containment, Never> {
-    let Ok(winding) = GeometryTriangle::from(self).winding(Coordinates::from(pos));
+    let Ok(winding) = console_core_geometry::Triangle::from(self)
+      .winding(console_core_geometry::Point::from(pos));
 
     Ok(match winding {
       Winding::Positive | Winding::Negative => crate::Containment::Inside,
@@ -538,7 +541,7 @@ impl Triangle {
   }
 
   pub fn bounding_box(&self) -> Result<kurbo::Rect, Never> {
-    let Ok(bounds) = GeometryTriangle::from(self).bounds();
+    let Ok(bounds) = console_core_geometry::Triangle::from(self).bounds();
     Ok(kurbo::Rect::from_bounds(bounds))
   }
 }
@@ -917,7 +920,7 @@ fn neighbors<T>(items: &[T]) -> Result<impl Iterator<Item = (&T, &T)>, Never> {
 
 fn inflate_triangle(mut triangle: Triangle) -> Result<Triangle, Never> {
   const INFLATION_FACTOR: f64 = 1.025;
-  let Ok(center) = GeometryTriangle::from(&triangle).centroid();
+  let Ok(center) = console_core_geometry::Triangle::from(&triangle).centroid();
   let middle = Point::from(center);
 
   for vertex in [&mut triangle.p0, &mut triangle.p1, &mut triangle.p2] {

@@ -5,7 +5,7 @@ use crate::object::stream::{
 use crate::object::{Dict, PdfBoolean};
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
-use console_core_fax_images::{
+use console_core_facsimile_images::{
   Color, DecodeSettings, Decoder, DecoderContext, EncodingMode, EndOfBlock, RowAlignment,
 };
 use console_core_never::Never;
@@ -178,7 +178,7 @@ pub(crate) fn decode(
         bit_count: 0,
       };
       let Ok(mut context) = DecoderContext::new(settings);
-      let result = console_core_fax_images::decode(data, &mut decoder, &mut context);
+      let result = console_core_facsimile_images::decode(data, &mut decoder, &mut context);
 
       match (result, decoder.decoded_rows) {
         (Err(error), 0) => {
@@ -238,7 +238,7 @@ pub(crate) fn decode(
         decoded_rows: 0,
       };
       let Ok(mut context) = DecoderContext::new(settings);
-      let result = console_core_fax_images::decode(data, &mut decoder, &mut context);
+      let result = console_core_facsimile_images::decode(data, &mut decoder, &mut context);
 
       match (result, decoder.decoded_rows) {
         (Err(error), 0) => {

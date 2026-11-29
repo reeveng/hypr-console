@@ -1,0 +1,233 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "console-parser-fuzz"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[dev-dependencies]
+console-concurrency = { path = "../../crates/console-concurrency" }
+console-core-audio-metadata = { path = "../../crates/console-core-audio-metadata" }
+console-core-cascading-style-sheets = { path = "../../crates/console-core-cascading-style-sheets" }
+console-core-deflate = { path = "../../crates/console-core-deflate" }
+console-core-electronic-publication-files = { path = "../../crates/console-core-electronic-publication-files" }
+console-core-extensible-binary-meta-language = { path = "../../crates/console-core-extensible-binary-meta-language" }
+console-core-extensible-markup = { path = "../../crates/console-core-extensible-markup" }
+console-core-font-reading = { path = "../../crates/console-core-font-reading" }
+console-core-graphics-interchange-format-files = { path = "../../crates/console-core-graphics-interchange-format-files" }
+console-core-international-color-consortium-profiles = { path = "../../crates/console-core-international-color-consortium-profiles" }
+console-core-initialization-files = { path = "../../crates/console-core-initialization-files" }
+console-core-base-media-boxes = { path = "../../crates/console-core-base-media-boxes" }
+console-core-joint-photographic-experts-group-2000-files = { path = "../../crates/console-core-joint-photographic-experts-group-2000-files" }
+console-core-joint-photographic-experts-group-files = { path = "../../crates/console-core-joint-photographic-experts-group-files" }
+console-core-lempel-ziv-welch = { path = "../../crates/console-core-lempel-ziv-welch" }
+console-core-markdown = { path = "../../forks/console-core-markdown", default-features = false }
+console-core-matroska-blocks = { path = "../../crates/console-core-matroska-blocks" }
+console-core-ogg-pages = { path = "../../crates/console-core-ogg-pages" }
+console-core-path-rasterizer = { path = "../../crates/console-core-path-rasterizer" }
+console-core-picture-sizes = { path = "../../crates/console-core-picture-sizes" }
+console-core-portable-network-graphics-files = { path = "../../crates/console-core-portable-network-graphics-files" }
+console-core-portable-document-rasterizer = { path = "../../crates/console-core-portable-document-rasterizer" }
+console-core-portable-document-syntax = { path = "../../crates/console-core-portable-document-syntax" }
+console-core-postscript-tokens = { path = "../../crates/console-core-postscript-tokens" }
+console-core-scalable-vector-graphics = { path = "../../crates/console-core-scalable-vector-graphics", default-features = false }
+console-core-scalable-vector-graphics-rasterizer = { path = "../../crates/console-core-scalable-vector-graphics-rasterizer" }
+console-core-subtitle-files = { path = "../../crates/console-core-subtitle-files" }
+console-core-text-encodings = { path = "../../crates/console-core-text-encodings" }
+console-core-video-decoding-matroska-container = { path = "../../crates/console-core-video-decoding-matroska-container" }
+console-core-video-decoding-base-media-container = { path = "../../crates/console-core-video-decoding-base-media-container" }
+console-core-video-decoding-vp9 = { path = "../../crates/console-core-video-decoding-vp9" }
+console-core-webp-files = { path = "../../crates/console-core-webp-files" }
+console-core-zip-files = { path = "../../crates/console-core-zip-files" }
+flate2 = "=1.1.11"
+libfuzzer-sys = "=0.4.10"
+png = "=0.18.1"
+quick-xml = "=0.42.0"
+read-fonts = "=0.39.2"
+
+[patch.crates-io]
+kurbo = { path = "../../forks/console-core-curve-geometry/compat" }
+
+[[test]]
+name = "audio_metadata"
+path = "targets/audio_metadata.rs"
+test = false
+harness = false
+
+[[test]]
+name = "css"
+path = "targets/css.rs"
+test = false
+harness = false
+
+[[test]]
+name = "deflate"
+path = "targets/deflate.rs"
+test = false
+harness = false
+
+[[test]]
+name = "ebml"
+path = "targets/ebml.rs"
+test = false
+harness = false
+
+[[test]]
+name = "epub"
+path = "targets/epub.rs"
+test = false
+harness = false
+
+[[test]]
+name = "fonts"
+path = "targets/fonts.rs"
+test = false
+harness = false
+
+[[test]]
+name = "gif"
+path = "targets/gif.rs"
+test = false
+harness = false
+
+[[test]]
+name = "icc"
+path = "targets/icc.rs"
+test = false
+harness = false
+
+[[test]]
+name = "image_headers"
+path = "targets/image_headers.rs"
+test = false
+harness = false
+
+[[test]]
+name = "ini"
+path = "targets/ini.rs"
+test = false
+harness = false
+
+[[test]]
+name = "iso_boxes"
+path = "targets/iso_boxes.rs"
+test = false
+harness = false
+
+[[test]]
+name = "jpeg"
+path = "targets/jpeg.rs"
+test = false
+harness = false
+
+[[test]]
+name = "jpeg_2000"
+path = "targets/jpeg_2000.rs"
+test = false
+harness = false
+
+[[test]]
+name = "lzw"
+path = "targets/lzw.rs"
+test = false
+harness = false
+
+[[test]]
+name = "markdown"
+path = "targets/markdown.rs"
+test = false
+harness = false
+
+[[test]]
+name = "matroska"
+path = "targets/matroska.rs"
+test = false
+harness = false
+
+[[test]]
+name = "matroska_blocks"
+path = "targets/matroska_blocks.rs"
+test = false
+harness = false
+
+[[test]]
+name = "mp4"
+path = "targets/mp4.rs"
+test = false
+harness = false
+
+[[test]]
+name = "ogg"
+path = "targets/ogg.rs"
+test = false
+harness = false
+
+[[test]]
+name = "pdf"
+path = "targets/pdf.rs"
+test = false
+harness = false
+
+[[test]]
+name = "png"
+path = "targets/png.rs"
+test = false
+harness = false
+
+[[test]]
+name = "postscript"
+path = "targets/postscript.rs"
+test = false
+harness = false
+
+[[test]]
+name = "subtitles"
+path = "targets/subtitles.rs"
+test = false
+harness = false
+
+[[test]]
+name = "svg"
+path = "targets/svg.rs"
+test = false
+harness = false
+
+[[test]]
+name = "text_encodings"
+path = "targets/text_encodings.rs"
+test = false
+harness = false
+
+[[test]]
+name = "vp9_header"
+path = "targets/vp9_header.rs"
+test = false
+harness = false
+
+[[test]]
+name = "webp"
+path = "targets/webp.rs"
+test = false
+harness = false
+
+[[test]]
+name = "xml"
+path = "targets/xml.rs"
+test = false
+harness = false
+
+[[test]]
+name = "zip"
+path = "targets/zip.rs"
+test = false
+harness = false
+
+[[test]]
+name = "zlib"
+path = "targets/zlib.rs"
+test = false
+harness = false

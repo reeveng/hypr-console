@@ -58,11 +58,11 @@ use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_state_machine::SingleEffectMachine;
 use console_core_words::Words;
-use console_how_far::Progress;
 use console_manifest_migrations::done::Outstanding;
 use console_manifest_migrations::sweeping::Timing;
 use console_operating_system_linux::program_runtime::{Cores, for_each};
-use console_package_manager::system::{self, InstallOutput};
+use console_package_manager::system::{self, PacmanOutput};
+use console_terminal_progress::Progress;
 use laying::{Deploy, Put};
 use machine::Ran;
 use manifest::{Manifest, Section};
@@ -130,6 +130,13 @@ enum Action {
     about = "what a boot says about the newest generation when it fell over"
   )]
   BootFailed,
+  #[words(word = "ordinary-root", about = "succeed when the mounted root is /@")]
+  OrdinaryRoot,
+  #[words(
+    word = "boot-failed-on-ordinary-root",
+    about = "record a failed boot when the mounted root is /@"
+  )]
+  BootFailedOnOrdinaryRoot,
 }
 
 impl Subcommand for Action {
@@ -242,7 +249,9 @@ fn asked(words: &[String]) -> Result<Arguments, ValidationError> {
     | Action::Migrate
     | Action::BootStarted
     | Action::BootComplete
-    | Action::BootFailed => {
+    | Action::BootFailed
+    | Action::OrdinaryRoot
+    | Action::BootFailedOnOrdinaryRoot => {
       let [] = line.exactly([])?;
     }
   }
@@ -335,6 +344,15 @@ fn manifest_command(words: &[String]) -> Result<ExitCode, Never> {
     Action::BootStarted => Some(boots::Event::Started),
     Action::BootComplete => Some(boots::Event::Complete),
     Action::BootFailed => Some(boots::Event::Failed),
+    Action::OrdinaryRoot => return ordinary_root(),
+    Action::BootFailedOnOrdinaryRoot => {
+      let Ok(root) = ordinary_root();
+
+      match (root == ExitCode::SUCCESS).then_some(()) {
+        Some(()) => Some(boots::Event::Failed),
+        None => return Ok(root),
+      }
+    }
     Action::List
     | Action::Check
     | Action::Doctor
@@ -412,10 +430,40 @@ fn manifest_command(words: &[String]) -> Result<ExitCode, Never> {
 
       return Ok(said);
     }
-    Action::Doctor | Action::BootStarted | Action::BootComplete | Action::BootFailed => {}
+    Action::Doctor
+    | Action::BootStarted
+    | Action::BootComplete
+    | Action::BootFailed
+    | Action::OrdinaryRoot
+    | Action::BootFailedOnOrdinaryRoot => {}
   }
 
   Ok(ExitCode::SUCCESS)
+}
+
+fn ordinary_root() -> Result<ExitCode, Never> {
+  let mounts = match std::fs::read(snapshot::MOUNTS) {
+    Ok(mounts) => mounts,
+    Err(fault) => {
+      console_core_logging::warn!("{}: {fault}", snapshot::MOUNTS);
+
+      return Ok(ExitCode::FAILURE);
+    }
+  };
+  #[cfg_attr(
+    dylint_lib = "explicit089_no_lossy_text",
+    expect(
+      explicit089_no_lossy_text,
+      reason = "non-UTF-8 bytes in unrelated mount paths cannot change an exact match on the ASCII root /@"
+    )
+  )]
+  let mount_table = String::from_utf8_lossy(&mounts);
+  let Ok(root) = snapshot::root_in(&mount_table);
+
+  Ok(match root {
+    Some("/@") => ExitCode::SUCCESS,
+    Some(_) | None => ExitCode::FAILURE,
+  })
 }
 
 fn read(root: &Path) -> Result<Manifest, Unapplied> {
@@ -930,7 +978,7 @@ impl Drop for Updating {
 }
 
 fn the_battery() -> Result<console_battery::Charge, Never> {
-  let said = console_battery::charge()?;
+  let said = console_operating_system_linux::battery::charge()?;
 
   console_battery::Charge::of(&said)
 }
@@ -963,7 +1011,9 @@ fn the_levels() -> Result<console_battery::Levels, Never> {
   let Ok(held) = console_core_atomic_writes::read(&at);
 
   match held {
-    console_core_atomic_writes::Stored::Text(said) => Levels::read(&said),
+    console_core_atomic_writes::Stored::Text(said) => {
+      console_operating_system_linux::battery::parse_levels(&said)
+    }
     console_core_atomic_writes::Stored::Absent => Ok(Levels::default()),
     console_core_atomic_writes::Stored::Failed(fault) => {
       println!(
@@ -1536,34 +1586,16 @@ fn staged_files(
 }
 
 fn recorded(event: boots::Event) -> Result<(), Unapplied> {
-  use console_core_state_machine::{Machine, Transition};
-
+  on_the_ordinary_root()?;
   let at = Path::new(generations::KEPT);
   let kept = generations::read(at)?;
-  let Ok(first) = boots::BootRecord::initial_transition(&boots::Recording { event, kept }, None);
-  let ended = console_core_iteration::iterate(first, |turn| {
-    let Transition {
-      state: current,
-      effects,
-    } = turn;
-    let requested: Result<[boots::Effect; 1], _> = effects.try_into();
-    let (state, effect) = match (current, requested) {
-      (boots::State::Finished(result), _) => return Ok(Step::Halt(result)),
-      (waiting, Ok([effect])) => (waiting, effect),
-      (_, Err(_unexpected)) => return Ok(Step::Halt(Err(Unapplied::BootRecordingStopped))),
-    };
-    let report = match effect {
-      boots::Effect::Remember(generation) => {
-        boots::Report::Remembered(remember_boot(at, &generation))
-      }
-      boots::Effect::Select(selection) => boots::Report::Selected(select_boot(selection)),
-    };
-    let Ok(next) = boots::BootRecord::transition(state, report);
+  let config = Path::new(console_boot_entries::CONFIG);
 
-    Ok(Step::Again(next))
-  });
-
-  ended.map_err(|_endless| Unapplied::BootRecordingStopped)?
+  boots::record(
+    &boots::Recording { event, kept },
+    |generation| remember_boot(at, generation),
+    |selection| select_boot(config, selection),
+  )
 }
 
 fn remember_boot(at: &Path, generation: &generations::Generation) -> Result<(), Unapplied> {
@@ -1580,11 +1612,10 @@ fn remember_boot(at: &Path, generation: &generations::Generation) -> Result<(), 
   Ok(())
 }
 
-fn select_boot(selection: boots::Selection) -> Result<(), Unapplied> {
+fn select_boot(config: &Path, selection: boots::Selection) -> Result<(), Unapplied> {
   match selection {
     boots::Selection::Clear => one_shot(None),
     boots::Selection::Snapshot(generations::SnapshotNumber(number)) => {
-      let config = Path::new(console_boot_entries::CONFIG);
       let Ok(held) = console_core_atomic_writes::read(config);
       let said = match held {
         Stored::Text(said) => said,
@@ -1727,7 +1758,7 @@ fn packages_held(
         let Ok(()) = progress.moving.say(line);
 
         match said {
-          InstallOutput::Downloading(name) => {
+          PacmanOutput::Downloading(name) => {
             progress.done = progress.done.saturating_add(1);
 
             let Ok(far) = installing::fetched(Progress {
@@ -1739,19 +1770,20 @@ fn packages_held(
               .far(going::StageFraction(far), &format!("fetching {name}"));
           }
 
-          InstallOutput::Installing {
+          PacmanOutput::Installing {
             done,
             many: many_2,
             name,
           } => {
             let Ok(far) = installing::overall_fraction(Progress { done, many: many_2 });
-            let Ok(counted) = console_how_far::format_count(Progress { done, many: many_2 });
+            let Ok(counted) =
+              console_terminal_progress::format_count(Progress { done, many: many_2 });
             let Ok(()) = progress
               .moving
               .far(going::StageFraction(far), &format!("{counted} {name}"));
           }
 
-          InstallOutput::Other => {}
+          PacmanOutput::Other => {}
         }
 
         Ok(())
@@ -1847,7 +1879,7 @@ fn started_services(
   use service_startup::{Checked, Effect, Report, Startup, State};
 
   const MAX_EFFECTS_WITH_RESTORE: u32 = 4;
-  let Ok(cores) = Cores::counted();
+  let Ok(cores) = console_operating_system_linux::cpu::cores();
   let Ok(first) = Startup::initialize(&(), None);
   let outcome = Startup::run_effects(
     first,

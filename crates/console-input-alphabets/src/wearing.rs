@@ -93,6 +93,12 @@ pub fn every(home: &Path) -> Result<BTreeMap<String, String>, Never> {
   }
 }
 
+pub fn physical_layout(home: &Path) -> Result<Option<String>, Never> {
+  let Ok(mut layouts) = every(home);
+
+  Ok(layouts.remove(PHYSICAL_LAYOUT))
+}
+
 pub fn among(
   every: &BTreeMap<String, String>,
   whose: &str,

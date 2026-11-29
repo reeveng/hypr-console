@@ -9,7 +9,7 @@ use rustc_hir::{
 use rustc_lint::{LateContext, LintContext};
 use rustc_middle::ty;
 
-const CRATE: &str = "console_core_api_compatibility";
+const CRATE: &str = "console_core_application_programming_interface_compatibility";
 
 fn exported_signature(cx: &LateContext<'_>, written: &Ty<'_>) -> bool {
     for (_, parent) in cx.tcx.hir_parent_iter(written.hir_id) {

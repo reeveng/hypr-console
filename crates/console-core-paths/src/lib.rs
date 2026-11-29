@@ -18,7 +18,6 @@ extern crate alloc;
 
 mod dash;
 mod f32x2_t;
-mod f32x4_t;
 mod floating_point;
 mod path;
 mod path_builder;
@@ -29,8 +28,7 @@ mod size;
 mod stroker;
 mod transform;
 
-use console_core_point::Point as Coordinates;
-use console_core_vector::Vector2;
+use console_core_geometry::Vector2;
 
 pub use dash::StrokeDash;
 pub use f32x2_t::f32x2;
@@ -59,8 +57,8 @@ pub struct Point {
   pub y: f32,
 }
 
-impl From<Coordinates<f32>> for Point {
-  fn from(point: Coordinates<f32>) -> Self {
+impl From<console_core_geometry::Point<f32>> for Point {
+  fn from(point: console_core_geometry::Point<f32>) -> Self {
     Self {
       x: point.x,
       y: point.y,
@@ -68,7 +66,7 @@ impl From<Coordinates<f32>> for Point {
   }
 }
 
-impl From<Point> for Coordinates<f32> {
+impl From<Point> for console_core_geometry::Point<f32> {
   fn from(point: Point) -> Self {
     Self {
       x: point.x,
@@ -86,7 +84,7 @@ impl From<Vector2<f32>> for Point {
 
 impl From<Point> for Vector2<f32> {
   fn from(point: Point) -> Self {
-    let Ok(vector) = Self::from_origin(Coordinates::from(point));
+    let Ok(vector) = Self::from_origin(console_core_geometry::Point::from(point));
     vector
   }
 }
@@ -98,8 +96,8 @@ impl From<(f32, f32)> for Point {
   }
 }
 
-console_core_api_compatibility::paths_geometry_constructors!();
-console_core_api_compatibility::paths_builder_coordinates!();
+console_core_application_programming_interface_compatibility::paths_geometry_constructors!();
+console_core_application_programming_interface_compatibility::paths_builder_coordinates!();
 
 #[cfg_attr(
   dylint_lib = "explicit067_no_unit_less_quantity",
@@ -353,7 +351,10 @@ impl Point {
     &self,
     pt: Point,
   ) -> core::result::Result<f32, console_core_never::Never> {
-    let Ok(shift) = Vector2::<f32>::between([Coordinates::from(pt), Coordinates::from(*self)]);
+    let Ok(shift) = Vector2::<f32>::between([
+      console_core_geometry::Point::from(pt),
+      console_core_geometry::Point::from(*self),
+    ]);
     shift.length_squared()
   }
 

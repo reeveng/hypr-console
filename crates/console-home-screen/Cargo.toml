@@ -19,8 +19,7 @@ path = "src/bin/home-square.rs"
 
 [dependencies]
 console-core-atomic-writes.workspace = true
-console-core-geometry.workspace = true
-console-core-vector = { workspace = true, features = ["std"] }
+console-core-geometry = { workspace = true, features = ["std"] }
 console-core-iteration.workspace = true
 console-core-arguments.workspace = true
 console-core-never.workspace = true
@@ -34,7 +33,7 @@ console-core-places.workspace = true
 console-events.workspace = true
 console-program-contract.workspace = true
 console-core-number-conversion.workspace = true
-console-panel.workspace = true
+console-panel-user-interface.workspace = true
 console-core-color.workspace = true
 console-core-shapes.workspace = true
 console-draw-painting.workspace = true

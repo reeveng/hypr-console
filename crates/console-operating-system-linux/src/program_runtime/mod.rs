@@ -64,7 +64,7 @@ use std::process::ExitCode;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::time::{Instant, SystemTime};
 
-use commands::{Linux as CommandPlatform, Timing};
+use commands::Timing;
 use console_core_atomic_writes::Unwritten;
 use console_core_iteration::Step;
 use console_core_never::Never;
@@ -75,9 +75,9 @@ use console_program_contract::{
   Prompt, Subscription, Task, Timer, WriteAnswer, WriteFailure, WriteStage,
 };
 use console_program_lifetime::threads;
-use console_program_runtime::commands::{self as execution_commands, Launch, Streams};
+use console_program_runtime::commands::{Launch, Streams};
 use console_program_runtime::{
-  Clock as RuntimeClock, Completed, ExecutionError, Invocation, Limit, Platform, Wake, provide,
+  Completed, ExecutionError, Invocation, Limit, Platform, Wake, provide,
 };
 
 use crate::events::subscription::{self, Received, Subscriptions};
@@ -205,7 +205,7 @@ struct Linux<'a, C: Interpreter> {
   arrived: Option<Receiver<Arrived<C::Event>>>,
   forking: SyncSender<Arrived<C::Event>>,
   jobs: Tasks,
-  commands: CommandPlatform,
+  commands: commands::Linux,
   listening: Subscribed,
   clock: Clock,
 }
@@ -248,7 +248,7 @@ where
     )
   )]
   let began = Instant::now();
-  let Ok(commands) = CommandPlatform::new(Timing::Inherited);
+  let Ok(commands) = commands::Linux::new(Timing::Inherited);
   let mut platform = Linux {
     called,
     interpreter,
@@ -287,7 +287,7 @@ fn forward_pool<E>(
   Ok(())
 }
 
-impl<C: Interpreter> RuntimeClock for Linux<'_, C> {
+impl<C: Interpreter> console_program_runtime::Clock for Linux<'_, C> {
   fn elapsed(&self) -> Result<Elapsed, Never> {
     Ok(self.clock.began.elapsed())
   }
@@ -311,7 +311,7 @@ impl<C: Interpreter<Event: Send + 'static>> Platform for Linux<'_, C> {
 
   fn receive(&mut self, deadline: Option<Elapsed>) -> Result<Wake<C::Event>, C::Error> {
     let result = console_core_iteration::iterate(self, |platform| {
-      let Ok(now) = platform.elapsed();
+      let Ok(now) = console_program_runtime::Clock::elapsed(platform);
 
       let arrived = {
         let optional_arrived = platform.arrived.as_ref();
@@ -407,12 +407,12 @@ impl<C: Interpreter<Event: Send + 'static>> Platform for Linux<'_, C> {
         vec![Event::Chosen(choice)]
       }
       Effect::Spawn(command) => {
-        match execution_commands::spawn(
+        match console_program_runtime::commands::spawn(
           &mut self.commands,
           command,
           Streams {
-            stdout: execution_commands::Stream::Discard,
-            stderr: execution_commands::Stream::Inherit,
+            stdout: console_program_runtime::commands::Stream::Discard,
+            stderr: console_program_runtime::commands::Stream::Inherit,
           },
           Launch::Application,
         ) {
@@ -487,26 +487,28 @@ fn ended(called: &str, how: Exit) -> Result<ExitCode, Never> {
 
 fn run_command(
   called: &str,
-  platform: &mut CommandPlatform,
+  platform: &mut commands::Linux,
   command: &Command,
   streams: Streams,
 ) -> Result<Answer, Never> {
-  Ok(match execution_commands::run(platform, command, streams) {
-    Ok(answer) => answer,
-    Err(fault) => {
-      let Ok(name) = command.program.name();
+  Ok(
+    match console_program_runtime::commands::run(platform, command, streams) {
+      Ok(answer) => answer,
+      Err(fault) => {
+        let Ok(name) = command.program.name();
 
-      eprintln!("{called}: {name} did not run: {fault}");
+        eprintln!("{called}: {name} did not run: {fault}");
 
-      Answer {
-        job: None,
-        command: command.clone(),
-        output: String::new(),
-        error_output: fault.to_string(),
-        status: ExitStatus::Failure(None),
+        Answer {
+          job: None,
+          command: command.clone(),
+          output: String::new(),
+          error_output: fault.to_string(),
+          status: ExitStatus::Failure(None),
+        }
       }
-    }
-  })
+    },
+  )
 }
 
 #[cfg_attr(
@@ -574,13 +576,13 @@ fn wrote(called: &str, write: &FileWrite) -> Result<WriteAnswer, Never> {
 
 fn notify(
   called: &str,
-  platform: &mut CommandPlatform,
+  platform: &mut commands::Linux,
   notification: &Notification,
 ) -> Result<(), Never> {
   let Ok(command) = crate::notification::Options::default()
     .effect(&notification.summary, notification.body.as_deref());
   let previous = std::mem::replace(&mut platform.timing, Timing::Background);
-  let delivered = execution_commands::run(platform, &command, Streams::INHERIT);
+  let delivered = console_program_runtime::commands::run(platform, &command, Streams::INHERIT);
   platform.timing = previous;
 
   match delivered {

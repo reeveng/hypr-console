@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use console_core_arguments::{Command, Flag, Operands, Takes};
-use console_core_file_urls::{path, url};
+use console_core_file_uniform_resource_locators::{path, url};
 use console_core_never::Never;
-use console_panel::page::PagePosition;
+use console_panel_user_interface::page::PagePosition;
 
 pub(crate) const RESUME: Flag = Flag {
   spelling: "--resume-view",

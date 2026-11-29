@@ -216,7 +216,7 @@ pub struct SliceHeader {
   pub poc_lsb: u32,
 
   pub st_rps: StRps,
-  pub st_rps_bits: ::console_core_api_compatibility::NativeSize,
+  pub st_rps_bits: ::console_core_application_programming_interface_compatibility::NativeSize,
 
   pub lt: Vec<(u32, bool, bool, u32)>,
   pub temporal_mvp: bool,
@@ -239,7 +239,7 @@ pub struct SliceHeader {
   pub loop_filter_across_slices: bool,
   pub entry_points: Vec<u32>,
 
-  pub data_offset: ::console_core_api_compatibility::NativeSize,
+  pub data_offset: ::console_core_application_programming_interface_compatibility::NativeSize,
 }
 
 fn ceil_log2(n: u32) -> core::result::Result<u32, console_core_never::Never> {

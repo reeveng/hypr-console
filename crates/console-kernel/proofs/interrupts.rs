@@ -1,7 +1,7 @@
 //! Run with `cargo kani -p console-kernel --lib --harness interrupts::proofs`.
 
 use super::{
-  Address, Arrival, Bytes, Exception, Gate, InterruptAction, Segments, TableError, TaskState,
+  Address, Arrival, ByteCount, Exception, Gate, InterruptAction, Segments, TableError, TaskState,
   Vector, stack_top,
 };
 
@@ -104,7 +104,7 @@ fn a_kernel_stack_top_is_aligned_and_inside_its_reserved_range() {
   let end = u128::from(start) + u128::from(length);
   let rounded_down = end & !15;
 
-  match stack_top(Address(start), Bytes(length)) {
+  match stack_top(Address(start), ByteCount(length)) {
     Ok(Address(top)) => {
       assert!(end <= u128::from(u64::MAX));
       assert!(top > start);

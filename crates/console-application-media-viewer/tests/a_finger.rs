@@ -46,7 +46,7 @@ use std::error::Error;
 use std::path::PathBuf;
 
 use console_core_never::Never;
-use console_panel::description::{Description, Heading, Offers, Output, Standing};
+use console_panel_user_interface::description::{Description, Heading, Offers, Output, Standing};
 use console_test_stages::panels::{
   Panel, a_way_out_is_drawn, every_mark_reachable, every_offer_answered, one_mark_for_one_subject,
 };

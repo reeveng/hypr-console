@@ -33,7 +33,7 @@ use console_core_portable_document_rasterizer::{
   RenderCache, RenderError, RenderSettings, ScaleFactor, render,
 };
 use console_core_portable_document_text::{GlyphSpacing, PageText, extract_page};
-use console_panel::ui::shapes::Pixels;
+use console_panel_user_interface::ui::shapes::Pixels;
 
 use crate::live_text::{Area, PageFraction, Paragraph};
 
@@ -45,7 +45,7 @@ pub enum DocumentError {
   Encrypted,
   Unparsed,
   Render(RenderError),
-  Unencoded(console_core_png_files::PngError),
+  Unencoded(console_core_portable_network_graphics_files::PngError),
 }
 
 impl std::fmt::Display for DocumentError {
@@ -148,11 +148,12 @@ impl Document {
     };
 
     let Ok(size) = pixels.size();
-    let picture = console_core_png_files::Picture {
+    let picture = console_core_portable_network_graphics_files::Picture {
       size,
       bytes: pixels.bytes,
     };
-    let png = console_core_png_files::encoded(&picture).map_err(DocumentError::Unencoded)?;
+    let png = console_core_portable_network_graphics_files::encoded(&picture)
+      .map_err(DocumentError::Unencoded)?;
 
     Ok(Some(png))
   }

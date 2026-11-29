@@ -5,7 +5,13 @@
 extern crate std;
 
 use alloc::vec::Vec;
-use std::{io, path::Path};
+use std::{
+  io,
+  path::{Path, PathBuf},
+  sync::Arc,
+};
+
+use console_core_effect::Effect;
 
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Service};
@@ -13,6 +19,8 @@ use console_operating_system_linux::{
   compute_map,
   program_runtime::compute::{self, Map, MapProgram, Reduction, Target, Workload},
 };
+
+use console_operating_system_linux::program_runtime::compute::effect::{Compute, ComputeError};
 
 use super::{BatchError, Block, ReductionPlan};
 
@@ -92,6 +100,32 @@ impl<'blocks> Checksums<'blocks> {
       }
     }
   }
+}
+
+#[doc = "Submit the existing checksum calculation to the Compute service."]
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "the immutable block batch can be reused by multiple requests without duplicating input. The compute worker owns each dispatch"
+  )
+)]
+pub fn checksums_effect(
+  blocks: Arc<[Block]>,
+  result: Output,
+  spirv: Option<PathBuf>,
+) -> Result<Effect<Checksummed, ComputeError, Compute>, BatchError> {
+  let checked = Checksums::new(&blocks, result)?;
+  let count = checked.count;
+  let Ok(workload) = checked.workload();
+  Ok(Compute::execute(workload, move |target| {
+    Checksums {
+      blocks: &blocks,
+      count,
+      result,
+    }
+    .calculate(target, spirv.as_deref())
+  }))
 }
 
 compute_map! {

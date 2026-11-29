@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[cfg(feature = "read")]
-use console_core_bounded_reads::{ReadError, text as read_text};
+use console_core_bounded_reads::{ReadError, text};
 use console_core_never::Never;
 #[cfg(feature = "read")]
 use console_core_number_conversion::fixed_index;
@@ -287,7 +287,7 @@ pub fn load_all(root: &Path) -> Result<BTreeMap<String, Profile>, GamepadError> 
     .map(|path| {
       let file =
         std::fs::File::open(path).map_err(|fault| GamepadError::Read(path.clone(), fault))?;
-      let yaml = read_text(file, MAX_PROFILE_BYTES)
+      let yaml = text(file, MAX_PROFILE_BYTES)
         .map_err(|fault| GamepadError::Read(path.clone(), std::io::Error::from(fault)))?;
       let profile = Profile::read(path, &yaml)?;
       let stem = profile.stem()?;

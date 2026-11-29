@@ -14,7 +14,7 @@
 //! worse screen for the same question.
 //!
 //! `rows` is the screen and has never seen a machine. `mapping-panel` is the
-//! screen with one, and `console-asking` is the card that reads the press.
+//! screen with one, and `console-input-binding-prompt` captures the shortcut.
 
 pub mod card;
 pub mod rows;

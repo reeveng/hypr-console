@@ -4,7 +4,7 @@
 
 include!("../../generated/generated_name.rs");
 
-pub use types::NameId;
+pub use font_types::NameId;
 
 impl<'a> Name<'a> {
   #[must_use]

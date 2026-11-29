@@ -1,0 +1,19 @@
+[package]
+name = "console-operating-system-linux-battery"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-logging = { workspace = true, features = ["std"] }
+console-battery.workspace = true
+console-core-atomic-writes.workspace = true
+console-core-never.workspace = true
+console-defaults.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+console-core-temporary-directories.workspace = true

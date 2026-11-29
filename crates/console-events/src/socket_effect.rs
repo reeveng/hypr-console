@@ -1,0 +1,266 @@
+//! The Unix socket driver used by the scoped compositor and workspace feeds.
+
+mod readiness;
+
+use std::fs::File;
+use std::future::{Future, poll_fn, ready};
+use std::io::{self, BufReader, Read};
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
+use std::sync::Arc;
+use std::task::Poll;
+use std::time::Duration;
+
+use console_core_bounded_reads::{Line, LineEnding, LinePart, ReadError};
+use console_core_effect::async_effect::{AsyncClock, yield_now};
+use console_core_effect::{Cause, Effect, Exit, Runtime};
+use console_core_never::Never;
+use console_core_synchronization::nonpoison::Mutex;
+use console_operating_system_linux::latch;
+use rustix::event::epoll::EventFlags;
+use rustix::io::Errno;
+
+use crate::sources;
+
+use readiness::Ended;
+pub(crate) use readiness::Readiness;
+
+pub(crate) const FRAME_TIME: Duration = Duration::from_secs(1);
+
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "the scoped socket driver and effect share a stop descriptor and readiness registration while the effect runs"
+  )
+)]
+pub(crate) fn worker<E>(
+  runtime: Runtime,
+  readiness: Arc<Readiness>,
+  make: impl FnOnce(Arc<OwnedFd>) -> Effect<(), E>,
+  error: impl Fn(io::Error) -> E + Send + 'static,
+) -> io::Result<(File, impl FnOnce() -> Exit<(), E> + Send + 'static)>
+where
+  E: Send + 'static,
+{
+  let stop = latch::pipe()?;
+  let stopped = Arc::new(stop.waiting);
+  let done = latch::pipe()?;
+  let completed = Mutex::new(Some(done.saying));
+  let work = make(Arc::clone(&stopped))
+    .fork_scoped()
+    .and_then(|fiber| fiber.join())
+    .on_exit(move |_| {
+      drop(completed.lock().take());
+      ready(Ok(()))
+    });
+
+  let run = move || {
+    match sources::check_stop(&stopped) {
+      Ok(()) => {}
+      Err(cause) => {
+        let Ok(fault) = cause.map_error(&error);
+        return Exit::Failure(fault);
+      }
+    }
+
+    let running = match runtime.start(work, ()) {
+      Ok(running) => running,
+      Err(fault) => return Exit::Failure(Cause::Fail(error(fault))),
+    };
+    let failed = match readiness.wait(&stopped, &done.waiting) {
+      Ok(Ended::Finished) => None,
+      Ok(Ended::Stopped) => {
+        running.interrupt();
+        None
+      }
+      Err(fault) => {
+        running.interrupt();
+        Some(error(fault))
+      }
+    };
+
+    match (failed, running.wait()) {
+      (None, exit) => exit,
+      (Some(fault), Exit::Success(()) | Exit::Failure(Cause::Interrupt)) => {
+        Exit::Failure(Cause::Fail(fault))
+      }
+      (Some(fault), Exit::Failure(cause)) => Exit::Failure(Cause::Sequential(
+        Box::new(Cause::Fail(fault)),
+        Box::new(cause),
+      )),
+    }
+  };
+
+  Ok((stop.saying, run))
+}
+
+async fn ready_before(
+  socket: &UnixStream,
+  readiness: &Readiness,
+  clock: &AsyncClock,
+  interest: EventFlags,
+  deadline: Option<Duration>,
+) -> io::Result<()> {
+  let end = match deadline {
+    Some(end) => end,
+    None => return readiness.wait_for(socket, interest).await,
+  };
+
+  let mut timer = std::pin::pin!(clock.sleep_until(end));
+  let mut waiting = std::pin::pin!(readiness.wait_for(socket, interest));
+
+  poll_fn(move |cx| match timer.as_mut().poll(cx) {
+    Poll::Ready(()) => Poll::Ready(Err(io::Error::from(io::ErrorKind::TimedOut))),
+    Poll::Pending => waiting.as_mut().poll(cx),
+  })
+  .await
+}
+
+pub(crate) async fn write(
+  socket: &UnixStream,
+  mut bytes: &[u8],
+  readiness: &Readiness,
+  clock: &AsyncClock,
+  deadline: Duration,
+) -> io::Result<()> {
+  #[cfg_attr(
+    dylint_lib = "explicit054_no_loop",
+    expect(
+      explicit054_no_loop,
+      reason = "each successful write consumes bytes and blocked writes await the socket with the original deadline"
+    )
+  )]
+  loop {
+    match bytes.is_empty().then_some(()) {
+      Some(()) => return Ok(()),
+      None => {}
+    }
+
+    match (clock.elapsed() >= deadline).then_some(()) {
+      Some(()) => return Err(io::Error::from(io::ErrorKind::TimedOut)),
+      None => {}
+    }
+
+    match rustix::io::write(socket, bytes) {
+      Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
+      Ok(count) => {
+        let remaining = bytes.get(count..).ok_or(Errno::IO)?;
+        bytes = remaining;
+      }
+      Err(Errno::AGAIN) => {
+        ready_before(socket, readiness, clock, EventFlags::OUT, Some(deadline)).await?;
+      }
+      Err(Errno::INTR) => {
+        yield_now().await;
+        continue;
+      }
+      Err(fault) => return Err(io::Error::from(fault)),
+    }
+
+    yield_now().await;
+  }
+}
+
+pub(crate) enum FrameError {
+  Reading(ReadError),
+  Waiting(io::Error),
+}
+
+struct Reader<'a>(&'a UnixStream);
+
+impl Read for Reader<'_> {
+  #[cfg_attr(
+    dylint_lib = "explicit051_no_machine_width",
+    expect(
+      explicit051_no_machine_width,
+      reason = "the Read trait and rustix use the same native width at the borrowed buffer boundary"
+    )
+  )]
+  fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+    rustix::io::read(self.0, bytes).map_err(io::Error::from)
+  }
+}
+
+pub(crate) struct Frames<'a> {
+  input: BufReader<Reader<'a>>,
+  frame: Line,
+}
+
+impl<'a> Frames<'a> {
+  pub(crate) fn new(socket: &'a UnixStream, limit: u32) -> Result<Self, Never> {
+    let Ok(frame) = Line::new(limit, LineEnding::Required);
+    Ok(Self {
+      input: BufReader::new(Reader(socket)),
+      frame,
+    })
+  }
+
+  pub(crate) async fn read(
+    &mut self,
+    readiness: &Readiness,
+    clock: &AsyncClock,
+    mut deadline: Option<Duration>,
+  ) -> Result<Option<&Line>, FrameError> {
+    let Ok(()) = self.frame.clear();
+
+    #[cfg_attr(
+      dylint_lib = "explicit054_no_loop",
+      expect(
+        explicit054_no_loop,
+        reason = "a frame consumes bytes up to its limit and waits for readiness using the frame deadline"
+      )
+    )]
+    loop {
+      match deadline.filter(|end| clock.elapsed() >= *end) {
+        Some(_) => {
+          let timeout = io::Error::from(io::ErrorKind::TimedOut);
+          return Err(FrameError::Reading(ReadError::Io(timeout)));
+        }
+        None => {}
+      }
+
+      match self.frame.read_part(&mut self.input) {
+        Ok(LinePart::Complete) => return Ok(Some(&self.frame)),
+        Ok(LinePart::End) => return Ok(None),
+        Ok(LinePart::Partial) => {
+          deadline = deadline.or_else(|| Some(clock.elapsed().saturating_add(FRAME_TIME)));
+        }
+        Err(ReadError::Io(fault)) => {
+          let kind = fault.kind();
+          let waits = (kind == io::ErrorKind::WouldBlock).then_some(());
+          let interrupted = (kind == io::ErrorKind::Interrupted).then_some(());
+
+          match (waits, interrupted) {
+            (Some(()), _) => {
+              ready_before(
+                self.input.get_ref().0,
+                readiness,
+                clock,
+                EventFlags::IN,
+                deadline,
+              )
+              .await
+              .map_err(|waiting| {
+                match (waiting.kind() == io::ErrorKind::TimedOut).then_some(()) {
+                  Some(()) => FrameError::Reading(ReadError::Io(waiting)),
+                  None => FrameError::Waiting(waiting),
+                }
+              })?;
+            }
+            (None, Some(())) => {
+              yield_now().await;
+              continue;
+            }
+            (None, None) => return Err(FrameError::Reading(ReadError::Io(fault))),
+          }
+        }
+        Err(fault @ (ReadError::TooLong { .. } | ReadError::NotUtf8(_))) => {
+          return Err(FrameError::Reading(fault));
+        }
+      }
+
+      yield_now().await;
+    }
+  }
+}

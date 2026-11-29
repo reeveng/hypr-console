@@ -1,7 +1,7 @@
 //! Metadata review keeps the recording list, local matches, and online matches
 //! in separate views. A lookup changes only its recording's results.
 
-use console_panel::page::{PagePosition, Subject};
+use console_panel_user_interface::page::{PagePosition, Subject};
 
 use super::catalog::{action, catalog_watch, manage};
 use super::*;
@@ -121,7 +121,7 @@ fn section(title: &str) -> Result<Row, Never> {
 }
 
 fn track<'a>(files: &'a [Song], file: &FoundTrack) -> Result<Option<&'a Song>, Never> {
-  let Ok(path) = console_core_file_urls::path(&file.path);
+  let Ok(path) = console_core_file_uniform_resource_locators::path(&file.path);
 
   Ok(path.and_then(|target| {
     files

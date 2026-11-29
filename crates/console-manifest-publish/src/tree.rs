@@ -2,7 +2,7 @@
 //!
 //! A fork is held back when it travels as someone else's build. Nothing does
 //! now. `kew` was the last of them and is gone -- what plays music is
-//! `console-music-player`, built here like everything else -- so [`FORKS`] is
+//! `console-music-service`, built here like everything else -- so [`FORKS`] is
 //! empty, and it is empty rather than deleted because the rule it carries is
 //! the one thing that would have to be rewritten from memory the next time a
 //! binary someone else built has to ride along. Whether an empty list earns

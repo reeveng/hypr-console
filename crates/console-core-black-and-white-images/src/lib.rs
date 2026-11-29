@@ -47,7 +47,7 @@ mod standard;
 mod symbols;
 mod text;
 
-pub use console_core_fax_images::{Color, Decoder};
+pub use console_core_facsimile_images::{Color, Decoder};
 
 pub use crate::error::DecodeError;
 

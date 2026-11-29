@@ -9,7 +9,7 @@ use std::process::Command;
 use console_applications::launch;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
-use console_panel::icons::{EVERY, Icon};
+use console_panel_user_interface::icons::{EVERY, Icon};
 use serde::{Deserialize, Deserializer, de};
 
 use crate::preferences::{Preferences, Visibility};

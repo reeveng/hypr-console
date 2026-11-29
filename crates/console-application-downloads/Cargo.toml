@@ -26,6 +26,7 @@ name = "downloads-format"
 path = "src/bin/downloads-format.rs"
 
 [dependencies]
+console-core-geometry.workspace = true
 console-notifications.workspace = true
 console-default-applications.workspace = true
 console-gio.workspace = true
@@ -46,20 +47,19 @@ console-repository.workspace = true
 console-operating-system-linux.workspace = true
 console-core-external-programs.workspace = true
 console-core-number-conversion.workspace = true
-console-core-size.workspace = true
-console-core-jpeg-files.workspace = true
+console-core-joint-photographic-experts-group-files.workspace = true
 console-pictures.workspace = true
 serde_json = "1"
-console-music-player.workspace = true
+console-music-service.workspace = true
 console-core-markup-tokens.workspace = true
-console-panel.workspace = true
+console-panel-user-interface.workspace = true
 console-core-state-machine.workspace = true
 console-core-iteration.workspace = true
 console-actor.workspace = true
 console-core-temporary-directories.workspace = true
 
 [dev-dependencies]
-console-core-png-files.workspace = true
+console-core-portable-network-graphics-files.workspace = true
 
 [lints]
 workspace = true

@@ -59,7 +59,7 @@ pub(crate) fn fixture(name: &str) -> Result<PathBuf, Never> {
     Some(parent) => parent,
     None => return Ok(crate_directory.to_path_buf()),
   };
-  let clips = parent.join("console-films/tests/films");
+  let clips = parent.join("console-film-decoding/tests/films");
   let Ok(name_2) = Name::new(OsStr::new(name));
 
   Ok(match name_2 {

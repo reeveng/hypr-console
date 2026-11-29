@@ -5,7 +5,7 @@
 
 use std::process::ExitCode;
 
-use console_panel::card::{Panel, opened};
+use console_panel_user_interface::card::{Panel, opened};
 
 fn main() -> ExitCode {
   let asked: Vec<String> = std::env::args().skip(1).collect();

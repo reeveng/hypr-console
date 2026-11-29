@@ -9,12 +9,11 @@ use console_core_geometry::Point;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_films::{Picture, Seconds};
+use console_film_decoding::{Picture, Seconds};
 use console_operating_system_linux::program_runtime::compute::Vulkan;
-use console_panel::ui::painting::{Frame, over_picture};
-use console_panel::ui::shapes::Picture as ShapePicture;
-use console_panel::ui::surface::standing::DmaBufSupport;
-use console_panel::ui::surface::{
+use console_panel_user_interface::ui::painting::{Frame, over_picture};
+use console_panel_user_interface::ui::surface::standing::DmaBufSupport;
+use console_panel_user_interface::ui::surface::{
   Anchor, DmaBufView, Keyboard, Margin, Part, Room, Surface, Under, Visible, Wanted,
 };
 
@@ -41,7 +40,11 @@ impl Backend<'_> {
         let mut painted = Ok(());
         let visible =
           surface.draw_layer_with(part, &mut painted, |result, bytes, device, _| {
-            let Ok(image) = ShapePicture::rectangular(Point::default(), part.size, &pixels);
+            let Ok(image) = console_panel_user_interface::ui::shapes::Picture::rectangular(
+              Point::default(),
+              part.size,
+              &pixels,
+            );
             *result = over_picture(
               bytes,
               Frame {
@@ -154,14 +157,14 @@ fn run(
   part: Part,
   backend: Backend<'_>,
 ) -> Result<(), Failure> {
-  let opened = console_films::open(clip)?;
+  let opened = console_film_decoding::open(clip)?;
   let film = opened.ok_or("unsupported clip")?;
   let Ok(timing) = film.facts();
   let facts = timing.ok_or("clip has no timing")?;
   let frame = Duration::try_from_secs_f64(1.0 / facts.rate.0)?;
-  let video = film.pictures(Seconds(0.0))?;
+  let Ok(cores) = console_operating_system_linux::cpu::cores();
+  let video = film.pictures(Seconds(0.0), &cores)?;
   let mut pictures = video.ok_or("clip has no video")?;
-  let Ok(cores) = Cores::counted();
 
   for _ in 0..24_u8 {
     let next = pictures.next_picture()?;
@@ -260,7 +263,7 @@ fn main() -> Result<(), Failure> {
   let (clip, worker, shader) = match args.as_slice() {
     [switch] => match (switch == "--emit-shader").then_some(()) {
       Some(()) => {
-        let glsl = console_films::colour_glsl()?;
+        let glsl = console_film_decoding::colour_glsl()?;
         print!("{glsl}");
         return Ok(());
       }
@@ -270,7 +273,7 @@ fn main() -> Result<(), Failure> {
     _ => return Err(Failure::from(USAGE)),
   };
   let clip_path = Path::new(clip);
-  let opened = console_films::open(clip_path)?;
+  let opened = console_film_decoding::open(clip_path)?;
   let film = opened.ok_or("unsupported clip")?;
   let Ok(timing) = film.facts();
   let facts = timing.ok_or("clip has no video facts")?;

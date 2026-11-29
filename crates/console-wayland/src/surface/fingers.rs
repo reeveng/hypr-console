@@ -8,8 +8,8 @@
 //! finger is, so a pinch never ends in a tap on whatever was under it.
 
 use console_core_geometry::Point;
+use console_core_geometry::Vector2;
 use console_core_never::Never;
-use console_core_vector::Vector2;
 
 use super::standing::PointerEvent;
 

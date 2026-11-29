@@ -30,9 +30,14 @@
 //! here as two functions and a struct that said it twice; it is now said once,
 //! in the words every other wait in the tree is said in.
 
+#![cfg_attr(not(any(feature = "host", test)), no_std)]
+
 use console_core_never::Never;
 use console_core_schedules::{Decision, Elapsed, Schedule};
-use std::time::{Duration, Instant};
+use core::ops::ControlFlow;
+use core::time::Duration;
+#[cfg(feature = "host")]
+use std::time::Instant;
 
 pub const FIRST: Duration = Duration::from_secs(1);
 
@@ -46,12 +51,19 @@ pub enum Round {
   Finished,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+  Elapsed,
+  Interrupted,
+}
+
 pub fn schedule() -> Result<Schedule, Never> {
   let Ok(growing) = Schedule::exponential(FIRST, LONGEST);
 
   growing.reset_after(STOOD)
 }
 
+#[cfg(feature = "host")]
 pub fn keep(once: impl FnMut() -> Round + Send + 'static) -> Result<(), Never> {
   #[cfg_attr(
     dylint_lib = "explicit035_no_loose_thread",
@@ -61,49 +73,123 @@ pub fn keep(once: impl FnMut() -> Round + Send + 'static) -> Result<(), Never> {
     )
   )]
   let _ = std::thread::spawn(move || {
-    let Ok(schedule) = schedule();
-    let Ok(mut driver) = schedule.driver();
     let Ok(started) = now();
-    let Ok(mut began) = now();
-    #[cfg_attr(
-      dylint_lib = "explicit055_no_unbounded_loop",
-      expect(
-        explicit055_no_unbounded_loop,
-        reason = "a subscription may retry for the lifetime of its caller; the next round starts after the scheduled pause and the caller ends the iterator by returning Finished"
-      )
-    )]
-    let rounds = std::iter::repeat_with(once).map_while(|round| match round {
-      Round::Another => Some(()),
-      Round::Finished => None,
-    });
 
-    for () in rounds {
-      let Ok(decided) = driver.next(Elapsed {
-        total: started.elapsed(),
-        this_try: began.elapsed(),
-      });
+    let Ok(()) = retry(
+      once,
+      || Ok(started.elapsed()),
+      |again| {
+        #[cfg_attr(
+          dylint_lib = "explicit021_no_sleeping",
+          allow(
+            explicit021_no_sleeping,
+            reason = "the waiting between two tries is what this crate is: the far end is not there, nothing will say when it comes back, and asking without a gap is a handheld warm in someone hands"
+          )
+        )]
+        std::thread::sleep(again);
 
-      let again = match decided {
-        Decision::Continue(again) => again,
-        Decision::Finished => break,
-      };
-
-      #[cfg_attr(
-        dylint_lib = "explicit021_no_sleeping",
-        allow(
-          explicit021_no_sleeping,
-          reason = "the waiting between two tries is what this crate is: the far end is not there, nothing will say when it comes back, and asking without a gap is a handheld warm in someone hands"
-        )
-      )]
-      std::thread::sleep(again);
-
-      let Ok(after_the_gap) = now();
-
-      began = after_the_gap;
-    }
+        Wait::Elapsed
+      },
+    );
   });
 
   Ok(())
+}
+
+#[doc = "Run on the caller's worker with its monotonic clock and interruptible wait."]
+pub fn retry(
+  once: impl FnMut() -> Round,
+  elapsed: impl FnMut() -> Result<Duration, Never>,
+  wait: impl FnMut(Duration) -> Wait,
+) -> Result<(), Never> {
+  let mut callbacks = (once, wait);
+  let Ok(_ended) = retry_with(
+    &mut callbacks,
+    |(attempt, _)| match attempt() {
+      Round::Another => ControlFlow::Continue(()),
+      Round::Finished => ControlFlow::Break(()),
+    },
+    elapsed,
+    |(_, pause), delay| match pause(delay) {
+      Wait::Elapsed => ControlFlow::Continue(()),
+      Wait::Interrupted => ControlFlow::Break(()),
+    },
+  );
+
+  Ok(())
+}
+
+#[doc = "Retry until an attempt or wait supplies a terminal value. None means the schedule finished."]
+pub fn retry_with<Context, A>(
+  context: &mut Context,
+  mut once: impl FnMut(&mut Context) -> ControlFlow<A>,
+  elapsed: impl FnMut() -> Result<Duration, Never>,
+  mut wait: impl FnMut(&mut Context, Duration) -> ControlFlow<A>,
+) -> Result<Option<A>, Never> {
+  let Ok(schedule) = schedule();
+  let ended = retry_scheduled(
+    schedule,
+    &mut (context, &mut once, &mut wait),
+    |(input, attempt, _)| match attempt(input) {
+      ControlFlow::Continue(()) => ControlFlow::Continue(()),
+      ControlFlow::Break(done) => ControlFlow::Break(Ok(done)),
+    },
+    elapsed,
+    |(input, _, pause), gap| match pause(input, gap) {
+      ControlFlow::Continue(()) => ControlFlow::Continue(()),
+      ControlFlow::Break(done) => ControlFlow::Break(Ok(done)),
+    },
+  );
+
+  Ok(match ended {
+    Ok(done) => Some(done),
+    Err(()) => None,
+  })
+}
+
+#[doc = "Run a retry schedule, returning the latest retryable failure when the schedule ends."]
+pub fn retry_scheduled<Context, A, E>(
+  schedule: Schedule,
+  context: &mut Context,
+  mut once: impl FnMut(&mut Context) -> ControlFlow<Result<A, E>, E>,
+  mut elapsed: impl FnMut() -> Result<Duration, Never>,
+  mut wait: impl FnMut(&mut Context, Duration) -> ControlFlow<Result<A, E>>,
+) -> Result<A, E> {
+  let Ok(mut driver) = schedule.driver();
+  let Ok(started) = elapsed();
+  let mut began = started;
+
+  #[cfg_attr(
+    dylint_lib = "explicit054_no_loop",
+    expect(
+      explicit054_no_loop,
+      reason = "each attempt can finish, each retry uses a scheduled gap, and the wait can be interrupted"
+    )
+  )]
+  loop {
+    let failure = match once(context) {
+      ControlFlow::Continue(failure) => failure,
+      ControlFlow::Break(exit) => return exit,
+    };
+
+    let Ok(ended) = elapsed();
+    let Ok(decided) = driver.next(Elapsed {
+      total: ended.saturating_sub(started),
+      this_try: ended.saturating_sub(began),
+    });
+    let again = match decided {
+      Decision::Continue(again) => again,
+      Decision::Finished => return Err(failure),
+    };
+
+    match wait(context, again) {
+      ControlFlow::Continue(()) => {}
+      ControlFlow::Break(exit) => return exit,
+    }
+
+    let Ok(after_the_gap) = elapsed();
+    began = after_the_gap;
+  }
 }
 
 #[cfg_attr(
@@ -113,6 +199,7 @@ pub fn keep(once: impl FnMut() -> Round + Send + 'static) -> Result<(), Never> {
     reason = "the gap before the next try is measured from how long the last one took, which is this crate measuring its own waiting rather than deciding anything from the clock"
   )
 )]
+#[cfg(feature = "host")]
 fn now() -> Result<Instant, Never> {
   Ok(Instant::now())
 }
@@ -120,13 +207,69 @@ fn now() -> Result<Instant, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[cfg(feature = "host")]
   use std::error::Error;
+  #[cfg(feature = "host")]
   use std::sync::mpsc::RecvTimeoutError;
 
   const FELL_OVER: Elapsed = Elapsed {
     total: Duration::ZERO,
     this_try: Duration::ZERO,
   };
+
+  #[test]
+  fn schedule_exhaustion_retains_the_last_failure() {
+    let Ok(schedule) = Schedule::asking_every(FIRST, FIRST);
+    let elapsed = std::cell::Cell::new(Duration::ZERO);
+    let mut attempts = 0_u16;
+    let ended = retry_scheduled(
+      schedule,
+      &mut attempts,
+      |count| {
+        *count = count.saturating_add(1);
+
+        ControlFlow::<Result<(), u16>, u16>::Continue(*count)
+      },
+      || Ok(elapsed.get()),
+      |_, gap| {
+        elapsed.set(elapsed.get().saturating_add(gap));
+
+        ControlFlow::Continue(())
+      },
+    );
+
+    assert_eq!(ended, Err(2));
+    assert_eq!(elapsed.get(), FIRST);
+  }
+
+  #[test]
+  fn an_interrupted_backoff_does_not_start_another_round() {
+    let clock = std::cell::Cell::new(Duration::ZERO);
+    let mut history = (Vec::new(), Vec::new());
+    let Ok(ended) = retry_with(
+      &mut history,
+      |(rounds, _)| {
+        rounds.push(clock.get());
+
+        ControlFlow::Continue(())
+      },
+      || Ok(clock.get()),
+      |(_, gaps), gap| {
+        gaps.push(gap);
+        clock.set(clock.get().saturating_add(gap));
+
+        match gaps.as_slice() {
+          [_first] => ControlFlow::Continue(()),
+          [] | [_, _, ..] => ControlFlow::Break(()),
+        }
+      },
+    );
+
+    let (rounds, gaps) = history;
+    assert_eq!(ended, Some(()));
+    assert_eq!(rounds, [Duration::ZERO, FIRST]);
+    assert_eq!(gaps, [FIRST, FIRST.saturating_mul(2)]);
+  }
 
   #[test]
   fn the_first_wait_is_short_enough_to_be_a_blink() {
@@ -187,6 +330,7 @@ mod tests {
     assert_eq!(nearly, Decision::Continue(FIRST.saturating_mul(2)));
   }
 
+  #[cfg(feature = "host")]
   #[test]
   fn something_that_ends_is_done_again() -> Result<(), Box<dyn Error>> {
     let (say, heard) = std::sync::mpsc::sync_channel(1);
@@ -204,6 +348,7 @@ mod tests {
     Ok(())
   }
 
+  #[cfg(feature = "host")]
   #[test]
   fn something_that_says_it_is_done_is_left_alone() -> Result<(), Box<dyn Error>> {
     let (say, heard) = std::sync::mpsc::sync_channel(1);

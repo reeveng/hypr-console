@@ -3,7 +3,7 @@
 //! HEIF and AVIF, which is what a phone camera writes, and TIFF, are still
 //! read by ffmpeg, as is a film in a container the film reader does not open.
 //! They were all read that way until the decoders in this crate and in
-//! `console-films` took over everything else, and this is what is
+//! `console-film-decoding` took over everything else, and this is what is
 //! left of that path: ffprobe says how large the picture is, and ffmpeg is
 //! handed the exact width and height to draw it at, so the run that comes back
 //! is the size this crate already said it would be and a short one is a fault.

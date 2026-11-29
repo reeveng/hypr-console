@@ -50,7 +50,9 @@ impl Header {
   }
 }
 
-pub(crate) fn read<R: Read + Seek>(source: &mut Source<'_, R>) -> Result<Header, ParseError> {
+pub(crate) fn read_header<R: Read + Seek>(
+  source: &mut Source<'_, R>,
+) -> Result<Header, ParseError> {
   let bytes = source.array::<10>()?;
   let Ok(mut reader) = BufReader::new(&bytes);
   let tag_fields = read_tag_fields(&mut reader)?;

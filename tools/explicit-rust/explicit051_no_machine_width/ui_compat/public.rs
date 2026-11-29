@@ -1,8 +1,8 @@
 // run-rustfix
 // edition:2024
-// aux-build:console_core_api_compatibility.rs
+// aux-build:console_core_application_programming_interface_compatibility.rs
 #![crate_type = "lib"]
-extern crate console_core_api_compatibility;
+extern crate console_core_application_programming_interface_compatibility;
 
 pub struct Surface { pub stride: isize }
 pub fn row(pixels: &[u8], offset: usize) -> Option<&u8> { pixels.get(offset) }

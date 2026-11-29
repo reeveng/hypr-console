@@ -1,9 +1,10 @@
 //! Child pipes that give control back when the other end stops responding.
 
-use std::io;
+use std::io::{self, BufReader, Read};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::time::{Duration, Instant};
 
+use console_core_bounded_reads::{Line, LinePart, ReadError};
 use console_core_number_conversion::index;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
@@ -146,6 +147,45 @@ impl TimedReadPipe {
         None => PipeReady::Readable,
       }),
     )
+  }
+}
+
+#[doc = "Read one line from an exclusively owned child pipe, waking on stop during idle reads and partial lines."]
+pub fn read_line_until<R: AsFd + Read>(
+  input: &mut BufReader<R>,
+  frame: &mut Line,
+  stopped: BorrowedFd<'_>,
+) -> Result<crate::unix_stream::Transfer<LinePart>, ReadError> {
+  use crate::latch::{Ready, wait};
+  use crate::unix_stream::Transfer;
+
+  let Ok(()) = frame.clear();
+
+  #[cfg_attr(
+    dylint_lib = "explicit054_no_loop",
+    expect(
+      explicit054_no_loop,
+      reason = "each read ends the frame or spends some of its finite byte budget"
+    )
+  )]
+  loop {
+    let (descriptor, timeout) = match input.buffer().is_empty().then_some(()) {
+      Some(()) => (Some(input.get_ref().as_fd()), None),
+      None => (None, Some(Duration::ZERO)),
+    };
+    let ready = wait(stopped, descriptor, timeout).map_err(ReadError::Io)?;
+
+    match ready {
+      Ready::Stopped => return Ok(Transfer::Interrupted),
+      Ready::Readable | Ready::Elapsed => {}
+    }
+
+    let part = frame.read_part(input)?;
+
+    match part {
+      LinePart::Partial => {}
+      LinePart::Complete | LinePart::End => return Ok(Transfer::Complete(part)),
+    }
   }
 }
 

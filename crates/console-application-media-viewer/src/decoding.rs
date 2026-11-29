@@ -28,7 +28,7 @@
 //! same thing one apply later.
 //!
 //! It is a written-down table rather than a reading of the machine for the
-//! reason `console_settings::defaults::KINDS` is: what a machine happens to
+//! reason `console_application_settings::defaults::KINDS` is: what a machine happens to
 //! have says nothing about what a rebuilt one will have, and the rebuilt one
 //! is the machine this file is about.
 //!

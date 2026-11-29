@@ -6,7 +6,9 @@ extern crate alloc;
 #[cfg(not(any(test, feature = "std")))]
 extern crate core as std;
 
-pub extern crate read_fonts as raw;
+pub mod raw {
+  pub use read_fonts::*;
+}
 
 mod choices;
 mod font;

@@ -39,6 +39,7 @@ use std::time::Duration;
 use console_core_never::Never;
 use console_waiting::{Schedule, until_some_handed};
 
+pub mod effect;
 mod iteration;
 mod partition;
 mod portable;

@@ -9,8 +9,8 @@ fn charges_never_wrap_or_exceed_the_jobs_share() {
   let share: u64 = kani::any();
   let amount: u64 = kani::any();
   let budget = Budget {
-    share: Bytes(share),
-    charged: Bytes(held),
+    share: ByteCount(share),
+    charged: ByteCount(held),
   };
   let exact = u128::from(held) + u128::from(amount);
 
@@ -38,12 +38,12 @@ fn receipt_releases_message_bytes_and_transfers_only_the_handle_charge() {
   kani::assume(sender <= sender_share && receiver <= receiver_share);
 
   let sending = Budget {
-    share: Bytes(sender_share),
-    charged: Bytes(sender),
+    share: ByteCount(sender_share),
+    charged: ByteCount(sender),
   };
   let receiving = Budget {
-    share: Bytes(receiver_share),
-    charged: Bytes(receiver),
+    share: ByteCount(receiver_share),
+    charged: ByteCount(receiver),
   };
   let jobs = if same_job {
     DeliveryJobs::SameJob

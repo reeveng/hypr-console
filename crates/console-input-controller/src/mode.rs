@@ -37,7 +37,9 @@
 use console_core_never::Never;
 use console_onscreen::{Up, over_the_desktop, up};
 
-pub use console_onscreen::{ASKING, Focused, HOME, KEYBOARD, Over, SYSTEM_SURFACES};
+pub use console_onscreen::{
+  Focused, HOME, INPUT_BINDING_PROMPT, KEYBOARD, Over, SYSTEM_SURFACES,
+};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -57,9 +59,9 @@ impl Mode {
     awake: WakeState,
     focused: Focused,
   ) -> Result<Self, Never> {
-    let Ok(asking) = up(screens, ASKING);
+    let Ok(prompt) = up(screens, INPUT_BINDING_PROMPT);
 
-    match asking {
+    match prompt {
       Up::OnScreen => return Ok(Mode::Prompt),
       Up::NotThere => {}
     }
@@ -302,14 +304,14 @@ mod tests {
   }
 
   #[test]
-  fn a_card_asking_which_button_you_pressed_is_the_question() -> Result<(), Failure> {
+  fn the_input_binding_prompt_disables_controller_routing() -> Result<(), Failure> {
     let said = r#"{"eDP-1":{"levels":{"3":[
             {"namespace":"settings-panel","h":1562},
-            {"namespace":"console-asking","h":300}]}}}"#;
-    let asking = seen(said, WakeState::No)?;
+            {"namespace":"console-input-binding-prompt","h":300}]}}}"#;
+    let prompt = seen(said, WakeState::No)?;
 
-    assert_eq!(asking, Mode::Prompt);
-    assert_eq!(asking.input_handling(), Ok(InputHandling::Disabled));
+    assert_eq!(prompt, Mode::Prompt);
+    assert_eq!(prompt.input_handling(), Ok(InputHandling::Disabled));
 
     Ok(())
   }
@@ -329,7 +331,7 @@ mod tests {
   fn a_question_wins_over_a_keyboard_left_up() -> Result<(), Failure> {
     let said = r#"{"eDP-1":{"levels":{"3":[
             {"namespace":"console-keyboard","h":520},
-            {"namespace":"console-asking","h":300}]}}}"#;
+            {"namespace":"console-input-binding-prompt","h":300}]}}}"#;
 
     let mode = seen(said, WakeState::No)?;
 

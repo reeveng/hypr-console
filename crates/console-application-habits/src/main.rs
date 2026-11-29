@@ -5,6 +5,7 @@
 mod activity;
 mod browser;
 mod dashboard;
+mod history;
 mod idle;
 mod report;
 mod setup;

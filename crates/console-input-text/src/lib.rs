@@ -15,6 +15,6 @@ pub mod field;
 mod input_range;
 
 pub use area::{Row, TextArea, Way, between};
-pub use boundaries::count as grapheme_count;
+pub use boundaries::grapheme_count;
 pub use field::{TextField, Typed};
 pub use input_range::InputDeletion;

@@ -31,43 +31,46 @@ default = [
     "images",
 ]
 images = [
-    "dep:console-core-jpeg-files",
-    "dep:console-core-fax-images",
+    "dep:console-core-joint-photographic-experts-group-files",
+    "dep:console-core-facsimile-images",
     "dep:console-core-black-and-white-images",
-    "dep:console-core-jpeg-2000-files",
+    "dep:console-core-joint-photographic-experts-group-2000-files",
 ]
 logging = [
     "dep:console-core-logging",
-    "console-core-jpeg-2000-files?/logging",
+    "console-core-joint-photographic-experts-group-2000-files?/logging",
 ]
 std = [
     "console-core-logging?/std",
-    "console-core-jpeg-2000-files?/std",
+    "console-core-joint-photographic-experts-group-2000-files?/std",
     "dep:console-core-perfect-hash",
-    "console-core-jpeg-files?/std",
+    "console-core-joint-photographic-experts-group-files?/std",
 ]
 unsafe = [
     "std",
     "dep:flate2",
     "dep:memchr",
-    "console-core-jpeg-2000-files?/simd",
+    "console-core-joint-photographic-experts-group-2000-files?/simd",
 ]
 
 [lib]
 name = "console_core_portable_document_syntax"
 path = "src/lib.rs"
 
+[dependencies]
+console-core-geometry.workspace = true
+
 [dependencies.console-core-bytes]
 workspace = true
 
-[dependencies.console-core-api-compatibility]
+[dependencies.console-core-application-programming-interface-compatibility]
 workspace = true
 
 [dependencies.flate2]
 version = "1"
 optional = true
 
-[dependencies.console-core-lzw]
+[dependencies.console-core-lempel-ziv-welch]
 workspace = true
 
 [dependencies.console-core-postscript-tokens]
@@ -76,8 +79,8 @@ path = "../console-core-postscript-tokens"
 [dependencies.console-core-never]
 path = "../console-core-never"
 
-[dependencies.console-core-fax-images]
-path = "../console-core-fax-images"
+[dependencies.console-core-facsimile-images]
+path = "../console-core-facsimile-images"
 optional = true
 
 [dependencies.console-core-black-and-white-images]
@@ -85,8 +88,8 @@ path = "../console-core-black-and-white-images"
 optional = true
 default-features = false
 
-[dependencies.console-core-jpeg-2000-files]
-path = "../console-core-jpeg-2000-files"
+[dependencies.console-core-joint-photographic-experts-group-2000-files]
+path = "../console-core-joint-photographic-experts-group-2000-files"
 optional = true
 default-features = false
 
@@ -105,8 +108,8 @@ optional = true
 workspace = true
 features = ["std"]
 
-[dependencies.console-core-jpeg-files]
-path = "../console-core-jpeg-files"
+[dependencies.console-core-joint-photographic-experts-group-files]
+path = "../console-core-joint-photographic-experts-group-files"
 optional = true
 default-features = false
 
@@ -122,18 +125,6 @@ workspace = true
 path = "../console-core-checksums"
 
 [dependencies.console-core-number-conversion]
-workspace = true
-
-[dependencies.console-core-point]
-workspace = true
-
-[dependencies.console-core-rectangle]
-workspace = true
-
-[dependencies.console-core-size]
-workspace = true
-
-[dependencies.console-core-transform]
 workspace = true
 
 [dependencies.self_cell]

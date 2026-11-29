@@ -199,7 +199,7 @@ mod tests {
   };
   use console_program_runtime::{ExecutionError, Limit, Subscribed, execute};
 
-  use super::super::{Arrived, Clock, CommandPlatform, Linux, Pure, Timing, subscription};
+  use super::super::{Arrived, Clock, Linux, Pure, Timing, commands, subscription};
   use super::*;
 
   #[derive(Clone, Copy)]
@@ -272,7 +272,7 @@ mod tests {
       let Ok(subscriber) = subscription::connect(&[]);
       let Ok((subscriptions, _pool)) = subscriber.split();
       let mut interpreter = Pure;
-      let Ok(commands) = CommandPlatform::new(Timing::Inherited);
+      let Ok(commands) = commands::Linux::new(Timing::Inherited);
       let mut platform = Linux {
         called: "shutdown test",
         interpreter: &mut interpreter,

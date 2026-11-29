@@ -1,0 +1,15 @@
+[package]
+name = "console-core-geometry-rectangle"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-never.workspace = true
+console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
+console-core-geometry-point = { path = "../console-core-geometry-point" }
+console-core-geometry-size = { path = "../console-core-geometry-size" }
+
+[lints]
+workspace = true

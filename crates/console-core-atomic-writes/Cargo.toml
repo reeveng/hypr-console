@@ -14,7 +14,9 @@ console-core-never.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
+console-application-calculator-configuration.workspace = true
 console-core-temporary-directories.workspace = true
+console-program-runtime = { path = "../console-program-runtime", default-features = false }
 
 [lints]
 workspace = true

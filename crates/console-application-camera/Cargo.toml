@@ -18,11 +18,11 @@ camera = [
   "dep:console-core-fonts",
   "dep:console-core-iteration",
   "dep:console-core-number-conversion",
-  "dep:console-core-png-files",
+  "dep:console-core-portable-network-graphics-files",
   "dep:console-core-state-machine",
   "dep:console-operating-system-linux",
   "dep:console-pictures",
-  "dep:console-panel",
+  "dep:console-panel-user-interface",
   "dep:console-program-lifetime",
   "dep:rustix",
 ]
@@ -39,10 +39,10 @@ console-core-iteration = { workspace = true, optional = true }
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-number-conversion = { workspace = true, optional = true }
 console-core-places.workspace = true
-console-core-png-files = { workspace = true, optional = true }
+console-core-portable-network-graphics-files = { workspace = true, optional = true }
 console-core-state-machine = { workspace = true, optional = true }
 console-operating-system-linux = { workspace = true, optional = true }
-console-panel = { workspace = true, optional = true }
+console-panel-user-interface = { workspace = true, optional = true }
 console-pictures = { workspace = true, optional = true }
 console-program-lifetime = { workspace = true, optional = true }
 rustix = { workspace = true, optional = true }

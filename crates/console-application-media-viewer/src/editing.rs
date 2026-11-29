@@ -14,7 +14,7 @@
 //! a machine with sticks and a thumb that is a better way to choose a
 //! rectangle than four corners dragged one at a time. [`crop_region`] is that
 //! region in the picture's own pixels, worked out by the same
-//! `console_panel::zoom` arithmetic the surface drew it with.
+//! `console_panel_user_interface::zoom` arithmetic the surface drew it with.
 //!
 //! **No second program.** The edit used to be an ffmpeg filter, which read
 //! every format ffmpeg reads and wrote most of them back. Everything it was
@@ -34,12 +34,12 @@ use std::path::{Path, PathBuf};
 
 use console_core_atomic_writes::Unwritten;
 use console_core_geometry::{Point, Size};
-use console_core_jpeg_files::{JpegError, Quality};
+use console_core_joint_photographic_experts_group_files::{JpegError, Quality};
 use console_core_never::Never;
 use console_core_number_conversion::{index, whole_u32};
-use console_core_png_files::PngError;
+use console_core_portable_network_graphics_files::PngError;
 use console_core_words::Words;
-use console_panel::zoom::{Framed, Zoomed};
+use console_panel_user_interface::zoom::{Framed, Zoomed};
 use console_pictures::{Bitmap, Format, FullSize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
@@ -324,16 +324,20 @@ fn encoded(bitmap: &Bitmap, written: (Written, &Path)) -> Result<Vec<u8>, EditEr
     Written::Jpeg => {
       let Ok(quality) = Quality::percent(QUALITY);
 
-      console_core_jpeg_files::encoded(bitmap, quality)
+      console_core_joint_photographic_experts_group_files::encoded(bitmap, quality)
         .map_err(|fault| EditError::Jpeg(into.to_path_buf(), fault))
     }
-    Written::Png => console_core_png_files::encoded(bitmap)
+    Written::Png => console_core_portable_network_graphics_files::encoded(bitmap)
       .map_err(|fault| EditError::Png(into.to_path_buf(), fault)),
   }
 }
 
-pub fn saved(at: &Path, change: Change) -> Result<PathBuf, EditError> {
-  let Ok(read) = console_pictures::full_size(at);
+pub fn saved(
+  cores: console_concurrency::Cores,
+  at: &Path,
+  change: Change,
+) -> Result<PathBuf, EditError> {
+  let Ok(read) = console_pictures::full_size(cores, at);
 
   let (format, bitmap) = match read {
     FullSize::Decoded(format, bitmap) => (format, bitmap),
@@ -363,7 +367,7 @@ mod tests {
   use std::error::Error;
 
   use super::*;
-  use console_panel::zoom::Zoom;
+  use console_panel_user_interface::zoom::Zoom;
 
   fn free_name(at: &str, written: Written, taken: &[&str]) -> Result<Option<String>, Never> {
     let Ok(named) = beside(Path::new(at), written, |asked| {
@@ -621,17 +625,19 @@ mod tests {
       height: 20,
     };
     let Ok(rgba) = red(size);
-    let png =
-      console_core_png_files::encoded(&console_core_png_files::Picture { size, bytes: rgba })?;
+    let png = console_core_portable_network_graphics_files::encoded(
+      &console_core_portable_network_graphics_files::Picture { size, bytes: rgba },
+    )?;
 
     console_core_atomic_writes::whole(&at, &png)?;
 
     let before = std::fs::read(&at)?;
-    let once = saved(&at, Change::RotateRight)?;
-    let twice = saved(&at, Change::RotateRight)?;
+    let Ok(cores) = console_concurrency::Cores::one();
+    let once = saved(cores, &at, Change::RotateRight)?;
+    let twice = saved(cores, &at, Change::RotateRight)?;
     let after = std::fs::read(&at)?;
     let written = std::fs::read(&once)?;
-    let turned = console_core_png_files::measured(&written)?;
+    let turned = console_core_portable_network_graphics_files::measured(&written)?;
 
     std::fs::remove_dir_all(&folder)?;
 
@@ -663,16 +669,17 @@ mod tests {
     };
     let Ok(rgba) = red(size);
     let Ok(quality) = Quality::percent(90);
-    let jpeg = console_core_jpeg_files::encoded(
-      &console_core_jpeg_files::Picture { size, bytes: rgba },
+    let jpeg = console_core_joint_photographic_experts_group_files::encoded(
+      &console_core_joint_photographic_experts_group_files::Picture { size, bytes: rgba },
       quality,
     )?;
 
     console_core_atomic_writes::whole(&at, &jpeg)?;
 
-    let into = saved(&at, Change::RotateLeft)?;
+    let Ok(cores) = console_concurrency::Cores::one();
+    let into = saved(cores, &at, Change::RotateLeft)?;
     let written = std::fs::read(&into)?;
-    let turned = console_core_jpeg_files::measured(&written)?;
+    let turned = console_core_joint_photographic_experts_group_files::measured(&written)?;
 
     std::fs::remove_dir_all(&folder)?;
 
@@ -696,7 +703,8 @@ mod tests {
 
     console_core_atomic_writes::whole(&at, b"\0\0\0\x18ftypheic\0\0\0\0mif1heic")?;
 
-    let refused = saved(&at, Change::Flip);
+    let Ok(cores) = console_concurrency::Cores::one();
+    let refused = saved(cores, &at, Change::Flip);
     let listing = std::fs::read_dir(&folder)?;
     let left = listing
       .map(|entry| entry.map(|entry_2| entry_2.path()))

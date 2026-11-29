@@ -8,7 +8,7 @@
 use std::process::ExitCode;
 
 use console_core_arguments::{Command, Operands};
-use console_panel::card::{App, open_app};
+use console_panel_user_interface::card::{App, open_app};
 
 const COMMAND: Command = Command {
   name: env!("CARGO_BIN_NAME"),

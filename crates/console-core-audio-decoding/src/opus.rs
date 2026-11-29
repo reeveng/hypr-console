@@ -22,6 +22,14 @@ pub(super) struct OpusDecoder {
   output: AudioBuffer<f32>,
 }
 
+#[must_use]
+#[cfg_attr(
+  dylint_lib = "explicit002_infallible_result",
+  expect(
+    explicit002_infallible_result,
+    reason = "Result::map_err consumes this adapter as a function returning the registry error"
+  )
+)]
 fn decode_error(fault: console_core_audio_decoding_opus::Error) -> Error {
   let Ok(description) = fault.description();
   Error::DecodeError(description)
@@ -33,18 +41,21 @@ impl Decoder for OpusDecoder {
       CODEC_TYPE_OPUS => {}
       _unsupported => return Err(Error::Unsupported("Opus: wrong codec identifier")),
     }
+
     let head = params
       .extra_data
       .as_deref()
       .ok_or(Error::DecodeError("missing OpusHead"))?;
     let mut decoder =
       console_core_audio_decoding_opus::Decoder::new(head).map_err(decode_error)?;
+
     match options.start {
       StreamStart::Beginning => {
         let Ok(()) = decoder.trim_pre_skip();
       }
       StreamStart::AfterSeek => {}
     }
+
     let Ok(channels) = decoder.channel_count();
     let count = NonZeroU32::new(channels).ok_or(Error::DecodeError("Opus has no channels"))?;
     let Ok(spec) = SignalSpec::new_discrete(SAMPLE_RATE, count);
@@ -81,6 +92,7 @@ impl Decoder for OpusDecoder {
 
     for (index, samples) in (0_u32..).zip(channels) {
       let Ok(destination) = self.output.chan_mut(index);
+
       for (target, sample) in destination.iter_mut().zip(samples) {
         *target = sample;
       }
@@ -130,7 +142,7 @@ mod tests {
     let Ok(channels) = spec.channel_count();
     assert_eq!(channels, 2);
     assert_eq!(seek_frames, 960);
-    assert_eq!(start_frames, seek_frames - 120);
+    assert_eq!(start_frames, seek_frames.saturating_sub(120));
 
     let Ok(()) = beginning.reset();
     let reset = beginning.decode(&packet)?;
@@ -161,7 +173,7 @@ mod tests {
 
     assert_eq!(count, 27);
     assert_eq!(frames, 960);
-    assert_eq!(samples.len(), 27 * 960);
+    assert_eq!(samples.len(), 25_920);
     Ok(())
   }
 }

@@ -6,7 +6,7 @@
 //! program or an ordering today, and a map that read them would be answering
 //! a question nobody has asked it.
 
-use console_core_ini_files::{Key, Under, field};
+use console_core_initialization_files::{Key, Under, field};
 use console_core_never::Never;
 
 pub const SERVICE: Under<'static> = Under("Service");

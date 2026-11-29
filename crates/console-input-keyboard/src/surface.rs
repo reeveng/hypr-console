@@ -60,29 +60,27 @@ use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_wayland::buffer::{PreparedFrame, ShmBuffer};
+use console_wayland::protocols::wp::fractional_scale::v1::client::{
+  wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
+};
+use console_wayland::protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
+use console_wayland::scale::Scale;
 use std::os::fd::{AsFd, BorrowedFd};
 
 use rustix::event::{Nsecs, PollFd, PollFlags, Secs, Timespec, poll};
 
-use console_wayland::{
-  client as wayland_client, protocols_misc as wayland_protocols_misc,
-  protocols_wlr as wayland_protocols_wlr, registry,
-};
-use wayland_client::backend::WaylandError;
-use wayland_client::globals::GlobalListContents;
-use wayland_client::protocol::{
+use client::backend::WaylandError;
+use client::globals::GlobalListContents;
+use client::protocol::{
   wl_buffer, wl_compositor, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
   wl_touch,
 };
-use wayland_client::{
-  Connection, Dispatch, DispatchError, EventQueue, QueueHandle, delegate_noop,
-};
-use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
+use client::{Connection, Dispatch, DispatchError, EventQueue, QueueHandle, delegate_noop};
+use console_wayland::{client, protocols_misc, protocols_wlr, registry};
+use protocols_misc::zwp_virtual_keyboard_v1::client::{
   zwp_virtual_keyboard_manager_v1, zwp_virtual_keyboard_v1,
 };
-use wayland_protocols_wlr::layer_shell::v1::client::{
-  zwlr_layer_shell_v1, zwlr_layer_surface_v1,
-};
+use protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
 pub const NAMESPACE: &str = "console-keyboard";
 
@@ -110,11 +108,12 @@ pub struct Board {
   compositor: wl_compositor::WlCompositor,
   shm: wl_shm::WlShm,
   shell: zwlr_layer_shell_v1::ZwlrLayerShellV1,
+  fractional: Option<Fractional>,
   pub seat: wl_seat::WlSeat,
   up: Option<Up>,
   frames: Frames,
   pub size: Option<(u32, u32)>,
-  pub scale: i32,
+  scale: Scale,
   pub closed: bool,
   pub typing: Option<zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1>,
   pub pointer_events: Vec<PointerEvent>,
@@ -137,6 +136,24 @@ pub enum Closed {
 struct Up {
   surface: wl_surface::WlSurface,
   layer: zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+  fractional: Option<FractionalSurface>,
+}
+
+struct Fractional {
+  manager: wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+  viewporter: wp_viewporter::WpViewporter,
+}
+
+struct FractionalSurface {
+  observation: wp_fractional_scale_v1::WpFractionalScaleV1,
+  viewport: wp_viewport::WpViewport,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Target {
+  logical: Size<u32>,
+  device: Size<u32>,
+  scale: Scale,
 }
 
 struct Frame {
@@ -153,7 +170,7 @@ enum Attached {
 
 #[derive(Default)]
 struct Frames {
-  kept: Option<Frame>,
+  kept: Option<(Target, Frame)>,
   spare: Option<Frame>,
 }
 
@@ -175,9 +192,9 @@ enum Flushed {
 
 #[derive(Debug)]
 pub enum SurfaceError {
-  Compositor(wayland_client::ConnectError),
+  Compositor(client::ConnectError),
   Global(&'static str),
-  Closed(wayland_client::DispatchError),
+  Closed(client::DispatchError),
   Hung,
   Memory(std::io::Error),
 }
@@ -212,6 +229,20 @@ impl Screen {
     let shell = globals
       .bind::<zwlr_layer_shell_v1::ZwlrLayerShellV1, _, _>(&hand, 1..=4, ())
       .map_err(|_| SurfaceError::Global("zwlr_layer_shell_v1, which is what makes a keyboard"))?;
+    let manager_binding = match globals.bind(&hand, 1..=1, ()) {
+      Ok(found) => Some(found),
+      Err(_fractional_scale_is_unavailable) => None,
+    };
+    let viewporter_binding = match globals.bind(&hand, 1..=1, ()) {
+      Ok(found) => Some(found),
+      Err(_viewporter_is_unavailable) => None,
+    };
+    let fractional = manager_binding
+      .zip(viewporter_binding)
+      .map(|(manager, viewporter)| Fractional {
+        manager,
+        viewporter,
+      });
     let seat =
       registry::seat(&globals, &hand, 1..=7).map_err(|_| SurfaceError::Global("wl_seat"))?;
     let typing = console_wayland::keyboard::manager(&globals, &hand).map_or_else(
@@ -228,11 +259,12 @@ impl Screen {
       compositor,
       shm,
       shell,
+      fractional,
       seat,
       up: None,
       frames: Frames::default(),
       size: None,
-      scale: 1,
+      scale: Scale::ONE,
       closed: false,
       typing,
       pointer_events: Vec::new(),
@@ -254,6 +286,14 @@ impl Screen {
 
     let hand = self.queue.handle();
     let surface = self.board.compositor.create_surface(&hand, ());
+    let fractional = self
+      .board
+      .fractional
+      .as_ref()
+      .map(|protocol| FractionalSurface {
+        observation: protocol.manager.get_fractional_scale(&surface, &hand, ()),
+        viewport: protocol.viewporter.get_viewport(&surface, &hand, ()),
+      });
     let layer = self.board.shell.get_layer_surface(
       &surface,
       None,
@@ -275,13 +315,25 @@ impl Screen {
     surface.commit();
 
     self.board.size = None;
-    self.board.up = Some(Up { surface, layer });
+    self.board.up = Some(Up {
+      surface,
+      layer,
+      fractional,
+    });
 
     self.flush().map(|_pending_output_is_retried_in_wait| ())
   }
 
-  pub fn expect_scale(&mut self, scale: i32) -> Result<(), Never> {
-    self.board.scale = scale.max(1);
+  pub fn expect_scale(&mut self, scale: Scale) -> Result<(), Never> {
+    self.board.scale = match &self.board.fractional {
+      Some(_) => scale,
+      None => {
+        let Ok(steps) = scale.hundred_twentieths();
+        let Ok(integer) = Scale::of(steps.div_ceil(Scale::WHOLE).saturating_mul(Scale::WHOLE));
+
+        integer
+      }
+    };
 
     Ok(())
   }
@@ -292,8 +344,7 @@ impl Screen {
       None => return Ok(()),
     };
 
-    up.layer.destroy();
-    up.surface.destroy();
+    let Ok(()) = up.destroy();
     self.board.size = None;
     self.board.pointer_events.clear();
     self.board.pointer_down = false;
@@ -312,7 +363,7 @@ impl Screen {
     Ok(self.board.size)
   }
 
-  pub fn scale(&self) -> Result<i32, Never> {
+  pub fn scale(&self) -> Result<Scale, Never> {
     Ok(self.board.scale)
   }
 
@@ -348,11 +399,12 @@ impl Screen {
     keep: Keep,
     paint: impl FnOnce(&mut [u8], u32, u32),
   ) -> Result<Drawn, SurfaceError> {
-    let Ok(target) = self.board.target();
-    let (up, size, scale) = match target {
+    let Ok(available_target) = self.board.target();
+    let (up, target) = match self.board.up.as_ref().zip(available_target) {
       Some(configured) => configured,
       None => return Ok(Drawn::NotYet),
     };
+    let size = target.device;
     let hand = self.queue.handle();
     let mut frame = match self.board.frames.spare.take() {
       Some(spare) => match (spare.size == size, spare.use_) {
@@ -367,11 +419,11 @@ impl Screen {
       .storage
       .painted_buffer()
       .map_err(SurfaceError::Memory)?;
-    let Ok(()) = commit(&up, buffer, size, scale);
+    let Ok(()) = up.commit(buffer, target);
     frame.use_ = Attached::Held;
 
     match keep {
-      Keep::Resting => self.board.frames.kept = Some(frame),
+      Keep::Resting => self.board.frames.kept = Some((target, frame)),
       Keep::Transient => self.board.frames.spare = Some(frame),
     }
 
@@ -381,20 +433,20 @@ impl Screen {
   }
 
   pub fn draw_kept(&mut self) -> Result<Drawn, SurfaceError> {
-    let Ok(target) = self.board.target();
-    let (up, size, scale) = match target {
+    let Ok(available_target) = self.board.target();
+    let (up, target) = match self.board.up.as_ref().zip(available_target) {
       Some(configured) => configured,
       None => return Ok(Drawn::NotYet),
     };
     let frame = match self.board.frames.kept.as_mut() {
-      Some(frame) => match (frame.size == size).then_some(()) {
+      Some((kept, frame)) => match (*kept == target).then_some(()) {
         Some(()) => frame,
         None => return Ok(Drawn::NotYet),
       },
       None => return Ok(Drawn::NotYet),
     };
     let Ok(buffer) = frame.storage.buffer();
-    let Ok(()) = commit(&up, buffer, size, scale);
+    let Ok(()) = up.commit(buffer, target);
     frame.use_ = Attached::Held;
     let _flushed = self.flush()?;
 
@@ -402,11 +454,12 @@ impl Screen {
   }
 
   pub fn draw_prepared(&mut self, prepared: PreparedFrame) -> Result<Drawn, SurfaceError> {
-    let Ok(target) = self.board.target();
-    let (up, size, scale) = match target {
+    let Ok(available_target) = self.board.target();
+    let (up, target) = match self.board.up.as_ref().zip(available_target) {
       Some(configured) => configured,
       None => return Ok(Drawn::NotYet),
     };
+    let size = target.device;
     let Ok(prepared_size) = prepared.size();
 
     match (size == prepared_size).then_some(()) {
@@ -417,12 +470,15 @@ impl Screen {
     let storage = ShmBuffer::import_prepared(&self.board.shm, &self.queue.handle(), prepared)
       .map_err(SurfaceError::Memory)?;
     let Ok(buffer) = storage.buffer();
-    let Ok(()) = commit(&up, buffer, size, scale);
-    self.board.frames.kept = Some(Frame {
-      storage,
-      size,
-      use_: Attached::Held,
-    });
+    let Ok(()) = up.commit(buffer, target);
+    self.board.frames.kept = Some((
+      target,
+      Frame {
+        storage,
+        size,
+        use_: Attached::Held,
+      },
+    ));
     let _flushed = self.flush()?;
 
     Ok(Drawn::Yes)
@@ -583,35 +639,60 @@ fn retry_when_ready(fault: WaylandError) -> Result<(), SurfaceError> {
 }
 
 impl Board {
-  fn target(&self) -> Result<Option<(wl_surface::WlSurface, Size<u32>, i32)>, Never> {
-    let (up, (wide, tall)) = match (self.up.as_ref(), self.size) {
-      (Some(up), Some(size)) => (up, size),
-      (None, _) | (_, None) => return Ok(None),
-    };
-    let Ok(many) = fitted::<i32, u32>(self.scale);
-    let size = Size {
-      width: wide.saturating_mul(many),
-      height: tall.saturating_mul(many),
-    };
+  fn target(&self) -> Result<Option<Target>, Never> {
+    Ok(self.size.map(|(width, height)| {
+      let logical = Size { width, height };
+      let Ok(device) = self.scale.device(logical);
 
-    Ok(Some((up.surface.clone(), size, self.scale)))
+      Target {
+        logical,
+        device,
+        scale: self.scale,
+      }
+    }))
   }
 }
 
-fn commit(
-  surface: &wl_surface::WlSurface,
-  buffer: &wl_buffer::WlBuffer,
-  size: Size<u32>,
-  scale: i32,
-) -> Result<(), Never> {
-  let Ok(across) = fitted(size.width);
-  let Ok(down) = fitted(size.height);
-  surface.attach(Some(buffer), 0, 0);
-  surface.set_buffer_scale(scale);
-  surface.damage_buffer(0, 0, across, down);
-  surface.commit();
+impl Up {
+  fn destroy(self) -> Result<(), Never> {
+    match self.fractional {
+      Some(fractional) => {
+        fractional.observation.destroy();
+        fractional.viewport.destroy();
+      }
+      None => {}
+    }
 
-  Ok(())
+    self.layer.destroy();
+    self.surface.destroy();
+
+    Ok(())
+  }
+
+  fn commit(&self, buffer: &wl_buffer::WlBuffer, target: Target) -> Result<(), Never> {
+    let Ok(across) = fitted(target.device.width);
+    let Ok(down) = fitted(target.device.height);
+    self.surface.attach(Some(buffer), 0, 0);
+
+    match &self.fractional {
+      Some(fractional) => {
+        let Ok(width) = fitted(target.logical.width);
+        let Ok(height) = fitted(target.logical.height);
+        fractional.viewport.set_destination(width, height);
+        self.surface.set_buffer_scale(1);
+      }
+      None => {
+        let Ok(steps) = target.scale.hundred_twentieths();
+        let Ok(integer) = fitted(steps.div_ceil(Scale::WHOLE));
+        self.surface.set_buffer_scale(integer);
+      }
+    }
+
+    self.surface.damage_buffer(0, 0, across, down);
+    self.surface.commit();
+
+    Ok(())
+  }
 }
 
 impl Frame {
@@ -675,7 +756,14 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Board {
       }
       zwlr_layer_surface_v1::Event::Closed => {
         board.closed = true;
-        board.up = None;
+
+        match board.up.take() {
+          Some(up) => {
+            let Ok(()) = up.destroy();
+          }
+          None => {}
+        }
+
         board.size = None;
       }
       _ => {}
@@ -701,8 +789,18 @@ impl Dispatch<wl_surface::WlSurface, ()> for Board {
   ) {
     match event {
       wl_surface::Event::PreferredBufferScale { factor } => {
-        match (board.up.as_ref().map(|up| &up.surface) == Some(surface)).then_some(()) {
-          Some(()) => board.scale = factor.max(1),
+        let integer_surface = board
+          .up
+          .as_ref()
+          .filter(|up| up.fractional.is_none())
+          .map(|up| &up.surface);
+
+        match (integer_surface == Some(surface)).then_some(()) {
+          Some(()) => {
+            let Ok(integer) = fitted::<_, u32>(factor.max(1));
+            let Ok(scale) = Scale::of(integer.saturating_mul(Scale::WHOLE));
+            board.scale = scale;
+          }
           None => {}
         }
       }
@@ -711,6 +809,41 @@ impl Dispatch<wl_surface::WlSurface, ()> for Board {
   }
 }
 
+impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for Board {
+  #[cfg_attr(
+    dylint_lib = "explicit016_no_wildcard_arm",
+    allow(
+      explicit016_no_wildcard_arm,
+      reason = "the protocol enum is non-exhaustive and only preferred scale changes the raster target"
+    )
+  )]
+  fn event(
+    board: &mut Self,
+    observation: &wp_fractional_scale_v1::WpFractionalScaleV1,
+    event: wp_fractional_scale_v1::Event,
+    _held: &(),
+    _connection: &Connection,
+    _hand: &QueueHandle<Self>,
+  ) {
+    let active = board
+      .up
+      .as_ref()
+      .and_then(|up| up.fractional.as_ref())
+      .map(|fractional| &fractional.observation);
+
+    match (active == Some(observation), event) {
+      (true, wp_fractional_scale_v1::Event::PreferredScale { scale }) => {
+        let Ok(preferred) = Scale::of(scale);
+        board.scale = preferred;
+      }
+      _ => {}
+    }
+  }
+}
+
+delegate_noop!(Board: ignore wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1);
+delegate_noop!(Board: ignore wp_viewporter::WpViewporter);
+delegate_noop!(Board: ignore wp_viewport::WpViewport);
 delegate_noop!(Board: ignore wl_compositor::WlCompositor);
 delegate_noop!(Board: ignore wl_shm::WlShm);
 delegate_noop!(Board: ignore wl_shm_pool::WlShmPool);
@@ -763,8 +896,8 @@ impl Dispatch<wl_seat::WlSeat, ()> for Board {
     match event {
       wl_seat::Event::Capabilities { capabilities } => {
         let has = match capabilities {
-          wayland_client::WEnum::Value(has) => has,
-          wayland_client::WEnum::Unknown(_) => return,
+          client::WEnum::Value(has) => has,
+          client::WEnum::Unknown(_) => return,
         };
 
         match ::core::primitive::bool::then_some(has.contains(wl_seat::Capability::Touch), ()) {
@@ -864,7 +997,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Board {
       wl_pointer::Event::Button { state, .. } => {
         let down = matches!(
           state,
-          wayland_client::WEnum::Value(wl_pointer::ButtonState::Pressed)
+          client::WEnum::Value(wl_pointer::ButtonState::Pressed)
         );
         board.pointer_down = down;
         let (x, y) = board.pointer_at;

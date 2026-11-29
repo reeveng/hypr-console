@@ -4,10 +4,9 @@ use std::os::fd::AsFd;
 use console_bus::connection::Deferred;
 use std::os::unix::net::UnixDatagram;
 
-use console_battery::power_source;
 use console_concurrency::HostWorkers;
 use console_core_iteration::{Step, iterate};
-use console_core_logging::{Severity, Sink};
+use console_core_logging::{LogDestination, Severity};
 use console_core_never::Never;
 use console_core_parallel_execution::{Worker, Workers};
 use console_core_state_machine::{Machine, Transition};
@@ -17,6 +16,7 @@ use console_lock_screen::idle::policy::{
   Effect, Idle, Input, Request, Session, Sleep, State, Timer,
 };
 use console_lock_screen::idle::{self, Action, Profile};
+use console_operating_system_linux::battery::power_source;
 use console_program_contract::EventGroup;
 
 mod actions;
@@ -30,14 +30,14 @@ use seat::Seat;
 type Failure = Box<dyn std::error::Error>;
 type Result<T> = std::result::Result<T, Failure>;
 
-static JOURNAL: Sink = Sink {
+static JOURNAL: LogDestination = LogDestination {
   minimum: Severity::Info,
   write: |record| eprintln!("{}", record.message),
 };
 
 pub fn run() -> Result<()> {
   console_core_logging::install(&JOURNAL)
-    .map_err(|_installed| io::Error::other("a log sink is already installed"))?;
+    .map_err(|_installed| io::Error::other("a log destination is already installed"))?;
 
   let mut seat = Seat::connect()?;
   let (login, logind_idle) = Login::connect()?;

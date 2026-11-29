@@ -9,7 +9,12 @@ license.workspace = true
 name = "console_program_lifetime"
 path = "src/lib.rs"
 
+[features]
+default = ["host"]
+host = ["dep:console-core-logging"]
+
 [dependencies]
+console-core-logging = { workspace = true, optional = true }
 console-core-never.workspace = true
 
 [lints]

@@ -63,8 +63,8 @@ use console_core_reconnect::{Round, keep};
 use console_program_contract::{Change, EventGroup};
 
 use super::place;
-use super::wire::{self, Message};
-use crate::unix_stream::{connect as connect_stream, receive_line};
+use crate::unix_stream::receive_line;
+use console_events_wire::Message;
 
 pub struct Subscriber {
   subscriptions: Subscriptions,
@@ -307,7 +307,7 @@ fn interest(desired: &Reconnect) -> Result<Interest, Never> {
 }
 
 fn open_connection(socket: &Path) -> std::io::Result<UnixStream> {
-  let stream = connect_stream(socket)?;
+  let stream = crate::unix_stream::connect(socket)?;
   stream.set_write_timeout(Some(WRITE_DEADLINE))?;
 
   Ok(stream)
@@ -408,7 +408,7 @@ fn read_events(
   }
 
   let mut input = BufReader::new(reading);
-  let Ok(mut frame) = Line::new(wire::REPLY_BYTES, LineEnding::Required);
+  let Ok(mut frame) = Line::new(console_events_wire::REPLY_BYTES, LineEnding::Required);
 
   #[cfg_attr(
     dylint_lib = "explicit054_no_loop",
@@ -440,7 +440,7 @@ fn read_events(
         break 'reading;
       }
     };
-    let Ok(message) = wire::decoded(line);
+    let Ok(message) = console_events_wire::decoded(line);
 
     match message {
       Some(Message::Publish(change)) => {
@@ -509,7 +509,7 @@ fn subscribed(desired: &Reconnect, mut stream: UnixStream) -> Result<SubscribeRe
   }
 
   for event_group in &wanted.event_groups {
-    let Ok(spelled) = wire::encoded(&Message::Subscribe(event_group.clone()));
+    let Ok(spelled) = console_events_wire::encoded(&Message::Subscribe(event_group.clone()));
 
     match writeln!(stream, "{spelled}") {
       Ok(()) => {}
@@ -527,7 +527,7 @@ fn subscribed(desired: &Reconnect, mut stream: UnixStream) -> Result<SubscribeRe
 }
 
 fn send(wanted: &mut Wanted, message: &Message) -> Result<(), Never> {
-  let Ok(spelled) = wire::encoded(message);
+  let Ok(spelled) = console_events_wire::encoded(message);
 
   let sent = match &mut wanted.connection {
     Connection::Established(stream) => writeln!(stream, "{spelled}"),

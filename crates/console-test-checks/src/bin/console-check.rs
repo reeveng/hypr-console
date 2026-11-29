@@ -562,7 +562,7 @@ fn run(asked: Arguments, ink: &Ansi) -> Result<std::process::ExitCode, Unchecked
       let Ok(()) = stage.close();
     }
     _ => {
-      let Ok(cores) = console_concurrency::Cores::counted();
+      let Ok(cores) = console_operating_system_linux::cpu::cores();
       let ran = console_concurrency::map(cores, &checks, |check| here(check));
       let ran_2 = ran.map_err(Unchecked::Concurrently)?;
 

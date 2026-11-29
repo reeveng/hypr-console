@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::num::NonZeroU32;
 
-pub use console_core_size::Size;
+pub use console_core_geometry::Size;
 
 use crate::errors::Result;
 use crate::io::MediaSourceStream;

@@ -270,6 +270,31 @@ fn tiled_windows_use_physical_keys_for_swapping_resizing_and_stacking() -> Resul
 }
 
 #[test]
+fn super_minus_and_plus_dispatch_repeating_horizontal_resizes() -> Result<(), Failure> {
+  let Ok(every) = unmoved();
+  let super_only: &[&str] = &["super"];
+  let super_shift: &[&str] = &["super", "shift"];
+
+  for (held, pressed, chord, delta) in [
+    (super_only, "minus", "SUPER+code:20", -32),
+    (super_only, "equal", "SUPER+code:21", 32),
+    (super_shift, "equal", "SUPER+SHIFT+code:21", 32),
+  ] {
+    let bind = on(&every, held, pressed)?;
+    let Ok(script) = bind.bind_command();
+
+    assert_eq!(bind.keys, chord);
+    assert_eq!(bind.repeats, RepeatMode::WhileHeld);
+    assert_eq!(bind.locked, LockBehavior::Unlocked);
+    assert!(script.to_string().contains(&format!(
+      "hl.dsp.window.resize({{ x = {delta}, y = 0, relative = true }})"
+    )));
+  }
+
+  Ok(())
+}
+
+#[test]
 fn quick_workspace_only_has_user_assigned_shortcuts() -> Result<(), Failure> {
   let Ok(defaults) = Table::ours();
   let Ok(default_bindings) = defaults.bindings("quick-workspace");

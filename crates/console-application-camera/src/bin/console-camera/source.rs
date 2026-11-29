@@ -14,7 +14,7 @@ use console_core_geometry::Size;
 use console_core_iteration::{Step, iterate};
 use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
 use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
-use console_panel::ui::shapes::Pixels;
+use console_panel_user_interface::ui::shapes::Pixels;
 use console_program_lifetime::threads::let_go;
 use rustix::fs::{Mode, OFlags, open};
 use rustix::ioctl::{Getter, ioctl, opcode};
@@ -440,9 +440,10 @@ mod tests {
       width: 16,
       height: 8,
     };
-    let png =
-      console_core_png_files::encoded_rgba(size, &frame.bytes).map_err(io::Error::other)?;
-    let decoded = console_core_png_files::decoded(&png).map_err(io::Error::other)?;
+    let png = console_core_portable_network_graphics_files::encoded_rgba(size, &frame.bytes)
+      .map_err(io::Error::other)?;
+    let decoded =
+      console_core_portable_network_graphics_files::decoded(&png).map_err(io::Error::other)?;
     assert_eq!(decoded.size, size);
     assert_eq!(decoded.bytes, frame.bytes);
     let (pixels, incomplete) = frame.bytes.as_chunks::<4>();

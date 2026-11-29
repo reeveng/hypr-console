@@ -21,7 +21,7 @@
 use console_core_markup_tokens::Token;
 use console_core_never::Never;
 
-pub use console_core_epub_files::{Relative, resolve};
+pub use console_core_electronic_publication_files::{Relative, resolve};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Block {

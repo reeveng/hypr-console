@@ -81,7 +81,7 @@ impl AxisValue<'_> {
 
 #[cfg(test)]
 mod tests {
-  use types::{Fixed, NameId};
+  use font_types::{Fixed, NameId};
 
   use crate::{FontRef, table_provider::TableProvider};
 

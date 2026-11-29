@@ -60,7 +60,7 @@ writer = [
 name = "console_core_scalable_vector_graphics"
 path = "src/lib.rs"
 
-[dependencies.console-core-api-compatibility]
+[dependencies.console-core-application-programming-interface-compatibility]
 workspace = true
 
 [dependencies.console-core-bytes]
@@ -68,8 +68,8 @@ workspace = true
 features = ["alloc"]
 optional = true
 
-[dependencies.console-core-urls]
-path = "../console-core-urls"
+[dependencies.console-core-uniform-resource-locators]
+path = "../console-core-uniform-resource-locators"
 
 [dependencies.console-core-bounded-reads]
 path = "../console-core-bounded-reads"

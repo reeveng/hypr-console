@@ -1,0 +1,287 @@
+#![cfg(feature = "host")]
+
+use std::future::pending;
+use std::io;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{self, TryRecvError};
+use std::time::Duration;
+
+use console_core_effect::async_effect::{TestClock, deferred};
+use console_core_effect::{AsyncLayer, Cause, Effect, Exit, Runtime, Schedule};
+use console_core_never::Never;
+use console_core_synchronization::nonpoison::Mutex;
+
+const LIMIT: Duration = Duration::from_secs(3);
+const TICK: Duration = Duration::from_secs(1);
+type Fault = &'static str;
+
+fn quiet<A: Send + 'static>() -> Result<Effect<A, Fault>, Never> {
+  Ok(Effect::from_async(|_| pending()))
+}
+
+#[test]
+fn the_scope_interrupts_children_before_releasing_resources_in_reverse_order() -> io::Result<()> {
+  let (saw, trace) = mpsc::sync_channel(8);
+  let first_release = saw.clone();
+  let second_release = saw.clone();
+  let child_release = saw;
+  let first = Effect::acquire_release(
+    Effect::from_async(|_| async { Ok("first") }),
+    move |value| {
+      let released = first_release.clone();
+      async move { released.try_send(*value).map_err(|_| "trace closed") }
+    },
+  );
+  let second = Effect::acquire_release(
+    Effect::from_async(|_| async { Ok("second") }),
+    move |value| {
+      let released = second_release.clone();
+      async move { released.try_send(*value).map_err(|_| "trace closed") }
+    },
+  );
+  let (finish, wait) = deferred();
+  let waiting = Mutex::new(Some(wait));
+  let child = Effect::<(), Fault>::sleep(TICK).on_exit(move |exit| {
+    assert!(matches!(exit, Exit::Failure(Cause::Interrupt)));
+    let reported = child_release.clone();
+    let gate = waiting.lock().take();
+    async move {
+      reported
+        .try_send("child interrupted")
+        .map_err(|_| "trace closed")?;
+      let ready = gate.ok_or("cleanup started twice")?;
+      ready.await.ok_or("gate closed")?;
+      reported
+        .try_send("child released")
+        .map_err(|_| "trace closed")
+    }
+  });
+
+  let clock = TestClock::default();
+  let Ok(idle) = quiet::<()>();
+  let program = first
+    .and_then(move |_| second.clone())
+    .and_then(move |_| {
+      let quiet_child = idle.clone();
+      child
+        .clone()
+        .fork_scoped()
+        .and_then(move |_| quiet_child.clone())
+    })
+    .scoped();
+  let running = Runtime::with_test_clock(clock.clone()).start(program, ())?;
+  clock.wait_for_sleepers(1, LIMIT)?;
+  running.interrupt();
+  assert_eq!(trace.recv_timeout(LIMIT), Ok("child interrupted"));
+  assert_eq!(trace.try_recv(), Err(TryRecvError::Empty));
+  finish.complete(());
+  assert!(matches!(running.wait(), Exit::Failure(Cause::Interrupt)));
+  assert_eq!(
+    trace.try_iter().collect::<Vec<_>>(),
+    ["child released", "second", "first"]
+  );
+  Ok(())
+}
+
+#[test]
+fn dropping_the_root_result_still_drives_async_cleanup() -> io::Result<()> {
+  let (observed, milestones) = mpsc::sync_channel(8);
+  let (finish, wait) = deferred();
+  let waiting = Mutex::new(Some(wait));
+  let clock = TestClock::default();
+  let work = Effect::<(), Fault>::sleep(TICK).on_exit(move |exit| {
+    assert!(matches!(exit, Exit::Failure(Cause::Interrupt)));
+    let reported = observed.clone();
+    let gate = waiting.lock().take();
+    async move {
+      reported.try_send("interrupt").map_err(|_| "trace closed")?;
+      let ready = gate.ok_or("cleanup started twice")?;
+      ready.await.ok_or("gate closed")?;
+      reported.try_send("complete").map_err(|_| "trace closed")
+    }
+  });
+
+  let running = Runtime::with_test_clock(clock.clone()).start(work, ())?;
+  clock.wait_for_sleepers(1, LIMIT)?;
+  drop(running);
+  assert_eq!(milestones.recv_timeout(LIMIT), Ok("interrupt"));
+  finish.complete(());
+  assert_eq!(milestones.recv_timeout(LIMIT), Ok("complete"));
+  Ok(())
+}
+
+#[test]
+fn work_and_cleanup_failures_are_both_reported() -> io::Result<()> {
+  let acquire = Effect::from_async(|_| async { Ok(()) });
+  let resource = Effect::acquire_release(acquire, |_| async { Err("release") });
+  let work = resource.and_then(|_| Effect::<(), Fault>::from_async(|_| async { Err("work") }));
+  let running = Runtime::default().start(work, ())?;
+  let exit = running.wait();
+  assert!(matches!(
+    exit,
+    Exit::Failure(Cause::Sequential(work_failure, release))
+      if matches!(*work_failure, Cause::Fail("work")) && matches!(*release, Cause::Fail("release"))
+  ));
+  Ok(())
+}
+
+#[test]
+fn a_shared_clock_parks_siblings_and_drives_retry_attempts() -> io::Result<()> {
+  let clock = TestClock::default();
+  let count = AtomicU32::new(0);
+  let (announce, attempts) = mpsc::sync_channel(3);
+  let attempt = Effect::<u32, Fault>::from_async(move |_| {
+    let number = count.fetch_add(1, Ordering::SeqCst).saturating_add(1);
+    let attempted = announce
+      .try_send(number)
+      .map_err(|_| "attempt trace closed");
+    async move {
+      attempted?;
+
+      match number {
+        1 | 2 => Err("again"),
+        finished => Ok(finished),
+      }
+    }
+  });
+  let Ok(schedule) = Schedule::spaced(TICK);
+  let retry = attempt.retry(schedule);
+  let sibling = Effect::<(), Fault>::sleep(TICK.saturating_mul(3));
+  let program = sibling.fork_scoped().and_then(move |sleeper| {
+    retry
+      .clone()
+      .and_then(move |number| sleeper.join().map(move |()| number))
+  });
+
+  assert_eq!(attempts.try_recv(), Err(TryRecvError::Empty));
+  let running = Runtime::with_test_clock(clock.clone()).start(program, ())?;
+  clock.wait_for_sleepers(2, LIMIT)?;
+  assert_eq!(attempts.try_recv(), Ok(1));
+  assert_eq!(clock.elapsed(), Duration::ZERO);
+  clock.adjust(TICK);
+  clock.wait_for_sleepers(2, LIMIT)?;
+  assert_eq!(attempts.try_recv(), Ok(2));
+  clock.adjust(TICK);
+  clock.adjust(TICK);
+  assert!(matches!(running.wait(), Exit::Success(3)));
+  Ok(())
+}
+
+#[test]
+fn timeout_waits_for_the_loser_and_preserves_cleanup_failure() -> io::Result<()> {
+  let clock = TestClock::default();
+  let (entered, interrupted) = mpsc::sync_channel(8);
+  let (finish, wait) = deferred();
+  let waiting = Mutex::new(Some(wait));
+  let work = Effect::<(), Fault>::sleep(TICK.saturating_mul(2)).on_exit(move |exit| {
+    assert!(matches!(exit, Exit::Failure(Cause::Interrupt)));
+    let saw = entered.clone();
+    let gate = waiting.lock().take();
+    async move {
+      saw.try_send(()).map_err(|_| "trace closed")?;
+      let ready = gate.ok_or("cleanup ran twice")?;
+      ready.await.ok_or("gate closed")?;
+      Err("cleanup")
+    }
+  });
+  let running =
+    Runtime::with_test_clock(clock.clone()).start(work.timeout(TICK, || "timeout"), ())?;
+  clock.wait_for_sleepers(2, LIMIT)?;
+  clock.adjust(TICK);
+  assert_eq!(interrupted.recv_timeout(LIMIT), Ok(()));
+  finish.complete(());
+  assert!(matches!(
+    running.wait(),
+    Exit::Failure(Cause::Sequential(timeout, loser))
+      if matches!(*timeout, Cause::Fail("timeout"))
+        && matches!(loser.as_ref(), Cause::Sequential(interrupt, cleanup)
+          if matches!(interrupt.as_ref(), Cause::Interrupt)
+            && matches!(cleanup.as_ref(), Cause::Fail("cleanup")))
+  ));
+  Ok(())
+}
+
+#[test]
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "pointer identity is the assertion: composed layers must receive the same acquired service"
+  )
+)]
+fn two_dependent_layers_acquire_and_release_one_shared_service() -> io::Result<()> {
+  let (opened, acquisitions) = mpsc::sync_channel(2);
+  let (closed, releases) = mpsc::sync_channel(2);
+  let acquire = Effect::<u32, Fault>::from_async(move |_| {
+    let recorded = opened.try_send(()).map_err(|_| "acquisition trace closed");
+    async move {
+      recorded?;
+      Ok(0)
+    }
+  });
+  let common = AsyncLayer::new(Effect::acquire_release(acquire, move |_| {
+    let recorded = closed.try_send(()).map_err(|_| "release trace closed");
+    async move { recorded }
+  }));
+  let dependent = || {
+    AsyncLayer::new(Effect::from_async(|service: Arc<u32>| async move {
+      Ok(Arc::new(service))
+    }))
+  };
+  let layers = common.provide_merge(dependent().zip(dependent()));
+  type Services = (Arc<u32>, Arc<(Arc<Arc<u32>>, Arc<Arc<u32>>)>);
+  let check = |(provided, pair): &Services| {
+    Arc::ptr_eq(provided, pair.0.as_ref()) && Arc::ptr_eq(provided, pair.1.as_ref())
+  };
+  let program = layers.provide(Effect::from_async(move |services| async move {
+    Ok(check(&services))
+  }));
+  let running = Runtime::default().start(program, ())?;
+  assert!(matches!(running.wait(), Exit::Success(true)));
+  assert_eq!(acquisitions.try_iter().count(), 1);
+  assert_eq!(releases.try_iter().count(), 1);
+  Ok(())
+}
+
+#[test]
+fn a_race_interrupts_and_drains_both_branches_when_the_parent_stops() -> io::Result<()> {
+  let clock = TestClock::default();
+  let (report, entered) = mpsc::sync_channel(2);
+  let branch = |name| {
+    let branch_report = report.clone();
+    let (finish, wait) = deferred();
+    let waiting = Mutex::new(Some(wait));
+    let work = Effect::<(), Fault>::sleep(TICK).on_exit(move |exit| {
+      assert!(matches!(exit, Exit::Failure(Cause::Interrupt)));
+      let reported = branch_report.clone();
+      let gate = waiting.lock().take();
+      async move {
+        reported.try_send(name).map_err(|_| "trace closed")?;
+        let ready = gate.ok_or("cleanup started twice")?;
+        ready.await.ok_or("gate closed")
+      }
+    });
+    (work, finish)
+  };
+  let (left, finish_left) = branch("left");
+  let (right, finish_right) = branch("right");
+
+  let running = Runtime::with_test_clock(clock.clone()).start(left.race(right), ())?;
+  clock.wait_for_sleepers(2, LIMIT)?;
+  running.interrupt();
+  assert_eq!(entered.recv_timeout(LIMIT), Ok("left"));
+  assert_eq!(entered.recv_timeout(LIMIT), Ok("right"));
+  finish_right.complete(());
+  finish_left.complete(());
+  assert!(matches!(running.wait(), Exit::Failure(Cause::Interrupt)));
+  Ok(())
+}
+
+#[test]
+fn the_live_clock_wakes_the_driver_at_the_first_deadline() -> io::Result<()> {
+  let work = Effect::<(), Fault>::sleep(Duration::from_millis(1)).timeout(TICK, || "timeout");
+  let running = Runtime::default().start(work, ())?;
+  assert!(matches!(running.wait(), Exit::Success(())));
+  Ok(())
+}

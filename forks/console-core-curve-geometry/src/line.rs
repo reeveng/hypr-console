@@ -6,7 +6,7 @@
 use core::ops::{Add, Mul, Range, Sub};
 
 use console_core_fixed_capacity_vectors::FixedVec;
-use console_core_line::LineSegment;
+use console_core_geometry::LineSegment;
 
 #[cfg(not(feature = "std"))]
 use crate::common::FloatFuncs;

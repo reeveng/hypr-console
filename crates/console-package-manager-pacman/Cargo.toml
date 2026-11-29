@@ -9,7 +9,7 @@ license.workspace = true
 console-core-external-programs.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
-console-how-far.workspace = true
+console-terminal-progress.workspace = true
 console-operating-system-linux.workspace = true
 
 [lints]

@@ -1,6 +1,6 @@
 // UI test for EXPLICIT002 -- registered `Warn`, so these are warnings rather
 // than errors, which is the warned tier printing its remaining distance.
-
+// compile-flags: --edition=2024
 fn plain() -> i32 {
     0
 }
@@ -46,5 +46,10 @@ fn main() {
     let _ = done();
     let _ = Counted::default();
     let _ = handled;
+    drop(asynchronously());
     nothing();
+}
+
+async fn asynchronously() -> Done {
+    std::future::ready(Ok(())).await
 }

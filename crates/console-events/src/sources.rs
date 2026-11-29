@@ -93,25 +93,78 @@
 //! rather than assume.
 
 use std::fmt;
-use std::io::{BufRead, BufReader};
+use std::fs::File;
+use std::io::{self, BufReader};
+use std::ops::ControlFlow;
+use std::os::fd::{AsFd, OwnedFd};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::SyncSender;
 use std::time::Duration;
 
 use console_bus::cli;
+use console_bus::connection::{Bus, ConnectionError};
+use console_bus::messages::Message;
 use console_core_bounded_reads::{Line, LineEnding, LinePart, ReadError};
+use console_core_effect::{Cause, Clock, Exit, LiveClock, Scope, acquire_release};
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_core_reconnect::{Round, keep};
+use console_core_reconnect::{Round, retry_with};
 use console_core_text_encodings::decode;
-use console_operating_system_linux::program_lifetime::alongside;
-use console_operating_system_linux::unix_stream::{connect, receive_line};
+use console_operating_system_linux::latch::{self, Ready};
+use console_operating_system_linux::program_lifetime::{
+  BoundToParent, alongside, read_line_until,
+};
+use console_operating_system_linux::unix_stream::Transfer;
 use console_program_contract::{Change, EventGroup};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use crate::serving::Publisher;
+
+type Run = Box<dyn FnOnce() -> Exit<(), io::Error> + Send>;
+
+pub struct Worker {
+  stop: File,
+  run: Run,
+}
+
+pub(crate) type Workers = Scope<File, (), io::Error, Origin>;
+
+impl Worker {
+  pub(crate) fn new(
+    stop: File,
+    run: impl FnOnce() -> Exit<(), io::Error> + Send + 'static,
+  ) -> Result<Self, Never> {
+    Ok(Self {
+      stop,
+      run: Box::new(run),
+    })
+  }
+
+  pub(crate) fn fork_in(self, scope: &mut Workers, name: Origin) -> io::Result<()> {
+    scope.fork_scoped(name, self.stop, self.run)
+  }
+}
+
+pub(crate) type Attempt = Result<Round, Cause<io::Error>>;
+
+#[derive(Debug)]
+pub enum Origin {
+  Group(EventGroup),
+  Workspace,
+}
+
+impl fmt::Display for Origin {
+  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::Group(group) => write!(to, "{group:?}"),
+      Self::Workspace => to.write_str("workspace"),
+    }
+  }
+}
+
 pub enum Subscribed {
   Yes,
   No,
+  Worker(Worker),
 }
 
 pub const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
@@ -120,15 +173,15 @@ pub const APPLICATION: &str = "console.Notifications";
 
 pub const PLAYERS: &str = "/org/mpris/MediaPlayer2";
 
-const SOURCE_FRAME_BYTES: u32 = 1 << 20;
-const SOURCE_FRAME_TIME: Duration = Duration::from_secs(1);
+pub(crate) const SOURCE_FRAME_BYTES: u32 = 1 << 20;
+const CHILD_CLEANUP_TIME: Duration = Duration::from_secs(1);
 
 pub fn handed_to(
-  waiting: Option<&SyncSender<SyncSender<Change>>>,
+  waiting: Option<&SyncSender<Publisher>>,
   wanted: &EventGroup,
   event_group: &EventGroup,
-  say: SyncSender<Change>,
-) -> Result<Subscribed, Never> {
+  say: Publisher,
+) -> io::Result<Subscribed> {
   Ok(match (event_group == wanted, waiting) {
     (true, Some(waiting_2)) => match waiting_2.send(say) {
       Ok(()) => Subscribed::Yes,
@@ -138,90 +191,80 @@ pub fn handed_to(
   })
 }
 
-pub fn hold(event_group: &EventGroup, say: SyncSender<Change>) -> Result<Subscribed, Never> {
-  Ok(match event_group {
+pub fn hold(event_group: &EventGroup, say: Publisher) -> io::Result<Subscribed> {
+  let Ok(clock) = LiveClock::started();
+
+  hold_with(clock, event_group, say)
+}
+
+pub(crate) fn hold_with(
+  clock: LiveClock,
+  event_group: &EventGroup,
+  say: Publisher,
+) -> io::Result<Subscribed> {
+  match event_group {
     EventGroup::Compositor => {
-      let Ok(()) = compositor(say);
-
-      Subscribed::Yes
+      crate::compositor::start(clock, console_onscreen::events, say).map(Subscribed::Worker)
     }
-    EventGroup::Sound => {
-      let Ok(()) = once(
-        EventGroup::Sound,
-        || event_command(Program::Pactl, &["subscribe"]),
-        say,
-      );
-
-      Subscribed::Yes
-    }
-    EventGroup::Network => {
-      let Ok(()) = once(
-        EventGroup::Network,
-        || event_command(Program::Nmcli, &["monitor"]),
-        say,
-      );
-
-      Subscribed::Yes
-    }
-    EventGroup::Wifi => {
-      let Ok(()) = crate::wifi::hold(say);
-
-      Subscribed::Yes
-    }
-    EventGroup::Bluetooth => {
-      let Ok(()) = crate::bluetooth::hold(say);
-
-      Subscribed::Yes
-    }
-    EventGroup::Battery => {
-      let Ok(()) = once(
-        EventGroup::Battery,
-        || {
-          event_command(
-            Program::Udevadm,
-            &["monitor", "--udev", "--subsystem-match=power_supply"],
-          )
-        },
-        say,
-      );
-
-      Subscribed::Yes
-    }
+    EventGroup::Sound => command(
+      clock,
+      EventGroup::Sound,
+      || event_command(Program::Pactl, &["subscribe"]),
+      say,
+    )
+    .map(Subscribed::Worker),
+    EventGroup::Network => command(
+      clock,
+      EventGroup::Network,
+      || event_command(Program::Nmcli, &["monitor"]),
+      say,
+    )
+    .map(Subscribed::Worker),
+    EventGroup::Wifi => crate::wifi::hold(clock, say).map(Subscribed::Worker),
+    EventGroup::Bluetooth => crate::bluetooth::hold(clock, say).map(Subscribed::Worker),
+    EventGroup::Battery => command(
+      clock,
+      EventGroup::Battery,
+      || {
+        event_command(
+          Program::Udevadm,
+          &["monitor", "--udev", "--subsystem-match=power_supply"],
+        )
+      },
+      say,
+    )
+    .map(Subscribed::Worker),
     EventGroup::Notifications => {
       let rules = [
         format!("--match=interface={NOTIFICATIONS}"),
         format!("--match=interface={APPLICATION}"),
       ];
-      let Ok(()) = once(
+
+      command(
+        clock,
         EventGroup::Notifications,
         move || cli::monitor_session(&rules),
         say,
-      );
-
-      Subscribed::Yes
+      )
+      .map(Subscribed::Worker)
     }
     EventGroup::Player => {
       let rules = [format!("--match=path={PLAYERS}")];
-      let Ok(()) = once(
+
+      command(
+        clock,
         EventGroup::Player,
         move || cli::monitor_session(&rules),
         say,
-      );
-
-      Subscribed::Yes
+      )
+      .map(Subscribed::Worker)
     }
-    EventGroup::Units => Subscribed::No,
-    EventGroup::Path(folder) => {
-      match ::core::primitive::bool::then_some(folder.is_absolute(), ()) {
-        ::core::option::Option::Some(()) => {
-          let Ok(()) = crate::watching::watch(folder.clone(), say);
-
-          Subscribed::Yes
-        }
-        ::core::option::Option::None => Subscribed::No,
-      }
-    }
-  })
+    EventGroup::Units => Ok(Subscribed::No),
+    EventGroup::Path(folder) => match folder.is_absolute().then_some(()) {
+      Some(()) => crate::watching::watch(clock, folder.clone(), say).map(Subscribed::Worker),
+      None => Ok(Subscribed::No),
+    },
+  }
 }
 
 fn event_command(program: Program, arguments: &[&str]) -> Result<Command, Never> {
@@ -254,54 +297,149 @@ impl Outage {
   }
 }
 
-fn compositor(say: SyncSender<Change>) -> Result<(), Never> {
-  let mut outage = Outage::Unreported;
+pub(crate) fn start(
+  clock: LiveClock,
+  once: impl FnMut(&OwnedFd) -> Attempt + Send + 'static,
+) -> io::Result<Worker> {
+  let stop = latch::pipe()?;
 
-  let Ok(()) = keep(move || {
-    let socket = match console_onscreen::events() {
-      Ok(socket) => socket,
-      Err(fault) => {
-        let Ok(round) = outage.retry(&EventGroup::Compositor, format_args!("{fault}"));
+  let Ok(worker) = Worker::new(stop.saying, move || {
+    let mut round = once;
+    let Ok(ended) = retry_with(
+      &mut round,
+      |attempt| {
+        let tried = match check_stop(&stop.waiting) {
+          Ok(()) => attempt(&stop.waiting),
+          Err(cause) => Err(cause),
+        };
 
-        return round;
-      }
-    };
-
-    let stream = match connect(&socket) {
-      Ok(stream) => stream,
-      Err(fault) => {
-        let Ok(round) = outage.retry(
-          &EventGroup::Compositor,
-          format_args!("opening {}: {fault}", socket.display()),
-        );
-
-        return round;
-      }
-    };
-
-    let Ok(round) = relay(
-      BufReader::new(stream),
-      LineEnding::Required,
-      &EventGroup::Compositor,
-      &say,
-      &mut outage,
-      |reading, frame| receive_line(reading, frame, None, SOURCE_FRAME_TIME),
+        match tried {
+          Ok(Round::Another) => ControlFlow::Continue(()),
+          Ok(Round::Finished) => ControlFlow::Break(Exit::Success(())),
+          Err(cause) => ControlFlow::Break(Exit::Failure(cause)),
+        }
+      },
+      || clock.elapsed(),
+      |_, gap| match wait_for_retry(&stop.waiting, gap) {
+        Ok(Ready::Elapsed | Ready::Readable) => ControlFlow::Continue(()),
+        Ok(Ready::Stopped) => ControlFlow::Break(Exit::Failure(Cause::Interrupt)),
+        Err(fault) => ControlFlow::Break(Exit::Failure(Cause::Fail(fault))),
+      },
     );
 
-    round
+    match ended {
+      Some(exit) => exit,
+      None => Exit::Success(()),
+    }
   });
 
-  Ok(())
+  Ok(worker)
 }
 
-fn once(
-  about: EventGroup,
-  command: impl Fn() -> Result<Command, Never> + Send + 'static,
-  say: SyncSender<Change>,
-) -> Result<(), Never> {
+pub(crate) fn wait_for_retry(stopped: &OwnedFd, gap: Duration) -> io::Result<Ready> {
+  latch::wait(stopped.as_fd(), None, Some(gap))
+}
+
+pub(crate) fn check_stop(stopped: &OwnedFd) -> Result<(), Cause<io::Error>> {
+  let ready = latch::wait(stopped.as_fd(), None, Some(Duration::ZERO)).map_err(Cause::Fail)?;
+
+  match ready {
+    Ready::Elapsed | Ready::Readable => Ok(()),
+    Ready::Stopped => Err(Cause::Interrupt),
+  }
+}
+
+pub(crate) fn bus(
+  clock: LiveClock,
+  group: EventGroup,
+  say: Publisher,
+  listen: impl Fn(&OwnedFd) -> Result<Bus, ConnectionError> + Send + 'static,
+  event: impl Fn(&Message) -> Result<Option<String>, Never> + Send + 'static,
+) -> io::Result<Worker> {
   let mut outage = Outage::Unreported;
 
-  let Ok(()) = keep(move || {
+  start(clock, move |stopped| {
+    let Ok(connection) = acquire_release(
+      |_: &mut Outage| listen(stopped),
+      |bus: Bus, _: &Exit<Attempt, ConnectionError>| {
+        drop(bus);
+
+        Ok(())
+      },
+    );
+    let ended = connection.scoped(&mut outage, |reporting, bus| {
+      match bus_events(&group, &say, &event, reporting, bus, stopped) {
+        Ok(round) => Exit::Success(round),
+        Err(fault) => Exit::Failure(Cause::Fail(fault)),
+      }
+    });
+
+    match ended {
+      Exit::Success(round) => round,
+      Exit::Failure(Cause::Interrupt | Cause::Fail(ConnectionError::Stopped)) => {
+        Err(Cause::Interrupt)
+      }
+      Exit::Failure(Cause::Fail(fault)) => {
+        let Ok(round) = outage.retry(&group, format_args!("{fault}"));
+
+        Ok(round)
+      }
+      Exit::Failure(cause @ (Cause::Die(_) | Cause::Sequential(..))) => {
+        let Ok(failure) = cause.map_error(io::Error::other);
+
+        Err(failure)
+      }
+    }
+  })
+}
+
+fn bus_events(
+  group: &EventGroup,
+  say: &Publisher,
+  event: &impl Fn(&Message) -> Result<Option<String>, Never>,
+  outage: &mut Outage,
+  bus: &mut Bus,
+  stopped: &OwnedFd,
+) -> Result<Attempt, ConnectionError> {
+  #[cfg_attr(
+    dylint_lib = "explicit054_no_loop",
+    expect(
+      explicit054_no_loop,
+      reason = "each receive can be interrupted by the stop descriptor"
+    )
+  )]
+  loop {
+    match check_stop(stopped) {
+      Ok(()) => {}
+      Err(cause) => return Ok(Err(cause)),
+    }
+
+    let message = bus.receive()?;
+    *outage = Outage::Unreported;
+    let Ok(rendered) = event(&message);
+
+    match rendered {
+      Some(text) => match say.send(Change {
+        event_group: group.clone(),
+        text,
+      }) {
+        Ok(()) => {}
+        Err(_no_listener) => return Ok(Ok(Round::Finished)),
+      },
+      None => {}
+    }
+  }
+}
+
+fn command(
+  clock: LiveClock,
+  about: EventGroup,
+  command: impl Fn() -> Result<Command, Never> + Send + 'static,
+  say: Publisher,
+) -> io::Result<Worker> {
+  let mut outage = Outage::Unreported;
+
+  start(clock, move |stopped| {
     let Ok(mut asking) = command();
     asking.stdout(Stdio::piped()).stderr(Stdio::null());
     let program = asking.get_program();
@@ -310,65 +448,108 @@ fn once(
       None => format!("{program:?}"),
     };
 
-    let mut running = match alongside(&mut asking) {
+    let running = match alongside(&mut asking) {
       Ok(running) => running,
       Err(fault) => {
         let Ok(round) = outage.retry(&about, format_args!("starting {name}: {fault}"));
 
-        return round;
+        return Ok(round);
       }
     };
+    let Ok(resource) = acquire_release(
+      |_: &mut Outage| Ok(running),
+      |mut child: BoundToParent, _exit: &Exit<Round, io::Error>| {
+        let _status = child.terminate_within(CHILD_CLEANUP_TIME)?;
 
-    let Ok(stdout) = running.take_stdout();
-    let reading = match stdout {
-      Some(stream) => stream,
-      None => {
-        let Ok(round) = outage.retry(&about, format_args!("{name} has no event stream"));
+        Ok(())
+      },
+    );
+    let ended = resource.scoped(&mut outage, |reporting, child| {
+      let Ok(stdout) = child.take_stdout();
+      let stream = match stdout {
+        Some(stream) => stream,
+        None => {
+          let Ok(round) = reporting.retry(&about, format_args!("{name} has no event stream"));
 
-        return round;
+          return Exit::Success(round);
+        }
+      };
+
+      match relay(
+        BufReader::new(stream),
+        LineEnding::OptionalAtEof,
+        &about,
+        &say,
+        reporting,
+        |reading, frame| read_line_until(reading, frame, stopped.as_fd()),
+      ) {
+        Ok(round) => Exit::Success(round),
+        Err(cause) => Exit::Failure(cause),
       }
-    };
+    });
 
-    let Ok(round) = passed_on(BufReader::new(reading), &about, &say, &mut outage);
-
-    round
-  });
-
-  Ok(())
+    match ended {
+      Exit::Success(round) => Ok(round),
+      Exit::Failure(cause) => Err(cause),
+    }
+  })
 }
 
-fn passed_on(
-  reading: impl BufRead,
-  event_group: &EventGroup,
-  say: &SyncSender<Change>,
-  outage: &mut Outage,
-) -> Result<Round, Never> {
-  relay(
-    reading,
-    LineEnding::OptionalAtEof,
-    event_group,
-    say,
-    outage,
-    |input, frame| {
-      let Ok(()) = frame.clear();
-      let read = frame.read(input)?;
-
-      Ok(match read {
-        Some(_) => LinePart::Complete,
-        None => LinePart::End,
-      })
-    },
-  )
-}
-
-fn relay<Reader>(
+pub(crate) fn relay<Reader>(
   mut reading: Reader,
   ending: LineEnding,
   event_group: &EventGroup,
-  say: &SyncSender<Change>,
+  say: &Publisher,
   outage: &mut Outage,
-  read: impl Fn(&mut Reader, &mut Line) -> Result<LinePart, ReadError>,
-) -> Result<Round, Never> {
+  read: impl FnMut(&mut Reader, &mut Line) -> Result<Transfer<LinePart>, ReadError>,
+) -> Attempt {
+  let mut context = (outage, read);
+  let forwarded = forward(
+    &mut reading,
+    ending,
+    event_group,
+    say,
+    &mut context,
+    |(reported, _)| {
+      **reported = Outage::Unreported;
+
+      Ok(())
+    },
+    |(_, read_frame), input, frame| read_frame(input, frame),
+  );
+  let (reported, _) = context;
+
+  match forwarded {
+    Ok(Forwarded::Closed) => {
+      let Ok(round) = reported.retry(event_group, format_args!("the event stream closed"));
+
+      Ok(round)
+    }
+    Ok(Forwarded::Stopped) => Err(Cause::Interrupt),
+    Ok(Forwarded::OutputClosed) => Ok(Round::Finished),
+    Err(fault) => {
+      let Ok(round) = reported.retry(event_group, format_args!("reading events: {fault}"));
+
+      Ok(round)
+    }
+  }
+}
+
+pub(crate) enum Forwarded {
+  Closed,
+  Stopped,
+  OutputClosed,
+}
+
+pub(crate) fn forward<Reader, C>(
+  reading: &mut Reader,
+  ending: LineEnding,
+  event_group: &EventGroup,
+  say: &Publisher,
+  context: &mut C,
+  mut delivered: impl FnMut(&mut C) -> Result<(), Never>,
+  mut read: impl FnMut(&mut C, &mut Reader, &mut Line) -> Result<Transfer<LinePart>, ReadError>,
+) -> Result<Forwarded, ReadError> {
   let Ok(mut frame) = Line::new(SOURCE_FRAME_BYTES, ending);
 
   #[cfg_attr(
@@ -379,46 +560,70 @@ fn relay<Reader>(
     )
   )]
   loop {
-    match read(&mut reading, &mut frame) {
-      Ok(LinePart::Complete) => {}
-      Ok(LinePart::End | LinePart::Partial) => {
-        return outage.retry(event_group, format_args!("the event stream closed"));
-      }
-      Err(fault) => return outage.retry(event_group, format_args!("reading events: {fault}")),
+    let received = read(context, reading, &mut frame)?;
+
+    match received {
+      Transfer::Complete(LinePart::Complete) => {}
+      Transfer::Complete(LinePart::End | LinePart::Partial) => return Ok(Forwarded::Closed),
+      Transfer::Interrupted => return Ok(Forwarded::Stopped),
     }
 
-    let Ok(line) = frame.bytes();
-    let ended = match line.strip_suffix(b"\r") {
-      Some(stripped) => stripped,
-      None => line,
-    };
-    let Ok(text) = decode(ended);
-    let sent = say.send(Change {
-      event_group: event_group.clone(),
-      text: text.text.into_owned(),
-    });
+    let Ok(change) = line_change(event_group.clone(), &frame);
+    let sent = say.send(change);
 
     match sent {
-      Ok(()) => *outage = Outage::Unreported,
-      Err(_no_one_is_listening) => return Ok(Round::Finished),
+      Ok(()) => {
+        let Ok(()) = delivered(context);
+      }
+      Err(_no_one_is_listening) => return Ok(Forwarded::OutputClosed),
     }
   }
+}
+
+pub(crate) fn line_change(event_group: EventGroup, frame: &Line) -> Result<Change, Never> {
+  let Ok(line) = frame.bytes();
+  let ended = match line.strip_suffix(b"\r") {
+    Some(stripped) => stripped,
+    None => line,
+  };
+  let Ok(text) = decode(ended);
+  Ok(Change { event_group, text: text.text.into_owned() })
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::sync::mpsc::sync_channel;
+
+  fn passed_on(reading: &[u8], say: &Publisher) -> Attempt {
+    relay(
+      reading,
+      LineEnding::OptionalAtEof,
+      &EventGroup::Compositor,
+      say,
+      &mut Outage::Unreported,
+      |input, frame| {
+        let Ok(()) = frame.clear();
+        let read = frame.read(input)?;
+
+        Ok(Transfer::Complete(match read {
+          Some(_) => LinePart::Complete,
+          None => LinePart::End,
+        }))
+      },
+    )
+  }
 
   #[test]
-  fn a_line_that_is_not_utf8_is_passed_on_and_so_is_every_line_after_it() {
+  fn a_line_that_is_not_utf8_is_passed_on_and_so_is_every_line_after_it() -> std::io::Result<()> {
     let said: &[u8] =
       b"windowtitlev2>>5634f2a0,tradu\xe7\xe3ocoletiva.docx\nactivewindowv2>>5634f2a0\n";
-    let (say, heard) = sync_channel(2);
-    let ended = passed_on(said, &EventGroup::Compositor, &say, &mut Outage::Unreported);
-    let lines: Vec<String> = heard.try_iter().map(|change| change.text).collect();
+    let wake = console_operating_system_linux::latch::pipe()?;
+    let Ok((say, heard)) = crate::serving::publication_channel(wake.saying);
+    let ended = passed_on(said, &say);
+    let Ok(published) = heard.try_iter();
+    let lines: Vec<String> = published.map(|change| change.text).collect();
 
-    assert_eq!(ended, Ok(Round::Another));
+    assert!(matches!(ended, Ok(Round::Another)));
     assert_eq!(
       lines,
       [
@@ -426,16 +631,22 @@ mod tests {
         "activewindowv2>>5634f2a0"
       ]
     );
+
+    Ok(())
   }
 
   #[test]
-  fn a_line_is_passed_on_without_its_ending() {
+  fn a_line_is_passed_on_without_its_ending() -> std::io::Result<()> {
     let said: &[u8] = b"workspacev2>>2,2\r\nfocusedmonv2>>eDP-1,2";
-    let (say, heard) = sync_channel(2);
-    let ended = passed_on(said, &EventGroup::Compositor, &say, &mut Outage::Unreported);
-    let lines: Vec<String> = heard.try_iter().map(|change| change.text).collect();
+    let wake = console_operating_system_linux::latch::pipe()?;
+    let Ok((say, heard)) = crate::serving::publication_channel(wake.saying);
+    let ended = passed_on(said, &say);
+    let Ok(published) = heard.try_iter();
+    let lines: Vec<String> = published.map(|change| change.text).collect();
 
-    assert_eq!(ended, Ok(Round::Another));
+    assert!(matches!(ended, Ok(Round::Another)));
     assert_eq!(lines, ["workspacev2>>2,2", "focusedmonv2>>eDP-1,2"]);
+
+    Ok(())
   }
 }

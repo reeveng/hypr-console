@@ -1,0 +1,16 @@
+[package]
+name = "console-core-geometry-vector"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+std = []
+
+[dependencies]
+console-core-never.workspace = true
+console-core-geometry-point = { path = "../console-core-geometry-point" }
+
+[lints]
+workspace = true

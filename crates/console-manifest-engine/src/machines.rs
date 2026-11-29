@@ -37,7 +37,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use console_core_atomic_writes::Stored;
-use console_core_ini_files::{Key, Under, field, heading};
+use console_core_initialization_files::{Key, Under, field, heading};
 use console_core_never::Never;
 
 use crate::unapplied::Unapplied;
@@ -153,7 +153,7 @@ pub fn entries(said: &str) -> Result<BTreeMap<String, Vec<(String, String)>>, Ne
           .map(|(machine, section)| (machine.to_owned(), section.to_owned()));
       }
       None => {
-        let Ok(entry) = console_core_ini_files::without_a_comment(line);
+        let Ok(entry) = console_core_initialization_files::without_a_comment(line);
 
         match (under.as_ref(), entry.is_empty()) {
           (Some((machine, section)), false) => {

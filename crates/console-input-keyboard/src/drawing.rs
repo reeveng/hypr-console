@@ -9,9 +9,7 @@ use console_core_fonts::{Font, Weight};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{narrow_f32, toward_zero_i32};
-use console_core_path_rasterizer::{
-  BlendMode, Color as Ink, FillRule, FloatRectangle, Paint, Transform,
-};
+use console_core_path_rasterizer::{BlendMode, FillRule, FloatRectangle, Paint, Transform};
 use console_draw_painting::raster::{Canvas, rounded};
 use console_draw_painting::text;
 
@@ -71,19 +69,41 @@ impl<'a> Surface<'a> {
       _invalid_size => return Ok(None),
     };
     let Ok(scale_2) = narrow_f32(f64::from(scale.0));
-    let Ok(transform) =
-      Transform::from_scale_factors(::console_core_path_rasterizer::ScaleFactors {
-        x: scale_2,
-        y: scale_2,
-      });
-    let canvas = match Canvas::new(
+    Self::at_scale(
       pixels,
       Size {
         width,
         height: height_3,
       },
-      transform,
-    ) {
+      ::console_core_path_rasterizer::ScaleFactors {
+        x: scale_2,
+        y: scale_2,
+      },
+    )
+  }
+
+  pub fn for_frame(
+    pixels: &'a mut [u8],
+    frame: console_draw_painting::Frame,
+  ) -> Result<Option<Self>, Never> {
+    let Ok(x) = narrow_f32(f64::from(frame.device.width) / f64::from(frame.points.width.max(1)));
+    let Ok(y) =
+      narrow_f32(f64::from(frame.device.height) / f64::from(frame.points.height.max(1)));
+
+    Self::at_scale(
+      pixels,
+      frame.device,
+      ::console_core_path_rasterizer::ScaleFactors { x, y },
+    )
+  }
+
+  fn at_scale(
+    pixels: &'a mut [u8],
+    device: Size<u32>,
+    scale: ::console_core_path_rasterizer::ScaleFactors,
+  ) -> Result<Option<Self>, Never> {
+    let Ok(transform) = Transform::from_scale_factors(scale);
+    let canvas = match Canvas::new(pixels, device, transform) {
       Ok(canvas) => canvas,
       Err(fault) => {
         console_core_logging::warn!("no surface to draw the keyboard on: {fault}");
@@ -95,7 +115,12 @@ impl<'a> Surface<'a> {
   }
 
   pub fn clear(&mut self, at: Rectangle) -> Result<(), Never> {
-    self.rectangle(Ink::TRANSPARENT, at, 0, BlendMode::Clear)
+    self.rectangle(
+      console_core_path_rasterizer::Color::TRANSPARENT,
+      at,
+      0,
+      BlendMode::Clear,
+    )
   }
 
   pub fn fill_rectangle(
@@ -106,14 +131,14 @@ impl<'a> Surface<'a> {
   ) -> Result<(), Never> {
     let [blue, green, red, alpha] = color.0;
 
-    let Ok(ink) = Ink::from_rgba8(red, green, blue, alpha);
+    let Ok(ink) = console_core_path_rasterizer::Color::from_rgba8(red, green, blue, alpha);
 
     self.rectangle(ink, at, rounding, BlendMode::Source)
   }
 
   fn rectangle(
     &mut self,
-    color: Ink,
+    color: console_core_path_rasterizer::Color,
     at: Rectangle,
     rounding: i32,
     blend_mode: BlendMode,
@@ -167,7 +192,7 @@ impl<'a> Surface<'a> {
     };
     let [blue, green, red, alpha] = color.0;
 
-    let Ok(ink) = Ink::from_rgba8(red, green, blue, alpha);
+    let Ok(ink) = console_core_path_rasterizer::Color::from_rgba8(red, green, blue, alpha);
 
     match layout.draw(&mut self.canvas, at_2, ink) {
       Ok(()) => {}

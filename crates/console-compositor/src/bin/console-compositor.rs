@@ -3,8 +3,14 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::ExitCode;
 
-use console_compositor::{DispatchResult, DisplayPower, quick_workspace, session, theme_borders};
+use console_compositor::{
+  Action, DispatchResult, DisplayPower, TileChange, TileColumn, TileEdge, quick_workspace,
+  session, theme_borders,
+};
 use console_core_never::Never;
+
+#[path = "console-compositor/session_input.rs"]
+mod session_input;
 
 fn main() -> ExitCode {
   let arguments: Vec<_> = std::env::args_os().skip(1).collect();
@@ -64,6 +70,17 @@ fn main() -> ExitCode {
 
       return status;
     }
+    Some(("session-input", [])) => {
+      let Ok(script) = session_input::script();
+      println!("{script}");
+
+      return ExitCode::SUCCESS;
+    }
+    Some(("tile-place", [column, edge])) => {
+      let Ok(status) = tile_place(column, edge);
+
+      return status;
+    }
     Some(("quick-music", [library, panel])) => {
       let Ok(status) = music(library, panel);
 
@@ -73,7 +90,7 @@ fn main() -> ExitCode {
     Some(("display-off", [])) => DisplayPower::Off,
     Some(_) | None => {
       console_core_logging::warn!(
-        "usage: console-compositor start CONFIG | display-on | display-off | reload | theme-borders | quick-workspace | special-workspace NAME | quick-workspace-rules | quick-music LIBRARY PANEL"
+        "usage: console-compositor start CONFIG | display-on | display-off | reload | theme-borders | session-input | tile-place (left|right) (above|below) | quick-workspace | special-workspace NAME | quick-workspace-rules | quick-music LIBRARY PANEL"
       );
 
       return ExitCode::from(2);
@@ -83,6 +100,33 @@ fn main() -> ExitCode {
   let Ok(status) = report(outcome);
 
   status
+}
+
+fn tile_place(column: &OsStr, edge: &OsStr) -> Result<ExitCode, Never> {
+  let tile_column = match column.to_str() {
+    Some("left") => TileColumn::Left,
+    Some("right") => TileColumn::Right,
+    Some(_) | None => {
+      console_core_logging::warn!("tile-place expects left or right");
+      return Ok(ExitCode::from(2));
+    }
+  };
+  let tile_edge = match edge.to_str() {
+    Some("above") => TileEdge::Above,
+    Some("below") => TileEdge::Below,
+    Some(_) | None => {
+      console_core_logging::warn!("tile-place expects above or below");
+      return Ok(ExitCode::from(2));
+    }
+  };
+  let Ok(outcome) = Action::Tile(TileChange::Place {
+    column: tile_column,
+    edge: tile_edge,
+  })
+  .dispatch();
+  let Ok(status) = report(outcome);
+
+  Ok(status)
 }
 
 #[must_use]

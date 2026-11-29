@@ -3,17 +3,18 @@ use console_browser_site_isolation::{
 };
 use console_core_never::Never;
 use console_kernel_handles::{
-  Boot, Bytes, Condition, Contains, HANDLE_COST, HandleError, HandleValue, Kernel, MESSAGE_COST,
-  OBJECT_COST, ObjectType, PolicyAction, ProcessId, Right, Rights, WAITING_MESSAGES_LIMIT,
+  Boot, ByteCount, Condition, Contains, HANDLE_COST, HandleError, HandleValue, Kernel,
+  MESSAGE_COST, OBJECT_COST, ObjectType, PolicyAction, ProcessId, Right, Rights,
+  WAITING_MESSAGES_LIMIT,
 };
 
-const MACHINE: Bytes = Bytes(268_435_456);
+const MACHINE: ByteCount = ByteCount(268_435_456);
 
-const BROWSER_SHARE: Bytes = Bytes(16_777_216);
+const BROWSER_SHARE: ByteCount = ByteCount(16_777_216);
 
-const SITE_SHARE: Bytes = Bytes(1_048_576);
+const SITE_SHARE: ByteCount = ByteCount(1_048_576);
 
-const PAGE: Bytes = Bytes(4096);
+const PAGE: ByteCount = ByteCount(4096);
 
 const FRAME: &[u8] = b"a frame";
 
@@ -197,7 +198,7 @@ fn a_browser_that_cannot_be_opened_leaves_nothing_behind() -> Result<(), SiteIso
     Opening {
       by: root,
       under: root_job,
-      share: Bytes(0),
+      share: ByteCount(0),
       denied: &[],
     },
   ) {
@@ -804,7 +805,7 @@ fn a_replacement_that_cannot_start_leaves_the_current_renderer_running()
     .and_then(|available| available.checked_sub(OBJECT_COST.0))
     .and_then(|after_object| after_object.checked_sub(HANDLE_COST.0))
     .ok_or(HandleError::OverBudget)?;
-  let memory = system.kernel.create_memory(current, Bytes(bytes))?;
+  let memory = system.kernel.create_memory(current, ByteCount(bytes))?;
   let before = system.browser.budget(&mut system.kernel)?;
   let objects = system.kernel.object_count()?;
 
@@ -891,7 +892,7 @@ fn a_tab_the_browser_cannot_start_a_renderer_for_leaves_nothing_behind()
   let before = system.browser.budget(&mut system.kernel)?;
   let objects = system.kernel.object_count()?;
   let nothing = Sandbox {
-    share: Bytes(0),
+    share: ByteCount(0),
     replace_as_executable: PolicyAction::Deny,
   };
   let everything = Sandbox {
@@ -942,7 +943,7 @@ fn a_renderer_that_never_reads_stops_the_browser_at_the_channel_bound_and_costs_
   let full = Err(SiteIsolationError::Kernel(HandleError::ChannelFull));
   let spent =
     u64::from(WAITING_MESSAGES_LIMIT).saturating_mul(FRAME_BYTES.saturating_add(MESSAGE_COST.0));
-  let bound = Bytes(before.charged.0.saturating_add(spent));
+  let bound = ByteCount(before.charged.0.saturating_add(spent));
 
   assert_eq!(system.browser.send(&mut system.kernel, &deaf, FRAME), full);
   assert_eq!(

@@ -126,7 +126,7 @@ use std::time::Duration;
 use console_core_number_conversion::{fitted, toward_zero_u16};
 
 use console_core_never::Never;
-use console_how_far::Progress;
+use console_terminal_progress::Progress;
 
 use crate::checking::Check;
 use crate::device::{Device, DryRun, shell_quote};

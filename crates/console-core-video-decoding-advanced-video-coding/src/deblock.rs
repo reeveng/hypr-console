@@ -99,19 +99,19 @@ struct ScalarParams {
 
 #[cfg(test)]
 fn scalar_adjacent(samples: [i32; 3], clip: i32) -> Result<u8, Never> {
-  use core::num::Wrapping as W;
-  let [sample, neighbor, average] = samples.map(W);
-  let correction = (neighbor + average - sample * W(2))
+  use core::num::Wrapping;
+  let [sample, neighbor, average] = samples.map(Wrapping);
+  let correction = (neighbor + average - sample * Wrapping(2))
     .0
     .wrapping_shr(1)
     .clamp(clip.wrapping_neg(), clip);
-  wrapped((sample + W(correction)).0)
+  wrapped((sample + Wrapping(correction)).0)
 }
 
 #[cfg(test)]
 fn filter8(samples: &mut [u8; 8], params: ScalarParams, plane: FilterPlane) -> Result<(), Never> {
-  use core::num::Wrapping as W;
-  let [p3, p2, p1, p0, q0, q1, q2, q3] = samples.map(|value| W(i32::from(value)));
+  use core::num::Wrapping;
+  let [p3, p2, p1, p0, q0, q1, q2, q3] = samples.map(|value| Wrapping(i32::from(value)));
   let ScalarParams {
     strength,
     clip,
@@ -138,20 +138,24 @@ fn filter8(samples: &mut [u8; 8], params: ScalarParams, plane: FilterPlane) -> R
   match strength {
     1..=3 => {
       let tc = match plane {
-        FilterPlane::Chroma => W(clip) + W(1),
-        FilterPlane::Luma => W(clip) + W(i32::from(p_similar)) + W(i32::from(q_similar)),
+        FilterPlane::Chroma => Wrapping(clip) + Wrapping(1),
+        FilterPlane::Luma => {
+          Wrapping(clip) + Wrapping(i32::from(p_similar)) + Wrapping(i32::from(q_similar))
+        }
       };
-      let delta = W(::core::primitive::i32::wrapping_shr(
-        ((q0 - p0) * W(4) + p1 - q1 + W(4)).0,
-        3_u32,
-      )
-      .clamp((-tc).0, tc.0));
+      let delta = Wrapping(
+        ::core::primitive::i32::wrapping_shr(
+          ((q0 - p0) * Wrapping(4) + p1 - q1 + Wrapping(4)).0,
+          3_u32,
+        )
+        .clamp((-tc).0, tc.0),
+      );
       let Ok(new_p0) = wrapped((p0 + delta).0.clamp(0, 255));
       let Ok(new_q0) = wrapped((q0 - delta).0.clamp(0, 255));
 
       *out_p0 = new_p0;
       *out_q0 = new_q0;
-      let average = (p0 + q0 + W(1)).0.wrapping_shr(1);
+      let average = (p0 + q0 + Wrapping(1)).0.wrapping_shr(1);
 
       match (plane, p_similar, q_similar) {
         (FilterPlane::Luma, true, true) => {
@@ -174,20 +178,20 @@ fn filter8(samples: &mut [u8; 8], params: ScalarParams, plane: FilterPlane) -> R
     _ => {
       let strong = matches!(plane, FilterPlane::Luma)
         && (p0 - q0).0.abs()
-          < (W(::core::primitive::i32::wrapping_shr(limits.alpha, 2_u32)) + W(2)).0;
+          < (Wrapping(::core::primitive::i32::wrapping_shr(limits.alpha, 2_u32)) + Wrapping(2)).0;
 
       match ::core::primitive::bool::then_some(strong && p_similar, ()) {
         ::core::option::Option::Some(()) => {
           let Ok(value0) = wrapped(::core::primitive::i32::wrapping_shr(
-            (p2 + p1 * W(2) + p0 * W(2) + q0 * W(2) + q1 + W(4)).0,
+            (p2 + p1 * Wrapping(2) + p0 * Wrapping(2) + q0 * Wrapping(2) + q1 + Wrapping(4)).0,
             3_u32,
           ));
           let Ok(value1) = wrapped(::core::primitive::i32::wrapping_shr(
-            (p2 + p1 + p0 + q0 + W(2)).0,
+            (p2 + p1 + p0 + q0 + Wrapping(2)).0,
             2_u32,
           ));
           let Ok(value2) = wrapped(::core::primitive::i32::wrapping_shr(
-            (p3 * W(2) + p2 * W(3) + p1 + p0 + q0 + W(4)).0,
+            (p3 * Wrapping(2) + p2 * Wrapping(3) + p1 + p0 + q0 + Wrapping(4)).0,
             3_u32,
           ));
           *out_p0 = value0;
@@ -196,7 +200,7 @@ fn filter8(samples: &mut [u8; 8], params: ScalarParams, plane: FilterPlane) -> R
         }
         ::core::option::Option::None => {
           let Ok(value) = wrapped(::core::primitive::i32::wrapping_shr(
-            (p1 * W(2) + p0 + q1 + W(2)).0,
+            (p1 * Wrapping(2) + p0 + q1 + Wrapping(2)).0,
             2_u32,
           ));
           *out_p0 = value;
@@ -206,15 +210,15 @@ fn filter8(samples: &mut [u8; 8], params: ScalarParams, plane: FilterPlane) -> R
       match ::core::primitive::bool::then_some(strong && q_similar, ()) {
         ::core::option::Option::Some(()) => {
           let Ok(value0) = wrapped(::core::primitive::i32::wrapping_shr(
-            (q2 + q1 * W(2) + q0 * W(2) + p0 * W(2) + p1 + W(4)).0,
+            (q2 + q1 * Wrapping(2) + q0 * Wrapping(2) + p0 * Wrapping(2) + p1 + Wrapping(4)).0,
             3_u32,
           ));
           let Ok(value1) = wrapped(::core::primitive::i32::wrapping_shr(
-            (q2 + q1 + q0 + p0 + W(2)).0,
+            (q2 + q1 + q0 + p0 + Wrapping(2)).0,
             2_u32,
           ));
           let Ok(value2) = wrapped(::core::primitive::i32::wrapping_shr(
-            (q3 * W(2) + q2 * W(3) + q1 + q0 + p0 + W(4)).0,
+            (q3 * Wrapping(2) + q2 * Wrapping(3) + q1 + q0 + p0 + Wrapping(4)).0,
             3_u32,
           ));
           *out_q0 = value0;
@@ -223,7 +227,7 @@ fn filter8(samples: &mut [u8; 8], params: ScalarParams, plane: FilterPlane) -> R
         }
         ::core::option::Option::None => {
           let Ok(value) = wrapped(::core::primitive::i32::wrapping_shr(
-            (q1 * W(2) + q0 + p1 + W(2)).0,
+            (q1 * Wrapping(2) + q0 + p1 + Wrapping(2)).0,
             2_u32,
           ));
           *out_q0 = value;

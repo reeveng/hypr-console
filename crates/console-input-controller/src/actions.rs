@@ -589,7 +589,7 @@ pub const JOBS: [Task; 103] = [
     slug: "resize-window-left",
     action: Action::Tile(TileChange::Resize(Direction::Left)),
     context: Context::OnTheDesktop,
-    bound: &[(KEYS, SUPER_CONTROL, "h")],
+    bound: &[(KEYS, SUPER_CONTROL, "h"), (KEYS, SUPER, "minus")],
   },
   Task {
     slug: "swap-window-down",
@@ -625,7 +625,11 @@ pub const JOBS: [Task; 103] = [
     slug: "resize-window-right",
     action: Action::Tile(TileChange::Resize(Direction::Right)),
     context: Context::OnTheDesktop,
-    bound: &[(KEYS, SUPER_CONTROL, "l")],
+    bound: &[
+      (KEYS, SUPER_CONTROL, "l"),
+      (KEYS, SUPER, "equal"),
+      (KEYS, SUPER_SHIFT, "equal"),
+    ],
   },
   Task {
     slug: "tile-above-left",

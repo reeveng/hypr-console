@@ -15,11 +15,13 @@
 mod forks;
 pub(crate) mod hooks;
 mod pipe;
+mod stop;
 mod unix;
 
 pub(crate) use forks::ForkCancellation;
 pub use forks::{Forked, ProcessIdentity, forked};
-pub use pipe::{PipeReady, TimedPipe, TimedReadPipe};
+pub use pipe::{PipeReady, TimedPipe, TimedReadPipe, read_line_until};
+pub use stop::{StopSocket, stop_and_wait};
 pub use unix::{interrupt_and_wait, signal};
 
 use console_core_never::Never;

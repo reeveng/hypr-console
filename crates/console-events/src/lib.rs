@@ -10,7 +10,7 @@
 //!
 //! Three copies of *where the compositor's socket is* are in this tree as this
 //! is written -- `console_onscreen`, `console_wallpaper::covered` and
-//! `console_panel::door` each work it out. That is the same fault as the
+//! `console_panel_user_interface::door` each work it out. That is the same fault as the
 //! subscriptions, one layer down, and it is why this crate asks
 //! `console_onscreen` rather than working it out a fourth time.
 //!
@@ -18,7 +18,7 @@
 //!
 //! - It **replays the last word on an event group** to whoever has just
 //!   subscribed, so a panel opening knows the volume before anything changes
-//!   it. That is most of what `console_panel::before` is working around today.
+//!   it. That is most of what `console_panel_user_interface::before` is working around today.
 //! - It **drops a subscriber that has gone**, because a write to a socket
 //!   no one is holding fails, and that is the moment the subscription ends.
 //!   Nothing has to remember anything.
@@ -39,18 +39,28 @@
 pub mod again;
 pub mod bluetooth;
 pub mod bus;
+mod compositor;
+mod endpoint;
 pub mod ipc;
 pub mod pool;
 pub mod serving;
+mod socket_effect;
 pub mod sources;
 pub mod watching;
 mod wifi;
 mod workspace;
 
-pub use console_operating_system_linux::events::{subscription, wire};
+pub mod wire {
+  pub use console_events_wire::*;
+}
+
+pub use console_operating_system_linux::events::subscription;
 pub mod place;
 
 pub use pool::{Pool, Who};
+
+use console_core_effect::{Audience, Cause, Classification, Classified, Recovery};
+use console_core_never::Never;
 
 #[derive(Debug)]
 pub enum Unserved {
@@ -58,6 +68,10 @@ pub enum Unserved {
   Rootless,
   Holding(std::path::PathBuf, std::io::Error),
   Unbound(std::path::PathBuf, std::io::Error),
+  Cleanup(std::path::PathBuf, std::io::Error),
+  Control(std::io::Error),
+  Scope(Box<Cause<Unserved>>),
+  Source(sources::Origin, Box<Cause<std::io::Error>>),
   Waking(std::io::Error),
   Waiting(rustix::io::Errno),
 }
@@ -72,6 +86,10 @@ impl std::fmt::Display for Unserved {
       Unserved::Rootless => write!(to, "the socket has no directory"),
       Unserved::Holding(at, fault) => write!(to, "{}: {fault}", at.display()),
       Unserved::Unbound(at, fault) => write!(to, "{}: {fault}", at.display()),
+      Unserved::Cleanup(at, fault) => write!(to, "removing {}: {fault}", at.display()),
+      Unserved::Control(fault) => write!(to, "stop socket: {fault}"),
+      Unserved::Scope(cause) => cause.fmt(to),
+      Unserved::Source(source, cause) => write!(to, "{source} source: {cause}"),
       Unserved::Waking(fault) => write!(to, "the pipe a source wakes the pool through: {fault}"),
       Unserved::Waiting(fault) => write!(to, "waiting for anything to happen: {fault}"),
     }
@@ -79,3 +97,91 @@ impl std::fmt::Display for Unserved {
 }
 
 impl std::error::Error for Unserved {}
+
+impl Classified for Unserved {
+  fn classification(&self) -> Result<Classification, Never> {
+    let Ok(recovery) = recovery_of(self);
+
+    Ok(Classification {
+      recovery,
+      audience: Audience::Internal,
+    })
+  }
+}
+
+enum Failure<'a> {
+  Error(&'a Unserved),
+  Cause(&'a Cause<Unserved>),
+  Source(&'a Cause<std::io::Error>),
+}
+
+fn recovery_of(error: &Unserved) -> Result<Recovery, Never> {
+  let mut pending = vec![Failure::Error(error)];
+
+  #[cfg_attr(
+    dylint_lib = "explicit054_no_loop",
+    expect(
+      explicit054_no_loop,
+      reason = "each step consumes one node of the finite failure tree"
+    )
+  )]
+  loop {
+    let next = match pending.pop() {
+      Some(next) => next,
+      None => return Ok(Recovery::Retryable),
+    };
+
+    match next {
+      Failure::Error(Unserved::Sessionless | Unserved::Rootless)
+      | Failure::Cause(Cause::Die(_))
+      | Failure::Source(Cause::Die(_)) => return Ok(Recovery::Fatal),
+      Failure::Error(
+        Unserved::Holding(_, fault)
+        | Unserved::Unbound(_, fault)
+        | Unserved::Cleanup(_, fault)
+        | Unserved::Control(fault),
+      )
+      | Failure::Source(Cause::Fail(fault)) => {
+        let Ok(recovery) = io_recovery(fault);
+
+        match recovery {
+          Recovery::Fatal => return Ok(Recovery::Fatal),
+          Recovery::Retryable => {}
+        }
+      }
+      Failure::Error(Unserved::Waking(_) | Unserved::Waiting(_))
+      | Failure::Cause(Cause::Interrupt)
+      | Failure::Source(Cause::Interrupt) => {}
+      Failure::Error(Unserved::Source(_, cause)) => pending.push(Failure::Source(cause)),
+      Failure::Error(Unserved::Scope(cause)) => pending.push(Failure::Cause(cause)),
+      Failure::Cause(Cause::Fail(fault)) => pending.push(Failure::Error(fault)),
+      Failure::Cause(Cause::Sequential(first, last)) => {
+        pending.push(Failure::Cause(last));
+        pending.push(Failure::Cause(first));
+      }
+      Failure::Source(Cause::Sequential(first, last)) => {
+        pending.push(Failure::Source(last));
+        pending.push(Failure::Source(first));
+      }
+    }
+  }
+}
+
+fn io_recovery(fault: &std::io::Error) -> Result<Recovery, Never> {
+  use std::io::ErrorKind;
+
+  Ok(
+    match matches!(
+      fault.kind(),
+      ErrorKind::PermissionDenied
+        | ErrorKind::InvalidInput
+        | ErrorKind::NotADirectory
+        | ErrorKind::AddrInUse
+    )
+    .then_some(())
+    {
+      Some(()) => Recovery::Fatal,
+      None => Recovery::Retryable,
+    },
+  )
+}

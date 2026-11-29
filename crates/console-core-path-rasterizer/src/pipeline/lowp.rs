@@ -25,7 +25,7 @@ pub type StageFn = fn(p: &mut Pipeline) -> core::result::Result<(), console_core
 
 pub struct Pipeline<'a, 'b: 'a> {
     #[cfg(feature = "simd")]
-    simd: console_core_simd::Simd,
+    simd: console_core_single_instruction_multiple_data::Simd,
     functions: &'a [StageFn],
     pixmap: &'a mut SubPixmapMut<'b>,
     mask_ctx: super::MaskCtx<'a>,
@@ -146,7 +146,7 @@ pub(super) fn stage_function(stage: super::Stage) -> Result<Option<StageFn>, con
 
 #[inline(never)]
 pub fn start(
-    #[cfg(feature = "simd")] simd: console_core_simd::Simd,
+    #[cfg(feature = "simd")] simd: console_core_single_instruction_multiple_data::Simd,
     functions: &[StageFn],
     functions_tail: &[StageFn],
     rect: &ScreenIntRect,
@@ -566,8 +566,8 @@ pub fn source_over_rgba(p: &mut Pipeline) -> core::result::Result<(), console_co
             );
 
             match compositing {
-                console_core_simd::RgbaCompositing::Applied => return Ok(()),
-                console_core_simd::RgbaCompositing::Unavailable => {}
+                console_core_single_instruction_multiple_data::RgbaCompositing::Applied => return Ok(()),
+                console_core_single_instruction_multiple_data::RgbaCompositing::Unavailable => {}
             }
         }
         None => {}

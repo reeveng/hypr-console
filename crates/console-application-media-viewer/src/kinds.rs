@@ -8,7 +8,7 @@
 //! # The families are not written here
 //!
 //! Which types are pictures and which are film is this desktop's opinion, and
-//! it is already written down once, in `console_settings::defaults::KINDS`.
+//! it is already written down once, in `console_application_settings::defaults::KINDS`.
 //! Saying it again here would be the fault that entry exists to record: a kind
 //! of thing is a family of types, and the type left out of the second copy is
 //! the one that opens somewhere surprising.

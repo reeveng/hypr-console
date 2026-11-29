@@ -31,7 +31,7 @@
 //! the middle rather than as a button.
 
 use console_core_never::Never;
-use console_input_event_devices::{AbsoluteAxisCode, EventType, InputEvent as KernelEvent};
+use console_input_event_devices::{AbsoluteAxisCode, EventType};
 use console_input_focus::{DeviceKind, Direction, InputEvent, Spans, translate};
 use console_input_gamepad::axis::Range;
 use console_input_gamepad::vocabulary::spoken_for;
@@ -117,7 +117,7 @@ const BUTTONS: [(&str, KeyboardCommand); 13] = [
 
 pub fn change(
   which: DeviceKind,
-  event: KernelEvent,
+  event: console_input_event_devices::InputEvent,
   spans: &Spans,
 ) -> Result<Option<Change>, Never> {
   let Ok(named) = translate(which, event.kind, event.code, event.value);
@@ -238,7 +238,7 @@ pub fn from_stick(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_input_gamepad::vocabulary::BUTTONS as EVERY;
+  use console_input_gamepad::vocabulary::BUTTONS;
 
   const STICK: (i32, i32) = (-32768, 32767);
 
@@ -267,7 +267,11 @@ mod tests {
     value: i32,
     spans: &Spans,
   ) -> Result<Option<Change>, Never> {
-    change(DeviceKind::Pad, KernelEvent { kind, code, value }, spans)
+    change(
+      DeviceKind::Pad,
+      console_input_event_devices::InputEvent { kind, code, value },
+      spans,
+    )
   }
 
   fn sticks() -> Result<Spans, Never> {
@@ -345,7 +349,7 @@ mod tests {
 
   #[test]
   fn the_report_that_ends_every_batch_lets_go_of_nothing() {
-    let report = KernelEvent::REPORT;
+    let report = console_input_event_devices::InputEvent::REPORT;
     let Ok(spans) = sticks();
 
     assert_eq!(
@@ -432,7 +436,7 @@ mod tests {
   fn every_button_this_table_names_is_one_the_vocabulary_carries() {
     for (name, _) in BUTTONS {
       assert!(
-        EVERY.iter().any(|(spoken, _)| *spoken == name),
+        BUTTONS.iter().any(|(spoken, _)| *spoken == name),
         "{name} is not a button `vocabulary` knows"
       );
     }

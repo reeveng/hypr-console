@@ -1,0 +1,436 @@
+//! Cooperative worker scopes and the exits of work and resource cleanup.
+
+use std::fmt;
+use std::io;
+use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use console_core_never::Never;
+
+use crate::{Cause, Defect, Exit};
+
+#[doc = "A worker with a cooperative stop signal and an owned join handle."]
+pub struct Fiber<S, A, E: fmt::Display> {
+  stop: Option<S>,
+  worker: Option<JoinHandle<Exit<A, E>>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScopeStatus {
+  Running,
+  Finished,
+}
+
+impl<S, A: Send + 'static, E: fmt::Display + Send + 'static> Fiber<S, A, E> {
+  #[doc = "Start a worker whose sole owner is the returned fiber."]
+  #[doc = ""]
+  #[doc = "Dropping the stop signal must be a nonblocking operation.'\""]
+  pub fn start(stop: S, run: impl FnOnce() -> Exit<A, E> + Send + 'static) -> io::Result<Self> {
+    let worker = thread::Builder::new().spawn(run)?;
+
+    Ok(Self {
+      stop: Some(stop),
+      worker: Some(worker),
+    })
+  }
+}
+
+impl<S, A, E: fmt::Display> Fiber<S, A, E> {
+  pub fn status(&self) -> Result<ScopeStatus, Never> {
+    let finished = self.worker.as_ref().is_none_or(JoinHandle::is_finished);
+
+    Ok(match finished.then_some(()) {
+      Some(()) => ScopeStatus::Finished,
+      None => ScopeStatus::Running,
+    })
+  }
+
+  #[doc = "Deliver the stop signal, leaving the worker's exit available to join."]
+  pub fn request_interrupt(&mut self) -> Result<(), Never> {
+    drop(self.stop.take());
+
+    Ok(())
+  }
+
+  #[doc = "Await a worker that is already finishing. The wait uses the default shutdown budget."]
+  #[must_use]
+  #[cfg_attr(
+    dylint_lib = "explicit002_infallible_result",
+    expect(
+      explicit002_infallible_result,
+      reason = "Exit includes the joined worker's outcome"
+    )
+  )]
+  pub fn join(mut self) -> Exit<A, E> {
+    let Ok(_shutdown) = Shutdown::start(DEFAULT_SHUTDOWN);
+
+    self.join_exit()
+  }
+
+  #[must_use]
+  #[cfg_attr(
+    dylint_lib = "explicit002_infallible_result",
+    expect(explicit002_infallible_result, reason = "the worker has a typed Exit")
+  )]
+  fn join_exit(&mut self) -> Exit<A, E> {
+    let Ok(ended) = self.join_worker();
+
+    match ended {
+      Some(exit) => exit,
+      None => Exit::Failure(Cause::Die(Defect::ClosedScope)),
+    }
+  }
+
+  #[must_use]
+  #[cfg_attr(
+    dylint_lib = "explicit002_infallible_result",
+    expect(
+      explicit002_infallible_result,
+      reason = "Exit includes the interrupted worker's outcome"
+    )
+  )]
+  pub fn interrupt(mut self) -> Exit<A, E> {
+    let Ok(_shutdown) = Shutdown::start(DEFAULT_SHUTDOWN);
+    let Ok(()) = self.request_interrupt();
+
+    self.join_exit()
+  }
+
+  fn join_worker(&mut self) -> Result<Option<Exit<A, E>>, Never> {
+    let worker = match self.worker.take() {
+      Some(worker) => worker,
+      None => return Ok(None),
+    };
+    #[cfg_attr(
+      dylint_lib = "explicit057_no_unbounded_wait",
+      expect(
+        explicit057_no_unbounded_wait,
+        reason = "a separate shutdown watchdog aborts the process if the join or thread-local cleanup hangs"
+      )
+    )]
+    let ended = worker.join();
+
+    Ok(Some(match ended {
+      Ok(exit) => exit,
+      Err(panic) => Exit::Failure(Cause::Die(Defect::Panic(panic))),
+    }))
+  }
+}
+
+impl<S, A, E: fmt::Display> Drop for Fiber<S, A, E> {
+  fn drop(&mut self) {
+    let shutdown = self.worker.as_ref().map(|_| {
+      let Ok(watchdog) = Shutdown::start(DEFAULT_SHUTDOWN);
+
+      watchdog
+    });
+    let Ok(()) = self.request_interrupt();
+    let Ok(ended) = self.join_worker();
+    drop(shutdown);
+    let Ok(()) = report(ended);
+  }
+}
+
+const DEFAULT_SHUTDOWN: Duration = Duration::from_secs(3);
+
+#[doc = "Leave the join in the owning thread so the watchdog can also bound native"]
+#[doc = "thread teardown, including thread-local destructors."]
+struct Shutdown {
+  _cancel: SyncSender<()>,
+}
+
+impl Shutdown {
+  #[cfg_attr(
+    all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
+    expect(
+      explicit039_no_reading_the_clock,
+      reason = "shutdown starts its wall-clock deadline at the thread boundary"
+    )
+  )]
+  #[must_use]
+  fn start(budget: Duration) -> Result<Self, Never> {
+    let started = Instant::now();
+    let (cancel, waiting) = sync_channel(1);
+    let spawned = thread::Builder::new()
+      .name(String::from("effect-shutdown"))
+      .spawn(move || {
+        let remaining = budget.saturating_sub(started.elapsed());
+
+        match waiting.recv_timeout(remaining) {
+          Ok(()) => (),
+          Err(RecvTimeoutError::Disconnected) => return,
+          Err(RecvTimeoutError::Timeout) => abort_shutdown(),
+        }
+      });
+
+    match spawned {
+      Ok(watchdog) => {
+        let Ok(()) = super::let_go(watchdog);
+        Ok(Self { _cancel: cancel })
+      }
+      Err(_cannot_guard_shutdown) => abort_shutdown(),
+    }
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit042_no_leaving_early",
+  expect(
+    explicit042_no_leaving_early,
+    reason = "a stuck worker prevents process cleanup, so terminate for supervised recovery"
+  )
+)]
+fn abort_shutdown() -> ! {
+  std::process::abort()
+}
+
+#[doc = "A group of workers with a single shutdown budget."]
+#[doc = ""]
+#[doc = "The scope signals every child before waiting. A worker still running at the"]
+#[doc = "deadline aborts the process so a service supervisor can restart it."]
+pub struct Scope<S, A, E: fmt::Display, Name = ()> {
+  children: Vec<(Name, Fiber<S, A, E>)>,
+  shutdown: Duration,
+}
+
+impl<S, A, E: fmt::Display, Name> Default for Scope<S, A, E, Name> {
+  fn default() -> Self {
+    let Ok(scope) = Self::with_shutdown_budget(DEFAULT_SHUTDOWN);
+
+    scope
+  }
+}
+
+impl<S, A: Send + 'static, E: fmt::Display + Send + 'static, Name> Scope<S, A, E, Name> {
+  #[doc = "Start a worker and register its lifetime with this scope."]
+  #[doc = ""]
+  #[doc = "Dropping the stop signal must be a nonblocking operation."]
+  pub fn fork_scoped(
+    &mut self,
+    name: Name,
+    stop: S,
+    run: impl FnOnce() -> Exit<A, E> + Send + 'static,
+  ) -> io::Result<()> {
+    let worker = Fiber::start(stop, run)?;
+    self.children.push((name, worker));
+
+    Ok(())
+  }
+}
+
+impl<S, A, E: fmt::Display, Name> Scope<S, A, E, Name> {
+  pub fn with_shutdown_budget(shutdown: Duration) -> Result<Self, Never> {
+    Ok(Self {
+      children: Vec::new(),
+      shutdown,
+    })
+  }
+
+  #[doc = "Return each child's exit in registration order, including cleanup failures."]
+  pub fn close(mut self) -> Result<Vec<(Name, Exit<A, E>)>, Never> {
+    self.shutdown()
+  }
+
+  fn shutdown(&mut self) -> Result<Vec<(Name, Exit<A, E>)>, Never> {
+    let _shutdown = (!self.children.is_empty()).then(|| {
+      let Ok(watchdog) = Shutdown::start(self.shutdown);
+
+      watchdog
+    });
+
+    for (_, fiber) in &mut self.children {
+      let Ok(()) = fiber.request_interrupt();
+    }
+
+    Ok(
+      self
+        .children
+        .drain(..)
+        .map(|(name, mut fiber)| (name, fiber.join_exit()))
+        .collect(),
+    )
+  }
+}
+
+impl<S, A, E: fmt::Display, Name> Drop for Scope<S, A, E, Name> {
+  fn drop(&mut self) {
+    let Ok(exits) = self.shutdown();
+
+    for (_, exit) in exits {
+      let Ok(()) = report(Some(exit));
+    }
+  }
+}
+
+fn report<A, E: fmt::Display>(ended: Option<Exit<A, E>>) -> Result<(), Never> {
+  match ended {
+    Some(Exit::Failure(Cause::Interrupt) | Exit::Success(_)) | None => {}
+    Some(Exit::Failure(cause)) => console_core_logging::warn!("scoped worker ended: {cause}"),
+  }
+
+  Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use std::cell::Cell;
+  use std::panic::resume_unwind;
+
+  use super::*;
+  use crate::acquire_release;
+
+  #[derive(Debug)]
+  enum Fault {
+    Acquire,
+    Work,
+    Release,
+  }
+
+  #[test]
+  fn closing_keeps_the_exit_of_a_worker_that_finishes() -> io::Result<()> {
+    let scope = Fiber::start((), || Exit::<_, Never>::Success(9))?;
+
+    assert!(matches!(scope.interrupt(), Exit::Success(9)));
+
+    Ok(())
+  }
+
+  #[test]
+  fn a_scope_signals_every_worker_before_joining_and_returns_all_exits() -> io::Result<()> {
+    use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+    use std::time::Duration;
+
+    let budget = Duration::from_secs(2);
+    let (stop_first, first_stopped) = sync_channel::<()>(1);
+    let (stop_second, second_stopped) = sync_channel::<()>(1);
+    let (finished, second_finished) = sync_channel(1);
+    let mut scope = Scope::default();
+    scope.fork_scoped("first", stop_first, move || {
+      assert_eq!(
+        first_stopped.recv_timeout(budget),
+        Err(RecvTimeoutError::Disconnected)
+      );
+      assert_eq!(second_finished.recv_timeout(budget), Ok(()));
+      let Ok(resource) = acquire_release(
+        |_: &mut ()| Ok(()),
+        |(), _: &Exit<u32, io::Error>| Err(io::Error::other("release failed")),
+      );
+
+      resource.scoped(&mut (), |_, _| Exit::Failure(Cause::Interrupt))
+    })?;
+    scope.fork_scoped("second", stop_second, move || {
+      assert_eq!(
+        second_stopped.recv_timeout(budget),
+        Err(RecvTimeoutError::Disconnected)
+      );
+      assert_eq!(finished.try_send(()), Ok(()));
+
+      Exit::Success(2_u32)
+    })?;
+    let Ok(exits) = scope.close();
+
+    assert!(matches!(
+      exits.as_slice(),
+      [("first", Exit::Failure(Cause::Sequential(work, cleanup))), ("second", Exit::Success(2))]
+        if matches!((work.as_ref(), cleanup.as_ref()), (Cause::Interrupt, Cause::Fail(fault))
+          if fault.to_string() == "release failed")
+    ));
+
+    Ok(())
+  }
+
+  #[test]
+  fn an_unwound_worker_reports_its_defect() -> io::Result<()> {
+    let scope = Fiber::start((), || -> Exit<(), Never> {
+      resume_unwind(Box::new("worker failed"))
+    })?;
+    let exit = scope.interrupt();
+    assert!(matches!(
+      exit,
+      Exit::Failure(Cause::Die(Defect::Panic(payload)))
+        if payload.downcast_ref::<&str>() == Some(&"worker failed")
+    ));
+
+    Ok(())
+  }
+
+  #[test]
+  fn the_finalizer_sees_the_work_failure_and_both_failures_are_retained() {
+    let releases = Cell::new(0_u32);
+    let Ok(resource) = acquire_release(
+      |_: &mut ()| Ok(()),
+      |(), exit: &Exit<(), Fault>| {
+        assert!(matches!(exit, Exit::Failure(Cause::Fail(Fault::Work))));
+        releases.set(releases.get().saturating_add(1));
+
+        Err(Fault::Release)
+      },
+    );
+    let exit = resource.scoped(&mut (), |(), ()| Exit::Failure(Cause::Fail(Fault::Work)));
+
+    assert_eq!(releases.get(), 1);
+    assert!(matches!(
+      exit,
+      Exit::Failure(Cause::Sequential(work, cleanup))
+        if matches!((work.as_ref(), cleanup.as_ref()), (Cause::Fail(Fault::Work), Cause::Fail(Fault::Release)))
+    ));
+  }
+
+  #[test]
+  fn an_acquired_resource_is_released_after_the_work_unwinds() {
+    let releases = Cell::new(0_u32);
+    let Ok(resource) = acquire_release(
+      |_: &mut ()| Ok(()),
+      |(), exit: &Exit<(), Fault>| {
+        assert!(matches!(exit, Exit::Failure(Cause::Die(_))));
+        releases.set(releases.get().saturating_add(1));
+
+        Ok(())
+      },
+    );
+    let exit = resource.scoped(&mut (), |(), ()| resume_unwind(Box::new("work failed")));
+
+    assert_eq!(releases.get(), 1);
+    assert!(matches!(exit, Exit::Failure(Cause::Die(Defect::Panic(_)))));
+  }
+
+  #[test]
+  fn an_interruption_and_a_panicking_finalizer_are_both_retained() {
+    let releases = Cell::new(0_u32);
+    let Ok(resource) = acquire_release(
+      |_: &mut ()| Ok(()),
+      |(), exit: &Exit<(), Fault>| -> Result<(), Fault> {
+        assert!(matches!(exit, Exit::Failure(Cause::Interrupt)));
+        releases.set(releases.get().saturating_add(1));
+
+        resume_unwind(Box::new("cleanup failed"))
+      },
+    );
+    let exit = resource.scoped(&mut (), |(), ()| Exit::Failure(Cause::Interrupt));
+
+    assert_eq!(releases.get(), 1);
+    assert!(matches!(
+      exit,
+      Exit::Failure(Cause::Sequential(work, cleanup))
+        if matches!((work.as_ref(), cleanup.as_ref()), (Cause::Interrupt, Cause::Die(Defect::Panic(_))))
+    ));
+  }
+
+  #[test]
+  fn a_failed_acquisition_has_no_finalizer_to_run() {
+    let releases = Cell::new(0_u32);
+    let Ok(resource) = acquire_release(
+      |_: &mut ()| Err(Fault::Acquire),
+      |(), _exit: &Exit<(), Fault>| {
+        releases.set(releases.get().saturating_add(1));
+
+        Ok(())
+      },
+    );
+    let exit = resource.scoped(&mut (), |(), ()| Exit::Success(()));
+
+    assert_eq!(releases.get(), 0);
+    assert!(matches!(exit, Exit::Failure(Cause::Fail(Fault::Acquire))));
+  }
+}

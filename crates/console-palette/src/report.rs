@@ -1,6 +1,5 @@
 //! The numbers, written down where someone can read them without running this.
 
-use console_core_color as color;
 use console_core_color::{Ansi, Ground};
 use console_core_never::Never;
 
@@ -27,7 +26,7 @@ pub fn write(
   palette: &Palette,
   rows: &[Row],
   terminal: &Terminal,
-) -> Result<String, color::Short> {
+) -> Result<String, console_core_color::Short> {
   let Ok(head) = head(configuration);
   let colors = colors(configuration, palette)?;
   let Ok(asked) = requested_section(rows);
@@ -67,7 +66,10 @@ fn head(configuration: &Configuration) -> Result<[String; 20], Never> {
   ])
 }
 
-fn colors(configuration: &Configuration, palette: &Palette) -> Result<Vec<String>, color::Short> {
+fn colors(
+  configuration: &Configuration,
+  palette: &Palette,
+) -> Result<Vec<String>, console_core_color::Short> {
   configuration
     .color
     .iter()
@@ -76,7 +78,7 @@ fn colors(configuration: &Configuration, palette: &Palette) -> Result<Vec<String
 
       Ok(format!("| `{name}` | `#{color}` | {} |", declared.spent))
     })
-    .collect::<Result<Vec<String>, color::Short>>()
+    .collect::<Result<Vec<String>, console_core_color::Short>>()
 }
 
 fn requested_section(rows: &[Row]) -> Result<impl Iterator<Item = String> + '_, Never> {
@@ -119,12 +121,14 @@ fn sixteen(terminal: &Terminal) -> Result<impl Iterator<Item = String> + '_, Nev
 
       let Ok(bright) = terminal.slot(Shade::Bright, slot);
 
-      let Ok(normal_ratio) = color::contrast(Ansi(normal), Ground(&terminal.background));
+      let Ok(normal_ratio) =
+        console_core_color::contrast(Ansi(normal), Ground(&terminal.background));
       let Ok(normal_lightness_contrast) =
-        color::lightness_contrast(Ansi(normal), Ground(&terminal.background));
-      let Ok(bright_ratio) = color::contrast(Ansi(bright), Ground(&terminal.background));
+        console_core_color::lightness_contrast(Ansi(normal), Ground(&terminal.background));
+      let Ok(bright_ratio) =
+        console_core_color::contrast(Ansi(bright), Ground(&terminal.background));
       let Ok(bright_lightness_contrast) =
-        color::lightness_contrast(Ansi(bright), Ground(&terminal.background));
+        console_core_color::lightness_contrast(Ansi(bright), Ground(&terminal.background));
 
       format!(
         "| {slot} | `#{normal}` | {normal_ratio:.2}:1 | {normal_lightness_contrast:.1} \

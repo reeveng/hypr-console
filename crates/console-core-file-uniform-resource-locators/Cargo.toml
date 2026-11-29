@@ -1,0 +1,17 @@
+[package]
+name = "console-core-file-uniform-resource-locators"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "console_core_file_uniform_resource_locators"
+path = "src/lib.rs"
+
+[dependencies]
+console-core-never.workspace = true
+console-core-percent-decoding.workspace = true
+
+[lints]
+workspace = true

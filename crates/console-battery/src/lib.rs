@@ -33,17 +33,21 @@
 //!
 //! Nothing here reads a clock or raises anything. What is decided and what is
 //! done are kept apart as everywhere else here: this says what a reading has
-//! come to, the `console-battery` program in `console-settings` is what does
+//! come to, the `console-battery` program in `console-application-settings` is what does
 //! it, and `bar-say battery` is the one thing on the machine reading the
 //! battery at all.
 
-use console_core_arguments::Subcommand;
 use console_core_never::Never;
 use console_core_words::Words;
 
 pub mod charge_limit;
-mod power;
-pub use power::{PowerSource, power_source};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PowerSource {
+  WithoutBattery,
+  OnBattery,
+  PluggedIn,
+}
 
 const NOTHING_SAID: &str = "";
 
@@ -70,20 +74,6 @@ pub enum Step {
     about = "say the machine is stopping, wait, and stop it"
   )]
   Protect,
-}
-
-impl Subcommand for Step {
-  fn variants() -> Result<impl Iterator<Item = Self>, Never> {
-    Ok(Step::VARIANTS.iter().copied())
-  }
-
-  fn spelling(self) -> Result<&'static str, Never> {
-    self.word()
-  }
-
-  fn about(self) -> Result<&'static str, Never> {
-    Step::about(self)
-  }
 }
 
 pub const EVERY: [Step; 3] = [Step::Low, Step::Lower, Step::Protect];
@@ -144,6 +134,12 @@ impl Default for Levels {
 
 pub const NEVER: i32 = 0;
 
+pub struct UnreadLevel<'a> {
+  pub key: &'a str,
+  pub value: &'a str,
+  pub fault: std::num::ParseIntError,
+}
+
 impl Levels {
   pub fn at(self, step: Step) -> Result<i32, Never> {
     Ok(match step {
@@ -184,7 +180,14 @@ impl Levels {
   }
 
   pub fn read(said: &str) -> Result<Self, Never> {
-    let settings = console_defaults::read(said)?;
+    Self::read_reporting(said, |_fault| {})
+  }
+
+  pub fn read_reporting(
+    said: &str,
+    mut report: impl FnMut(UnreadLevel<'_>),
+  ) -> Result<Self, Never> {
+    let settings = console_core_initialization_files::assignments(said)?;
     let mut levels = Levels::default();
 
     for step in EVERY {
@@ -199,7 +202,7 @@ impl Levels {
       let level = match value.parse() {
         Ok(level) => level,
         Err(fault) => {
-          eprintln!("console-battery: {key}: {value:?}: {fault}");
+          report(UnreadLevel { key, value, fault });
 
           continue;
         }
@@ -215,36 +218,6 @@ impl Levels {
     levels.sane()
   }
 
-  pub fn here() -> Result<Self, Never> {
-    let at = console_defaults::where_()?;
-
-    let said =
-      match at.map(|settings_path| console_core_atomic_writes::text_or_empty(&settings_path)) {
-        Some(Ok(said)) => said,
-        None => String::new(),
-        Some(Err(fault)) => {
-          eprintln!("console-battery: {fault}");
-
-          String::new()
-        }
-      };
-
-    Levels::read(&said)
-  }
-
-  pub fn set(self, step: Step, level: i32) -> Result<Self, Never> {
-    let moved = self.with(step, level)?;
-    let key = step.key()?;
-    let at = moved.at(step)?;
-
-    console_defaults::set(console_defaults::Setting {
-      key,
-      value: &at.to_string(),
-    })?;
-
-    Ok(moved)
-  }
-
   pub fn step_at(self, charge: i32) -> Result<Option<Step>, Never> {
     for step in EVERY.into_iter().rev() {
       let level = self.at(step)?;
@@ -258,12 +231,6 @@ impl Levels {
     Ok(None)
   }
 }
-
-pub const SUPPLIES: &str = "/sys/class/power_supply";
-
-pub const MAINS: &str = "Mains";
-
-pub const BATTERY: &str = "Battery";
 
 pub const CHARGING: &str = "Charging";
 
@@ -288,75 +255,6 @@ impl Mains {
       _nothing_said_about_a_cable => Mains::NothingToAsk,
     })
   }
-}
-
-pub fn mains() -> Result<Mains, Never> {
-  let supplies = match std::fs::read_dir(SUPPLIES) {
-    Ok(supplies) => supplies,
-    Err(_this_machine_says_nothing_about_its_supplies) => return Ok(Mains::NothingToAsk),
-  };
-  let mut found = Mains::NothingToAsk;
-
-  for supply in supplies.flatten() {
-    let at = supply.path();
-
-    let kind = match std::fs::read_to_string(at.join("type")) {
-      Ok(kind) => kind,
-      Err(_not_a_supply_that_says_what_it_is) => continue,
-    };
-
-    match ::core::primitive::bool::then_some(kind.trim() == MAINS, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => continue,
-    }
-
-    let online = match std::fs::read_to_string(at.join("online")) {
-      Ok(online) => online,
-      Err(_a_mains_supply_that_will_not_say) => continue,
-    };
-
-    match online.trim() {
-      "1" => return Ok(Mains::On),
-      _not_this_one => found = Mains::Off,
-    }
-  }
-
-  Ok(found)
-}
-
-pub fn charge() -> Result<String, Never> {
-  let Ok(mains) = mains();
-  let Ok(cable) = mains.word();
-
-  let supplies = match std::fs::read_dir(SUPPLIES) {
-    Ok(supplies) => supplies,
-    Err(_unreadable) => return Ok(String::new()),
-  };
-
-  let found = supplies
-    .flatten()
-    .map(|supply| supply.path())
-    .filter(|at| {
-      at.file_name()
-        .is_some_and(|name| name.as_encoded_bytes().starts_with(b"BAT"))
-    })
-    .filter_map(|at| {
-      let (capacity, status) = match (
-        std::fs::read_to_string(at.join("capacity")),
-        std::fs::read_to_string(at.join("status")),
-      ) {
-        (Ok(capacity), Ok(status)) => (capacity, status),
-        (Err(_unreadable), _) | (_, Err(_unreadable)) => return None,
-      };
-
-      Some(format!("{} {cable} {}", capacity.trim(), status.trim()))
-    })
-    .next();
-
-  Ok(match found {
-    Some(said) => said,
-    None => String::new(),
-  })
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -410,14 +308,11 @@ impl Charge {
 
   pub fn of(said: &str) -> Result<Self, Never> {
     let mut words = said.split_whitespace();
-    let percent = words.next().and_then(|word| match word.parse() {
-      Ok(percent) => Some(percent),
-      Err(fault) => {
-        eprintln!("console-battery: the battery said {word:?}: {fault}");
-
-        None
-      }
-    });
+    let percent = match words.next().map(str::parse) {
+      Some(Ok(reading)) => Some(reading),
+      Some(Err(_invalid_reading)) => None,
+      None => None,
+    };
 
     let cable = match words.next() {
       Some(cable) => cable,
@@ -467,10 +362,8 @@ impl Action {
       }
     }
   }
-}
 
-impl Subcommand for Action {
-  fn variants() -> Result<impl Iterator<Item = Self>, Never> {
+  pub fn variants() -> Result<impl Iterator<Item = Self>, Never> {
     Ok(
       EVERY
         .into_iter()
@@ -479,11 +372,7 @@ impl Subcommand for Action {
     )
   }
 
-  fn spelling(self) -> Result<&'static str, Never> {
-    self.word()
-  }
-
-  fn about(self) -> Result<&'static str, Never> {
+  pub fn about(self) -> Result<&'static str, Never> {
     match self {
       Self::Configured(step) => step.about(),
       Self::Emergency => Ok("put the machine to sleep when it is unplugged at 1% or less"),

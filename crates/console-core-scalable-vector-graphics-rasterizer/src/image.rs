@@ -94,9 +94,8 @@ fn render_vector(
 #[cfg(feature = "raster-images")]
 mod raster_images {
   use super::{ImageKind, Never, Pixmap, PixmapMut, Transform};
-  use crate::OptionLog;
   use console_core_path_rasterizer::{FilterQuality, IntSize, Paint, Pattern, SpreadMode};
-  use console_core_raster_image_decoding::{self as raster, DecodeMode, Format};
+  use console_core_raster_image_decoding::{DecodeMode, Format};
   use console_core_scalable_vector_graphics::ImageRendering;
 
   fn decode_raster(image: &ImageKind) -> Result<Option<Pixmap>, Never> {
@@ -107,14 +106,16 @@ mod raster_images {
       ImageKind::GIF(data) => (Format::Gif, data),
       ImageKind::WEBP(data) => (Format::Webp, data),
     };
-    let decoded = raster::decoded(format, data, DecodeMode::Embedded).ok();
-    let Ok(name) = format.says();
-    let picture = match decoded
-      .log_none(|| console_core_logging::warn!("Failed to decode a {} image.", name))
-    {
-      Some(picture) => picture,
-      None => return Ok(None),
-    };
+    let picture =
+      match console_core_raster_image_decoding::decoded(format, data, DecodeMode::Embedded) {
+        Ok(picture) => picture,
+        Err(fault) => {
+          let Ok(name) = format.says();
+          console_core_logging::warn!("Failed to decode a {name} image: {fault}");
+
+          return Ok(None);
+        }
+      };
     let Ok(dimensions) = IntSize::from_wh(picture.size.width, picture.size.height);
     let size = match dimensions {
       Some(size) => size,
@@ -167,28 +168,41 @@ mod raster_images {
     use std::sync::Arc;
 
     #[test]
+    #[cfg_attr(
+      dylint_lib = "explicit081_no_shared_ownership",
+      expect(
+        explicit081_no_shared_ownership,
+        reason = "test fixtures use the same Arc-backed byte storage as embedded SVG images"
+      )
+    )]
     fn embedded_images_use_stored_dimensions_and_premultiplied_alpha() -> Result<(), &'static str>
     {
-      let image = ImageKind::GIF(Arc::new(
-        include_bytes!("../../console-core-gif-files/tests/pictures/placed.gif").to_vec(),
+      let gif_fixture = ImageKind::GIF(Arc::new(
+        include_bytes!(
+          "../../console-core-graphics-interchange-format-files/tests/pictures/placed.gif"
+        )
+        .to_vec(),
       ));
-      let Ok(decoded_gif) = decode_raster(&image);
+      let Ok(decoded_gif) = decode_raster(&gif_fixture);
       let gif = decoded_gif.ok_or("GIF")?;
       assert_eq!(gif.width(), Ok(10));
       assert_eq!(gif.height(), Ok(6));
 
-      let image = ImageKind::JPEG(Arc::new(
-        include_bytes!("../../console-core-jpeg-files/tests/pictures/turned.jpg").to_vec(),
+      let jpeg_fixture = ImageKind::JPEG(Arc::new(
+        include_bytes!(
+          "../../console-core-joint-photographic-experts-group-files/tests/pictures/turned.jpg"
+        )
+        .to_vec(),
       ));
-      let Ok(decoded_jpeg) = decode_raster(&image);
+      let Ok(decoded_jpeg) = decode_raster(&jpeg_fixture);
       let jpeg = decoded_jpeg.ok_or("JPEG")?;
       assert_eq!(jpeg.width(), Ok(75));
       assert_eq!(jpeg.height(), Ok(53));
 
-      let image = ImageKind::WEBP(Arc::new(
+      let webp_fixture = ImageKind::WEBP(Arc::new(
         include_bytes!("../../console-core-webp-files/tests/pictures/alpha.webp").to_vec(),
       ));
-      let Ok(decoded_webp) = decode_raster(&image);
+      let Ok(decoded_webp) = decode_raster(&webp_fixture);
       let webp = decoded_webp.ok_or("WEBP")?;
       let straight = include_bytes!("../../console-core-webp-files/tests/pictures/alpha.rgba");
       let Ok(pixels) = webp.data();

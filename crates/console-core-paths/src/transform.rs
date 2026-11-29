@@ -1,8 +1,7 @@
 use crate::{NonZeroRect, Point};
+use console_core_geometry::AffineTransform;
 use console_core_never::Never;
 use console_core_number_conversion::nearest_f32_from_f64;
-use console_core_point::Point as Coordinates;
-use console_core_transform::AffineTransform;
 
 use crate::scalar::{SCALAR_NEARLY_ZERO, Scalar};
 
@@ -699,7 +698,7 @@ fn concat(a: Transform, b: Transform) -> Result<Transform, Never> {
     0.0,
   ]);
   let rounded_column = |column: Point| {
-    let Ok(wide) = widened.apply_linear(Coordinates {
+    let Ok(wide) = widened.apply_linear(console_core_geometry::Point {
       x: f64::from(column.x),
       y: f64::from(column.y),
     });

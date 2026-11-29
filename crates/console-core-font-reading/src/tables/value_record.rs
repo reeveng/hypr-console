@@ -3,7 +3,7 @@
 use console_core_integer_sets::Presence;
 use console_core_never::Never;
 use font_types::Nullable;
-use types::{BigEndian, F2Dot14, FixedSize, Offset16};
+use font_types::{BigEndian, F2Dot14, FixedSize, Offset16};
 
 use super::ValueFormat;
 use crate::{

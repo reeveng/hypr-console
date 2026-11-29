@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::io::{Read, Seek};
 
-use console_core_mpeg_audio_frames::{FrameTiming, frame_timing};
+use console_core_moving_picture_experts_group_audio_frames::{FrameTiming, frame_timing};
 
 use crate::Contents;
 use crate::bytes::Source;

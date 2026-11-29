@@ -4,8 +4,8 @@
 //! The screen is what every frame is drawn into, so it is the picture's size
 //! even where the first frame is smaller.
 
+use console_core_geometry::Size;
 use console_core_never::Never;
-use console_core_size::Size;
 
 use crate::{Signature, SizeError, signature, two};
 

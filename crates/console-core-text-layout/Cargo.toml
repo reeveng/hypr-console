@@ -17,7 +17,7 @@ console-core-localization.workspace = true
 console-core-geometry.workspace = true
 console-core-path-rasterizer.workspace = true
 console-core-picture-scaling.workspace = true
-console-core-png-files.workspace = true
+console-core-portable-network-graphics-files.workspace = true
 fontdb = { package = "console-core-font-database", path = "../console-core-font-database", default-features = false, features = ["memmap", "std"] }
 harfrust = { package = "console-core-text-shaping", path = "../console-core-text-shaping", version = "0.12.0", default-features = false, features = ["std"] }
 console-core-logging = { workspace = true, features = ["std"] }

@@ -35,6 +35,11 @@ fn served(events: Receiver<u8>) -> u8 {
 }
 
 fn main() {
+    drop(awaited());
     let (_, events) = std::sync::mpsc::channel();
     let _ = (counted_down(3), walked(vec![1, 2]), stepped(3), served(events));
+}
+
+async fn awaited() -> u8 {
+    std::future::ready(1_u8).await
 }

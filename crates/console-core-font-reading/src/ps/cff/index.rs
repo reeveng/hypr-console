@@ -6,8 +6,8 @@ use super::CffVersion;
 use crate::codegen_prelude::*;
 use crate::ps::error::Error;
 
-#[doc(inline)]
-pub use super::{v1::Index as Index1, v2::Index as Index2};
+pub type Index1<'a> = super::v1::Index<'a>;
+pub type Index2<'a> = super::v2::Index<'a>;
 
 #[derive(Clone, Default)]
 pub enum Index<'a> {

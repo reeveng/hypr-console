@@ -8,7 +8,6 @@ use std::thread;
 use std::time::Duration;
 
 use console_core_bytes::Bytes;
-use console_core_external_programs::Program as ExternalProgram;
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
 use console_program_contract::{
@@ -262,7 +261,8 @@ fn an_unsubscribed_timer_never_fires() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn a_failed_effect_delivers_its_reply_at_the_scripted_time() -> Result<(), Box<dyn Error>> {
-  let Ok(command) = Command::external(ExternalProgram::Curl, &["a search"]);
+  let Ok(command) =
+    Command::external(console_core_external_programs::Program::Curl, &["a search"]);
   let answer = Answer {
     job: None,
     command: command.clone(),
@@ -539,7 +539,8 @@ fn a_zero_interval_timer_fails_instead_of_spinning() {
 
 #[test]
 fn initialization_replies_are_delivered_before_opening() -> Result<(), Box<dyn Error>> {
-  let Ok(command) = Command::external(ExternalProgram::Curl, &["a search"]);
+  let Ok(command) =
+    Command::external(console_core_external_programs::Program::Curl, &["a search"]);
   let answer = Answer {
     job: None,
     command: command.clone(),
@@ -682,7 +683,7 @@ impl TransitionExecutor<Program> for Failing {
 
 #[test]
 fn a_transition_failure_still_cleans_up_outstanding_jobs() -> Result<(), Box<dyn Error>> {
-  let Ok(command) = Command::external(ExternalProgram::Curl, &[]);
+  let Ok(command) = Command::external(console_core_external_programs::Program::Curl, &[]);
   let job = Task {
     owner: JobOwner("test"),
     id: JobId(1),
@@ -723,9 +724,9 @@ fn a_transition_failure_still_cleans_up_outstanding_jobs() -> Result<(), Box<dyn
 }
 
 #[test]
-fn a_duplicate_reply_cannot_settle_a_new_fork_with_the_same_job_key() -> Result<(), Box<dyn Error>>
-{
-  let Ok(command) = Command::external(ExternalProgram::True, &[]);
+fn a_late_reply_from_an_interrupted_fork_cannot_settle_its_replacement()
+-> Result<(), Box<dyn Error>> {
+  let Ok(command) = Command::external(console_core_external_programs::Program::True, &[]);
   let job = Task {
     owner: JobOwner("test"),
     id: JobId(1),
@@ -745,6 +746,12 @@ fn a_duplicate_reply_cannot_settle_a_new_fork_with_the_same_job_key() -> Result<
     output: "current".to_string(),
     ..original.clone()
   };
+  let interrupted = Answer {
+    output: String::new(),
+    status: ExitStatus::Interrupt,
+    ..original.clone()
+  };
+  let stop = Effect::Interrupt(job);
   let rules = Rules {
     initialized: vec![effect.clone()],
     ..Rules::default()
@@ -754,14 +761,18 @@ fn a_duplicate_reply_cannot_settle_a_new_fork_with_the_same_job_key() -> Result<
       effect: effect.clone(),
       replies: vec![
         After {
-          delay: Duration::from_secs(1),
-          event: Event::Replied(original.clone()),
+          delay: Duration::from_secs(2),
+          event: Event::Replied(interrupted.clone()),
         },
         After {
-          delay: Duration::from_secs(3),
-          event: Event::Replied(original.clone()),
+          delay: Duration::from_secs(4),
+          event: Event::Replied(original),
         },
       ],
+    },
+    Expected {
+      effect: stop.clone(),
+      replies: Vec::new(),
     },
     Expected {
       effect: effect.clone(),
@@ -772,21 +783,34 @@ fn a_duplicate_reply_cannot_settle_a_new_fork_with_the_same_job_key() -> Result<
     },
   ];
   let Ok(mut world) = Simulation::<Request, Work>::new(script, Subscribed::Yes);
-  world.schedule(
-    Duration::from_secs(2),
-    Wake::Event(Event::Custom(Request::Effects(vec![effect]))),
-  )?;
-  world.schedule(
-    Duration::from_secs(3),
-    Wake::Event(Event::Replied(current.clone())),
-  )?;
-  world.schedule(Duration::from_secs(5), Wake::Disconnected)?;
+  schedule_fork_replacement(&mut world, stop, effect, current.clone())?;
 
   let completed = execute::<Program, _>(&rules, &mut world, Limit::Turns(12))?;
-  assert_eq!(completed.state.answers, [original, current]);
+  assert_eq!(completed.state.answers, [interrupted, current]);
   world.finish()?;
 
   Ok(())
+}
+
+fn schedule_fork_replacement(
+  world: &mut Simulation<Request, Work>,
+  interrupt: Effect<Work>,
+  replacement: Effect<Work>,
+  unattributed: Answer,
+) -> Result<(), SimulationError> {
+  world.schedule(
+    Duration::from_secs(1),
+    Wake::Event(Event::Custom(Request::Effects(vec![interrupt]))),
+  )?;
+  world.schedule(
+    Duration::from_secs(3),
+    Wake::Event(Event::Custom(Request::Effects(vec![replacement]))),
+  )?;
+  world.schedule(
+    Duration::from_secs(4),
+    Wake::Event(Event::Replied(unattributed)),
+  )?;
+  world.schedule(Duration::from_secs(6), Wake::Disconnected)
 }
 
 struct Backwards(Cell<u32>);

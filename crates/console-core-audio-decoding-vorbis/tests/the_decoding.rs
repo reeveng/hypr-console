@@ -18,7 +18,7 @@ use console_core_audio_decoding_vorbis::VorbisDecoder;
 
 type Failure = Box<dyn std::error::Error>;
 
-use console_core_checksums::fnv1a::{self, OFFSET64 as OFFSET};
+use console_core_checksums::fnv1a::{self, OFFSET64};
 use console_core_never::Never;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -62,7 +62,7 @@ fn decode(stream: &[u8]) -> Result<Decoded, Failure> {
   let mut held = Decoded {
     packets: 0,
     frames: 0,
-    digest: OFFSET,
+    digest: OFFSET64,
   };
   let packets = Packets { reader };
 

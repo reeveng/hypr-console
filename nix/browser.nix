@@ -14,7 +14,7 @@ rustPlatform.buildRustPackage {
   buildFeatures = [ "console-application-browser/checks" ];
   cargoBuildFlags = [ "-p" "console-application-browser" ];
   doCheck = false;
-  RUSTC_BOOTSTRAP = "console_core_path_rasterizer,console_operating_system_linux";
+  RUSTC_BOOTSTRAP = "console_core_path_rasterizer,console_core_single_instruction_multiple_data,console_operating_system_linux";
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C target-cpu=x86-64";
 
   postInstall = ''

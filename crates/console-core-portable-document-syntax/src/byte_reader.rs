@@ -6,7 +6,7 @@ use core::ops::Range;
 pub struct Reader<'a> {
   pub data: &'a [u8],
 
-  pub offset: ::console_core_api_compatibility::NativeSize,
+  pub offset: ::console_core_application_programming_interface_compatibility::NativeSize,
 }
 
 impl<'a> Reader<'a> {
@@ -18,7 +18,7 @@ impl<'a> Reader<'a> {
   #[inline]
   pub fn new_with(
     data: &'a [u8],
-    offset: ::console_core_api_compatibility::NativeSize,
+    offset: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<Self, console_core_never::Never> {
     Ok(Self { data, offset })
   }
@@ -43,7 +43,7 @@ impl<'a> Reader<'a> {
   #[inline]
   pub fn jump(
     &mut self,
-    offset: ::console_core_api_compatibility::NativeSize,
+    offset: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<(), console_core_never::Never> {
     self.offset = offset;
 
@@ -62,8 +62,10 @@ impl<'a> Reader<'a> {
   )]
   pub fn len(
     &self,
-  ) -> core::result::Result<::console_core_api_compatibility::NativeSize, console_core_never::Never>
-  {
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    console_core_never::Never,
+  > {
     Ok(self.data.len())
   }
 
@@ -80,7 +82,7 @@ impl<'a> Reader<'a> {
   #[inline]
   pub fn range(
     &self,
-    range: Range<::console_core_api_compatibility::NativeSize>,
+    range: Range<::console_core_application_programming_interface_compatibility::NativeSize>,
   ) -> core::result::Result<Option<&'a [u8]>, console_core_never::Never> {
     Ok(self.data.get(range))
   }
@@ -88,8 +90,10 @@ impl<'a> Reader<'a> {
   #[inline]
   pub fn offset(
     &self,
-  ) -> core::result::Result<::console_core_api_compatibility::NativeSize, console_core_never::Never>
-  {
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    console_core_never::Never,
+  > {
     Ok(self.offset)
   }
 
@@ -100,7 +104,7 @@ impl<'a> Reader<'a> {
   #[inline]
   pub fn read_bytes(
     &mut self,
-    len: ::console_core_api_compatibility::NativeSize,
+    len: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<Option<&'a [u8]>, console_core_never::Never> {
     let Ok(explicit_value) = self.peek_bytes(len);
     let v = match explicit_value {
@@ -131,7 +135,7 @@ impl<'a> Reader<'a> {
   #[inline]
   pub fn skip_bytes(
     &mut self,
-    len: ::console_core_api_compatibility::NativeSize,
+    len: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<Option<()>, console_core_never::Never> {
     let Ok(bytes) = self.read_bytes(len);
 
@@ -141,7 +145,7 @@ impl<'a> Reader<'a> {
   #[inline]
   pub fn peek_bytes(
     &self,
-    len: ::console_core_api_compatibility::NativeSize,
+    len: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<Option<&'a [u8]>, console_core_never::Never> {
     Ok(
       self

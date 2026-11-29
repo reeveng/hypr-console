@@ -1,6 +1,9 @@
 //! Data structures useful for font work.
 
-pub use console_core_integer_sets as int_set;
+pub mod int_set {
+  pub use console_core_integer_sets::*;
+}
+
 pub use int_set::IntSet;
 pub use int_set::U32Set;
 

@@ -5,10 +5,10 @@
 //! ffmpeg's muxer nor any tool packaged here will write the durations this
 //! needs, so the container is written out here. It is a header and a loop.
 
+use console_core_geometry::Size;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_core_size::Size;
 
 use crate::Unpainted;
 

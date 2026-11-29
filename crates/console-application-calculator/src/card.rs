@@ -13,12 +13,13 @@
 //! a swipe across the number, which a pad cannot make, so backspace takes the
 //! place beside equals that the wide nought had.
 
+use console_application_calculator_configuration::Format;
 use console_core_arguments::{Command, Operands};
 use console_core_never::Never;
 use console_core_state_machine::{Machine, Queue};
-use console_panel::card::{Card, Door};
-use console_panel::icons::Icon;
-use console_panel::page::{
+use console_panel_user_interface::card::{Card, Door};
+use console_panel_user_interface::icons::Icon;
+use console_panel_user_interface::page::{
   Active, Alignment, ButtonPress, ButtonStyle, Headline, Page, Picture, Row, Rows, Showing,
 };
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -152,13 +153,17 @@ pub fn door(_argv: &[String]) -> Result<Door, Never> {
 }
 
 pub fn card(_argv: &[String]) -> Result<Card, Never> {
+  card_with_format(Format::Decimal)
+}
+
+pub fn card_with_format(format: Format) -> Result<Card, Never> {
   let Ok(held) = Keypad::new();
 
   Card::new(move || {
-    let Ok(initial) = rows_for(&held, Sum::default());
+    let Ok(initial) = rows_for(&held, Sum::default(), format);
     let reading = held.clone();
     let Ok(rows) = Rows::computed(move || {
-      let Ok(rows) = rows(&reading);
+      let Ok(rows) = rows(&reading, format);
 
       rows
     });
@@ -177,18 +182,18 @@ fn press(held: &Keypad, key: Key, showing: &dyn Showing) -> Result<(), Never> {
   Ok(())
 }
 
-fn rows(held: &Keypad) -> Result<Vec<Row>, Never> {
+fn rows(held: &Keypad, format: Format) -> Result<Vec<Row>, Never> {
   let sum = {
     let Ok(current) = held.held();
 
     current.clone()
   };
 
-  rows_for(held, sum)
+  rows_for(held, sum, format)
 }
 
-fn rows_for(held: &Keypad, sum: Sum) -> Result<Vec<Row>, Never> {
-  let Ok(shown) = sum.shown();
+fn rows_for(held: &Keypad, sum: Sum, format: Format) -> Result<Vec<Row>, Never> {
+  let Ok(shown) = sum.shown_in(format);
   let Ok(above) = sum.above();
   let Ok(lit) = sum.lit();
   let Ok(number) = Row::headline(
@@ -252,8 +257,8 @@ fn rows_for(held: &Keypad, sum: Sum) -> Result<Vec<Row>, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_panel::card::Finalizer;
-  use console_panel::page::Nowhere;
+  use console_panel_user_interface::card::Finalizer;
+  use console_panel_user_interface::page::Nowhere;
 
   type Failure = Box<dyn std::error::Error>;
 

@@ -12,9 +12,9 @@ use console_core_never::Never;
 use console_core_number_conversion::toward_zero_u32;
 use console_input_key_symbols::Keysym;
 use console_input_text::{TextField, Typed};
-use console_panel::ui::painting::{self, Frame};
-use console_panel::ui::shapes::{Clip, Edge, Line, Shape};
-use console_panel::ui::surface::KeyPress;
+use console_panel_user_interface::ui::painting::{self, Frame};
+use console_panel_user_interface::ui::shapes::{Clip, Edge, Line, Shape};
+use console_panel_user_interface::ui::surface::KeyPress;
 
 use crate::download_catalog::{Catalog, FileAction, Matches, Record};
 use crate::downloads::{self, Id};

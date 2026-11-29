@@ -9,11 +9,23 @@ license.workspace = true
 name = "console_program_runtime"
 path = "src/lib.rs"
 
+[features]
+default = ["programs"]
+programs = ["dep:console-program-contract", "dep:console-core-iteration", "console-core-state-machine/std"]
+
+[[test]]
+name = "the_commands"
+required-features = ["programs"]
+
+[[test]]
+name = "the_simulation"
+required-features = ["programs"]
+
 [dependencies]
-console-program-contract.workspace = true
-console-core-iteration.workspace = true
+console-program-contract = { workspace = true, optional = true }
+console-core-iteration = { workspace = true, optional = true }
 console-core-never.workspace = true
-console-core-state-machine.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 
 [dev-dependencies]
 console-core-bytes = { workspace = true, features = ["alloc"] }

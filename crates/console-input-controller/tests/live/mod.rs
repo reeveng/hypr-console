@@ -24,12 +24,13 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use console_core_never::Never;
-use console_input_event_devices::{Device, EventType, InputEvent};
+use console_input_event_devices::{EventType, InputEvent};
 use console_input_gamepad::capture::load_capture;
 use console_input_gamepad::devices::Devices;
 use console_input_gamepad::go::LegionGo;
 use console_input_gamepad::router::every_profile;
 use console_input_gamepad::uinput::Uinput;
+use console_operating_system_linux::input::Device;
 use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
 use console_waiting::clock::TestClock;
 use console_waiting::{Outcome, Ready, Schedule, until, until_handed, until_some};

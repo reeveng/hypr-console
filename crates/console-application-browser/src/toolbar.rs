@@ -15,14 +15,16 @@ use console_core_number_conversion::fitted;
 use console_core_web_engine::DownloadState;
 use console_input_key_symbols::Keysym;
 use console_input_text::{InputDeletion, TextField};
-use console_panel::strip::{TabFace, Tabs};
-use console_panel::ui::painting::{self, Frame, Run};
-use console_panel::ui::shapes::{Edge, Line, Panel, Round, Shape, Text, hover_indicator};
-use console_panel::ui::surface::{
+use console_panel_user_interface::strip::{TabFace, Tabs};
+use console_panel_user_interface::ui::painting::{self, Frame, Run};
+use console_panel_user_interface::ui::shapes::{
+  Edge, Line, Panel, Round, Shape, Text, hover_indicator,
+};
+use console_panel_user_interface::ui::surface::{
   Composition, Hover, InputContent, KeyPress, PointerCursor, RepaintHover, Surrounding,
   TextInputChange, TextInputState,
 };
-use console_panel::ui::{field, marks, strip, theme};
+use console_panel_user_interface::ui::{field, marks, strip, theme};
 
 use crate::reader::{Mode, TextSize};
 use crate::renderer::Renderer;
@@ -1180,7 +1182,7 @@ impl Toolbar {
 
     match target {
       Some(HoverTarget::Chrome(_, area)) => {
-        let Ok(size) = console_panel::canvas::AreaLayout::pixel_size(area);
+        let Ok(size) = console_panel_user_interface::canvas::AreaLayout::pixel_size(area);
         let Ok(indicator) =
           hover_indicator(area.origin, size, (self.palette.pink, self.palette.night));
         shapes.extend(indicator);
@@ -1455,7 +1457,7 @@ impl Toolbar {
   ) -> Result<field::Field<'a>, Never> {
     let Ok(place) = self.at(Control::Address);
     Ok(field::Field {
-      area: console_panel::canvas::Area {
+      area: console_panel_user_interface::canvas::Area {
         origin: place.origin,
         size: place.size,
       },
@@ -1516,7 +1518,7 @@ struct TabBar {
 fn tab_bar(width: i32) -> Result<TabBar, Never> {
   let Ok(header) = strip::window_area(width);
   let Ok(close) = strip::close_area(header);
-  let Ok(right) = console_panel::ui::canvas::AreaLayout::right(header);
+  let Ok(right) = console_panel_user_interface::ui::canvas::AreaLayout::right(header);
   let size = 34.min(
     width
       .saturating_sub(BROWSER_MARGIN.saturating_mul(2))

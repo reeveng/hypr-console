@@ -2,7 +2,7 @@ use console_core_bytes::Bytes;
 use harfrust::Shaper;
 use skrifa::raw::ReadError;
 #[cfg(feature = "monospace_fallback")]
-use skrifa::raw::TableProvider as _;
+use skrifa::raw::TableProvider;
 use skrifa::{metrics::Metrics, prelude::*};
 
 pub use skrifa;

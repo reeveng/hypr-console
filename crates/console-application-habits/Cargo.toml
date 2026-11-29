@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 console-applications.workspace = true
 console-compositor.workspace = true
+console-concurrency.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-bounded-reads.workspace = true
 console-core-color.workspace = true
@@ -21,9 +22,11 @@ console-core-geometry.workspace = true
 console-core-iteration.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
+console-core-parallel-execution.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-places.workspace = true
-console-panel.workspace = true
+console-core-state-machine.workspace = true
+console-panel-user-interface.workspace = true
 console-wayland = { path = "../console-wayland" }
 rustix.workspace = true
 serde = { version = "1", features = ["derive"] }

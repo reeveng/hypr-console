@@ -58,7 +58,7 @@
 //! pass, so a wake that was the compositor's read a pipe no one had written
 //! to and waited there for a byte that was not coming -- a daemon that stops
 //! answering the first time two things happen in the wrong order. It is
-//! `console_waiting::latch` now, where the reason lives beside the `unsafe`
+//! `console_operating_system_linux::latch` now, where the reason lives beside the `unsafe`
 //! and the bar is the second caller.
 //!
 //! **The file is written every time what is held changes.** The panel and the
@@ -225,7 +225,7 @@ enum Ended {
 }
 
 fn spawn_listener(hearing: Receiver) -> Result<Queue, Cannot> {
-  let woken = console_waiting::latch::pipe().map_err(Cannot::Pipe)?;
+  let woken = console_operating_system_linux::latch::pipe().map_err(Cannot::Pipe)?;
   let (reading, writing) = (woken.waiting, woken.saying);
   let Ok(capacity) = console_core_number_conversion::index(QUEUE_CAPACITY);
   let (carrying, heard) = mpsc::sync_channel(capacity);
@@ -535,7 +535,7 @@ fn drain_queue(
   saying: &Sender,
   waiting: &mut Vec<Waiting>,
 ) -> Result<Ended, Never> {
-  let Ok(()) = console_waiting::latch::drain(&queue.woken);
+  let Ok(()) = console_operating_system_linux::latch::drain(&queue.woken);
 
   for _slot in 0..QUEUE_CAPACITY {
     let message = match queue.heard.try_recv() {

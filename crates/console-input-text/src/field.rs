@@ -79,7 +79,7 @@ pub enum Typed {
 
 impl TextField {
   pub fn holding(text: &str) -> Result<Self, Never> {
-    let Ok(caret) = boundaries::count(text);
+    let Ok(caret) = boundaries::grapheme_count(text);
 
     Ok(TextField {
       text: text.to_string(),
@@ -98,7 +98,7 @@ impl TextField {
   }
 
   pub fn letters(&self) -> Result<u32, Never> {
-    boundaries::count(&self.text)
+    boundaries::grapheme_count(&self.text)
   }
 
   pub fn before_caret(&self) -> Result<&str, Never> {

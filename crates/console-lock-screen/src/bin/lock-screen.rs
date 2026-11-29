@@ -27,10 +27,10 @@ use std::process::ExitCode;
 
 use console_core_color::palette::{self, Wearing, WearingError};
 use console_core_geometry::Point;
+use console_core_geometry::Size;
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_shapes::{Edge, Panel, Round, Shape};
-use console_core_size::Size;
 use console_core_state_machine::{Machine, Transition};
 use console_draw_painting::{Rendered, painter};
 use console_draw_surface::{Closed, Lock, Surface, SurfaceError, Unlocked};

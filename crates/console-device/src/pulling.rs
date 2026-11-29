@@ -214,7 +214,7 @@ mod tests {
   #[test]
   fn a_tree_with_uncommitted_work_in_it_is_refused_before_anything_is_fetched() {
     let Ok(arguments) = Named::of(Some("root@handheld"));
-    let Ok(dirty) = status(" M crates/console-panel/src/panel.rs\n");
+    let Ok(dirty) = status(" M crates/console-panel-user-interface/src/panel.rs\n");
     let Ok(said) = run::<Pull>(&arguments, &[Event::Opened, dirty]);
 
     let Ok(effects) = said.effects();

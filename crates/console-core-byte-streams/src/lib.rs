@@ -37,7 +37,7 @@ pub use bit::{
   BitReaderLtr, BitReaderRtl, BitStreamLtr, FiniteBitStream, FlagBit, ReadBitsLtr, ReadBitsRtl,
 };
 pub use buf_reader::BufReader;
-pub use console_core_checksums::Checksum as Monitor;
+pub use console_core_checksums::Checksum;
 pub use media_source_stream::{MediaSourceStream, MediaSourceStreamOptions};
 pub use monitor_stream::MonitorStream;
 pub use scoped_stream::ScopedStream;

@@ -23,7 +23,7 @@ impl<'a> BitReader<'a> {
   #[inline]
   pub fn new_with(
     data: &'a [u8],
-    cur_pos: ::console_core_api_compatibility::NativeSize,
+    cur_pos: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<Self, console_core_never::Never> {
     let Ok(position) = fixed_index(cur_pos);
     Ok(Self {
@@ -147,24 +147,30 @@ impl<'a> BitReader<'a> {
   #[inline]
   pub fn byte_pos(
     &self,
-  ) -> core::result::Result<::console_core_api_compatibility::NativeSize, console_core_never::Never>
-  {
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    console_core_never::Never,
+  > {
     index(self.cur_pos.wrapping_div(8))
   }
 
   #[inline]
   pub fn bit_pos(
     &self,
-  ) -> core::result::Result<::console_core_api_compatibility::NativeSize, console_core_never::Never>
-  {
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    console_core_never::Never,
+  > {
     index(self.cur_pos.wrapping_rem(8))
   }
 
   #[inline]
   pub fn cur_pos(
     &self,
-  ) -> core::result::Result<::console_core_api_compatibility::NativeSize, console_core_never::Never>
-  {
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    console_core_never::Never,
+  > {
     index(self.cur_pos)
   }
 
@@ -267,8 +273,10 @@ impl<'a> BitWriter<'a> {
   #[inline]
   pub fn cur_pos(
     &self,
-  ) -> core::result::Result<::console_core_api_compatibility::NativeSize, console_core_never::Never>
-  {
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    console_core_never::Never,
+  > {
     index(self.cur_pos)
   }
 
@@ -320,7 +328,7 @@ impl<'a> BitWriter<'a> {
   pub fn fill_bytes(
     &mut self,
     byte: u8,
-    count: ::console_core_api_compatibility::NativeSize,
+    count: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<Option<()>, console_core_never::Never> {
     match self.cur_pos.wrapping_rem(8) {
       0 => {}
@@ -378,7 +386,7 @@ impl<'a> BitChunks<'a> {
   pub fn new(
     data: &'a [u8],
     bit_size: u8,
-    chunk_len: ::console_core_api_compatibility::NativeSize,
+    chunk_len: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     match ::core::primitive::bool::then_some(!(1..=16).contains(&bit_size) || chunk_len == 0, ())
     {
@@ -437,7 +445,7 @@ impl BitChunk {
   )]
   pub fn new(
     val: u8,
-    count: ::console_core_api_compatibility::NativeSize,
+    count: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<Self, console_core_never::Never> {
     Ok(Self {
       bits: vec![
@@ -453,7 +461,7 @@ impl BitChunk {
   pub fn from_reader(
     bit_reader: &mut BitReader<'_>,
     bit_size: u8,
-    chunk_len: ::console_core_api_compatibility::NativeSize,
+    chunk_len: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     match ::core::primitive::bool::then_some(!(1..=16).contains(&bit_size) || chunk_len == 0, ())
     {

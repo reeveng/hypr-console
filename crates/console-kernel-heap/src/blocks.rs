@@ -3,7 +3,7 @@
 use core::alloc::Layout;
 use core::ptr::NonNull;
 
-use crate::{Bytes, HeapError};
+use crate::{ByteCount, HeapError};
 
 pub(crate) const UNIT: u64 = 16;
 
@@ -16,7 +16,7 @@ pub(crate) struct Region {
 #[derive(Clone, Copy)]
 #[repr(C, align(16))]
 pub(crate) struct Free {
-  pub(crate) bytes: Bytes,
+  pub(crate) bytes: ByteCount,
   pub(crate) next: Option<NonNull<Free>>,
 }
 
@@ -25,16 +25,16 @@ const _: [(); 16] = [(); core::mem::size_of::<Region>()];
 
 #[derive(Clone, Copy)]
 pub(crate) struct Request {
-  pub(crate) bytes: Bytes,
-  pub(crate) alignment: Bytes,
+  pub(crate) bytes: ByteCount,
+  pub(crate) alignment: ByteCount,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct Fit {
   pub(crate) at: NonNull<u8>,
-  pub(crate) bytes: Bytes,
-  pub(crate) before: Bytes,
-  pub(crate) after: Bytes,
+  pub(crate) bytes: ByteCount,
+  pub(crate) before: ByteCount,
+  pub(crate) after: ByteCount,
 }
 
 impl Request {
@@ -47,8 +47,8 @@ impl Request {
       .ok_or(HeapError::Overflow)?;
 
     Ok(Request {
-      bytes: Bytes(bytes),
-      alignment: Bytes(alignment.max(UNIT)),
+      bytes: ByteCount(bytes),
+      alignment: ByteCount(alignment.max(UNIT)),
     })
   }
 }
@@ -60,7 +60,7 @@ impl Request {
     reason = "a checked byte distance becomes the machine width only where a pointer is advanced within lent memory"
   )
 )]
-pub(crate) fn advance(at: NonNull<u8>, bytes: Bytes) -> Result<NonNull<u8>, HeapError> {
+pub(crate) fn advance(at: NonNull<u8>, bytes: ByteCount) -> Result<NonNull<u8>, HeapError> {
   let distance = usize::try_from(bytes.0).map_err(|_too_wide| HeapError::Overflow)?;
   let address = at.addr().checked_add(distance).ok_or(HeapError::Overflow)?;
   Ok(at.with_addr(address))
@@ -82,13 +82,13 @@ pub(crate) fn fit(
 
   match block.bytes.0.checked_sub(used) {
     Some(after) => {
-      let pointer = advance(at.cast(), Bytes(before))?;
+      let pointer = advance(at.cast(), ByteCount(before))?;
 
       Ok(Some(Fit {
         at: pointer,
         bytes: request.bytes,
-        before: Bytes(before),
-        after: Bytes(after),
+        before: ByteCount(before),
+        after: ByteCount(after),
       }))
     }
     None => Ok(None),
@@ -127,7 +127,7 @@ pub(crate) fn merge(
             .checked_add(following.bytes.0)
             .ok_or(HeapError::Overflow)?;
 
-          block.bytes = Bytes(joined);
+          block.bytes = ByteCount(joined);
           block.next = following.next;
         }
         core::cmp::Ordering::Less => {}
@@ -158,7 +158,7 @@ pub(crate) fn merge(
             .checked_add(preceding.bytes.0)
             .ok_or(HeapError::Overflow)?;
 
-          block.bytes = Bytes(joined);
+          block.bytes = ByteCount(joined);
         }
         core::cmp::Ordering::Less => {}
         core::cmp::Ordering::Greater => return Err(HeapError::Overlap),

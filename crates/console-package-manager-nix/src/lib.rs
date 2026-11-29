@@ -178,7 +178,16 @@ impl Profile {
   }
 }
 
-#[must_use]
+pub fn check_daemon_store() -> io::Result<()> {
+  let Ok(mut command) = Program::Nix.command();
+  let output = command
+    .args(["--store", "daemon", "store", "info"])
+    .output()?;
+  let _info = checked(output)?;
+
+  Ok(())
+}
+
 pub fn availability() -> Result<Installed, Never> {
   let Ok(name) = Program::Nix.name();
 

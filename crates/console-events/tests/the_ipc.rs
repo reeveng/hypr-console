@@ -2,13 +2,77 @@ mod fixture;
 pub mod pool;
 
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::AsFd;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::process::Command;
+use std::sync::mpsc::{TrySendError, sync_channel};
 use std::time::Instant;
 
 use console_events::ipc::{Reply, Trace};
-use console_events::serving::REQUEST_BYTES;
-use pool::{BEFORE_LONG, Failure, change, serve_at, socket};
+use console_events::serving::{self, REQUEST_BYTES};
+use console_events::sources::Subscribed;
+use console_operating_system_linux::latch;
+use console_program_lifetime::threads::{Cause, Exit, Fiber};
+use console_waiting::clock::TestClock;
+use pool::{BEFORE_LONG, Failure, change, serve_at, socket, up};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+#[test]
+fn the_managed_stop_command_waits_for_relay_cleanup() -> Result<(), Failure> {
+  let binary = Path::new(env!("CARGO_BIN_EXE_console-events"));
+  let invocation = "0123456789abcdef0123456789abcdef";
+  let runtime = fixture::Runtime::named("relay-stop")?;
+  let Ok(directory) = runtime.directory();
+  let application = directory.join("console");
+  std::fs::create_dir(&application)?;
+  let control = application.join("stop");
+  let socket = application.join("events.sock");
+
+  let already_gone = Command::new(binary).args(["--stop", ""]).status()?;
+  assert!(already_gone.success());
+  let mut relay = fixture::Process::start(
+    Command::new(binary)
+      .arg("--managed")
+      .env("XDG_RUNTIME_DIR", directory)
+      .env("INVOCATION_ID", invocation),
+    &socket,
+  )?;
+  let mut client = console_events::ipc::Client::at(&socket, Trace::Quiet)?;
+  let ready = client.call(console_events::ipc::Request::Ping, BEFORE_LONG)?;
+  assert_eq!(ready, Reply::Pong);
+  let Ok(pid) = relay.pid();
+  #[cfg_attr(
+    dylint_lib = "explicit086_no_climbing_join",
+    expect(
+      explicit086_no_climbing_join,
+      reason = "the only interpolated value is the numeric PID"
+    )
+  )]
+  let listener = control.join(format!("0123456789abcdef0123456789abcdef-{pid}.sock"));
+  let entry = std::fs::symlink_metadata(&listener)?;
+  assert!(entry.file_type().is_socket());
+  let parent = std::fs::metadata(&control)?;
+  let mode = parent.permissions().mode();
+  assert_eq!(mode & 0o777, 0o700);
+  let stopped = Command::new(binary)
+    .args(["--stop", &pid.to_string()])
+    .env("XDG_RUNTIME_DIR", directory)
+    .env("INVOCATION_ID", invocation)
+    .status()?;
+  assert!(stopped.success());
+  let exited = relay.try_wait()?;
+  assert!(exited.is_some_and(|status| status.success()));
+  assert!(
+    matches!(std::fs::symlink_metadata(&socket), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
+  );
+  assert!(
+    matches!(std::fs::symlink_metadata(&listener), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
+  );
+
+  Ok(())
+}
 
 #[test]
 fn version_zero_subscribers_keep_their_wire_format_on_the_new_server() -> Result<(), Failure> {
@@ -90,6 +154,102 @@ fn an_oversized_unterminated_request_only_closes_its_own_connection() -> Result<
   assert_eq!(call, Reply::Pong);
 
   std::fs::remove_file(&at)?;
+
+  Ok(())
+}
+
+#[test]
+fn a_partial_request_expires_without_stalling_healthy_peers() -> Result<(), Failure> {
+  let at = socket("partial-deadline")?;
+  let _source = serve_at(&at)?;
+  let mut partial = UnixStream::connect(&at)?;
+  partial.set_read_timeout(Some(BEFORE_LONG))?;
+  partial.write_all(b"ipc 1 1 1 ")?;
+  let mut healthy = console_events::ipc::Client::at(&at, Trace::Quiet)?;
+  let reply = healthy.call(console_events::ipc::Request::Ping, BEFORE_LONG)?;
+  assert_eq!(reply, Reply::Pong);
+  #[cfg_attr(
+    dylint_lib = "explicit057_no_unbounded_wait",
+    expect(
+      explicit057_no_unbounded_wait,
+      reason = "the partial client sets a kernel deadline before reading EOF"
+    )
+  )]
+  let received = partial
+    .read(&mut [0; 1])
+    .map(console_core_number_conversion::fixed_index)?;
+  let Ok(bytes) = received;
+  assert_eq!(bytes, 0);
+
+  std::fs::remove_file(&at)?;
+
+  Ok(())
+}
+
+#[test]
+fn stopping_with_a_full_queue_closes_publishers_and_releases_the_socket() -> Result<(), Failure> {
+  let at = socket("scoped-restart")?;
+  let endpoint = at.clone();
+  let stop = latch::pipe()?;
+  let (handing, handed) = sync_channel(1);
+  let deadline = Timespec::try_from(BEFORE_LONG).map_err(std::io::Error::other)?;
+  let scope = Fiber::start(stop.saying, move || {
+    serving::serve_until(
+      &endpoint,
+      |_, publisher| {
+        assert!(matches!(handing.try_send(publisher), Ok(())));
+        let mut watched = [PollFd::new(&stop.waiting, PollFlags::IN)];
+        assert_eq!(poll(&mut watched, Some(&deadline)), Ok(1));
+
+        Ok(Subscribed::Yes)
+      },
+      Trace::Quiet,
+      &TestClock::default(),
+      stop.waiting.as_fd(),
+    )
+  })?;
+  up(&at)?;
+  let mut subscriber = UnixStream::connect(&at)?;
+  subscriber.write_all(b"subscribe sound\n")?;
+  let publisher = handed.recv_timeout(BEFORE_LONG)?;
+  let Ok(word) = change("queued before shutdown");
+
+  for _ in 0..256 {
+    publisher.try_send(word.clone())?;
+  }
+
+  assert!(matches!(
+    publisher.try_send(word.clone()),
+    Err(TrySendError::Full(_))
+  ));
+  assert!(matches!(scope.interrupt(), Exit::Failure(Cause::Interrupt)));
+  assert!(matches!(
+    publisher.try_send(word),
+    Err(TrySendError::Disconnected(_))
+  ));
+  assert!(
+    matches!(std::fs::symlink_metadata(&at), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
+  );
+
+  let new_stop = latch::pipe()?;
+  let restart_at = at.clone();
+  let restarted = Fiber::start(new_stop.saying, move || {
+    serving::serve_until(
+      &restart_at,
+      |_, _| Ok(Subscribed::No),
+      Trace::Quiet,
+      &TestClock::default(),
+      new_stop.waiting.as_fd(),
+    )
+  })?;
+  up(&at)?;
+  let mut client = console_events::ipc::Client::at(&at, Trace::Quiet)?;
+  let reply = client.call(console_events::ipc::Request::Ping, BEFORE_LONG)?;
+  assert_eq!(reply, Reply::Pong);
+  assert!(matches!(
+    restarted.interrupt(),
+    Exit::Failure(Cause::Interrupt)
+  ));
 
   Ok(())
 }

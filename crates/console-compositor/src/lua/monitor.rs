@@ -2,9 +2,9 @@
 
 use std::fmt;
 
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_screen_orientation::{ParseError, Transform};
-use console_core_size::Size;
 
 use super::quote;
 use crate::Script;

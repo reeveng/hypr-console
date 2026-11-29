@@ -4,6 +4,19 @@ Get explicit approval before introducing a new third-party dependency, directly 
 
 Send library diagnostics through `console-core-logging`.
 
+## Crate boundaries
+
+Use `console-application-*` for user-facing apps and panels. Use `-service`
+for resident hosts and `-client` for libraries that talk to a service. Keep
+installed command names stable when renaming Cargo packages. Spell out
+abbreviations in first-party package names when they have an established
+long form.
+
+Import settings components through `console-application-settings`, reusable
+UI components through `console-panel-user-interface`, and geometry through
+`console-core-geometry`. Register new facade families in `CRATE_FACADES`
+in the architecture dependency tests.
+
 ## Rust changes
 
 Read the [Explicit Rust workflow](tools/explicit-rust/README.md#writing-explicit-rust)

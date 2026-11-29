@@ -16,7 +16,11 @@ pub mod errors;
 pub mod formats;
 pub mod genres;
 pub mod id3v2;
-pub use console_core_byte_streams as io;
+
+pub mod io {
+  pub use console_core_byte_streams::*;
+}
+
 pub mod meta;
 pub mod probe;
 pub use console_core_audio_samples::sample;

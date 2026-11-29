@@ -4,8 +4,7 @@
 //! Triangle shape
 use crate::{Circle, PathEl, Point, Rect, Shape, Vec2};
 
-use console_core_point::Point as Coordinates;
-use console_core_triangle::{Triangle as GeometryTriangle, Winding};
+use console_core_geometry::Winding;
 use core::cmp::*;
 use core::f64::consts::FRAC_PI_4;
 use core::ops::{Add, Sub};
@@ -71,7 +70,7 @@ impl Triangle {
     /// The centroid of the [`Triangle`].
     #[inline]
     pub fn centroid(&self) -> Point {
-        let Ok(centroid) = GeometryTriangle::from(*self).centroid();
+        let Ok(centroid) = console_core_geometry::Triangle::from(*self).centroid();
         Point::from(centroid)
     }
 
@@ -90,7 +89,7 @@ impl Triangle {
     /// The area of the [`Triangle`].
     #[inline]
     pub fn area(&self) -> f64 {
-        let Ok(area) = GeometryTriangle::from(*self).signed_area();
+        let Ok(area) = console_core_geometry::Triangle::from(*self).signed_area();
         area
     }
 
@@ -168,14 +167,14 @@ impl Triangle {
     }
 }
 
-impl From<Triangle> for GeometryTriangle<f64> {
+impl From<Triangle> for console_core_geometry::Triangle<f64> {
     fn from(triangle: Triangle) -> Self {
-        Self::from([triangle.a, triangle.b, triangle.c].map(Coordinates::from))
+        Self::from([triangle.a, triangle.b, triangle.c].map(console_core_geometry::Point::from))
     }
 }
 
-impl From<GeometryTriangle<f64>> for Triangle {
-    fn from(triangle: GeometryTriangle<f64>) -> Self {
+impl From<console_core_geometry::Triangle<f64>> for Triangle {
+    fn from(triangle: console_core_geometry::Triangle<f64>) -> Self {
         let [a, b, c] = triangle.vertices.map(Point::from);
         Self { a, b, c }
     }
@@ -233,7 +232,7 @@ impl Shape for Triangle {
 
     #[inline]
     fn winding(&self, pt: Point) -> i32 {
-        let Ok(winding) = GeometryTriangle::from(*self).winding(Coordinates::from(pt));
+        let Ok(winding) = console_core_geometry::Triangle::from(*self).winding(console_core_geometry::Point::from(pt));
         match winding {
             Winding::Positive => 1,
             Winding::Negative => -1,
@@ -243,7 +242,7 @@ impl Shape for Triangle {
 
     #[inline]
     fn bounding_box(&self) -> Rect {
-        let Ok(bounds) = GeometryTriangle::from(*self).bounds();
+        let Ok(bounds) = console_core_geometry::Triangle::from(*self).bounds();
         Rect::from_bounds(bounds)
     }
 }

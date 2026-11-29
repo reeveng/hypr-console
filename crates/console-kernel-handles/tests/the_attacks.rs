@@ -32,20 +32,20 @@ use std::collections::BTreeSet;
 
 use console_core_never::Never;
 use console_kernel_handles::{
-  Boot, Budget, Bytes, Contains, CreatedProcess, HANDLE_COST, HandleError, HandleValue, Kernel,
-  MESSAGE_BYTES_LIMIT, MESSAGE_COST, Message, OBJECT_COST, ProcessId, Right, Rights,
+  Boot, Budget, ByteCount, Contains, CreatedProcess, HANDLE_COST, HandleError, HandleValue,
+  Kernel, MESSAGE_BYTES_LIMIT, MESSAGE_COST, Message, OBJECT_COST, ProcessId, Right, Rights,
   WAITING_MESSAGES_LIMIT,
 };
 
-const MACHINE: Bytes = Bytes(268_435_456);
+const MACHINE: ByteCount = ByteCount(268_435_456);
 
-const SHARE: Bytes = Bytes(1_048_576);
+const SHARE: ByteCount = ByteCount(1_048_576);
 
-const PAGE: Bytes = Bytes(4096);
+const PAGE: ByteCount = ByteCount(4096);
 
-const QUARTER: Bytes = Bytes(16_384);
+const QUARTER: ByteCount = ByteCount(16_384);
 
-const TOP_SHARE: Bytes = Bytes(262_144);
+const TOP_SHARE: ByteCount = ByteCount(262_144);
 
 const WINDOW: u64 = 4_194_304;
 
@@ -273,14 +273,14 @@ fn books(
 fn plus(budget: Budget, more: u64) -> Result<Budget, Never> {
   Ok(Budget {
     share: budget.share,
-    charged: Bytes(budget.charged.0.saturating_add(more)),
+    charged: ByteCount(budget.charged.0.saturating_add(more)),
   })
 }
 
 fn minus(budget: Budget, less: u64) -> Result<Budget, Never> {
   Ok(Budget {
     share: budget.share,
-    charged: Bytes(budget.charged.0.saturating_sub(less)),
+    charged: ByteCount(budget.charged.0.saturating_sub(less)),
   })
 }
 
@@ -507,7 +507,7 @@ fn new_job(world: &mut World, dice: &mut Dice, hand: &Hand) -> Result<(), Handle
   match (hand.job, picked) {
     (Some(parent), Some(share)) => {
       let above = world.kernel.budget(hand.by, parent)?;
-      let _made = world.kernel.create_job(hand.by, parent, Bytes(share))?;
+      let _made = world.kernel.create_job(hand.by, parent, ByteCount(share))?;
       let after = world.kernel.budget(hand.by, parent)?;
       let Ok(least) = plus(above, share);
 
@@ -540,7 +540,7 @@ fn new_memory(world: &mut World, dice: &mut Dice, hand: &Hand) -> Result<(), Han
 
   match picked {
     Some(size) => {
-      let _made = world.kernel.create_memory(hand.by, Bytes(size))?;
+      let _made = world.kernel.create_memory(hand.by, ByteCount(size))?;
 
       Ok(())
     }
@@ -1024,7 +1024,7 @@ fn a_reader_that_never_reads_costs_its_writer_one_window_and_no_more() -> Result
     root_job,
     ..
   } = Kernel::boot(MACHINE)?;
-  let writers = kernel.create_job(root, root_job, Bytes(16_777_216))?;
+  let writers = kernel.create_job(root, root_job, ByteCount(16_777_216))?;
   let writer = kernel.create_process(root, writers)?;
   let out = bootstrap(&mut kernel, writer.id)?;
   let quiet = kernel.budget(root, writers)?;
@@ -1065,7 +1065,7 @@ fn a_writer_in_a_small_job_is_stopped_by_its_budget_or_the_window_and_keeps_ever
     root_job,
     ..
   } = Kernel::boot(MACHINE)?;
-  let writers = kernel.create_job(root, root_job, Bytes(200_000))?;
+  let writers = kernel.create_job(root, root_job, ByteCount(200_000))?;
   let writer = kernel.create_process(root, writers)?;
   let out = bootstrap(&mut kernel, writer.id)?;
   let longest = [7_u8; 65_536];
@@ -1073,7 +1073,7 @@ fn a_writer_in_a_small_job_is_stopped_by_its_budget_or_the_window_and_keeps_ever
   let mut accepted = 0_u64;
 
   for _attempt in 0..256_u16 {
-    let memory = kernel.create_memory(writer.id, Bytes(0))?;
+    let memory = kernel.create_memory(writer.id, ByteCount(0))?;
     let held = kernel.handles(writer.id)?;
     let paid = kernel.budget(root, writers)?;
 
@@ -1106,7 +1106,7 @@ fn a_reader_that_never_reads_holds_no_more_than_one_window_of_a_dead_writers_par
     ..
   } = Kernel::boot(MACHINE)?;
   let quiet = kernel.budget(root, root_job)?;
-  let writers = kernel.create_job(root, root_job, Bytes(67_108_864))?;
+  let writers = kernel.create_job(root, root_job, ByteCount(67_108_864))?;
   let writer = kernel.create_process(root, writers)?;
   let out = bootstrap(&mut kernel, writer.id)?;
 
@@ -1353,7 +1353,7 @@ fn a_job_killed_with_messages_in_flight_both_ways_leaves_what_it_sent_and_nothin
     .saturating_add(HANDLE_COST.0)
     .saturating_add(3)
     .saturating_add(MESSAGE_COST.0);
-  assert_shared_charge(&mut kernel, root, killed, Bytes(owed))?;
+  assert_shared_charge(&mut kernel, root, killed, ByteCount(owed))?;
 
   let survived = received(&mut kernel, outside.id, ours)?;
   assert_eq!(kernel.read(outside.id, ours), Err(HandleError::PeerClosed));
@@ -1361,10 +1361,10 @@ fn a_job_killed_with_messages_in_flight_both_ways_leaves_what_it_sent_and_nothin
     &mut kernel,
     root,
     killed,
-    Bytes(OBJECT_COST.0.saturating_add(PAGE.0)),
+    ByteCount(OBJECT_COST.0.saturating_add(PAGE.0)),
   )?;
   kernel.close(outside.id, survived)?;
-  assert_shared_charge(&mut kernel, root, killed, Bytes(0))?;
+  assert_shared_charge(&mut kernel, root, killed, ByteCount(0))?;
 
   kernel.kill(root, beside)?;
   kernel.close(root, killed)?;
@@ -1383,7 +1383,7 @@ fn assert_shared_charge(
   kernel: &mut Kernel,
   by: ProcessId,
   job: HandleValue,
-  charged: Bytes,
+  charged: ByteCount,
 ) -> Result<(), HandleError> {
   let actual = kernel.budget(by, job)?;
 
@@ -1426,7 +1426,7 @@ fn a_killed_job_whose_handle_arrives_later_in_a_message_is_still_a_killed_job()
     kernel.budget(root, late),
     Ok(Budget {
       share: SHARE,
-      charged: Bytes(0)
+      charged: ByteCount(0)
     })
   );
   assert_eq!(
@@ -1480,7 +1480,7 @@ fn a_job_with_no_share_can_be_made_and_can_hold_nothing() -> Result<(), HandleEr
     ..
   } = Kernel::boot(MACHINE)?;
   let before = books(&mut kernel, root, root_job)?;
-  let empty = kernel.create_job(root, root_job, Bytes(0))?;
+  let empty = kernel.create_job(root, root_job, ByteCount(0))?;
   let made = books(&mut kernel, root, root_job)?;
 
   assert_eq!(
@@ -1488,19 +1488,19 @@ fn a_job_with_no_share_can_be_made_and_can_hold_nothing() -> Result<(), HandleEr
     Err(HandleError::OverBudget)
   );
   assert_eq!(
-    kernel.create_job(root, empty, Bytes(1)),
+    kernel.create_job(root, empty, ByteCount(1)),
     Err(HandleError::OverBudget)
   );
   assert_eq!(books(&mut kernel, root, root_job), Ok(made));
   assert_eq!(
     kernel.budget(root, empty),
     Ok(Budget {
-      share: Bytes(0),
-      charged: Bytes(0)
+      share: ByteCount(0),
+      charged: ByteCount(0)
     })
   );
 
-  let under = kernel.create_job(root, empty, Bytes(0))?;
+  let under = kernel.create_job(root, empty, ByteCount(0))?;
 
   assert_eq!(
     kernel.create_process(root, under),
@@ -1533,12 +1533,12 @@ fn a_child_can_be_given_everything_its_parent_has_left_and_not_a_byte_more()
     .saturating_sub(making);
 
   assert_eq!(
-    kernel.create_job(root, root_job, Bytes(left.saturating_add(1))),
+    kernel.create_job(root, root_job, ByteCount(left.saturating_add(1))),
     Err(HandleError::OverBudget)
   );
   assert_eq!(kernel.budget(root, root_job), Ok(before));
 
-  let everything = kernel.create_job(root, root_job, Bytes(left))?;
+  let everything = kernel.create_job(root, root_job, ByteCount(left))?;
 
   assert_eq!(
     kernel.budget(root, root_job),
@@ -1548,7 +1548,7 @@ fn a_child_can_be_given_everything_its_parent_has_left_and_not_a_byte_more()
     })
   );
   assert_eq!(
-    kernel.create_memory(root, Bytes(0)),
+    kernel.create_memory(root, ByteCount(0)),
     Err(HandleError::OverBudget)
   );
   assert_eq!(kernel.create_channel(root), Err(HandleError::OverBudget));
@@ -1596,7 +1596,7 @@ fn a_child_given_its_parents_whole_share_leaves_the_parent_room_for_nothing()
     Err(HandleError::OverBudget)
   );
   assert_eq!(
-    kernel.create_job(root, above, Bytes(1)),
+    kernel.create_job(root, above, ByteCount(1)),
     Err(HandleError::OverBudget)
   );
 
@@ -1673,7 +1673,7 @@ fn a_reader_that_cannot_afford_what_a_message_carries_leaves_it_whole_and_its_wr
     kernel.budget(writer.id, readers),
     Ok(Budget {
       share: HANDLE_COST,
-      charged: Bytes(0)
+      charged: ByteCount(0)
     })
   );
 
@@ -1708,7 +1708,7 @@ fn a_dead_job_is_kept_for_as_long_as_another_job_holds_memory_it_paid_for()
     kernel.budget(root, under),
     Ok(Budget {
       share: QUARTER,
-      charged: Bytes(owed)
+      charged: ByteCount(owed)
     })
   );
   kernel.close(root, under)?;

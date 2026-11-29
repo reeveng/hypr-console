@@ -83,7 +83,7 @@ use std::time::Duration;
 
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, toward_zero_u16};
-use console_how_far::{Bar, Now, Progress};
+use console_terminal_progress::{Bar, Now, Progress};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Reachability {
@@ -236,8 +236,8 @@ impl Moving<'_> {
   }
 
   pub fn at(&mut self, far: Progress, now: &str) -> Result<(), Never> {
-    let Ok(part) = console_how_far::fraction(far);
-    let Ok(counted) = console_how_far::format_count(far);
+    let Ok(part) = console_terminal_progress::fraction(far);
+    let Ok(counted) = console_terminal_progress::format_count(far);
 
     self.far(StageFraction(part), &format!("{counted} {now}"))
   }
@@ -348,7 +348,7 @@ impl Going {
     now: Now<'_>,
   ) -> Result<(), Never> {
     let far_2 = far.0.clamp(0.0, 1.0);
-    let Ok(into) = console_how_far::percent(far_2);
+    let Ok(into) = console_terminal_progress::percent(far_2);
     let Ok(inside) = toward_zero_u16(f64::from(reach.weight) * far_2);
     let reached = reach.start.saturating_add(inside).min(WHOLE);
 
@@ -362,7 +362,7 @@ impl Going {
     self.done = reached;
 
     let Ok(far_3) = self.far();
-    let Ok(said) = console_how_far::caption(label, now);
+    let Ok(said) = console_terminal_progress::caption(label, now);
 
     match ::core::primitive::bool::then_some(self.told == Audience::Bar, ()) {
       ::core::option::Option::Some(()) => {

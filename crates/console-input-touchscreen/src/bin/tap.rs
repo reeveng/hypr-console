@@ -37,9 +37,9 @@
 use std::process::ExitCode;
 
 use console_input_event_devices::{
-  AbsInfo, AbsoluteAxisCode, BusType, EventType, InputEvent, InputId, KeyCode, PropType, Setup,
-  Unmade, VirtualDevice,
+  AbsoluteAxisCode, BusType, EventType, InputEvent, KeyCode, PropType,
 };
+use console_operating_system_linux::input::{AbsInfo, InputId, Setup, Unmade, VirtualDevice};
 
 use console_core_arguments::{Command, Flag, Operands, Reason, Takes, ValidationError, run_main};
 use console_core_geometry::{Point, Size};

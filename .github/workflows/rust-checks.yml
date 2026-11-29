@@ -65,13 +65,71 @@ jobs:
           sudo apt-get install -y libcrypt-dev libpam0g-dev libwayland-dev pkg-config
           cargo install --locked cargo-dylint@6.3.0 dylint-link@6.3.0
 
+      - name: Check portable libraries for host access
+        run: |
+          set -euo pipefail
+          cargo test --locked -p console-architecture --no-default-features --test portability
+          cargo run --locked -p console-development-tasks --example explicit-ci -- portable "$RUNNER_TEMP/builds/legion-go-portable"
+
+      - name: Replay Calculator configuration failures
+        run: |
+          set -euo pipefail
+          cargo test --locked -p console-application-calculator-configuration --lib
+          cargo test --locked -p console-core-atomic-writes --lib scoped_tests::
+          cargo test --locked -p console-operating-system-linux-input --lib
+
+      - name: Run scoped retry and Calculator configuration on the native target
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y qemu-system-x86 ovmf
+          native="$RUNNER_TEMP/builds/legion-go-native-calculator"
+          mkdir -p "$native/system" "$native/esp/EFI/BOOT"
+          source=crates/console-application-calculator/native
+          rustc --edition=2024 --crate-type=lib --target=x86_64-unknown-linux-gnu \
+            --emit=obj -C opt-level=s -C panic=abort -C no-redzone=yes \
+            -o "$native/calculator.o" "$source/entry.rs"
+          ld --oformat=binary -T "$source/link.ld" -o "$native/system/calculator" "$native/calculator.o"
+          CONSOLE_SYSTEM="$native/system" cargo build --locked --release \
+            -p console-kernel --features effect-smoke --target x86_64-unknown-uefi --target-dir "$native/target"
+          install -m644 "$native/target/x86_64-unknown-uefi/release/console-kernel.efi" \
+            "$native/esp/EFI/BOOT/BOOTX64.EFI"
+          TMPDIR="$native" cargo run --locked -p console-development-tasks --example kernel-usb -- \
+            "$native/esp" calculator-effect
+
       - name: Check IPC framing and recovery
         run: |
           set -euo pipefail
+          cargo test --locked -p console-core-effect --test the_supervisor
           cargo test --locked -p console-events --test the_ipc --test the_wedged
-          cargo test --locked -p console-core-bounded-reads -p console-events --lib
+          cargo test --locked -p console-core-bounded-reads -p console-core-reconnect -p console-events -p console-program-lifetime --lib
+          cargo test --locked -p console-status-bar --bin console-bar
+          cargo check --locked -p console-core-effect --no-default-features --target x86_64-unknown-uefi
+          cargo test --locked -p console-program-runtime --test the_simulation
           cargo test --locked -p console-application-clipboard --lib ipc::
-          cargo test --locked -p console-panels --lib a_partial_panel_request_survives
+          cargo test --locked -p console-panel-service --lib a_partial_panel_request_survives
+
+      - name: Test the uinput installer boundary
+        run: cargo test --locked -p console-input-gamepad --lib --bin allow-uinput
+
+      - name: Check crate dependency and command ownership boundaries
+        run: cargo test --locked -p console-architecture --test the_rules -- --include-ignored
+
+      - name: Replay boot recording interruptions
+        run: cargo test --locked -p console-manifest-engine --bin console rollback_and_confirmation_recover_after_each_durable_write
+
+      - name: Check parser conformance and rasterizer output
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XML_CONFORMANCE_ARCHIVE="$RUNNER_TEMP/xmlts20130923.zip"
+          curl --fail --location --max-time 30 --output "$XML_CONFORMANCE_ARCHIVE" https://www.w3.org/XML/Test/xmlts20130923.zip
+          printf '%s  %s\n' f9510b3532926e1b4c2e54855b021e4b8a66ec98a5337dcf4ff07e8a41968deb "$XML_CONFORMANCE_ARCHIVE" | sha256sum --check
+          cargo test --locked --manifest-path tools/parser-fuzz/Cargo.toml --target-dir "$RUNNER_TEMP/builds/legion-go-parser-tests" --test conformance --test rasterizer_goldens -- --include-ignored
+          cargo test --locked -p console-core-path-rasterizer --lib source_over_matches_scalar_for_full_lanes_and_tails
+          cargo test --locked -p console-core-video-decoding-aomedia-video-1 --lib eight_tap_backends_match_scalar_over_phases_filters_and_odd_strides
+
+      - name: Smoke-test coverage-guided parser targets
+        run: cargo run --locked -p console-development-tasks --example parser-fuzz -- --build-dir "$RUNNER_TEMP/builds/legion-go-parser-fuzz" --runs 256
 
       - name: Audit Explicit Rust in changed packages
-        run: bash tools/explicit-rust/ci.sh "$BASE"
+        run: cargo run --locked -p console-development-tasks --example explicit-ci -- audit "$BASE"

@@ -41,11 +41,9 @@
 //! filesystem, the environment or a process is red until it is either an edge
 //! on this list or not a core crate.
 //!
-//! What is not here is the half no test can ask. Whether a name is a question
-//! rather than a thing, whether it is an idiom, and whether it says the job in
-//! as few words as say it are readings, and a reading is why `console-how-far`
-//! is still called that. The walk that asks them is beside the crate rule
-//! itself.
+//! Whether a name is idiomatic and describes its job in a few words still
+//! takes a human reading. The walk that asks those questions is beside the
+//! crate rule itself.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -305,7 +303,7 @@ const EDGES: [(&str, &str); 23] = [
     "font files are opened from the filesystem",
   ),
   (
-    "console-core-jpeg-2000-files",
+    "console-core-joint-photographic-experts-group-2000-files",
     "jpeg 2000 files are read from the filesystem",
   ),
   (

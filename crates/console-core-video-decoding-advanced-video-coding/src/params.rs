@@ -980,8 +980,10 @@ impl Sps {
 
   pub fn max_dpb_frames(
     &self,
-  ) -> core::result::Result<::console_core_api_compatibility::NativeSize, console_core_never::Never>
-  {
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    console_core_never::Never,
+  > {
     let max_dpb_mbs: u32 = match self.level_idc {
       9 => 396,
       10 => 396,
@@ -1036,8 +1038,10 @@ impl Sps {
 
   pub fn max_num_reorder_frames(
     &self,
-  ) -> core::result::Result<::console_core_api_compatibility::NativeSize, console_core_never::Never>
-  {
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    console_core_never::Never,
+  > {
     match self
       .vui
       .as_ref()

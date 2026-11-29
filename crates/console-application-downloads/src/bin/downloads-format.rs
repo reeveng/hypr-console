@@ -30,7 +30,7 @@ use console_application_downloads::getting;
 use console_application_downloads::same::{self, Wants};
 use console_application_downloads::store::{self, Kind};
 use console_core_never::Never;
-use console_music_player::selection::Selection;
+use console_music_service::selection::Selection;
 use console_notifications::saying::Content;
 
 const THERE: &str = "there";

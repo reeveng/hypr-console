@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use console_core_never::Never;
 use console_core_places::Base;
-use console_music_player::tags::Album;
+use console_music_service::tags::Album;
 use console_waiting::{Schedule, clock::LiveClock, until_some_handed_on_result};
 use serde::{Deserialize, Serialize};
 
@@ -330,7 +330,7 @@ pub fn apply(choice: &Proposal) -> io::Result<()> {
 }
 
 fn validate(file: &FoundTrack) -> io::Result<()> {
-  let Ok(decoded) = console_core_file_urls::path(&file.path);
+  let Ok(decoded) = console_core_file_uniform_resource_locators::path(&file.path);
   let path = decoded.ok_or_else(|| io::Error::other("invalid recording path"))?;
   let Ok(now) = FileRevision::of(&path);
 

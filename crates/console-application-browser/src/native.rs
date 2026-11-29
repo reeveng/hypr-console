@@ -20,10 +20,10 @@ use console_core_state_machine::Machine;
 use console_core_web_engine::{DownloadState, Event, FrameLayout, Request, decoded_event};
 use console_default_applications::engines;
 use console_input_key_symbols::Keysym;
-use console_panel::ui::painting::{self, Frame};
-use console_panel::ui::shapes::{Picture, Pixels};
-use console_panel::ui::surface::retained::{Area, Patch};
-use console_panel::ui::surface::{
+use console_panel_user_interface::ui::painting::{self, Frame};
+use console_panel_user_interface::ui::shapes::{Picture, Pixels};
+use console_panel_user_interface::ui::surface::retained::{Area, Patch};
+use console_panel_user_interface::ui::surface::{
   Closed, KeyPress, LayerSupport, Part, PointerEvent, Surface, Visible, Window,
 };
 
@@ -307,7 +307,7 @@ fn launch_arguments(mut args: Vec<OsString>) -> Result<Vec<String>, OsString> {
   match operand {
     Some(operand_2) => match Path::new(&*operand_2).is_absolute().then_some(()) {
       Some(()) => {
-        let Ok(url) = console_core_file_urls::url(Path::new(&*operand_2));
+        let Ok(url) = console_core_file_uniform_resource_locators::url(Path::new(&*operand_2));
         *operand_2 = OsString::from(url);
       }
       None => {}
@@ -322,7 +322,7 @@ fn resolve(typed: &str) -> Result<Option<String>, Never> {
   let path = Path::new(typed);
 
   match path.is_absolute().then_some(()) {
-    Some(()) => return console_core_file_urls::url(path).map(Some),
+    Some(()) => return console_core_file_uniform_resource_locators::url(path).map(Some),
     None => {}
   }
 
@@ -1528,7 +1528,7 @@ impl Browser {
 
     let Ok(url) = resolve(text);
     let path = url.as_deref().and_then(|address| {
-      let Ok(path) = console_core_file_urls::path(address);
+      let Ok(path) = console_core_file_uniform_resource_locators::path(address);
       path.filter(|candidate| candidate.is_absolute())
     });
     let usable = path.filter(|candidate| match candidate.metadata() {
@@ -1550,7 +1550,7 @@ impl Browser {
         return Ok(());
       }
     };
-    let Ok(location) = console_core_file_urls::url(&file);
+    let Ok(location) = console_core_file_uniform_resource_locators::url(&file);
     let Ok(()) = self.toolbar.blur(&self.active.address);
     self.request(Request::Upload { chooser, location })
   }
@@ -1594,7 +1594,7 @@ impl Browser {
             let Ok(()) = self.upload_prompt(request.tab, request.chooser);
           }
           file_picker::Choice::Selected(path) => {
-            let Ok(location) = console_core_file_urls::url(&path);
+            let Ok(location) = console_core_file_uniform_resource_locators::url(&path);
             self.request(Request::Upload {
               chooser: request.chooser,
               location,
@@ -1703,7 +1703,11 @@ impl Browser {
         const CONTROL_SHIFT: u32 = crate::toolbar::CONTROL | crate::toolbar::SHIFT;
 
         match (mods, press.key, press.kind) {
-          (0, Keysym::Escape, console_panel::ui::surface::KeyPressKind::Repeated) => {
+          (
+            0,
+            Keysym::Escape,
+            console_panel_user_interface::ui::surface::KeyPressKind::Repeated,
+          ) => {
             return Ok(Closed::No);
           }
           (crate::toolbar::CONTROL, Keysym::l | Keysym::t | Keysym::Tab, _)

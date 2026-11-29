@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use console_core_finite_numbers::PositiveF32;
 use console_core_never::Never;
-use console_core_scalable_vector_graphics_values::{Length, LengthUnit as Unit};
+use console_core_scalable_vector_graphics_values::{Length, LengthUnit};
 
 use super::OptionLog;
 use super::converter::{self, Cache, SvgColorExt};
@@ -104,7 +104,7 @@ fn convert_linear(
   let Ok(x1) = resolve_number(node, AId::X1, units, state, zero);
   let Ok(length_zero) = Length::zero();
   let Ok(y1) = resolve_number(node, AId::Y1, units, state, length_zero);
-  let Ok(length) = Length::new(100.0, Unit::Percent);
+  let Ok(length) = Length::new(100.0, LengthUnit::Percent);
   let Ok(x2) = resolve_number(node, AId::X2, units, state, length);
   let Ok(y2) = resolve_number(node, AId::Y2, units, state, {
     let Ok(explicit_value) = Length::zero();
@@ -168,7 +168,7 @@ fn convert_radial(
   }
 
   let Ok(units) = convert_units(node, AId::GradientUnits, Units::ObjectBoundingBox);
-  let Ok(length) = Length::new(50.0, Unit::Percent);
+  let Ok(length) = Length::new(50.0, LengthUnit::Percent);
   let Ok(r) = resolve_number(node, AId::R, units, state, length);
   let Ok(zero) = Length::zero();
   let Ok(fr) = resolve_number(node, AId::Fr, units, state, zero);
@@ -185,11 +185,11 @@ fn convert_radial(
 
   let Ok(spread_method) = convert_spread_method(node);
   let Ok(cx) = resolve_number(node, AId::Cx, units, state, {
-    let Ok(explicit_value) = Length::new(50.0, Unit::Percent);
+    let Ok(explicit_value) = Length::new(50.0, LengthUnit::Percent);
     explicit_value
   });
   let Ok(cy) = resolve_number(node, AId::Cy, units, state, {
-    let Ok(explicit_value) = Length::new(50.0, Unit::Percent);
+    let Ok(explicit_value) = Length::new(50.0, LengthUnit::Percent);
     explicit_value
   });
   let Ok(fx) = resolve_number(node, AId::Fx, units, state, {
@@ -487,8 +487,8 @@ fn convert_stop(node: SvgNode, previous: Length) -> Result<(Stop, Length), Never
     None => previous,
   };
   let number = match offset.unit {
-    Unit::None => offset.number,
-    Unit::Percent => offset.number / 100.0,
+    LengthUnit::None => offset.number,
+    LengthUnit::Percent => offset.number / 100.0,
     _ => previous.number,
   };
   let Ok(length) = Length::new_number(number);
@@ -519,8 +519,6 @@ fn convert_stop(node: SvgNode, previous: Length) -> Result<(Stop, Length), Never
 fn color_for_stop(
   node: SvgNode,
 ) -> Result<console_core_scalable_vector_graphics_values::Color, Never> {
-  use console_core_scalable_vector_graphics_values::Color as SvgColor;
-
   let Ok(attribute) = node.attribute(AId::StopColor);
 
   match attribute {
@@ -529,17 +527,17 @@ fn color_for_stop(
 
       match current {
         Some(color) => Ok(color),
-        None => SvgColor::black(),
+        None => console_core_scalable_vector_graphics_values::Color::black(),
       }
     }
-    Some(value) => match SvgColor::from_str(value) {
+    Some(value) => match console_core_scalable_vector_graphics_values::Color::from_str(value) {
       Ok(color) => Ok(color),
       Err(problem) => {
         console_core_logging::warn!("Invalid gradient stop color {value:?}: {problem}");
-        SvgColor::black()
+        console_core_scalable_vector_graphics_values::Color::black()
       }
     },
-    None => SvgColor::black(),
+    None => console_core_scalable_vector_graphics_values::Color::black(),
   }
 }
 

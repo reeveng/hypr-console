@@ -13,11 +13,11 @@ keywords = ["graph", "layout", "cose", "fcose"]
 categories = ["visualization"]
 
 [dependencies]
+console-core-geometry = { path = "../../crates/console-core-geometry" }
 indexmap = "2.14.2"
 libm = { version = "=0.2.16", default-features = false }
 thiserror = "2.0.21"
 console-core-perfect-hash = { path = "../../crates/console-core-perfect-hash", features = ["std"] }
-console-core-point = { path = "../../crates/console-core-point" }
 
 [lib]
 name = "manatee"

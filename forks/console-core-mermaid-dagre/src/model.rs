@@ -81,7 +81,7 @@ pub enum LabelPos {
     R,
 }
 
-pub type Point = console_core_point::Point<f64>;
+pub type Point = console_core_geometry::Point<f64>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EdgeLabel {

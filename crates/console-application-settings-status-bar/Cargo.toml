@@ -1,0 +1,20 @@
+[package]
+name = "console-application-settings-status-bar"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-application-settings-controls = { path = "../console-application-settings-controls" }
+console-core-atomic-writes.workspace = true
+console-core-controls.workspace = true
+console-core-never.workspace = true
+console-core-places.workspace = true
+console-core-temporary-directories.workspace = true
+console-notifications.workspace = true
+console-panel-user-interface.workspace = true
+console-status-bar.workspace = true
+
+[lints]
+workspace = true

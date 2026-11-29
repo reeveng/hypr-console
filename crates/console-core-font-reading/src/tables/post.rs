@@ -200,7 +200,7 @@ pub static DEFAULT_GLYPH_NAMES: [&str; 258] = [
 #[cfg(test)]
 mod tests {
   use super::*;
-  use font_test_data::{bebuffer::BeBuffer, post as test_data};
+  use font_test_data::bebuffer::BeBuffer;
 
   #[test]
   fn a_glyph_name_requires_its_declared_ascii_bytes() -> Result<(), ReadError> {
@@ -223,7 +223,7 @@ mod tests {
   fn test_post() -> ::core::result::Result<(), crate::read::ReadError> {
     let table = Post::read(<crate::font_data::FontData<'_> as ::core::convert::From<
       &[::core::primitive::u8],
-    >>::from(test_data::SIMPLE))?;
+    >>::from(font_test_data::post::SIMPLE))?;
     assert_eq!(table.version(), Ok(Version16Dot16::VERSION_2_0));
     assert_eq!(
       table.underline_position(),

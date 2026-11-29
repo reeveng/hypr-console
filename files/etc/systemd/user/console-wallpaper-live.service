@@ -9,6 +9,8 @@ StartLimitBurst=3
 [Service]
 Type=exec
 ExecStart=/usr/local/bin/console-wallpaper --run-scene
+# V8-based scenes allocate a memory protection key during startup.
+SystemCallFilter=@pkey
 Restart=on-failure
 RestartSec=3s
 TimeoutStopSec=3s

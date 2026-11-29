@@ -25,7 +25,7 @@ use console_device::update_menu::{
 };
 use console_operating_system_linux::program_lifetime::forked;
 use console_operating_system_linux::program_runtime::commands::finished;
-use console_operating_system_linux::program_runtime::{Cores, for_each};
+use console_operating_system_linux::program_runtime::for_each;
 use console_program_contract::ExitStatus;
 
 #[path = "console-update/installation.rs"]
@@ -977,7 +977,7 @@ enum ReleaseDownload {
 }
 
 fn download_release(stage: &Path, release: &Release) -> Result<(), UpdateError> {
-  let Ok(cores) = Cores::counted();
+  let Ok(cores) = console_operating_system_linux::cpu::cores();
   let transfers = [ReleaseDownload::Bundle, ReleaseDownload::Checkout];
   let completed = for_each(cores, &transfers, |transfer| {
     let result = match transfer {

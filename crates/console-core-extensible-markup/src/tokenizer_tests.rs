@@ -1,11 +1,11 @@
 use std::string::{String, ToString};
 use std::vec::Vec;
 
-use crate::tokenizer as xml;
+use crate::tokenizer;
 
 #[test]
 fn text_pos_1() -> core::result::Result<(), crate::test_support::Failure> {
-  let Ok(mut s) = xml::Stream::new("text");
+  let Ok(mut s) = tokenizer::Stream::new("text");
   let Ok(()) = s.advance(2);
 
   {
@@ -20,7 +20,7 @@ fn text_pos_1() -> core::result::Result<(), crate::test_support::Failure> {
 
 #[test]
 fn text_pos_2() -> core::result::Result<(), crate::test_support::Failure> {
-  let Ok(mut s) = xml::Stream::new("text\ntext");
+  let Ok(mut s) = tokenizer::Stream::new("text\ntext");
   let Ok(()) = s.advance(6);
 
   {
@@ -35,7 +35,7 @@ fn text_pos_2() -> core::result::Result<(), crate::test_support::Failure> {
 
 #[test]
 fn text_pos_3() -> core::result::Result<(), crate::test_support::Failure> {
-  let Ok(mut s) = xml::Stream::new("текст\nтекст");
+  let Ok(mut s) = tokenizer::Stream::new("текст\nтекст");
   let Ok(()) = s.advance(15);
 
   {
@@ -62,7 +62,7 @@ fn token_size() -> core::result::Result<(), crate::test_support::Failure> {
 
 #[test]
 fn span_size() -> core::result::Result<(), crate::test_support::Failure> {
-  match ::std::mem::size_of::<xml::StrSpan>().cmp(&48) {
+  match ::std::mem::size_of::<tokenizer::StrSpan>().cmp(&48) {
     core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {}
     core::cmp::Ordering::Greater => {
       return Err(crate::test_support::Failure::Assertion { line: line!() });
@@ -122,35 +122,39 @@ struct EventsCollector<'a> {
   tokens: Vec<Token<'a>>,
 }
 
-impl<'a> xml::XmlEvents<'a> for EventsCollector<'a> {
-  fn token(&mut self, token: xml::Token<'a>) -> Result<(), crate::Error> {
+impl<'a> tokenizer::XmlEvents<'a> for EventsCollector<'a> {
+  fn token(&mut self, token: tokenizer::Token<'a>) -> Result<(), crate::Error> {
     let t = match token {
-      xml::Token::ProcessingInstruction(target, content, range) => {
+      tokenizer::Token::ProcessingInstruction(target, content, range) => {
         Token::PI(target, content, range)
       }
-      xml::Token::Comment(text, range) => Token::Comment(text, range),
-      xml::Token::EntityDeclaration(name, definition) => Token::EntityDecl(name, {
+      tokenizer::Token::Comment(text, range) => Token::Comment(text, range),
+      tokenizer::Token::EntityDeclaration(name, definition) => Token::EntityDecl(name, {
         let Ok(value) = definition.as_str();
         value
       }),
-      xml::Token::ElementStart(prefix, local, start) => Token::ElementStart(prefix, local, {
-        let Ok(position) = console_core_number_conversion::fitted::<_, u64>(start);
-        position
-      }),
-      xml::Token::Attribute(_, _, _, prefix, local, value) => Token::Attribute(prefix, local, {
-        let Ok(value_2) = value.as_str();
-        value_2
-      }),
-      xml::Token::ElementEnd(end, range) => Token::ElementEnd(
+      tokenizer::Token::ElementStart(prefix, local, start) => {
+        Token::ElementStart(prefix, local, {
+          let Ok(position) = console_core_number_conversion::fitted::<_, u64>(start);
+          position
+        })
+      }
+      tokenizer::Token::Attribute(_, _, _, prefix, local, value) => {
+        Token::Attribute(prefix, local, {
+          let Ok(value_2) = value.as_str();
+          value_2
+        })
+      }
+      tokenizer::Token::ElementEnd(end, range) => Token::ElementEnd(
         match end {
-          xml::ElementEnd::Open => ElementEnd::Open,
-          xml::ElementEnd::Close(prefix, local) => ElementEnd::Close(prefix, local),
-          xml::ElementEnd::Empty => ElementEnd::Empty,
+          tokenizer::ElementEnd::Open => ElementEnd::Open,
+          tokenizer::ElementEnd::Close(prefix, local) => ElementEnd::Close(prefix, local),
+          tokenizer::ElementEnd::Empty => ElementEnd::Empty,
         },
         range,
       ),
-      xml::Token::Text(text, range) => Token::Text(text, range),
-      xml::Token::Cdata(text, range) => Token::Cdata(text, range),
+      tokenizer::Token::Text(text, range) => Token::Text(text, range),
+      tokenizer::Token::Cdata(text, range) => Token::Cdata(text, range),
     };
     self.tokens.push(t);
     Ok(())
@@ -161,7 +165,7 @@ impl<'a> xml::XmlEvents<'a> for EventsCollector<'a> {
 pub fn collect_tokens(text: &str) -> Result<Vec<Token<'_>>, console_core_never::Never> {
   let mut collector = EventsCollector { tokens: Vec::new() };
 
-  match xml::parse(text, crate::Dtd::Allow, &mut collector) {
+  match tokenizer::parse(text, crate::Dtd::Allow, &mut collector) {
     Err(e) => {
       collector.tokens.push(Token::Error(e.to_string()));
     }
@@ -291,7 +295,7 @@ macro_rules! test_err {
     #[test]
     fn $name() -> core::result::Result<(), crate::test_support::Failure> {
       let mut collector = EventsCollector { tokens: Vec::new() };
-      match xml::parse($text, crate::Dtd::Allow, &mut collector) {
+      match tokenizer::parse($text, crate::Dtd::Allow, &mut collector) {
         Err(_expected_fault) => (),
         Ok(()) => return Err(crate::test_support::Failure::UnexpectedValue { line: line!() }),
       }
@@ -424,7 +428,7 @@ fn dtd_entity_07() -> core::result::Result<(), crate::test_support::Failure> {
 
   let mut collector = EventsCollector { tokens: Vec::new() };
   crate::test_support::Extract::value(
-    xml::parse(&text, crate::Dtd::Allow, &mut collector),
+    tokenizer::parse(&text, crate::Dtd::Allow, &mut collector),
     line!(),
   )?;
 

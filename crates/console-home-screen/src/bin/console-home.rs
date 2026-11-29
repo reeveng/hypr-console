@@ -172,7 +172,7 @@ use console_home_screen::{
   flicked, long_press, moved, nudged, on_a_bare_square, paned,
 };
 use console_onscreen::{Hand, Over, PadInput, WakeState, over_the_desktop};
-use console_panel::pictures::Side;
+use console_panel_user_interface::pictures::Side;
 use console_program_contract::EventGroup;
 use console_status_bar::preferences::{self, Placement, Preferences};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -550,7 +550,7 @@ impl Screen {
 
         match command {
           Some(arguments) => {
-            let Ok(()) = console_panel::running::left_running(&arguments);
+            let Ok(()) = console_panel_user_interface::running::left_running(&arguments);
           }
           None => {}
         }
@@ -639,7 +639,7 @@ impl Screen {
 
     self.hands_over()?;
 
-    console_panel::running::left_running(&["home-square".to_string(), name_3])
+    console_panel_user_interface::running::left_running(&["home-square".to_string(), name_3])
   }
 
   fn place(&mut self) -> Result<(), Never> {
@@ -647,7 +647,11 @@ impl Screen {
 
     let said = self.here.serialize()?;
 
-    console_panel::running::left_running(&["launcher".to_string(), "--place".to_string(), said])
+    console_panel_user_interface::running::left_running(&[
+      "launcher".to_string(),
+      "--place".to_string(),
+      said,
+    ])
   }
 
   fn take_off(&mut self) -> Result<(), Never> {
@@ -945,7 +949,7 @@ fn icon(at: &str, side: Side, wanted: &mut Vec<String>) -> Result<Option<Pixels>
     ::core::option::Option::None => {}
   }
 
-  let Ok(held) = console_panel::pictures::pixels_at(Path::new(at), side);
+  let Ok(held) = console_panel_user_interface::pictures::pixels_at(Path::new(at), side);
 
   Ok(match held {
     Some(held_2) => Some(held_2),
@@ -1117,7 +1121,7 @@ fn drawing(screen: &mut Screen, wears: &Wears, room: (i32, i32)) -> Result<Drawi
   let waiting = match ::core::primitive::bool::then_some(wanted.is_empty(), ()) {
     ::core::option::Option::Some(()) => Waiting::None,
     ::core::option::Option::None => {
-      let Ok(()) = console_panel::pictures::make_at(&wanted, Side(side));
+      let Ok(()) = console_panel_user_interface::pictures::make_at(&wanted, Side(side));
 
       Waiting::ForAPicture
     }
@@ -1629,7 +1633,7 @@ fn lifted(screen: &mut Screen) -> Result<(), Never> {
     Flick::Upward => {
       screen.hands_over()?;
 
-      return console_panel::running::left_running(&["launcher".to_string()]);
+      return console_panel_user_interface::running::left_running(&["launcher".to_string()]);
     }
     Flick::Across(along) => {
       let panes = screen.panes()?;
@@ -1787,7 +1791,7 @@ fn applications_with_icons(found: found::Found) -> Result<Named, Never> {
 }
 
 fn main() {
-  let Ok(stopping) = console_panel::asked::signal_pipe();
+  let Ok(stopping) = console_panel_user_interface::asked::signal_pipe();
 
   let wears = match dressing() {
     Ok(wears) => wears,

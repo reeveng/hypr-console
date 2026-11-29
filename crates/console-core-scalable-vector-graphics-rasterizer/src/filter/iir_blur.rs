@@ -24,10 +24,10 @@
 //! pp. 590-605, 1994.
 
 use super::{BlurDeviation, Error, ImageAxis, ImageRefMut};
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{index, toward_zero_u8};
 use console_core_pixel_buffers::Rgba8;
-use console_core_size::Size;
 
 const PASSES: u8 = 4;
 

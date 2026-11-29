@@ -37,7 +37,7 @@ use console_kernel::interrupts::{
   Address, Arrival, ExceptionReport, Gate, InterruptAction, KERNEL_CODE, KERNEL_DATA, Segments,
   TASK_STATE, TableError, TaskState, USER_SYSCALL, VECTORS, Vector, stack_top, table_pointer,
 };
-use console_kernel_heap::Bytes;
+use console_kernel_heap::ByteCount;
 
 use crate::boot;
 use crate::display;
@@ -251,9 +251,9 @@ fn address<T>(of: *const T) -> Result<Address, TableError> {
     .map_err(|_too_wide| TableError::Overflow)
 }
 
-fn length<T: ?Sized>(of: &T) -> Result<Bytes, TableError> {
+fn length<T: ?Sized>(of: &T) -> Result<ByteCount, TableError> {
   u64::try_from(core::mem::size_of_val(of))
-    .map(Bytes)
+    .map(ByteCount)
     .map_err(|_too_wide| TableError::Overflow)
 }
 

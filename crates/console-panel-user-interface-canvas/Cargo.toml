@@ -1,0 +1,19 @@
+[package]
+name = "console-panel-user-interface-canvas"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-color.workspace = true
+console-core-fonts.workspace = true
+console-core-geometry.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-never.workspace = true
+console-core-shapes.workspace = true
+console-draw-painting.workspace = true
+console-draw-surface.workspace = true
+
+[lints]
+workspace = true

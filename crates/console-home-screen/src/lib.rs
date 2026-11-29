@@ -26,9 +26,9 @@ use std::path::{Path, PathBuf};
 use console_core_atomic_writes::Stored;
 use console_core_geometry::Point;
 
+use console_core_geometry::Vector2;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_core_vector::Vector2;
 use console_core_walking::Ring;
 
 const ONE_EMPTY_PANE: u32 = 1;

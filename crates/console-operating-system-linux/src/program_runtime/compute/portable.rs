@@ -369,7 +369,7 @@ fn on_cpu(
     .iter()
     .any(|layout| layout.parallelism() == Ok(Parallelism::Tiled));
   let Ok(cores) = match tiled.then_some(()) {
-    Some(()) => Cores::counted(),
+    Some(()) => crate::cpu::cores(),
     None => Cores::one(),
   };
 

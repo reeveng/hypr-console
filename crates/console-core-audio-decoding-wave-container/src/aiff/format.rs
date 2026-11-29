@@ -10,9 +10,7 @@ use console_core_audio_decoding_interfaces::codecs::{
   CODEC_TYPE_PCM_S8, CODEC_TYPE_PCM_S16BE, CODEC_TYPE_PCM_S16LE, CODEC_TYPE_PCM_S24BE,
   CODEC_TYPE_PCM_S32BE, CodecType,
 };
-use console_core_audio_decoding_interfaces::errors::{
-  Result as Fallible, decode_error, unsupported_error,
-};
+use console_core_audio_decoding_interfaces::errors::{decode_error, unsupported_error};
 use console_core_byte_streams::{MediaSourceStream, ReadBytes};
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_u32;
@@ -36,7 +34,10 @@ impl Fields {
     Ok(self.channels.saturating_mul(self.bits).div_euclid(8))
   }
 
-  fn pcm(&self, codec: CodecType) -> Fallible<(Encoding, u16)> {
+  fn pcm(
+    &self,
+    codec: CodecType,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<(Encoding, u16)> {
     let channels = channels_for(self.channels)?;
     let bits = Some(Bits {
       coded: self.bits,
@@ -55,7 +56,7 @@ impl Fields {
     ))
   }
 
-  fn integer(&self) -> Fallible<(Encoding, u16)> {
+  fn integer(&self) -> console_core_audio_decoding_interfaces::errors::Result<(Encoding, u16)> {
     match self.bits {
       8 => self.pcm(CODEC_TYPE_PCM_S8),
       16 => self.pcm(CODEC_TYPE_PCM_S16BE),
@@ -65,21 +66,21 @@ impl Fields {
     }
   }
 
-  fn sowt(&self) -> Fallible<(Encoding, u16)> {
+  fn sowt(&self) -> console_core_audio_decoding_interfaces::errors::Result<(Encoding, u16)> {
     match self.bits {
       16 => self.pcm(CODEC_TYPE_PCM_S16LE),
       _ => decode_error("aiff: bits per sample for sowt must be 16 bits"),
     }
   }
 
-  fn twos(&self) -> Fallible<(Encoding, u16)> {
+  fn twos(&self) -> console_core_audio_decoding_interfaces::errors::Result<(Encoding, u16)> {
     match self.bits {
       16 => self.pcm(CODEC_TYPE_PCM_S16BE),
       _ => decode_error("aiff: bits per sample for twos must be 16 bits"),
     }
   }
 
-  fn float(&self) -> Fallible<(Encoding, u16)> {
+  fn float(&self) -> console_core_audio_decoding_interfaces::errors::Result<(Encoding, u16)> {
     let codec = match self.bits {
       32 => CODEC_TYPE_PCM_F32BE,
       64 => CODEC_TYPE_PCM_F64BE,
@@ -99,7 +100,10 @@ impl Fields {
     ))
   }
 
-  fn companded(&self, codec: CodecType) -> Fallible<(Encoding, u16)> {
+  fn companded(
+    &self,
+    codec: CodecType,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<(Encoding, u16)> {
     let channels = channels_for(self.channels)?;
 
     Ok((
@@ -113,7 +117,9 @@ impl Fields {
   }
 }
 
-fn read_fields(reader: &mut MediaSourceStream) -> Fallible<(Fields, u32)> {
+fn read_fields(
+  reader: &mut MediaSourceStream,
+) -> console_core_audio_decoding_interfaces::errors::Result<(Fields, u32)> {
   let channels = reader.read_be_u16()?;
 
   reader.read_be_u32()?;
@@ -128,7 +134,9 @@ fn read_fields(reader: &mut MediaSourceStream) -> Fallible<(Fields, u32)> {
   Ok((Fields { channels, bits }, sample_rate))
 }
 
-pub fn read_aiff(reader: &mut MediaSourceStream) -> Fallible<Common> {
+pub fn read_aiff(
+  reader: &mut MediaSourceStream,
+) -> console_core_audio_decoding_interfaces::errors::Result<Common> {
   let (fields, sample_rate) = read_fields(reader)?;
   let (encoding, block_align) = fields.integer()?;
   let Ok(packet_info) = PacketInfo::without_blocks(block_align);
@@ -140,7 +148,9 @@ pub fn read_aiff(reader: &mut MediaSourceStream) -> Fallible<Common> {
   })
 }
 
-pub fn read_aifc(reader: &mut MediaSourceStream) -> Fallible<Common> {
+pub fn read_aifc(
+  reader: &mut MediaSourceStream,
+) -> console_core_audio_decoding_interfaces::errors::Result<Common> {
   let (fields, sample_rate) = read_fields(reader)?;
   let compression = reader.read_quad_bytes()?;
   let name_len = reader.read_byte()?;

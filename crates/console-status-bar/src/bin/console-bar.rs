@@ -84,6 +84,7 @@ use std::time::{Duration, Instant};
 
 use console_application_music::player::Sound;
 use console_core_color::palette::{self, PaletteError, ThemeSettings, WearingError};
+use console_core_effect::{Cause, Clock, Context, Exit, Layer, LiveClock};
 use console_core_geometry::{Point, Size};
 use console_core_internal_programs::InternalProgram;
 use console_core_iteration::Step;
@@ -94,6 +95,8 @@ use console_draw_surface::standing::{Anchor, Closed, Keyboard, Margin, Room, Und
 use console_draw_surface::{KeyboardEvent, PointerEvent, Surface, SurfaceError};
 use console_notifications::updating;
 use console_onscreen::focus;
+use console_operating_system_linux::file_changes::Directories;
+use console_operating_system_linux::latch;
 use console_program_contract::EventGroup;
 use console_program_lifetime::{Detached, Still};
 use console_status_bar::applets::{self, Applet};
@@ -107,8 +110,6 @@ use console_status_bar::showing::{self, BarAction, Filling, Fitting, Rendered, S
 use console_status_bar::state::{self, BarState, Paused, Playing, PressEffect};
 use console_status_bar::watch;
 use console_status_bar::{clock, preferences};
-use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
-use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 
 #[path = "console-bar/paint.rs"]
@@ -117,6 +118,8 @@ mod paint;
 mod surfaces;
 #[path = "console-bar/waking.rs"]
 mod waking;
+#[path = "console-bar/workspace_feed.rs"]
+mod workspace_feed;
 
 const GATHERING: Duration = Duration::from_millis(120);
 
@@ -131,6 +134,8 @@ enum Cannot {
   Deaf(rustix::io::Errno),
   Screenless,
   Compositor(SurfaceError),
+  WorkspaceFeed(Cause<console_events::ipc::Error>),
+  CompositorWorker(Cause<std::io::Error>),
 }
 
 impl std::fmt::Display for Cannot {
@@ -143,6 +148,8 @@ impl std::fmt::Display for Cannot {
         write!(to, "the compositor named no screen to draw a bar across")
       }
       Cannot::Compositor(why) => write!(to, "{why}"),
+      Cannot::WorkspaceFeed(why) => write!(to, "workspace feed: {why}"),
+      Cannot::CompositorWorker(why) => write!(to, "compositor worker: {why}"),
     }
   }
 }
@@ -190,8 +197,8 @@ fn main() -> ExitCode {
   }
 
   match drawing() {
-    Ok(()) => ExitCode::SUCCESS,
-    Err(why) => {
+    Exit::Success(()) => ExitCode::SUCCESS,
+    Exit::Failure(why) => {
       eprintln!("console-bar: {why}");
 
       ExitCode::FAILURE
@@ -222,7 +229,7 @@ fn wakes(item: StatusItem) -> Result<Woke, Never> {
 struct Tracked {
   item: StatusItem,
   reading: Reading,
-  due: Option<Instant>,
+  due: Option<Duration>,
 }
 
 struct ContentFiles {
@@ -231,7 +238,7 @@ struct ContentFiles {
   applications: Vec<PathBuf>,
   live: Option<PathBuf>,
   folders: Vec<PathBuf>,
-  hearing: OwnedFd,
+  hearing: Directories,
 }
 
 impl ContentFiles {
@@ -249,8 +256,7 @@ impl ContentFiles {
         .and_then(Path::parent)
         .map(Path::to_path_buf),
     );
-    let hearing =
-      inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).map_err(Cannot::Deaf)?;
+    let hearing = Directories::open().map_err(Cannot::Deaf)?;
     Ok(Self {
       preferences,
       manifests,
@@ -262,7 +268,7 @@ impl ContentFiles {
   }
 
   fn read(&self, content: &mut Content) -> Result<(), Never> {
-    let Ok(()) = watch_folders(&self.hearing, &self.folders);
+    let Ok(()) = self.hearing.refresh(&self.folders);
 
     match &self.preferences {
       Some(at) => match Preferences::load(at) {
@@ -285,6 +291,14 @@ impl ContentFiles {
 mod content_tests {
   use super::*;
 
+  fn reload(files: &ContentFiles, content: &mut Content) -> Result<(), Never> {
+    assert_eq!(
+      heard_again(&files.hearing, &files.folders),
+      Ok(FileEvents::Received)
+    );
+    files.read(content)
+  }
+
   #[test]
   fn creating_and_updating_applet_files_wakes_the_bar() -> Result<(), Box<dyn std::error::Error>>
   {
@@ -293,7 +307,7 @@ mod content_tests {
     let live = root.join("runtime/bar-applets");
     let applications = root.join("applications");
     let at = root.join("status-bar.json");
-    let hearing = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
+    let hearing = Directories::open()?;
     let files = ContentFiles {
       preferences: Some(at.clone()),
       manifests: vec![manifests.clone()],
@@ -311,21 +325,18 @@ mod content_tests {
       preferences.placement = Placement::Bottom;
       let Ok(()) = preferences.toggle_applet("example");
     })?;
-    assert_eq!(heard_again(&files.hearing), Ok(FileEvents::Received));
-    let Ok(()) = files.read(&mut content);
+    let Ok(()) = reload(&files, &mut content);
     assert_eq!(content.preferences.placement, Placement::Bottom);
     assert_eq!(content.slots.len(), 1);
 
     std::fs::create_dir_all(&live)?;
     let status = live.join("example.txt");
     console_core_atomic_writes::whole(&status, b"")?;
-    assert_eq!(heard_again(&files.hearing), Ok(FileEvents::Received));
-    let Ok(()) = files.read(&mut content);
+    let Ok(()) = reload(&files, &mut content);
     assert!(content.slots.is_empty());
 
     console_core_atomic_writes::whole(&status, b"Visible again")?;
-    assert_eq!(heard_again(&files.hearing), Ok(FileEvents::Received));
-    let Ok(()) = files.read(&mut content);
+    let Ok(()) = reload(&files, &mut content);
     assert_eq!(content.slots.len(), 1);
 
     console_core_atomic_writes::whole(
@@ -335,20 +346,17 @@ mod content_tests {
     Preferences::update(&at, |preferences| {
       let Ok(()) = preferences.toggle_applet("obs");
     })?;
-    assert_eq!(heard_again(&files.hearing), Ok(FileEvents::Received));
-    let Ok(()) = files.read(&mut content);
+    let Ok(()) = reload(&files, &mut content);
     assert_eq!(content.slots.len(), 1);
 
     std::fs::create_dir(&applications)?;
     let desktop_entry = applications.join("com.obsproject.Studio.desktop");
     console_core_atomic_writes::whole(&desktop_entry, b"[Desktop Entry]\nName=OBS Studio\n")?;
-    assert_eq!(heard_again(&files.hearing), Ok(FileEvents::Received));
-    let Ok(()) = files.read(&mut content);
+    let Ok(()) = reload(&files, &mut content);
     assert_eq!(content.slots.len(), 2);
 
     std::fs::remove_file(&desktop_entry)?;
-    assert_eq!(heard_again(&files.hearing), Ok(FileEvents::Received));
-    let Ok(()) = files.read(&mut content);
+    let Ok(()) = reload(&files, &mut content);
     assert_eq!(content.slots.len(), 1);
 
     Ok(())
@@ -369,19 +377,99 @@ fn read_wearing(theme: &ThemeSettings) -> Result<Wearing, WearingError> {
   Ok(colors)
 }
 
-fn drawing() -> Result<(), Cannot> {
+#[must_use]
+#[doc = "The wake receiver remains alive until both workers have joined."]
+#[cfg_attr(
+  dylint_lib = "explicit002_infallible_result",
+  expect(
+    explicit002_infallible_result,
+    reason = "the bar reports its startup, drawing, and cleanup outcomes through Exit"
+  )
+)]
+fn drawing() -> Exit<(), Cannot> {
+  let Ok(layer) = Layer::scoped(
+    |_: &mut ()| BarServices::open(),
+    |_: BarServices, _: &Exit<(), Cannot>| Ok(()),
+  );
+
+  layer.provide(&mut (), |_, context| {
+    let Ok(services) = context.service();
+
+    drawing_with(services)
+  })
+}
+
+struct BarServices {
+  clock: LiveClock,
+  panels: Directories,
+  panel_folders: Vec<PathBuf>,
+  content: ContentFiles,
+}
+
+impl BarServices {
+  fn open() -> Result<Self, Cannot> {
+    let panels = Directories::open().map_err(Cannot::Deaf)?;
+    let Ok(panel_folders) = heard_in();
+    let Ok(()) = panels.refresh(&panel_folders);
+    let content = ContentFiles::open()?;
+    let Ok(clock) = LiveClock::started();
+
+    Ok(Self {
+      clock,
+      panels,
+      panel_folders,
+      content,
+    })
+  }
+}
+
+#[must_use]
+#[cfg_attr(
+  dylint_lib = "explicit002_infallible_result",
+  expect(
+    explicit002_infallible_result,
+    reason = "Exit carries drawing, service acquisition, and cleanup failures"
+  )
+)]
+fn drawing_with(services: &BarServices) -> Exit<(), Cannot> {
+  let latch::Latch { waiting, saying } = match latch::pipe() {
+    Ok(pipe) => pipe,
+    Err(fault) => return Exit::Failure(Cause::Fail(Cannot::Pipe(fault))),
+  };
+  let wake = saying.try_clone();
+  let mut requirements = services;
+  workspace_feed::scoped(
+    &mut requirements,
+    move |input| {
+      let writer = wake.map_err(console_events::ipc::Error::from)?;
+
+      console_events::ipc::Watch::session_with_clock(
+        writer,
+        console_events::ipc::Trace::Quiet,
+        input.clock,
+      )
+    },
+    |context| {
+      let Ok(workspace) = context.service();
+
+      surfaces::Direct::start(saying, workspace.as_ref())
+    },
+    |input, context| drawing_in_scope(&waiting, context, input),
+  )
+}
+
+fn drawing_in_scope(
+  waiting: &OwnedFd,
+  context: Context<(&Option<console_events::ipc::Watch>, &mut surfaces::Worker)>,
+  services: &BarServices,
+) -> Result<(), Cannot> {
   let Ok(theme) = ThemeSettings::current();
   let wearing = read_wearing(&theme)?;
   let mut surface = Surface::connect()?;
-  let hearing =
-    inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).map_err(Cannot::Deaf)?;
-  let Ok(folders) = heard_in();
-  let Ok(()) = watch_folders(&hearing, &folders);
-  let content_files = ContentFiles::open()?;
   let mut content = Content::default();
-  let Ok(()) = content_files.read(&mut content);
+  let Ok(()) = services.content.read(&mut content);
   let waking = sources().map_err(Cannot::Pipe)?;
-  let surfaces = surfaces::Worker::start().map_err(Cannot::Pipe)?;
+  let Ok((workspace, surfaces)) = context.into_services();
   let visible_panels = surfaces::panels().map_err(Cannot::Pipe)?;
   let paint = paint::Painter::start().map_err(Cannot::Pipe)?;
   let sound = surfaces::Observer::start(
@@ -390,7 +478,11 @@ fn drawing() -> Result<(), Cannot> {
       console_core_state_machine::Service::Audio,
       console_core_state_machine::Service::Process,
     ],
-    || StatusItem::Sound.reading().map(Some),
+    || {
+      StatusItem::Sound
+        .reading(console_operating_system_linux::battery::charge)
+        .map(Some)
+    },
   )
   .map_err(Cannot::Pipe)?;
 
@@ -409,7 +501,7 @@ fn drawing() -> Result<(), Cannot> {
   };
 
   let mut dwindling = Watching::default();
-  let Ok(readings) = first_readings(&mut dwindling);
+  let Ok(readings) = first_readings(&mut dwindling, &services.clock);
   let Ok(when) = clock::current();
   let Ok(held) = first_held(&readings);
   let Ok(filling) = progress();
@@ -438,10 +530,13 @@ fn drawing() -> Result<(), Cannot> {
   let around = Around {
     whole,
     fitting,
-    hearing: &hearing,
-    folders: &folders,
+    clock: &services.clock,
+    hearing: &services.panels,
+    folders: &services.panel_folders,
     focus_requests: focus_requests.as_ref(),
-    content_files: &content_files,
+    content_files: &services.content,
+    workspace_wake: waiting,
+    workspace: workspace.as_ref(),
   };
 
   match console_core_iteration::iterate(turning, |turning_2| turned(turning_2, around)) {
@@ -476,7 +571,7 @@ impl From<bool> for AppletChange {
   }
 }
 
-struct Turning {
+struct Turning<'a> {
   surface: Surface,
   theme: ThemeSettings,
   wearing: Wearing,
@@ -489,7 +584,7 @@ struct Turning {
   filling: Filling,
   started: Vec<Started>,
   settings_tab: Option<String>,
-  surfaces: surfaces::Worker,
+  surfaces: &'a mut surfaces::Worker,
   visible_panels: surfaces::Observer<surfaces::PanelSnapshot>,
   sound: surfaces::Observer<Reading>,
   selection: Selection<BarAction>,
@@ -501,18 +596,21 @@ struct Turning {
 
 #[derive(Clone, Copy)]
 struct Around<'a> {
+  clock: &'a LiveClock,
   whole: Size<u32>,
   fitting: Fitting,
-  hearing: &'a OwnedFd,
+  hearing: &'a Directories,
   folders: &'a [PathBuf],
   focus_requests: Option<&'a UnixDatagram>,
   content_files: &'a ContentFiles,
+  workspace_wake: &'a OwnedFd,
+  workspace: Option<&'a console_events::ipc::Watch>,
 }
 
-fn turned(
-  mut turning: Turning,
+fn turned<'a>(
+  mut turning: Turning<'a>,
   around: Around<'_>,
-) -> Result<Step<Turning, Result<(), Cannot>>, Never> {
+) -> Result<Step<Turning<'a>, Result<(), Cannot>>, Never> {
   let filling = match draw_turn(&mut turning, around) {
     Ok(painted) => painted,
     Err(fault) => return Ok(Step::Halt(Err(fault))),
@@ -546,7 +644,7 @@ fn turned(
     None => {}
   }
 
-  let Ok(file_events) = heard_again(around.hearing);
+  let Ok(file_events) = heard_again(around.hearing, around.folders);
 
   match (file_events == FileEvents::Received || turning.filling != Filling::None).then_some(()) {
     Some(()) => {
@@ -557,7 +655,7 @@ fn turned(
   }
 
   let Ok(()) = reload_content(&mut turning, around.content_files);
-  let Ok(()) = refresh_turn(&mut turning, file_events);
+  let Ok(()) = refresh_turn(&mut turning, file_events, around);
 
   Ok(Step::Again(turning))
 }
@@ -571,7 +669,7 @@ fn progress() -> Result<Filling, Never> {
   })
 }
 
-fn draw_turn(turning: &mut Turning, around: Around<'_>) -> Result<Filling, Cannot> {
+fn draw_turn(turning: &mut Turning<'_>, around: Around<'_>) -> Result<Filling, Cannot> {
   let wished = turning.content.preferences.placement;
 
   match (turning.placement != wished).then_some(()) {
@@ -616,7 +714,7 @@ fn draw_turn(turning: &mut Turning, around: Around<'_>) -> Result<Filling, Canno
   }
 }
 
-fn paint_turn(turning: &mut Turning, around: Around<'_>) -> Result<Filling, Cannot> {
+fn paint_turn(turning: &mut Turning<'_>, around: Around<'_>) -> Result<Filling, Cannot> {
   let Ok(logical) = turning.surface.logical();
   let room = match (logical, turning.placement) {
     (Some(room), _) => room,
@@ -657,7 +755,7 @@ fn paint_turn(turning: &mut Turning, around: Around<'_>) -> Result<Filling, Cann
   Ok(filling)
 }
 
-fn sync_focus_layer(turning: &mut Turning, around: Around<'_>) -> Result<(), Cannot> {
+fn sync_focus_layer(turning: &mut Turning<'_>, around: Around<'_>) -> Result<(), Cannot> {
   let Ok(target) = turning.selection.target();
   let layer = match target {
     Some(_) => LayerMode::Focused,
@@ -683,15 +781,15 @@ fn sync_focus_layer(turning: &mut Turning, around: Around<'_>) -> Result<(), Can
 }
 
 fn wait_for_turn(
-  turning: &mut Turning,
+  turning: &mut Turning<'_>,
   around: Around<'_>,
   filling: Filling,
 ) -> Result<(), Cannot> {
-  let Ok(wait) = waiting(&turning.readings, filling, turning.settling);
-  let Ok(()) = watch_folders(around.hearing, around.folders);
+  let Ok(now) = around.clock.elapsed();
+  let Ok(wait) = waiting(&turning.readings, filling, turning.settling, now);
   let Ok(ending) = endings(&turning.started);
   let mut also = vec![around.hearing.as_fd(), around.content_files.hearing.as_fd()];
-  let Ok(surface_wake) = turning.surfaces.wake();
+  let Ok(surface_wake) = turning.surfaces.wake(around.workspace_wake);
   let Ok(panels_wake) = turning.visible_panels.wake();
   let Ok(sound_wake) = turning.sound.wake();
 
@@ -711,7 +809,7 @@ fn wait_for_turn(
 }
 
 fn user_input(
-  turning: &mut Turning,
+  turning: &mut Turning<'_>,
   listening: Option<&UnixDatagram>,
 ) -> Result<Vec<Requested>, Never> {
   let focus_request = match listening {
@@ -788,8 +886,8 @@ fn user_input(
   Ok(requested)
 }
 
-fn reload_content(turning: &mut Turning, files: &ContentFiles) -> Result<(), Never> {
-  let Ok(events) = heard_again(&files.hearing);
+fn reload_content(turning: &mut Turning<'_>, files: &ContentFiles) -> Result<(), Never> {
+  let Ok(events) = heard_again(&files.hearing, &files.folders);
 
   match events {
     FileEvents::Idle => return Ok(()),
@@ -834,7 +932,11 @@ fn reload_content(turning: &mut Turning, files: &ContentFiles) -> Result<(), Nev
   Ok(())
 }
 
-fn refresh_turn(turning: &mut Turning, file_events: FileEvents) -> Result<(), Never> {
+fn refresh_turn(
+  turning: &mut Turning<'_>,
+  file_events: FileEvents,
+  around: Around<'_>,
+) -> Result<(), Never> {
   let Ok((running, ended)) = reaped(std::mem::take(&mut turning.started));
   turning.started = running;
   let Ok(woke) = waking::take_woken(&mut turning.waking);
@@ -865,10 +967,15 @@ fn refresh_turn(turning: &mut Turning, file_events: FileEvents) -> Result<(), Ne
     let Ok(_starts_nothing) = turning.held.told(PanelEvent::Ended(panel));
   }
 
-  let Ok(()) = refresh_surfaces(turning);
-  let Ok(()) = again(&woke, &mut turning.readings, &mut turning.dwindling);
+  let Ok(()) = refresh_surfaces(turning, around);
+  let Ok(()) = again(
+    &woke,
+    &mut turning.readings,
+    &mut turning.dwindling,
+    around.clock,
+  );
   let Ok(()) = refresh_sound(turning, &woke);
-  let Ok(()) = ticked(&mut turning.readings, &mut turning.dwindling);
+  let Ok(()) = ticked(&mut turning.readings, &mut turning.dwindling, around.clock);
   let Ok(()) = refreshed(&woke, &mut turning.held);
   let Ok(now) = clock::current();
 
@@ -894,7 +1001,7 @@ fn refresh_turn(turning: &mut Turning, file_events: FileEvents) -> Result<(), Ne
   Ok(())
 }
 
-fn refresh_sound(turning: &mut Turning, woke: &BTreeSet<Woke>) -> Result<(), Never> {
+fn refresh_sound(turning: &mut Turning<'_>, woke: &BTreeSet<Woke>) -> Result<(), Never> {
   match woke.contains(&Woke::Sound).then_some(()) {
     Some(()) => {
       let Ok(()) = turning.sound.refresh();
@@ -918,8 +1025,10 @@ fn refresh_sound(turning: &mut Turning, woke: &BTreeSet<Woke>) -> Result<(), Nev
   Ok(())
 }
 
-fn refresh_surfaces(turning: &mut Turning) -> Result<(), Never> {
-  let Ok(surfaces::Observations { front, workspaces }) = turning.surfaces.observed();
+fn refresh_surfaces(turning: &mut Turning<'_>, around: Around<'_>) -> Result<(), Never> {
+  let Ok(surfaces::Observations { front, workspaces }) = turning
+    .surfaces
+    .observed(around.workspace_wake, around.workspace);
   let Ok(()) = turning.held.observed_workspaces(workspaces, front);
   let Ok(observed) = turning.visible_panels.observed();
   let surfaces::PanelSnapshot { layers, tab } = match observed {
@@ -986,7 +1095,7 @@ fn raised(
   Ok(())
 }
 
-fn first_readings(dwindling: &mut Watching) -> Result<Vec<Tracked>, Never> {
+fn first_readings(dwindling: &mut Watching, clock: &impl Clock) -> Result<Vec<Tracked>, Never> {
   let mut readings = Vec::new();
 
   for item in state::ALONG {
@@ -996,7 +1105,8 @@ fn first_readings(dwindling: &mut Watching) -> Result<Vec<Tracked>, Never> {
         read_item(item, dwindling)
       }
     };
-    let Ok(due) = due(item, dwindling);
+    let Ok(now) = clock.elapsed();
+    let Ok(due) = due(item, dwindling, now);
 
     readings.push(Tracked { item, reading, due });
   }
@@ -1050,7 +1160,7 @@ enum Settling {
   No,
 }
 
-fn due(item: StatusItem, dwindling: &Watching) -> Result<Option<Instant>, Never> {
+fn due(item: StatusItem, dwindling: &Watching, now: Duration) -> Result<Option<Duration>, Never> {
   let Ok(usual) = watch::tick(item);
   let every = match item {
     StatusItem::Battery => {
@@ -1060,12 +1170,7 @@ fn due(item: StatusItem, dwindling: &Watching) -> Result<Option<Instant>, Never>
     .or(usual),
     StatusItem::Bluetooth | StatusItem::Network | StatusItem::Sound => usual,
   };
-  let now = Instant::now();
-
-  Ok(every.map(|every_2| match now.checked_add(every_2) {
-    Some(due) => due,
-    None => now,
-  }))
+  Ok(every.map(|every_2| now.saturating_add(every_2)))
 }
 
 fn heard_in() -> Result<Vec<PathBuf>, Never> {
@@ -1088,54 +1193,20 @@ fn heard_in() -> Result<Vec<PathBuf>, Never> {
   )
 }
 
-fn watch_folders(hearing: &OwnedFd, folders: &[PathBuf]) -> Result<(), Never> {
-  let asked = WatchFlags::CLOSE_WRITE
-    | WatchFlags::CREATE
-    | WatchFlags::DELETE
-    | WatchFlags::DELETE_SELF
-    | WatchFlags::MOVED_FROM
-    | WatchFlags::MOVED_TO
-    | WatchFlags::MOVE_SELF
-    | WatchFlags::ONLYDIR;
+fn heard_again(hearing: &Directories, folders: &[PathBuf]) -> Result<FileEvents, Never> {
+  Ok(match hearing.changed(folders) {
+    Ok(Some(_invalidation)) => {
+      let Ok(()) = hearing.refresh(folders);
 
-  for folder in folders {
-    'over_ancestors: for ancestor in folder.ancestors() {
-      match inotify::add_watch(hearing, ancestor, asked) {
-        Ok(_watched) => break 'over_ancestors,
-        Err(Errno::NOENT | Errno::NOTDIR) => continue 'over_ancestors,
-        Err(fault) => {
-          eprintln!(
-            "console-bar: could not watch {}: {fault}",
-            ancestor.display()
-          );
-
-          break 'over_ancestors;
-        }
-      }
+      FileEvents::Received
     }
-  }
+    Ok(None) => FileEvents::Idle,
+    Err(fault) => {
+      console_core_logging::warn!("console-bar: could not read file changes: {fault}");
 
-  Ok(())
-}
-
-fn heard_again(hearing: &OwnedFd) -> Result<FileEvents, Never> {
-  let mut buffer = [0_u8; 4096];
-  let mut events = FileEvents::Idle;
-
-  for _ in 0..16 {
-    match rustix::io::read(hearing, &mut buffer) {
-      Ok(0) | Err(Errno::AGAIN) => break,
-      Ok(_events) => events = FileEvents::Received,
-      Err(Errno::INTR) => continue,
-      Err(fault) => {
-        eprintln!("console-bar: could not read file changes: {fault}");
-
-        break;
-      }
+      FileEvents::Idle
     }
-  }
-
-  Ok(events)
+  })
 }
 
 fn endings(started: &[Started]) -> Result<Vec<OwnedFd>, Never> {
@@ -1173,6 +1244,7 @@ fn waiting(
   readings: &[Tracked],
   filling: Filling,
   settling: Settling,
+  now: Duration,
 ) -> Result<Duration, Never> {
   match settling {
     Settling::Yes => return Ok(GATHERING),
@@ -1184,12 +1256,11 @@ fn waiting(
     Filling::None => {}
   }
 
-  let now = Instant::now();
   let soonest = readings.iter().filter_map(|one| one.due).min();
   let Ok(minute) = clock::until_the_minute_turns();
 
   let until = match soonest {
-    Some(soonest_2) => soonest_2.saturating_duration_since(now).min(minute),
+    Some(soonest_2) => soonest_2.saturating_sub(now).min(minute),
     None => minute,
   };
 
@@ -1200,6 +1271,7 @@ fn again(
   woke: &BTreeSet<Woke>,
   readings: &mut [Tracked],
   dwindling: &mut Watching,
+  clock: &impl Clock,
 ) -> Result<(), Never> {
   for one in readings
     .iter_mut()
@@ -1210,7 +1282,8 @@ fn again(
     match ::core::primitive::bool::then_some(woke.contains(&mine), ()) {
       ::core::option::Option::Some(()) => {
         let Ok(reading) = read_item(one.item, dwindling);
-        let Ok(due) = due(one.item, dwindling);
+        let Ok(observed) = clock.elapsed();
+        let Ok(due) = due(one.item, dwindling, observed);
 
         one.reading = reading;
         one.due = due;
@@ -1222,14 +1295,19 @@ fn again(
   Ok(())
 }
 
-fn ticked(readings: &mut [Tracked], dwindling: &mut Watching) -> Result<(), Never> {
-  let now = Instant::now();
+fn ticked(
+  readings: &mut [Tracked],
+  dwindling: &mut Watching,
+  clock: &impl Clock,
+) -> Result<(), Never> {
+  let Ok(now) = clock.elapsed();
 
   for one in readings.iter_mut() {
     match ::core::primitive::bool::then_some(one.due.is_some_and(|due| due <= now), ()) {
       ::core::option::Option::Some(()) => {
         let Ok(reading) = read_item(one.item, dwindling);
-        let Ok(due) = due(one.item, dwindling);
+        let Ok(observed) = clock.elapsed();
+        let Ok(due) = due(one.item, dwindling, observed);
 
         one.reading = reading;
         one.due = due;
@@ -1244,11 +1322,15 @@ fn ticked(readings: &mut [Tracked], dwindling: &mut Watching) -> Result<(), Neve
 fn read_item(item: StatusItem, dwindling: &mut Watching) -> Result<Reading, Never> {
   match item {
     StatusItem::Battery => {}
-    StatusItem::Bluetooth | StatusItem::Network | StatusItem::Sound => return item.reading(),
+    StatusItem::Bluetooth | StatusItem::Network | StatusItem::Sound => {
+      return item.reading(console_operating_system_linux::battery::charge);
+    }
   }
 
-  let Ok(said) = console_battery::charge();
-  let Ok(()) = dwindling.record(&said);
+  let Ok(said) = console_operating_system_linux::battery::charge();
+  let Ok(reading) = console_battery::Charge::of(&said);
+  let Ok(levels) = console_operating_system_linux::battery::levels();
+  let Ok(()) = dwindling.record(reading, levels);
 
   console_status_bar::reading::battery(&said)
 }
@@ -1356,7 +1438,7 @@ fn queue(
   Ok(())
 }
 
-fn begun(requested: Vec<Requested>, turning: &mut Turning) -> Result<(), Never> {
+fn begun(requested: Vec<Requested>, turning: &mut Turning<'_>) -> Result<(), Never> {
   for request in requested {
     let begun = match request {
       Requested::BuiltIn(PressEffect::Action(BarAction::Workspace(id))) => {
@@ -1395,7 +1477,7 @@ fn begun(requested: Vec<Requested>, turning: &mut Turning) -> Result<(), Never> 
   Ok(())
 }
 
-fn start_panel(turning: &mut Turning, panel: Panel) -> Result<(), Never> {
+fn start_panel(turning: &mut Turning<'_>, panel: Panel) -> Result<(), Never> {
   for previous in turning
     .started
     .iter_mut()

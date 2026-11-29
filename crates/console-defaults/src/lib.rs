@@ -62,28 +62,8 @@ pub fn under(home: &std::path::Path) -> Result<PathBuf, Never> {
   Ok(ours.join(NAMED))
 }
 
-fn pair(line: &str) -> Result<Option<(String, String)>, Never> {
-  let line_2 = line.trim();
-
-  Ok(match line_2.chars().next() {
-    Some('#') | None => None,
-    Some(_other) => line_2
-      .split_once('=')
-      .map(|(key, value)| (key.trim().to_string(), value.trim().to_string()))
-      .filter(|(key, _)| !key.is_empty()),
-  })
-}
-
 pub fn read(said: &str) -> Result<Vec<(String, String)>, Never> {
-  Ok(
-    said
-      .lines()
-      .filter_map(|line| {
-        let Ok(pair) = pair(line);
-        pair
-      })
-      .collect(),
-  )
+  console_core_initialization_files::assignments(said)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,7 +78,7 @@ pub fn with_setting(said: &str, setting: Setting<'_>) -> Result<String, Never> {
   let line = format!("{key}={value}");
 
   let found = lines.iter_mut().find(|held| {
-    let Ok(pair) = pair(held);
+    let Ok(pair) = console_core_initialization_files::assignment(held);
     pair.is_some_and(|(named, _)| named == key)
   });
 

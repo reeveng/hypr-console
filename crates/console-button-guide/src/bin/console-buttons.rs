@@ -23,7 +23,7 @@ use console_core_never::Never;
 use console_input_bindings::moved::{Tasks, path_in};
 use console_input_controller::actions::Table;
 use console_input_event_devices::{EventType, KeyCode};
-use console_input_focus::{self as claim, CONTROLLER, Claim, DeviceKind, Direction, InputEvent};
+use console_input_focus::{CONTROLLER, Claim, DeviceKind, Direction, InputEvent};
 use console_input_gamepad::vocabulary::{spoken_for, trigger_spoken};
 
 fn read(keyboard: Presence) -> Result<Vec<Section>, Never> {
@@ -198,7 +198,7 @@ fn describe_event(
     _ => format!("axis {code} at {value}, on the {device}"),
   };
 
-  let Ok(said) = claim::translate(which, kind, code, value);
+  let Ok(said) = console_input_focus::translate(which, kind, code, value);
 
   Ok(match said {
     InputEvent::Pressed {

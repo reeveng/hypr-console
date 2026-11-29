@@ -10,7 +10,7 @@
 //! press of left or right is one step from where it stands.
 //!
 //! **The value is a whole number of steps.** A level is the far it has come and
-//! the most it can be, as `console_panel::page::Bar` already says it, so a
+//! the most it can be, as `console_panel_user_interface::page::Bar` already says it, so a
 //! slider never holds a fraction and never rounds the same value two ways. A
 //! place is turned into a step by the nearest one, halves away from the start,
 //! and a step back into a place by the share of the track it is; both are

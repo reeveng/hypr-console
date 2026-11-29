@@ -10,7 +10,7 @@ use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_places::Base;
-use console_music_player::{Seconds, decoding};
+use console_music_service::{Seconds, decoding};
 use serde::{Deserialize, Serialize};
 
 use crate::looking::{FileRevision, Song};
@@ -280,7 +280,7 @@ fn measure(path: &Path) -> Result<Option<Audio>, decoding::Undecoded> {
 }
 
 pub fn key(path: &Path) -> Result<String, Never> {
-  console_core_file_urls::url(path)
+  console_core_file_uniform_resource_locators::url(path)
 }
 
 pub(crate) fn hash_key(key: &str) -> Result<u64, Never> {
@@ -699,7 +699,7 @@ fn groups(songs: &[Song], edges: &[Vec<(u64, Evidence)>]) -> Result<Vec<Finding>
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_music_player::tags::Tags;
+  use console_music_service::tags::Tags;
 
   struct Title<'a>(&'a str);
 

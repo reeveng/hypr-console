@@ -12,6 +12,7 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 name = "console-browser-renderer"
 version = "0.1.0"
 dependencies = [
+ "console-core-geometry",
  "console-core-web-engine",
  "rustix",
 ]
@@ -32,7 +33,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "console-core-api-compatibility"
+name = "console-core-application-programming-interface-compatibility"
 version = "0.1.0"
 
 [[package]]
@@ -61,24 +62,87 @@ dependencies = [
 ]
 
 [[package]]
-name = "console-core-circle"
-version = "0.1.0"
-dependencies = [
- "console-core-never",
- "console-core-point",
- "console-core-rectangle",
-]
-
-[[package]]
 name = "console-core-geometry"
 version = "0.1.0"
 dependencies = [
- "console-core-circle",
- "console-core-point",
- "console-core-rectangle",
- "console-core-size",
- "console-core-triangle",
- "console-core-vector",
+ "console-core-geometry-circle",
+ "console-core-geometry-line",
+ "console-core-geometry-point",
+ "console-core-geometry-rectangle",
+ "console-core-geometry-size",
+ "console-core-geometry-transform",
+ "console-core-geometry-triangle",
+ "console-core-geometry-vector",
+]
+
+[[package]]
+name = "console-core-geometry-circle"
+version = "0.1.0"
+dependencies = [
+ "console-core-geometry-point",
+ "console-core-geometry-rectangle",
+ "console-core-never",
+]
+
+[[package]]
+name = "console-core-geometry-line"
+version = "0.1.0"
+dependencies = [
+ "console-core-geometry-point",
+ "console-core-geometry-rectangle",
+ "console-core-geometry-vector",
+ "console-core-never",
+]
+
+[[package]]
+name = "console-core-geometry-point"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+]
+
+[[package]]
+name = "console-core-geometry-rectangle"
+version = "0.1.0"
+dependencies = [
+ "console-core-geometry-point",
+ "console-core-geometry-size",
+ "console-core-never",
+ "console-core-number-conversion",
+]
+
+[[package]]
+name = "console-core-geometry-size"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+]
+
+[[package]]
+name = "console-core-geometry-transform"
+version = "0.1.0"
+dependencies = [
+ "console-core-geometry-point",
+ "console-core-geometry-size",
+ "console-core-never",
+]
+
+[[package]]
+name = "console-core-geometry-triangle"
+version = "0.1.0"
+dependencies = [
+ "console-core-geometry-point",
+ "console-core-geometry-rectangle",
+ "console-core-geometry-vector",
+ "console-core-never",
+]
+
+[[package]]
+name = "console-core-geometry-vector"
+version = "0.1.0"
+dependencies = [
+ "console-core-geometry-point",
+ "console-core-never",
 ]
 
 [[package]]
@@ -118,7 +182,7 @@ dependencies = [
 name = "console-core-pixel-buffers"
 version = "0.1.0"
 dependencies = [
- "console-core-api-compatibility",
+ "console-core-application-programming-interface-compatibility",
  "console-core-geometry",
  "console-core-never",
  "console-core-number-conversion",
@@ -132,48 +196,6 @@ dependencies = [
  "console-core-never",
  "console-core-words",
  "rustix",
-]
-
-[[package]]
-name = "console-core-point"
-version = "0.1.0"
-dependencies = [
- "console-core-never",
-]
-
-[[package]]
-name = "console-core-rectangle"
-version = "0.1.0"
-dependencies = [
- "console-core-never",
- "console-core-number-conversion",
- "console-core-point",
- "console-core-size",
-]
-
-[[package]]
-name = "console-core-size"
-version = "0.1.0"
-dependencies = [
- "console-core-never",
-]
-
-[[package]]
-name = "console-core-triangle"
-version = "0.1.0"
-dependencies = [
- "console-core-never",
- "console-core-point",
- "console-core-rectangle",
- "console-core-vector",
-]
-
-[[package]]
-name = "console-core-vector"
-version = "0.1.0"
-dependencies = [
- "console-core-never",
- "console-core-point",
 ]
 
 [[package]]

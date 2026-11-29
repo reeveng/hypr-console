@@ -11,7 +11,7 @@
 //! all.
 //!
 //! So this is a card like the menu, the settings and the files: drawn by
-//! `console-panel`, driven by the same four buttons, and installed by the same
+//! `console-panel-user-interface`, driven by the same four buttons, and installed by the same
 //! manifest. Like the files it is an app rather than a panel -- the whole
 //! screen, its own process, still there when a panel opened over it goes --
 //! because a photograph is somewhere a person stays.
@@ -40,7 +40,7 @@
 //! rows and not one.
 //!
 //! There is a second reason and it is the weaker one, recorded so no one
-//! reintroduces the collision: `console-panel` builds a binary that decodes
+//! reintroduces the collision: `console-panel-user-interface` builds a binary that decodes
 //! the squares a list draws -- an application's icon, a photograph's thumbnail
 //! -- into the one file those lists read. It was called `console-pictures`
 //! until this crate arrived, which put two unrelated meanings of the word one
@@ -53,10 +53,10 @@
 //! a paintable a picture widget could draw, and it went out with the toolkit.
 //! What plays a film now is [`film`]: two ffmpegs, one for the sound and one
 //! for the frames, the sound's clock deciding when each frame is due, and each
-//! frame handed to `console_panel::frames` for the surface to paint into the
+//! frame handed to `console_panel_user_interface::frames` for the surface to paint into the
 //! picture's own rectangle.
 //!
-//! `console-panel` knows nothing about films either way. It draws the one
+//! `console-panel-user-interface` knows nothing about films either way. It draws the one
 //! picture it is handed, and repaints that rectangle when it is told to.
 //!
 //! # The card gets out of the way

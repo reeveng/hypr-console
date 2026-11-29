@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use console_core_cascading_style_sheets::{
   AttributeOperator, Declaration, Matching, PseudoClass,
 };
-use console_core_extensible_markup::{Children as XmlChildren, Error, Node as XmlSource};
+use console_core_extensible_markup::Error;
 use console_core_never::Never;
 use console_core_scalable_vector_graphics_values::FontShorthand;
 
@@ -207,12 +207,12 @@ pub(crate) enum IdPolicy {
 pub(super) const MAX_XML_DEPTH: u16 = 1024;
 
 enum SourceNodes<'a, 'input: 'a> {
-  Children(XmlChildren<'a, 'input>),
-  Instance(Option<XmlSource<'a, 'input>>),
+  Children(console_core_extensible_markup::Children<'a, 'input>),
+  Instance(Option<console_core_extensible_markup::Node<'a, 'input>>),
 }
 
 impl<'a, 'input: 'a> Iterator for SourceNodes<'a, 'input> {
-  type Item = XmlSource<'a, 'input>;
+  type Item = console_core_extensible_markup::Node<'a, 'input>;
 
   fn next(&mut self) -> Option<Self::Item> {
     match self {
@@ -224,7 +224,7 @@ impl<'a, 'input: 'a> Iterator for SourceNodes<'a, 'input> {
 
 struct XmlFrame<'a, 'input: 'a> {
   source: SourceNodes<'a, 'input>,
-  origin: XmlSource<'a, 'input>,
+  origin: console_core_extensible_markup::Node<'a, 'input>,
   parent_id: NodeId,
   ids: IdPolicy,
   depth: u16,
@@ -238,11 +238,11 @@ struct XmlFrame<'a, 'input: 'a> {
   )
 )]
 fn parse_xml_nodes<'a, 'input: 'a>(
-  root: XmlSource<'a, 'input>,
+  root: console_core_extensible_markup::Node<'a, 'input>,
   parent_id: NodeId,
   style_sheet: &console_core_cascading_style_sheets::StyleSheet,
   doc: &mut Document<'input>,
-  id_map: &HashMap<&str, XmlSource<'a, 'input>>,
+  id_map: &HashMap<&str, console_core_extensible_markup::Node<'a, 'input>>,
 ) -> Result<(), Error> {
   let Ok(children) = root.children();
   let mut pending = vec![XmlFrame {
@@ -295,11 +295,11 @@ fn parse_xml_nodes<'a, 'input: 'a>(
   )
 )]
 fn xml_child_frame<'a, 'input: 'a>(
-  node: XmlSource<'a, 'input>,
+  node: console_core_extensible_markup::Node<'a, 'input>,
   parent_id: NodeId,
   tag: EId,
   parent: &XmlFrame<'a, 'input>,
-  id_map: &HashMap<&str, XmlSource<'a, 'input>>,
+  id_map: &HashMap<&str, console_core_extensible_markup::Node<'a, 'input>>,
   style_sheet: &console_core_cascading_style_sheets::StyleSheet,
   doc: &mut Document<'input>,
 ) -> Result<Option<XmlFrame<'a, 'input>>, Error> {
@@ -336,7 +336,7 @@ fn xml_child_frame<'a, 'input: 'a>(
 }
 
 pub(crate) fn parse_svg_element<'input>(
-  xml_node: XmlSource<'_, 'input>,
+  xml_node: console_core_extensible_markup::Node<'_, 'input>,
   parent_id: NodeId,
   tag_name: EId,
   style_sheet: &console_core_cascading_style_sheets::StyleSheet,
@@ -379,7 +379,7 @@ struct ElementAttributes<'a, 'input> {
 impl<'input> ElementAttributes<'_, 'input> {
   fn read_literal(
     &mut self,
-    xml_node: XmlSource<'_, 'input>,
+    xml_node: console_core_extensible_markup::Node<'_, 'input>,
     ids: IdPolicy,
   ) -> Result<(), Never> {
     let mut href = None;
@@ -450,7 +450,7 @@ impl<'input> ElementAttributes<'_, 'input> {
 
   fn apply_style(
     &mut self,
-    xml_node: XmlSource<'_, 'input>,
+    xml_node: console_core_extensible_markup::Node<'_, 'input>,
     style_sheet: &console_core_cascading_style_sheets::StyleSheet,
   ) -> Result<(), Never> {
     use console_core_cascading_style_sheets::DeclarationTokenizer;
@@ -800,10 +800,10 @@ fn resolve_href<'a, 'input: 'a>(
 }
 
 fn resolve_svg_use_target<'a, 'input: 'a>(
-  node: XmlSource<'a, 'input>,
-  origin: XmlSource<'a, 'input>,
-  id_map: &HashMap<&str, XmlSource<'a, 'input>>,
-) -> Result<Option<XmlSource<'a, 'input>>, console_core_never::Never> {
+  node: console_core_extensible_markup::Node<'a, 'input>,
+  origin: console_core_extensible_markup::Node<'a, 'input>,
+  id_map: &HashMap<&str, console_core_extensible_markup::Node<'a, 'input>>,
+) -> Result<Option<console_core_extensible_markup::Node<'a, 'input>>, console_core_never::Never> {
   let Ok(reference) = resolve_href(node, id_map);
   let link = match reference {
     Some(link) => link,
@@ -847,7 +847,9 @@ fn resolve_svg_use_target<'a, 'input: 'a>(
   }
 }
 
-fn log_recursive_use(node: XmlSource<'_, '_>) -> Result<(), console_core_never::Never> {
+fn log_recursive_use(
+  node: console_core_extensible_markup::Node<'_, '_>,
+) -> Result<(), console_core_never::Never> {
   let Ok(attribute) = node.attribute((SVG_NS, "id"));
 
   match attribute {

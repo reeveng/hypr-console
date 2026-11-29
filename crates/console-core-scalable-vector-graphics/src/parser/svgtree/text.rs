@@ -1,4 +1,4 @@
-use console_core_extensible_markup::{Children as XmlChildren, Error};
+use console_core_extensible_markup::{Children, Error};
 use console_core_never::Never;
 
 use super::{AId, Document, EId, NodeId, NodeKind, SvgNode};
@@ -51,7 +51,7 @@ pub(crate) fn parse_svg_text_element<'input>(
 }
 
 struct TextFrame<'a, 'input: 'a> {
-  children: XmlChildren<'a, 'input>,
+  children: Children<'a, 'input>,
   parent_id: NodeId,
   space: XmlSpace,
   depth: u16,

@@ -11,9 +11,9 @@
 #![forbid(unsafe_code)]
 
 use console_core_number_conversion::{checked_index, fitted, fixed_index, index};
-use console_core_simd::Simd;
+use console_core_single_instruction_multiple_data::Simd;
 
-pub use console_core_simd::FilterTaps;
+pub use console_core_single_instruction_multiple_data::FilterTaps;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TapSpanOutsideSource;
@@ -80,7 +80,9 @@ pub fn filter_8tap_u16_row<const SHIFT: i32>(
 #[must_use]
 pub fn convolve8<C: Copy + Into<i32>>(
   coefficients: &[C; 8],
-  mut sample_at: impl FnMut(::console_core_api_compatibility::NativeSize) -> i32,
+  mut sample_at: impl FnMut(
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+  ) -> i32,
 ) -> i32 {
   let mut sum = 0_i32;
 
@@ -91,6 +93,23 @@ pub fn convolve8<C: Copy + Into<i32>>(
   }
 
   sum
+}
+
+#[doc = "Accumulates eight signed taps with wrapping arithmetic and propagates the first sample error before reading any further taps."]
+#[inline]
+pub fn try_convolve8<C: Copy + Into<i32>, E>(
+  coefficients: &[C; 8],
+  mut sample_at: impl FnMut(u32) -> Result<i32, E>,
+) -> Result<i32, E> {
+  let mut sum = 0_i32;
+
+  for (ordinal, &coefficient) in (0_u32..8).zip(coefficients) {
+    let sample = sample_at(ordinal)?;
+    let weight = Into::<i32>::into(coefficient);
+    sum = sum.wrapping_add(weight.wrapping_mul(sample));
+  }
+
+  Ok(sum)
 }
 
 #[cfg_attr(

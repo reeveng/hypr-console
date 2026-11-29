@@ -8,7 +8,7 @@
 //! what is written today.
 
 use console_core_audio_decoding_interfaces::codecs::CodecParameters;
-use console_core_audio_decoding_interfaces::errors::{Result as Fallible, unsupported_error};
+use console_core_audio_decoding_interfaces::errors::unsupported_error;
 use console_core_audio_decoding_interfaces::formats::prelude::*;
 use console_core_audio_decoding_interfaces::meta::{Metadata, MetadataLog};
 use console_core_audio_decoding_interfaces::probe::{Descriptor, Instantiate, QueryDescriptor};
@@ -39,7 +39,10 @@ fn recognize(tag: [u8; 4]) -> Result<Option<AiffChunk>, Never> {
   })
 }
 
-fn read_common(source: &mut MediaSourceStream, form: [u8; 4]) -> Fallible<Common> {
+fn read_common(
+  source: &mut MediaSourceStream,
+  form: [u8; 4],
+) -> console_core_audio_decoding_interfaces::errors::Result<Common> {
   match form {
     AIFF_RIFF_FORM => read_aiff(source),
     AIFC_RIFF_FORM => read_aifc(source),
@@ -47,7 +50,9 @@ fn read_common(source: &mut MediaSourceStream, form: [u8; 4]) -> Fallible<Common
   }
 }
 
-fn check_sound(source: &mut MediaSourceStream) -> Fallible<()> {
+fn check_sound(
+  source: &mut MediaSourceStream,
+) -> console_core_audio_decoding_interfaces::errors::Result<()> {
   let offset = source.read_be_u32()?;
   let block_size = source.read_be_u32()?;
 
@@ -83,7 +88,10 @@ impl QueryDescriptor for AiffReader {
 }
 
 impl FormatReader for AiffReader {
-  fn try_new(mut source: MediaSourceStream, _options: &FormatOptions) -> Fallible<Self> {
+  fn try_new(
+    mut source: MediaSourceStream,
+    _options: &FormatOptions,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<Self> {
     let marker = source.read_quad_bytes()?;
 
     match marker {
@@ -139,7 +147,7 @@ impl FormatReader for AiffReader {
     unsupported_error("aiff: missing sound chunk")
   }
 
-  fn next_packet(&mut self) -> Fallible<Packet> {
+  fn next_packet(&mut self) -> console_core_audio_decoding_interfaces::errors::Result<Packet> {
     self.stream.next_packet()
   }
 
@@ -157,7 +165,11 @@ impl FormatReader for AiffReader {
     Ok(std::slice::from_ref(&self.stream.track))
   }
 
-  fn seek(&mut self, _mode: SeekMode, to: SeekTo) -> Fallible<SeekedTo> {
+  fn seek(
+    &mut self,
+    _mode: SeekMode,
+    to: SeekTo,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<SeekedTo> {
     self.stream.seek(to)
   }
 

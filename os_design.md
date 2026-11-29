@@ -493,6 +493,66 @@ authority graphs.
 
 Either result is worth more than continuing to reason about it.
 
+## Possible performance directions
+
+**Learned kernel policies.** A small on-device model could learn when a person
+usually opens an app and which files it reads. A service with access to those
+observations could turn its predictions into cheap hints for readahead,
+page-cache eviction, I/O queues, and scheduling. Run inference outside the hot
+path, apply hints within the existing grants and budgets (I1–I3, I8), and keep
+the deterministic policy available when predictions are absent or perform
+poorly. Measure hint overhead and the cost of wrong predictions under load.
+
+**Scheduling for input-to-photon latency.** Give frame deadlines an explicit
+representation and carry them through the work that gates presentation, from
+input handling through app updates, rendering, and composition. Test bounded
+priority for those dependencies within the accounting tree (I8), with a bound
+on how long runnable background work waits. Compare tail input-to-photon
+latency and missed frames against the existing scheduler under load.
+
+**Cheaper isolation.** Compare WebAssembly nanoprocesses, a memory-safe Rust
+runtime sharing an address space in the style of Singularity, and CHERI
+capabilities. Use hardware-separated contexts as the baseline and code admitted
+by the trusted toolchain. A direct call across components is a fusion candidate
+only where I9 permits it and where it preserves cancellation, ownership, and
+charges. Measure parked footprint, call cost, and revocation under churn.
+
+**Scheduling across compute and memory tiers.** Extend compute-effect placement
+to choose among CPUs, GPUs, and NPUs and account for where their inputs live,
+including tiered memory such as CXL. Prefer placement that avoids transfers
+when a buffer can be shared directly. Keep sharing capability-scoped, make DMA
+access explicit, and charge buffers until all users release them (I3, I8, I10).
+Compare end-to-end latency and bytes moved, including any staging copies.
+
+**Persistent memory objects.** Explore a single-level store built on memory
+objects managed by the filesystem service. Durable structures could be read
+in place on suitable storage or mapped from NVMe-backed pages, avoiding a
+parse and serialize cycle on each use. Use stable object IDs and versioned
+layouts, authorize each open, and publish updates through the existing
+copy-on-write root commit. Measure reopen cost and recovery after an
+interrupted update.
+
+**Speculative UI.** Make bounded precomputation a framework default for views
+that can be prepared without external effects. Local interaction history
+could predict the next screen so the framework can lay it out or render it
+ahead of time. Reuse the candidate only if the action and input versions
+match. Charge preparation to the app's budget, discard stale work, and yield
+to foreground work. Execute external effects through the ordinary interpreter
+when the action occurs.
+
+**Incremental computation by default.** Use Salsa-style dependency tracking
+or incremental view maintenance for derived app state and ordinary app
+logic. Recompute the parts affected by changed inputs and reuse the rest.
+Start with deterministic computations such as filtering, sorting, and view
+derivation, with bounded caches charged to the app. Compare the result with
+full recomputation and measure how much work a typical edit saves.
+
+**Function-level lazy loading and layout.** Automate BOLT-style profile-guided
+layout in the trusted build pipeline and test function-granularity loading
+for cold code. Preserve the verifier's checks before loaded code can run.
+Measure startup time, resident code size, and first-call latency to see
+where finer-grained loading pays for itself.
+
 ## Notes
 
 ### Lessons from Bend

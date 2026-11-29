@@ -268,7 +268,7 @@ impl VariationAxisRecord {
 #[cfg(test)]
 mod tests {
   use crate::{FontRef, TableProvider};
-  use types::{F2Dot14, Fixed, NameId, Tag};
+  use font_types::{F2Dot14, Fixed, NameId, Tag};
 
   #[test]
   fn axes() -> ::core::result::Result<(), crate::test_support::Failure> {

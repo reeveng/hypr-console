@@ -171,8 +171,8 @@ pub struct Picture {
   pub u: Plane,
   pub v: Plane,
 
-  pub y_stride: ::console_core_api_compatibility::NativeSize,
-  pub uv_stride: ::console_core_api_compatibility::NativeSize,
+  pub y_stride: ::console_core_application_programming_interface_compatibility::NativeSize,
+  pub uv_stride: ::console_core_application_programming_interface_compatibility::NativeSize,
 
   pub pts: i64,
   pub key: bool,

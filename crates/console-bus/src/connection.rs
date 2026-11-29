@@ -47,7 +47,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::io;
 use std::net::Shutdown;
-use std::os::fd::{AsFd, BorrowedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -90,6 +90,7 @@ pub enum ConnectionError {
   Rejected(String),
   Ended,
   TimedOut,
+  Stopped,
   AuthenticationLineTooLong,
   MessageAllocation,
   SerialExhausted,
@@ -106,6 +107,7 @@ impl fmt::Display for ConnectionError {
       ConnectionError::Rejected(why) => write!(to, "the bus refused: {why}"),
       ConnectionError::Ended => write!(to, "the bus hung up"),
       ConnectionError::TimedOut => write!(to, "the bus operation reached its deadline"),
+      ConnectionError::Stopped => write!(to, "the bus operation was interrupted"),
       ConnectionError::AuthenticationLineTooLong => {
         write!(to, "the bus authentication reply is too long")
       }
@@ -175,6 +177,7 @@ impl NameRequestResult {
 
 pub struct Receiver {
   stream: UnixStream,
+  stop: Option<OwnedFd>,
   clock: ReadClock,
   inbox: VecDeque<(Message, u64)>,
   inbox_bytes: u64,
@@ -195,6 +198,7 @@ pub enum Deferred {
 
 pub struct Sender {
   held: TimedMutex<SenderState>,
+  stop: Option<OwnedFd>,
   clock: ReadClock,
 }
 
@@ -232,24 +236,38 @@ pub struct Disconnected<Tag> {
   pub pending: Vec<Tag>,
 }
 
+#[cfg_attr(
+  dylint_lib = "explicit026_env_read_once",
+  allow(
+    explicit026_env_read_once,
+    reason = "the bus crate owns the session bus address and the interpretation of its absence"
+  )
+)]
+pub fn session_address() -> Result<Option<String>, Never> {
+  Ok(match std::env::var(SESSION) {
+    Ok(value) => Some(value),
+    Err(_unavailable) => None,
+  })
+}
+
 impl Bus {
   pub fn session() -> Result<Bus, ConnectionError> {
-    #[cfg_attr(
-      dylint_lib = "explicit026_env_read_once",
-      allow(
-        explicit026_env_read_once,
-        reason = "DBUS_SESSION_BUS_ADDRESS is this crate's own: what a session bus is, where it is and what an unset one means is the question this crate exists to answer"
-      )
-    )]
-    let value = match std::env::var(SESSION) {
-      Ok(value) => value,
-      Err(_fault) => return Err(ConnectionError::Nowhere),
-    };
+    let Ok(address) = session_address();
+    let value = address.ok_or(ConnectionError::Nowhere)?;
 
-    Bus::at(&value, Instant::now)
+    Bus::at(&value, Instant::now, None)
   }
 
   pub fn system() -> Result<Bus, ConnectionError> {
+    Self::system_with(None)
+  }
+
+  #[doc = "Open a system-bus connection whose authentication and I/O can be stopped."]
+  pub fn system_until(stop: &OwnedFd) -> Result<Bus, ConnectionError> {
+    Self::system_with(Some(stop))
+  }
+
+  fn system_with(stop: Option<&OwnedFd>) -> Result<Bus, ConnectionError> {
     #[cfg_attr(
       dylint_lib = "explicit026_env_read_once",
       allow(
@@ -262,10 +280,10 @@ impl Bus {
       Err(_unset) => SYSTEM_SOCKET.to_string(),
     };
 
-    Bus::at(&value, Instant::now)
+    Bus::at(&value, Instant::now, stop)
   }
 
-  fn at(address: &str, clock: ReadClock) -> Result<Bus, ConnectionError> {
+  fn at(address: &str, clock: ReadClock, stop: Option<&OwnedFd>) -> Result<Bus, ConnectionError> {
     let stream = opened(address)?;
 
     let writing = match stream.try_clone() {
@@ -273,8 +291,12 @@ impl Bus {
       Err(fault) => return Err(ConnectionError::Machine(fault.to_string())),
     };
 
-    let Ok(saying) = Sender::new(writing, clock);
-    let Ok(hearing) = Receiver::new(stream, clock);
+    let Ok(mut saying) = Sender::new(writing, clock);
+    let Ok(mut hearing) = Receiver::new(stream, clock);
+    let stopping_sender = stop.map(OwnedFd::try_clone).transpose()?;
+    let stopping_receiver = stop.map(OwnedFd::try_clone).transpose()?;
+    saying.stop = stopping_sender;
+    hearing.stop = stopping_receiver;
     let mut bus = Bus {
       hearing,
       saying,
@@ -490,6 +512,7 @@ impl Bus {
         &self.hearing.stream,
         std::slice::from_mut(&mut byte),
         Some(deadline),
+        self.hearing.stop.as_ref(),
       )?;
 
       match ::core::primitive::bool::then_some(byte == b'\n', ()) {
@@ -603,6 +626,7 @@ impl Receiver {
     Ok(Self {
       stream,
       clock,
+      stop: None,
       inbox: VecDeque::new(),
       inbox_bytes: 0,
       interrupted: None,
@@ -694,7 +718,12 @@ impl Receiver {
   ) -> Result<(Message, u64), ConnectionError> {
     let mut header = Header::default();
     let [first, ..] = &mut header;
-    read_part(&self.stream, std::slice::from_mut(first), deadline)?;
+    read_part(
+      &self.stream,
+      std::slice::from_mut(first),
+      deadline,
+      self.stop.as_ref(),
+    )?;
 
     let frame = match self.frame_after_first_byte(header, deadline) {
       Ok(frame) => frame,
@@ -722,10 +751,16 @@ impl Receiver {
       None => Deadline::after(OPERATION_TIMEOUT, self.clock)?,
     };
     let [_, rest @ ..] = &mut header;
-    read_full(&self.stream, rest, frame_deadline)?;
+    read_full(&self.stream, rest, frame_deadline, self.stop.as_ref())?;
 
     let whole = messages::length(&header)?;
-    read_frame(&self.stream, &header, whole, frame_deadline)
+    read_frame(
+      &self.stream,
+      &header,
+      whole,
+      frame_deadline,
+      self.stop.as_ref(),
+    )
   }
 }
 
@@ -739,6 +774,7 @@ fn read_full(
   stream: &UnixStream,
   mut output: &mut [u8],
   deadline: Deadline,
+  stop: Option<&OwnedFd>,
 ) -> Result<(), ConnectionError> {
   let Ok(max_reads) = fixed_index(output.len());
 
@@ -748,7 +784,7 @@ fn read_full(
       ::core::option::Option::None => {}
     }
 
-    let received = read_part(stream, output, Some(deadline))?;
+    let received = read_part(stream, output, Some(deadline), stop)?;
     let Ok(offset) = index(received);
     let rest = output.get_mut(offset..).ok_or(Error::Short)?;
     output = rest;
@@ -762,6 +798,7 @@ fn read_frame(
   header: &Header,
   size: u32,
   deadline: Deadline,
+  stop: Option<&OwnedFd>,
 ) -> Result<Vec<u8>, ConnectionError> {
   let mut frame = header.to_vec();
   let mut scratch = [0; 8192];
@@ -777,7 +814,7 @@ fn read_frame(
     let room = size.saturating_sub(written).min(chunk_size);
     let Ok(offered_end) = index(room);
     let offered = scratch.get_mut(..offered_end).ok_or(Error::Short)?;
-    let received = read_part(stream, offered, Some(deadline))?;
+    let received = read_part(stream, offered, Some(deadline), stop)?;
     let Ok(received_end) = index(received);
     let bytes = offered.get(..received_end).ok_or(Error::Short)?;
     let required = written.saturating_add(received);
@@ -820,11 +857,20 @@ fn read_part(
   stream: &UnixStream,
   output: &mut [u8],
   deadline: Option<Deadline>,
+  stop: Option<&OwnedFd>,
 ) -> Result<u32, ConnectionError> {
   iterate(output, |part| {
     match deadline.map(Deadline::remaining).transpose() {
       Ok(_time_left) => {}
       Err(fault) => return Ok(Step::Halt(Err(fault))),
+    }
+
+    match stop {
+      Some(_) => match wait_ready(stream, PollFlags::IN, deadline, stop) {
+        Ok(()) => {}
+        Err(fault) => return Ok(Step::Halt(Err(fault))),
+      },
+      None => {}
     }
 
     Ok(match recv(stream, &mut *part, RecvFlags::DONTWAIT) {
@@ -833,7 +879,7 @@ fn read_part(
         u32::try_from(got).map_err(|_outside_u32| ConnectionError::Error(Error::MessageTooLarge)),
       ),
       Err(Errno::INTR) => Step::Again(part),
-      Err(Errno::AGAIN) => match wait_ready(stream, PollFlags::IN, deadline) {
+      Err(Errno::AGAIN) => match wait_ready(stream, PollFlags::IN, deadline, stop) {
         Ok(()) => Step::Again(part),
         Err(fault) => Step::Halt(Err(fault)),
       },
@@ -850,16 +896,36 @@ fn wait_ready(
   stream: &UnixStream,
   events: PollFlags,
   deadline: Option<Deadline>,
+  stop: Option<&OwnedFd>,
 ) -> Result<(), ConnectionError> {
-  iterate([PollFd::new(stream, events)], |mut watched| {
+  let mut input = [PollFd::new(stream, events)];
+  let mut interruptible;
+  let descriptors = match stop {
+    Some(stop_signal) => {
+      interruptible = [
+        PollFd::new(stream, events),
+        PollFd::new(stop_signal, PollFlags::IN),
+      ];
+      interruptible.as_mut_slice()
+    }
+    None => input.as_mut_slice(),
+  };
+
+  iterate(descriptors, |watched| {
     let timeout = match poll_timeout(deadline) {
       Ok(remaining) => remaining,
       Err(fault) => return Ok(Step::Halt(Err(fault))),
     };
 
-    Ok(match poll(&mut watched, timeout.as_ref()) {
+    Ok(match poll(watched, timeout.as_ref()) {
       Ok(0) => Step::Halt(Err(ConnectionError::TimedOut)),
-      Ok(_) => Step::Halt(Ok(())),
+      Ok(_) => match watched {
+        [_, stop_signal] => match stop_signal.revents().is_empty().then_some(()) {
+          Some(()) => Step::Halt(Ok(())),
+          None => Step::Halt(Err(ConnectionError::Stopped)),
+        },
+        _ => Step::Halt(Ok(())),
+      },
       Err(Errno::INTR) => Step::Again(watched),
       Err(fault) => {
         let io_fault = io::Error::from(fault);
@@ -909,7 +975,11 @@ impl Deadline {
 impl Sender {
   fn new(stream: UnixStream, clock: ReadClock) -> Result<Self, Never> {
     let Ok(held) = TimedMutex::new(SenderState { stream, serial: 0 });
-    Ok(Self { held, clock })
+    Ok(Self {
+      held,
+      clock,
+      stop: None,
+    })
   }
 
   pub fn say(&self, message: &Message) -> Result<u32, ConnectionError> {
@@ -928,7 +998,7 @@ impl Sender {
           .ok_or(ConnectionError::SerialExhausted)?;
         let bytes = message.bytes(serial)?;
 
-        write_full(&held.stream, &bytes, deadline)?;
+        write_full(&held.stream, &bytes, deadline, self.stop.as_ref())?;
         held.serial = serial;
 
         Ok(serial)
@@ -940,7 +1010,7 @@ impl Sender {
     self
       .held
       .with_until(deadline.end, deadline.clock, |held| {
-        write_full(&held.stream, value, deadline)
+        write_full(&held.stream, value, deadline, self.stop.as_ref())
       })
       .ok_or(ConnectionError::TimedOut)?
   }
@@ -950,12 +1020,13 @@ fn write_full(
   stream: &UnixStream,
   bytes: &[u8],
   deadline: Deadline,
+  stop: Option<&OwnedFd>,
 ) -> Result<(), ConnectionError> {
   let Ok(max_writes) = fixed_index(bytes.len());
   let mut pending = bytes;
 
   for _ in 0..max_writes {
-    let sent = match write_part(stream, pending, deadline) {
+    let sent = match write_part(stream, pending, deadline, stop) {
       Ok(sent) => sent,
       Err(fault) => {
         match bool::then_some(pending.len() < bytes.len(), ()) {
@@ -987,6 +1058,7 @@ fn write_part(
   stream: &UnixStream,
   bytes: &[u8],
   deadline: Deadline,
+  stop: Option<&OwnedFd>,
 ) -> Result<u64, ConnectionError> {
   let flags = SendFlags::DONTWAIT | SendFlags::NOSIGNAL;
 
@@ -996,6 +1068,14 @@ fn write_part(
       Err(fault) => return Ok(Step::Halt(Err(fault))),
     }
 
+    match stop {
+      Some(_) => match wait_ready(stream, PollFlags::OUT, Some(deadline), stop) {
+        Ok(()) => {}
+        Err(fault) => return Ok(Step::Halt(Err(fault))),
+      },
+      None => {}
+    }
+
     Ok(match send(stream, bytes, flags) {
       Ok(0) => Step::Halt(Err(ConnectionError::Ended)),
       Ok(sent) => {
@@ -1003,7 +1083,7 @@ fn write_part(
         Step::Halt(Ok(written))
       }
       Err(Errno::INTR) => Step::Again(()),
-      Err(Errno::AGAIN) => match wait_ready(stream, PollFlags::OUT, Some(deadline)) {
+      Err(Errno::AGAIN) => match wait_ready(stream, PollFlags::OUT, Some(deadline), stop) {
         Ok(()) => Step::Again(()),
         Err(fault) => Step::Halt(Err(fault)),
       },
@@ -1055,6 +1135,40 @@ fn opened(value: &str) -> Result<UnixStream, ConnectionError> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_stopped_connection_returns_from_an_idle_read() -> Result<(), Box<dyn std::error::Error>> {
+    use std::sync::mpsc::sync_channel;
+
+    let (stream, peer) = UnixStream::pair()?;
+    let stop = console_operating_system_linux::latch::pipe()?;
+    let (reading, ready) = sync_channel(1);
+    let (tell, ended) = sync_channel(1);
+    let worker = std::thread::Builder::new().spawn(move || {
+      let Ok(mut receiver) = Receiver::new(stream, Instant::now);
+      receiver.stop = Some(stop.waiting);
+      let _notified = reading.try_send(());
+      let received = receiver.receive();
+      let _notified = tell.try_send(received);
+    })?;
+    let budget = Duration::from_secs(2);
+    ready.recv_timeout(budget)?;
+    drop(stop.saying);
+    let received = ended.recv_timeout(budget);
+    drop(peer);
+    #[cfg_attr(
+      dylint_lib = "explicit057_no_unbounded_wait",
+      expect(
+        explicit057_no_unbounded_wait,
+        reason = "the test waits for the receiver with a deadline and closes its peer before joining the worker"
+      )
+    )]
+    worker.join().map_err(|_panic| io::Error::other("the receiver worker panicked"))?;
+    let answer = received?;
+    assert_eq!(answer, Err(ConnectionError::Stopped));
+
+    Ok(())
+  }
 
   #[test]
   fn deferred_messages_keep_wire_order_and_charge_their_actual_bytes()
@@ -1134,7 +1248,7 @@ mod tests {
 
     let mut signal = [0];
     let deadline = Deadline::after(SHORT, Instant::now)?;
-    let _read = read_part(&woken, &mut signal, Some(deadline))?;
+    let _read = read_part(&woken, &mut signal, Some(deadline), None)?;
     let next = receiver.receive_with(woken.as_fd())?;
 
     assert!(matches!(next, Incoming::Message(message) if message.serial == 1));
@@ -1211,7 +1325,7 @@ mod tests {
     let deadline = Deadline::after(Duration::from_secs(1), Instant::now)?;
 
     assert_eq!(
-      write_full(&stream, &payload, deadline),
+      write_full(&stream, &payload, deadline, None),
       Err(ConnectionError::TimedOut)
     );
 
@@ -1220,7 +1334,7 @@ mod tests {
     let mut received = 0_u32;
 
     for _ in 0..payload_size {
-      match read_part(&peer, &mut scratch, Some(read_until)) {
+      match read_part(&peer, &mut scratch, Some(read_until), None) {
         Ok(count) => received = received.saturating_add(count),
         Err(ConnectionError::Ended) => {
           assert!((1..payload_size).contains(&received));

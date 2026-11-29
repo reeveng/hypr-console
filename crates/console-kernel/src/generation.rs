@@ -1,5 +1,6 @@
 //! Native session for an immutable program set supplied by the image build.
 
+use console_application_calculator_configuration::{self, Format, Request};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
 use console_kernel::events::KeyEdge;
@@ -8,6 +9,7 @@ use console_kernel::usb_keyboard::{BootReport, Shift, character};
 use core::fmt;
 
 use crate::acpi::Root;
+use crate::firmware::configuration::Calculator;
 use crate::input::{self, Action, line};
 use crate::userspace::{self, Reserved};
 use crate::xhci::{Error, Machine};
@@ -22,6 +24,7 @@ const ESCAPE: u16 = 0x29;
 const RETURN: u16 = 0x28;
 const BACKSPACE: u16 = 0x2a;
 const C: u16 = 0x06;
+const F: u16 = 0x09;
 
 enum View {
   Launcher,
@@ -34,6 +37,8 @@ struct Session<'a> {
   program: &'static [u8],
   memory: &'a mut Reserved,
   stack: Address,
+  configuration: Calculator,
+  format: Format,
 }
 
 pub(super) fn run(
@@ -42,6 +47,7 @@ pub(super) fn run(
   memory: &mut Reserved,
   stack: Address,
   calculator: &'static [u8],
+  configuration: Calculator,
 ) -> Result<(), Error> {
   let session = Session {
     view: View::Launcher,
@@ -49,6 +55,8 @@ pub(super) fn run(
     program: calculator,
     memory,
     stack,
+    configuration,
+    format: Format::default(),
   };
   let Ok(()) = launcher(calculator);
 
@@ -72,15 +80,7 @@ impl Session<'_> {
       (KeyEdge::Release, _, _) => {}
       (KeyEdge::Press, View::Launcher, ESCAPE) => return Ok(Action::Exit),
       (KeyEdge::Press, View::Launcher, C) => {
-        match ::core::primitive::bool::then_some(self.program.is_empty(), ()) {
-          ::core::option::Option::None => {
-            self.view = View::Calculator;
-            let Ok(()) = line(format_args!(
-              "Calculator opened. Type 12+34 and press Enter. Esc returns."
-            ));
-          }
-          ::core::option::Option::Some(()) => {}
-        }
+        let Ok(()) = self.open_calculator();
       }
       (KeyEdge::Press, View::Launcher, _) => {}
       (KeyEdge::Press, View::Calculator, ESCAPE) => {
@@ -91,6 +91,9 @@ impl Session<'_> {
       (KeyEdge::Press, View::Calculator, RETURN) => {
         let Ok(()) = self.evaluate();
         self.expression = Expression::EMPTY;
+      }
+      (KeyEdge::Press, View::Calculator, F) => {
+        let Ok(()) = self.toggle_format();
       }
       (KeyEdge::Press, View::Calculator, BACKSPACE) => {
         let Ok(()) = self.expression.erase();
@@ -127,6 +130,62 @@ impl Session<'_> {
     Ok(Action::Continue)
   }
 
+  fn open_calculator(&mut self) -> Result<(), Never> {
+    match self.program {
+      [] => return Ok(()),
+      [_, ..] => {}
+    }
+
+    self.view = View::Calculator;
+    let Ok(()) = line(format_args!(
+      "Calculator opened. Type 12+34 and press Enter. Esc returns."
+    ));
+    let loaded = console_application_calculator_configuration::run(
+      &mut self.configuration,
+      Request::Open,
+    );
+
+    match loaded {
+      Ok(format) => self.format = format,
+      Err(fault) => {
+        let Ok(()) = line(format_args!(
+          "Calculator could not load its number format: {fault}"
+        ));
+      }
+    }
+
+    let Ok(()) = self.show_format();
+
+    line(format_args!("F: Change number format"))
+  }
+
+  fn toggle_format(&mut self) -> Result<(), Never> {
+    let next = match self.format {
+      Format::Decimal => Format::Scientific,
+      Format::Scientific => Format::Decimal,
+    };
+    let saved = console_application_calculator_configuration::run(
+      &mut self.configuration,
+      Request::Set(next),
+    );
+
+    match saved {
+      Ok(format) => {
+        self.format = format;
+
+        self.show_format()
+      }
+      Err(fault) => line(format_args!(
+        "Calculator could not save its number format: {fault}"
+      )),
+    }
+  }
+
+  fn show_format(&self) -> Result<(), Never> {
+    let Ok(name) = self.format.name();
+    line(format_args!("Number format: {name}"))
+  }
+
   fn evaluate(&mut self) -> Result<(), Never> {
     let request = match self.expression.text().and_then(request) {
       Ok(request) => request,
@@ -138,7 +197,10 @@ impl Session<'_> {
     };
 
     match userspace::calculate(self.memory, self.stack, self.program, request) {
-      Ok(Some(answer)) => line(format_args!("{} = {answer}", self.expression)),
+      Ok(Some(answer)) => match self.format {
+        Format::Decimal => line(format_args!("{} = {answer}", self.expression)),
+        Format::Scientific => line(format_args!("{} = {answer:e}", self.expression)),
+      },
       Ok(None) => line(format_args!("{} = Error", self.expression)),
       Err(error) => line(format_args!("Calculator could not run: {error}")),
     }

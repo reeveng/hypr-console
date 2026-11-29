@@ -1,5 +1,5 @@
 use console_application_music::player::local;
-use console_music_player::answers::{Reply, Song, metadata};
+use console_music_service::answers::{Reply, Song, metadata};
 use std::error::Error;
 
 #[test]

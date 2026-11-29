@@ -207,10 +207,21 @@ impl Fallbacks {
 
 pub use platform::PlatformFallback;
 
-#[cfg(not(feature = "warn_on_missing_glyphs"))]
-use console_core_logging::debug as missing_warn;
-#[cfg(feature = "warn_on_missing_glyphs")]
-use console_core_logging::warn as missing_warn;
+#[cfg_attr(
+  dylint_lib = "explicit080_macro_budget",
+  expect(
+    explicit080_macro_budget,
+    reason = "missing glyph diagnostics preserve lazy formatting and choose severity at compile time"
+  )
+)]
+macro_rules! missing_warn {
+  ($($arguments:tt)*) => {{
+    #[cfg(not(feature = "warn_on_missing_glyphs"))]
+    console_core_logging::debug!($($arguments)*);
+    #[cfg(feature = "warn_on_missing_glyphs")]
+    console_core_logging::warn!($($arguments)*);
+  }};
+}
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct MonospaceFallbackInfo {

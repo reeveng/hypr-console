@@ -7,9 +7,9 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{index, wrapped};
-use console_core_size::Size;
 
 use crate::places::{length, span};
 use crate::tables::{INTRA_FRAME, NONE};

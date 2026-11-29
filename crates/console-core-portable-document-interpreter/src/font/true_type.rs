@@ -12,7 +12,6 @@ use console_core_font_metrics::attribute::Style;
 use console_core_font_metrics::raw::TableProvider;
 use console_core_font_metrics::raw::tables::cmap::PlatformId;
 use console_core_font_metrics::{GlyphId, MetadataProvider};
-use console_core_glyph_names as glyph_names;
 use console_core_never::Never;
 use console_core_portable_document_syntax::object::Array;
 use console_core_portable_document_syntax::object::Dict;
@@ -702,7 +701,7 @@ struct NonsymbolicCodes {
 }
 
 fn unicode_for_glyph_name(name: &str) -> Result<Option<char>, Never> {
-  let Ok(named) = glyph_names::get(name);
+  let Ok(named) = console_core_glyph_names::get(name);
 
   match named {
     Some(text) => Ok(text.chars().next()),

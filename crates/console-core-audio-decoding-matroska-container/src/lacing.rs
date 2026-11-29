@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use console_core_matroska_blocks::{BlockHeader, Frame as Laced, Lacing, parse_lacing};
+use console_core_matroska_blocks::{BlockHeader, Lacing, parse_lacing};
 use console_core_never::Never;
 use console_core_number_conversion::index;
 
@@ -76,7 +76,10 @@ pub(crate) fn extract_frames(
     .collect()
 }
 
-pub(crate) fn bytes_of<'a>(data: &'a [u8], frame: &Laced) -> Result<Option<&'a [u8]>, Never> {
+pub(crate) fn bytes_of<'a>(
+  data: &'a [u8],
+  frame: &console_core_matroska_blocks::Frame,
+) -> Result<Option<&'a [u8]>, Never> {
   let Ok(start) = index(frame.offset);
   let Ok(len) = index(frame.len);
 

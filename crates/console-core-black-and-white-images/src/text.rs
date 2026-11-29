@@ -1,8 +1,8 @@
 //! Text regions: symbols from dictionaries set down along strips, each one possibly refined as it goes.
 
-use console_core_fax_images::Color;
+use console_core_facsimile_images::Color;
 use console_core_geometry::{Point, Size};
-use console_core_mq_decoding::{Context, Decoder as Arithmetic};
+use console_core_mq_decoding::{Context, Decoder};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -131,8 +131,8 @@ pub(crate) enum Source<'a, 'b> {
     codes: &'a HuffmanTable,
     contexts: &'a mut [Context],
   },
-  Arithmetic {
-    decoder: &'a mut Arithmetic<'b>,
+  Decoder {
+    decoder: &'a mut Decoder<'b>,
     integers: &'a mut Integers,
     contexts: &'a mut [Context],
   },
@@ -158,7 +158,7 @@ impl Source<'_, '_> {
   fn strip_delta(&mut self, strip: i32) -> Result<i32, DecodeError> {
     let value = match self {
       Source::Huffman { reader, tables, .. } => tables.delta_t.decode_in_band(reader),
-      Source::Arithmetic {
+      Source::Decoder {
         decoder, integers, ..
       } => in_band(integers.strip.decode(decoder)),
     };
@@ -172,7 +172,7 @@ impl Source<'_, '_> {
   fn first_s(&mut self) -> Result<i32, DecodeError> {
     match self {
       Source::Huffman { reader, tables, .. } => tables.first_s.decode_in_band(reader),
-      Source::Arithmetic {
+      Source::Decoder {
         decoder, integers, ..
       } => in_band(integers.first.decode(decoder)),
     }
@@ -181,7 +181,7 @@ impl Source<'_, '_> {
   fn delta_s(&mut self) -> Result<Option<i32>, DecodeError> {
     match self {
       Source::Huffman { reader, tables, .. } => tables.delta_s.decode(reader),
-      Source::Arithmetic {
+      Source::Decoder {
         decoder, integers, ..
       } => integers.delta.decode(decoder),
     }
@@ -197,7 +197,7 @@ impl Source<'_, '_> {
       }
       (
         _,
-        Source::Arithmetic {
+        Source::Decoder {
           decoder, integers, ..
         },
       ) => in_band(integers.within.decode(decoder)),
@@ -211,7 +211,7 @@ impl Source<'_, '_> {
 
         u32::try_from(id).map_err(|_| DecodeError::SymbolOutOfRange)
       }
-      Source::Arithmetic {
+      Source::Decoder {
         decoder, integers, ..
       } => integers.identifier.decode(decoder),
     }
@@ -220,7 +220,7 @@ impl Source<'_, '_> {
   fn refinement_flag(&mut self) -> Result<u32, DecodeError> {
     match self {
       Source::Huffman { reader, .. } => reader.bit(),
-      Source::Arithmetic {
+      Source::Decoder {
         decoder, integers, ..
       } => {
         let flag = in_band(integers.flag.decode(decoder))?;
@@ -245,7 +245,7 @@ impl Source<'_, '_> {
           y,
         })
       }
-      Source::Arithmetic {
+      Source::Decoder {
         decoder, integers, ..
       } => {
         let width = in_band(integers.width.decode(decoder))?;
@@ -280,11 +280,11 @@ impl Source<'_, '_> {
         let size_2 = u32::try_from(size).map_err(|_| DecodeError::Overflow)?;
         let Ok(()) = reader.align();
         let data = reader.bytes(size_2)?;
-        let Ok(mut decoder) = Arithmetic::new(data);
+        let Ok(mut decoder) = Decoder::new(data);
 
         refinement::decode(refined, &mut decoder, contexts, against, settings)
       }
-      Source::Arithmetic {
+      Source::Decoder {
         decoder, contexts, ..
       } => refinement::decode(refined, decoder, contexts, against, settings),
     }
@@ -650,7 +650,7 @@ pub(crate) enum Coding {
     selections: Selections,
     codes: HuffmanTable,
   },
-  Arithmetic,
+  Decoder,
 }
 
 #[derive(Debug, Clone)]
@@ -761,7 +761,7 @@ pub(crate) fn parse<'a>(
         codes,
       }
     }
-    None => Coding::Arithmetic,
+    None => Coding::Decoder,
   };
   let data = reader.tail()?;
 
@@ -804,14 +804,14 @@ pub(crate) fn decode_region(
         &mut bitmap,
       )?;
     }
-    Coding::Arithmetic => {
+    Coding::Decoder => {
       let Ok(count) = fitted::<_, u32>(symbols.len());
       let Ok(length) = code_length(count);
       let mut integers = Integers::new(length)?;
       let Ok(bits) = settings.refinement.template.context_bits();
       let mut contexts = arithmetic::contexts(bits)?;
-      let Ok(mut decoder) = Arithmetic::new(header.data);
-      let source = Source::Arithmetic {
+      let Ok(mut decoder) = Decoder::new(header.data);
+      let source = Source::Decoder {
         decoder: &mut decoder,
         integers: &mut integers,
         contexts: &mut contexts,

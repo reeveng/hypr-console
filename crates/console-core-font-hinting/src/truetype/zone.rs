@@ -945,7 +945,7 @@ impl CoordinateInterpolation {
 #[cfg(test)]
 mod tests {
   use super::{CoordAxis, GraphicsState, PointDisplacement, Zone, ZonePointer, math};
-  use raw::{
+  use read_fonts::{
     tables::glyf::{PointFlags, PointMarker},
     types::{F26Dot6, Point},
   };

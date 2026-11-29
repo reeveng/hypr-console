@@ -9,7 +9,6 @@
 
 use std::cmp::Ordering;
 
-use console_core_extensible_binary_meta_language as shared;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -18,11 +17,13 @@ pub use console_core_matroska_blocks::{Lacing, LacingError};
 
 const CRC_LEN: u64 = 4;
 
-pub struct Children<'a>(shared::Children<'a>);
+pub struct Children<'a>(console_core_extensible_binary_meta_language::Children<'a>);
 
 impl<'a> Children<'a> {
   pub fn new(data: &'a [u8]) -> Result<Self, Never> {
-    Ok(Self(shared::Children::from(data)))
+    Ok(Self(
+      console_core_extensible_binary_meta_language::Children::from(data),
+    ))
   }
 }
 
@@ -35,43 +36,43 @@ impl<'a> Iterator for Children<'a> {
 }
 
 pub fn read_vint(data: &[u8]) -> Result<Option<(u64, u64, VintBits)>, Never> {
-  let Ok(read) = shared::read_vint(data);
+  let Ok(read) = console_core_extensible_binary_meta_language::read_vint(data);
 
   Ok(read.map(|(value, width, bits)| (value, u64::from(width), bits)))
 }
 
 pub fn read_size(data: &[u8]) -> Result<Option<(Size, u64)>, Never> {
-  let Ok(read) = shared::read_size(data);
+  let Ok(read) = console_core_extensible_binary_meta_language::read_size(data);
 
   Ok(read.map(|(size, width)| (size, u64::from(width))))
 }
 
 pub fn read_id(data: &[u8]) -> Result<Option<(u32, u64)>, Never> {
-  let Ok(read) = shared::read_id(data);
+  let Ok(read) = console_core_extensible_binary_meta_language::read_id(data);
 
   Ok(read.map(|(id, width)| (id, u64::from(width))))
 }
 
 pub fn read_svint(data: &[u8]) -> Result<Option<(i64, u64)>, Never> {
-  let Ok(read) = shared::read_svint(data);
+  let Ok(read) = console_core_extensible_binary_meta_language::read_svint(data);
 
   Ok(read.map(|(value, width)| (value, u64::from(width))))
 }
 
 pub fn uint(data: &[u8]) -> Result<u64, Never> {
-  shared::uint(data)
+  console_core_extensible_binary_meta_language::uint(data)
 }
 
 pub fn int(data: &[u8]) -> Result<i64, Never> {
-  shared::int(data)
+  console_core_extensible_binary_meta_language::int(data)
 }
 
 pub fn float(data: &[u8]) -> Result<f64, Never> {
-  shared::float(data)
+  console_core_extensible_binary_meta_language::float(data)
 }
 
 pub fn string(data: &[u8]) -> Result<String, Never> {
-  shared::string(data)
+  console_core_extensible_binary_meta_language::string(data)
 }
 
 pub fn parse_lacing(lacing: Lacing, data: &[u8]) -> Result<Vec<(u64, u64)>, LacingError> {
@@ -103,7 +104,7 @@ pub fn verify_crc(master_data: &[u8]) -> Result<Option<CrcMatch>, Never> {
   let Ok(mut children) = Children::new(master_data);
   let stored = match children.next() {
     Some(Elem {
-      id: crate::ids::CRC32,
+      id: crate::identifiers::CRC32,
       offset,
       header_len,
       data: [a, b, c, d],

@@ -1,0 +1,179 @@
+//! Browser history uses Console's standard list rows and date controls.
+
+use console_core_fonts::TextStyle;
+use console_core_geometry::{Point, Size};
+use console_core_never::Never;
+use console_core_number_conversion::{fitted, index};
+use console_panel_user_interface_canvas::canvas::{Align, Area, AreaLayout, ROW_RADIUS, RowTone};
+use console_panel_user_interface_list::list::{self, Label};
+use console_panel_user_interface_strip::strip;
+
+use super::{BrowserHistory, Coverage, SCOPE_WIDTH, Scene, VisitedPage, scope_choices};
+
+const ROW: i32 = strip::HEIGHT.saturating_add(strip::PAD);
+
+pub(super) fn draw(scene: &mut Scene<'_>, column: Area) -> Result<i32, Never> {
+  let Ok(right) = column.right();
+  let (title_width, scope_top, header_height) = match (column.size.width < 500).then_some(()) {
+    Some(()) => (column.size.width, column.origin.y.saturating_add(32), 86),
+    None => (
+      column.size.width.saturating_sub(SCOPE_WIDTH),
+      column.origin.y,
+      strip::HEIGHT.saturating_add(strip::GAP),
+    ),
+  };
+  let Ok(()) = scope_choices(
+    scene,
+    Point {
+      x: right,
+      y: scope_top,
+    },
+  );
+  let Ok(()) = scene.text(
+    Area {
+      size: Size {
+        height: 30,
+        width: title_width,
+      },
+      ..column
+    },
+    "Most visited pages",
+    TextStyle::Headline,
+    scene.palette.ink,
+    Align::Left,
+  );
+  let rows = Area {
+    origin: Point {
+      y: column.origin.y.saturating_add(header_height),
+      ..column.origin
+    },
+    ..column
+  };
+
+  match scene.app.browser_history {
+    BrowserHistory::Loading => message(scene, rows, "Reading browser history…"),
+    BrowserHistory::Message(text) => message(scene, rows, text),
+    BrowserHistory::Pages {
+      ranked,
+      ref coverage,
+    } => {
+      let notice = match coverage {
+        Coverage::Loading => Some("Loading remaining browser profiles…"),
+        Coverage::Complete => None,
+        Coverage::Incomplete => Some("Some browser profiles could not be read"),
+      };
+      let y = match notice {
+        Some(text) => {
+          let Ok(end) = message(scene, rows, text);
+          end
+        }
+        None => rows.origin.y,
+      };
+      let remaining = Area {
+        origin: Point { y, ..rows.origin },
+        ..rows
+      };
+
+      match ranked {
+        [] => match coverage {
+          Coverage::Loading => Ok(y),
+          Coverage::Complete | Coverage::Incomplete => {
+            message(scene, remaining, "No page visits in this period")
+          }
+        },
+        [_, ..] => list_pages(scene, remaining, ranked),
+      }
+    }
+  }
+}
+
+fn message(scene: &mut Scene<'_>, area: Area, text: &str) -> Result<i32, Never> {
+  let row = Area {
+    size: Size {
+      height: 34,
+      ..area.size
+    },
+    ..area
+  };
+  let Ok(()) = scene.text(
+    row,
+    text,
+    TextStyle::Callout,
+    scene.palette.quiet,
+    Align::Left,
+  );
+
+  row.bottom()
+}
+
+fn list_pages(scene: &mut Scene<'_>, area: Area, pages: &[VisitedPage]) -> Result<i32, Never> {
+  let stride = ROW.saturating_add(strip::GAP);
+  let y = area.origin.y;
+  let Ok(visible) = scene.rows_on_screen(area.origin, stride);
+  let Ok(skip) = index(visible.start);
+  let Ok(take) = index(visible.end.saturating_sub(visible.start));
+  let Ok(skipped) = fitted::<u32, i32>(visible.start);
+  let mut row = Area {
+    origin: Point {
+      y: y.saturating_add(skipped.saturating_mul(stride)),
+      ..area.origin
+    },
+    size: Size {
+      height: ROW,
+      ..area.size
+    },
+  };
+
+  for page in pages.iter().skip(skip).take(take) {
+    let Ok(()) = page_row(scene, row, page);
+    row.origin.y = row.origin.y.saturating_add(stride);
+  }
+
+  let Ok(count) = fitted::<_, i32>(pages.len());
+  Ok(y.saturating_add(count.saturating_mul(stride)))
+}
+
+fn page_row(scene: &mut Scene<'_>, row: Area, page: &VisitedPage) -> Result<(), Never> {
+  let Ok(colors) = RowTone::Normal.colors(&scene.palette.chrome);
+  let Ok(()) = scene.canvas.panel(row, colors.fill, ROW_RADIUS, None);
+  let inset = strip::PAD.saturating_mul(2);
+  let width = row.size.width.saturating_sub(inset.saturating_mul(2));
+  let count_width = 96;
+  let area = Area {
+    origin: Point {
+      x: row.origin.x.saturating_add(inset),
+      ..row.origin
+    },
+    size: Size {
+      width: width.saturating_sub(count_width),
+      ..row.size
+    },
+  };
+  let label = match page.title.trim() {
+    "" => Label {
+      title: &page.url,
+      detail: "",
+    },
+    title => Label {
+      title,
+      detail: &page.url,
+    },
+  };
+  let Ok(()) = list::label(&mut scene.canvas, area, label, &colors);
+  let mut count = area;
+  let Ok(right) = area.right();
+  count.origin.x = right;
+  count.size.width = count_width;
+  let text = match page.visits {
+    1 => String::from("1 visit"),
+    visits => format!("{visits} visits"),
+  };
+
+  scene.text(
+    count,
+    &text,
+    TextStyle::Footnote,
+    colors.quiet,
+    Align::Right,
+  )
+}

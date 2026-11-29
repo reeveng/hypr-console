@@ -19,6 +19,14 @@
 
 The ownership tests in `crates/console-architecture/tests/dependencies` read the current source and configuration. They check named Rust program variants, common literal executable arguments, and direct Cargo Wayland dependencies. They also check commands in systemd units and drop-ins, desktop entries, Hypridle and Lua hooks, and Nix bootstrap configuration. Run `just map-check` to check the saved map and its rules in a NixOS guest.
 
+## Crate dependency policy
+
+The dependency policy classifies workspace packages as portable libraries, shared libraries and services, privileged adapters, applications, or development tools. Portable packages can use shared abstractions, with a separate compiler audit for transitive host access. Production dependencies cannot reach development tools. The ownership checks also require explicit consumers for the external process launcher, boot selection, and the Linux facade’s opt-in raw input feature.
+
+The raw input adapter opens the input directory once and resolves nodes relative to that descriptor. Linux rejects symlinks, mount crossings, and paths that escape the directory. The raw input test exercises the same descriptor-relative open and checks the kernel errors for a symlink and a parent-directory traversal.
+
+The relay scope signals every worker before waiting and shares a three-second shutdown budget. Expiry aborts the process so the service manager can recover it. Callers that only need to send the stop signal use `request_interrupt`. Callers that also need the cleanup result use `interrupt`.
+
 ## Checking availability
 
 Run `console doctor --help` for profile descriptions, options, and examples.
@@ -76,5 +84,5 @@ machine when it runs.
 ## POSIX shell use
 
 - `console-core-external-programs::shell` builds quoted command text for SSH and other interfaces that take a command line. `console-session::reaching`, `console-device`, and device stage checks use it. Hyprland binding generation uses it when the compositor takes a command string.
-- The boot-started, boot-complete, and recovery units use `sh -c` with `findmnt` to distinguish the installed root from a snapshot boot. `nix/nixos-module.nix` uses a shell script to initialize and clean up the login session. `nix/runtime.nix` supplies Bash for the NixOS runtime environment.
+- The boot-started, boot-complete, and recovery units ask the Rust `console` command to distinguish the installed root from a snapshot boot. `nix/nixos-module.nix` uses a shell script to initialize and clean up the login session. `nix/runtime.nix` supplies Bash for the NixOS runtime environment.
 - `console-awake` retains a shell heartbeat for older remote Console installations. Wallpaper tooling can read the shipped `palette.sh` with `sh`. Test stages and build recipes also use shell commands to prepare and inspect their environments.

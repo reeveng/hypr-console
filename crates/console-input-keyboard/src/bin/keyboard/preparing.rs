@@ -8,11 +8,12 @@ use std::sync::mpsc::{Receiver, TryRecvError, TrySendError, sync_channel};
 use console_concurrency::HostWorkers;
 use console_core_geometry::Size;
 use console_core_never::Never;
-use console_core_number_conversion::{fitted, toward_zero_i32};
+use console_core_number_conversion::toward_zero_u32;
 use console_core_parallel_execution::Workers;
 use console_draw_painting::text::FontCatalog;
 use console_input_keyboard::configuration::Configuration;
 use console_wayland::buffer::PreparedFrame;
+use console_wayland::scale::Scale;
 
 use super::KeyboardState;
 
@@ -21,15 +22,16 @@ const MAX_BYTES: u64 = 16 * 1024 * 1024;
 pub(super) fn geometry(
   screen: Option<console_screen::Screen>,
   height: u32,
-) -> Result<Option<((u32, u32), i32)>, Never> {
+) -> Result<Option<((u32, u32), Scale)>, Never> {
   let held = match screen {
     Some(output) => output,
     None => return Ok(None),
   };
   let Ok(logical) = held.logical();
-  let Ok(scale) = toward_zero_i32(held.scale.ceil());
+  let Ok(steps) = toward_zero_u32((held.scale * f64::from(Scale::WHOLE)).round());
+  let Ok(scale) = Scale::of(steps);
 
-  Ok(Some(((logical.width, height), scale.max(1))))
+  Ok(Some(((logical.width, height), scale)))
 }
 
 pub(super) enum Opening {
@@ -51,11 +53,10 @@ struct PaintOpening {
 
 impl Opening {
   pub(super) fn start(configuration: &Configuration, view: KeyboardState) -> Result<Self, Never> {
-    let Ok(scale) = fitted::<_, u32>(view.scale);
-    let device = Size {
-      width: view.size.0.saturating_mul(scale),
-      height: view.size.1.saturating_mul(scale),
-    };
+    let Ok(device) = view.scale.device(Size {
+      width: view.size.0,
+      height: view.size.1,
+    });
     let bytes = u64::from(device.width)
       .saturating_mul(u64::from(device.height))
       .saturating_mul(4);

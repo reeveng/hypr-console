@@ -539,10 +539,10 @@ impl ThemeWalk {
       Err(_unavailable_index) => return Ok(()),
     };
 
-    let Ok(inherited) = console_core_ini_files::field(
+    let Ok(inherited) = console_core_initialization_files::field(
       &index,
-      console_core_ini_files::Under("Icon Theme"),
-      console_core_ini_files::Key("Inherits"),
+      console_core_initialization_files::Under("Icon Theme"),
+      console_core_initialization_files::Key("Inherits"),
     );
 
     match inherited {

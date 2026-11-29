@@ -1,9 +1,9 @@
 use alloc::vec::Vec;
 
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use console_core_paths::{IsFiniteAnswer, PathSegment, PathSegmentsIter};
-use console_core_size::Size;
 
 use crate::{Path, Point};
 

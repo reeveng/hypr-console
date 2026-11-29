@@ -15,7 +15,8 @@ path = "src/main.rs"
 test = false
 
 [features]
-hosted-compute = ["dep:console-core-state-machine", "dep:console-operating-system-linux"]
+effect-smoke = ["dep:console-core-effect"]
+hosted-compute = ["dep:console-core-effect", "dep:console-core-state-machine", "dep:console-operating-system-linux"]
 
 [[example]]
 name = "gpu-checksums"
@@ -33,15 +34,19 @@ console-core-geometry.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
 console-core-operation-slots = { path = "../console-core-operation-slots" }
-console-core-urls = { path = "../console-core-urls", default-features = false, features = ["alloc"] }
+console-core-uniform-resource-locators = { path = "../console-core-uniform-resource-locators", default-features = false, features = ["alloc"] }
 console-core-web-engine.workspace = true
 console-kernel-handles.workspace = true
 console-kernel-heap.workspace = true
 
 [target.'cfg(target_os = "uefi")'.dependencies]
+console-core-effect = { path = "../console-core-effect", default-features = false, optional = true }
+console-application-calculator-configuration.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-program-runtime = { path = "../console-program-runtime", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+console-core-effect = { workspace = true, features = ["host"], optional = true }
 console-core-state-machine = { workspace = true, optional = true }
 console-operating-system-linux = { workspace = true, optional = true }
 

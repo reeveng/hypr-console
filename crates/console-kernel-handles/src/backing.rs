@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 
 use console_core_number_conversion::{checked_index, fixed_index, index};
 
-use crate::{Bytes, HandleError};
+use crate::{ByteCount, HandleError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Span {
@@ -22,7 +22,7 @@ impl Span {
 }
 
 pub(crate) struct BackingLimits {
-  pub(crate) bytes: Bytes,
+  pub(crate) bytes: ByteCount,
   pub(crate) objects: u64,
 }
 
@@ -66,7 +66,7 @@ impl Backing {
     })
   }
 
-  pub(crate) fn claim(&mut self, Bytes(length): Bytes) -> Result<Span, HandleError> {
+  pub(crate) fn claim(&mut self, ByteCount(length): ByteCount) -> Result<Span, HandleError> {
     match length {
       0 => return Ok(Span::EMPTY),
       1.. => {}
@@ -160,7 +160,7 @@ impl Backing {
     reason = "this boot allocation alone owns the checked zeroed buffer until it transfers ownership to Vec"
   )
 )]
-fn zeroed_at_boot(Bytes(count): Bytes) -> Result<Vec<u8>, HandleError> {
+fn zeroed_at_boot(ByteCount(count): ByteCount) -> Result<Vec<u8>, HandleError> {
   match count {
     0 => return Ok(Vec::default()),
     1.. => {}

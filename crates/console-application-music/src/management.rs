@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use console_core_never::Never;
-use console_music_player::selection::Visibility;
-use console_panel::page::PagePosition;
+use console_music_service::selection::Visibility;
+use console_panel_user_interface::page::PagePosition;
 use console_program_contract::ExitStatus;
 
 use crate::albums::Key;

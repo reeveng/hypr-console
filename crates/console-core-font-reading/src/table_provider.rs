@@ -1,6 +1,6 @@
 //! a trait for things that can serve font tables
 
-use types::{BigEndian, Tag};
+use font_types::{BigEndian, Tag};
 
 use crate::{FontData, FontRead, ReadError, tables};
 

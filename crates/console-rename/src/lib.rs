@@ -12,12 +12,12 @@
 //! remembered.
 //!
 //! The first is that names contain names. Sweeping `console-music` into
-//! `console-music` across the tree turns `console-music-player` into
+//! `console-music` across the tree turns `console-music-service` into
 //! `console-music-panel-player`, and the damage reads like a typo someone made
 //! on purpose. So a match only counts when what follows it cannot continue a
 //! name: a letter, a digit, `-` and `_` all stop it, and everything else --
 //! a dot, a slash, a quote, the end of a line -- lets it through. That is what
-//! keeps `console-music.desktop` in and `console-music-player` out.
+//! keeps `console-music.desktop` in and `console-music-service` out.
 //!
 //! The second is that a path installed on the device is not a name that can
 //! simply change. An apply installs what the manifest names and has never
@@ -243,9 +243,9 @@ mod tests {
 
   #[test]
   fn the_underscore_spelling_of_a_longer_name_is_left_alone_too() {
-    let Ok(said) = through("console_music_player", MUSIC);
+    let Ok(said) = through("console_music_service", MUSIC);
 
-    assert_eq!(said, "console_music_player");
+    assert_eq!(said, "console_music_service");
   }
 
   #[test]

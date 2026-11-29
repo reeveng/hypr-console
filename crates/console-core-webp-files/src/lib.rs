@@ -148,7 +148,7 @@ impl From<CodeError> for WebpError {
   }
 }
 
-pub use console_core_pixel_buffers::PackedPixels as Picture;
+pub type Picture = console_core_pixel_buffers::PackedPixels;
 
 pub fn measured(bytes: &[u8]) -> Result<Size<u32>, WebpError> {
   container::measured(bytes)

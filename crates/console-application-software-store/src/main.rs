@@ -24,13 +24,13 @@ use console_core_state_machine::{Machine, SingleEffectMachine};
 use console_input_text::{InputDeletion, TextField, Typed};
 use console_package_manager::catalogue::{Catalogue, Manager, Matches};
 use console_package_manager::user::Profile;
-use console_panel::canvas::{Area, AreaLayout, FocusDirection};
-use console_panel::keys::{
+use console_panel_user_interface::canvas::{Area, AreaLayout, FocusDirection};
+use console_panel_user_interface::keys::{
   Driving, Meaning, Navigation, NavigationEffect, NavigationInput, NavigationKeys, TabMotion,
 };
-use console_panel::scrolling::{self, LogicalPixels};
-use console_panel::strip::{self, Stop};
-use console_panel::ui::surface::{
+use console_panel_user_interface::scrolling::{self, LogicalPixels};
+use console_panel_user_interface::strip::{self, Stop};
+use console_panel_user_interface::ui::surface::{
   Closed, Composition, Hover, InputContent, KeyPress, KeyPressKind, KeyboardFocus, Keysym,
   PhysicalKeyPress, PointerEvent, RepaintHover, Scale, Surface, Surrounding, TextInputChange,
   TextInputState, Window,
@@ -1746,7 +1746,7 @@ mod tests {
   use std::path::{Component, Path, PathBuf};
 
   use console_core_places::Base;
-  use console_panel::ui::shapes::Shape;
+  use console_panel_user_interface::ui::shapes::Shape;
   use console_waiting::{Outcome, Ready, Schedule, until_handed};
 
   fn key(key: Keysym) -> Result<PhysicalKeyPress, Infallible> {
@@ -1824,9 +1824,9 @@ mod tests {
     let Ok(frame) = view::draw(&shop, WINDOW, &theme);
 
     for mark in [
-      console_panel::marks::BEFORE,
-      console_panel::marks::AFTER,
-      console_panel::marks::SHUT,
+      console_panel_user_interface::marks::BEFORE,
+      console_panel_user_interface::marks::AFTER,
+      console_panel_user_interface::marks::SHUT,
     ] {
       assert!(
         frame
@@ -1850,6 +1850,43 @@ mod tests {
     let Ok(slash) = key(Keysym::slash);
     let Ok(_flow) = shop.keyboard(slash, &installed);
     assert_eq!(shop.focus, Some(Action::Search));
+    Ok(())
+  }
+
+  #[test]
+  fn browse_filters_stay_above_the_scrolling_results() -> Result<(), Box<dyn std::error::Error>> {
+    let mut shop = Shop::new()?;
+    let theme = Theme::new()?;
+    let Ok(before) = view::draw(&shop, WINDOW, &theme);
+    let y = strip::CONTENT_TOP
+      .saturating_add(strip::HEIGHT)
+      .saturating_add(strip::GAP);
+    let at = Point {
+      x: 40.0,
+      y: f64::from(y.saturating_add(16)),
+    };
+    assert_eq!(
+      before.canvas.targets.action(at),
+      Ok(Some(Action::Category(Category::All)))
+    );
+    assert!(at.y < f64::from(before.scroll_area.origin.y));
+
+    let Ok(_) = shop.wheel(LogicalPixels(128.0), 500);
+    let Ok(after) = view::draw(&shop, WINDOW, &theme);
+    assert_eq!(
+      after.canvas.targets.action(at),
+      before.canvas.targets.action(at)
+    );
+    let Ok(_) = shop.action(Action::Category(Category::Creative));
+    assert_eq!(shop.category, Category::Creative);
+    assert_eq!(shop.scroll_position(), Ok(0));
+
+    let Ok(_) = shop.action(Action::Page(Page::Installed));
+    let Ok(installed) = view::draw(&shop, WINDOW, &theme);
+    assert!(!matches!(
+      installed.canvas.targets.action(at),
+      Ok(Some(Action::Category(_)))
+    ));
     Ok(())
   }
 
@@ -1888,7 +1925,9 @@ mod tests {
       .shapes
       .iter()
       .find_map(|shape| match shape {
-        Shape::Text(label) => (label.said == console_panel::marks::RELOAD).then_some(label.at),
+        Shape::Text(label) => {
+          (label.said == console_panel_user_interface::marks::RELOAD).then_some(label.at)
+        }
         Shape::Panel(_)
         | Shape::Picture(_)
         | Shape::Cropped(_)
@@ -2042,7 +2081,7 @@ mod tests {
     assert_eq!(search, Some(Action::Search));
     assert_eq!(clear, Some(Action::ClearSearch));
     assert!(frame.canvas.shapes.iter().any(|shape| matches!(shape,
-      Shape::Text(label) if label.said == console_panel::marks::SHUT && label.at.y >= 64
+      Shape::Text(label) if label.said == console_panel_user_interface::marks::SHUT && label.at.y >= 64
     )));
     Ok(())
   }
@@ -2062,9 +2101,9 @@ mod tests {
     const BYTES: u32 = WINDOW.width.saturating_mul(WINDOW.height).saturating_mul(4);
     let Ok(length) = console_core_number_conversion::index(BYTES);
     let mut pixels = vec![0; length.min(const { 4 * 1024 * 1024 })];
-    console_panel::ui::painting::onto(
+    console_panel_user_interface::ui::painting::onto(
       &mut pixels,
-      console_panel::ui::painting::Frame {
+      console_panel_user_interface::ui::painting::Frame {
         device: WINDOW,
         points: WINDOW,
       },
@@ -2082,7 +2121,8 @@ mod tests {
           std::mem::swap(blue, red);
         }
 
-        let encoded = console_core_png_files::encoded_rgba(WINDOW, &pixels)?;
+        let encoded =
+          console_core_portable_network_graphics_files::encoded_rgba(WINDOW, &pixels)?;
         console_core_atomic_writes::whole(&path, &encoded)?;
       }
       None => {}

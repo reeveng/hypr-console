@@ -3,7 +3,7 @@
 use std::fs;
 use std::io;
 
-use console_core_ini_files::{Key, Under, field};
+use console_core_initialization_files::{Key, Under, field};
 use console_core_never::Never;
 use console_session::{DESKTOP_ENTRY, LoginBackend};
 

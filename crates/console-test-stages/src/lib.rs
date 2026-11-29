@@ -86,7 +86,10 @@ pub enum Error {
   Pressing(console_input_gamepad::GamepadError),
   Layers(serde_json::Error),
   Read(PathBuf, std::io::Error),
-  NotAPicture(PathBuf, console_core_png_files::PngError),
+  NotAPicture(
+    PathBuf,
+    console_core_portable_network_graphics_files::PngError,
+  ),
   OffTheEdge(Point<i64>, Size<u32>),
   Hostless,
   Unnamed(console_device_name::Unnamed),
@@ -99,7 +102,7 @@ pub enum Error {
   Stale(PathBuf),
   SaidNothingDrawn(String, std::io::Error, String),
   NotNested(String, String),
-  RenderError(console_panel::description::RenderError),
+  RenderError(console_panel_user_interface::description::RenderError),
   DrewNothing(String),
   OfferUnanswered(String, Vec<String>),
   MarkWithoutOffer(String),
@@ -271,8 +274,8 @@ impl From<console_screen::Undeclared> for Error {
   }
 }
 
-impl From<console_panel::description::RenderError> for Error {
-  fn from(fault: console_panel::description::RenderError) -> Self {
+impl From<console_panel_user_interface::description::RenderError> for Error {
+  fn from(fault: console_panel_user_interface::description::RenderError) -> Self {
     Error::RenderError(fault)
   }
 }

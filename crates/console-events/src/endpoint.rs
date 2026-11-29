@@ -1,0 +1,173 @@
+//! The relay's exclusive ownership of its listening socket and filesystem entry.
+
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
+
+use console_core_effect::{Exit, Layer};
+use console_operating_system_linux::unix_stream::connect;
+use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+
+use crate::Unserved;
+
+pub(crate) struct Endpoint {
+  listener: UnixListener,
+  path: PathBuf,
+  identity: (u64, u64),
+  _lock: OwnedFd,
+}
+
+impl Endpoint {
+  #[must_use]
+  #[cfg_attr(
+    dylint_lib = "explicit002_infallible_result",
+    expect(
+      explicit002_infallible_result,
+      reason = "the scope retains both startup and endpoint cleanup failures"
+    )
+  )]
+  pub(crate) fn provide(
+    path: &Path,
+    serve: impl FnOnce(&UnixListener) -> Exit<(), Unserved>,
+  ) -> Exit<(), Unserved> {
+    let Ok(layer) = Layer::scoped(
+      |_: &mut ()| Self::open(path),
+      |endpoint: Self, _exit: &Exit<(), Unserved>| endpoint.close(),
+    );
+
+    layer.provide(&mut (), |_, context| {
+      let Ok(endpoint) = context.service();
+
+      serve(&endpoint.listener)
+    })
+  }
+
+  fn open(path: &Path) -> Result<Self, Unserved> {
+    let directory = path.parent().ok_or(Unserved::Rootless)?;
+    let _name = path.file_name().ok_or(Unserved::Rootless)?;
+    fs::create_dir_all(directory)
+      .map_err(|fault| Unserved::Holding(directory.to_path_buf(), fault))?;
+    let mut lock_name = path.as_os_str().to_os_string();
+    lock_name.push(".lock");
+    let lock_path = PathBuf::from(lock_name);
+    let lock = open(
+      &lock_path,
+      OFlags::WRONLY | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+      Mode::RUSR | Mode::WUSR,
+    )
+    .map_err(|fault| Unserved::Unbound(lock_path, io::Error::from(fault)))?;
+    flock(&lock, FlockOperation::NonBlockingLockExclusive).map_err(|fault| {
+      let error = match fault {
+        rustix::io::Errno::AGAIN => io::Error::from(ErrorKind::AddrInUse),
+        other => io::Error::from(other),
+      };
+
+      Unserved::Unbound(path.to_path_buf(), error)
+    })?;
+    let listener = bind(path).map_err(|fault| Unserved::Unbound(path.to_path_buf(), fault))?;
+    let metadata =
+      fs::symlink_metadata(path).map_err(|fault| Unserved::Unbound(path.to_path_buf(), fault))?;
+    let endpoint = Self {
+      listener,
+      path: path.to_path_buf(),
+      identity: (metadata.dev(), metadata.ino()),
+      _lock: lock,
+    };
+
+    match endpoint.listener.set_nonblocking(true) {
+      Ok(()) => Ok(endpoint),
+      Err(fault) => {
+        let _cleanup = endpoint.close();
+
+        Err(Unserved::Unbound(path.to_path_buf(), fault))
+      }
+    }
+  }
+
+  fn close(self) -> Result<(), Unserved> {
+    let metadata = match fs::symlink_metadata(&self.path) {
+      Ok(metadata) => metadata,
+      Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
+        Some(()) => return Ok(()),
+        None => return Err(Unserved::Cleanup(self.path, fault)),
+      },
+    };
+
+    match ((metadata.dev(), metadata.ino()) == self.identity).then_some(()) {
+      Some(()) => {
+        fs::remove_file(&self.path).map_err(|fault| Unserved::Cleanup(self.path, fault))
+      }
+      None => Ok(()),
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use console_core_effect::Cause;
+
+  use super::*;
+
+  #[test]
+  fn a_failure_after_binding_releases_the_endpoint_for_the_next_run()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let directory = console_core_temporary_directories::private("event-endpoint-startup")?;
+    let socket = directory.join("events.sock");
+    let ended = Endpoint::provide(&socket, |_| {
+      assert!(matches!(
+        Endpoint::open(&socket),
+        Err(Unserved::Unbound(_, fault)) if fault.kind() == ErrorKind::AddrInUse
+      ));
+
+      Exit::Failure(Cause::Fail(Unserved::Waking(io::Error::other(
+        "startup stopped",
+      ))))
+    });
+
+    assert!(matches!(
+      ended,
+      Exit::Failure(Cause::Fail(Unserved::Waking(fault))) if fault.to_string() == "startup stopped"
+    ));
+    assert!(matches!(
+      fs::symlink_metadata(&socket),
+      Err(fault) if fault.kind() == ErrorKind::NotFound
+    ));
+    assert!(matches!(
+      Endpoint::provide(&socket, |_| Exit::Success(())),
+      Exit::Success(())
+    ));
+
+    Ok(())
+  }
+}
+
+fn bind(path: &Path) -> io::Result<UnixListener> {
+  let occupied = match UnixListener::bind(path) {
+    Ok(listener) => return Ok(listener),
+    Err(fault) => match (fault.kind() == ErrorKind::AddrInUse).then_some(()) {
+      Some(()) => fault,
+      None => return Err(fault),
+    },
+  };
+  let metadata = fs::symlink_metadata(path)?;
+
+  match metadata.file_type().is_socket().then_some(()) {
+    None => return Err(occupied),
+    Some(()) => {}
+  }
+
+  match connect(path) {
+    Ok(_listener) => Err(occupied),
+    Err(fault) => match (fault.kind() == ErrorKind::ConnectionRefused).then_some(()) {
+      Some(()) => {
+        fs::remove_file(path)?;
+
+        UnixListener::bind(path)
+      }
+      None => Err(fault),
+    },
+  }
+}

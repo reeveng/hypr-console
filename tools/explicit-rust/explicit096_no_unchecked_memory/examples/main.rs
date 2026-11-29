@@ -92,6 +92,7 @@ fn raw_reads() {
 }
 
 fn main() {
+    drop(awaited());
     let mut held = vec![1u8];
     filled(&mut held, 2);
     let _ = asked(1);
@@ -101,4 +102,8 @@ fn main() {
     let _ = declared;
     let _ = lengthened;
     let _ = not_asked;
+}
+
+async fn awaited() -> u8 {
+    std::future::ready(1_u8).await
 }

@@ -2,7 +2,7 @@
 
 use super::{FontBlob, FontTableFunction};
 use alloc::sync::Arc;
-use types::Tag;
+use font_types::Tag;
 
 #[derive(Clone)]
 pub enum FontSource {

@@ -211,7 +211,7 @@ pub fn invalid(message: &'static str) -> io::Error {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_size::Size;
+  use console_core_geometry::Size;
 
   #[test]
   fn the_window_refuses_writable_or_wrong_sized_frames() -> io::Result<()> {

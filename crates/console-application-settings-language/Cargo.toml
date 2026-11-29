@@ -1,0 +1,29 @@
+[package]
+name = "console-application-settings-language"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-application-settings-controls = { path = "../console-application-settings-controls" }
+console-application-settings-general = { path = "../console-application-settings-general" }
+console-application-settings-navigation = { path = "../console-application-settings-navigation" }
+console-core-atomic-writes.workspace = true
+console-core-controls.workspace = true
+console-core-external-programs.workspace = true
+console-core-localization.workspace = true
+console-core-logging.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-default-applications.workspace = true
+console-input-alphabets.workspace = true
+console-input-dictation.workspace = true
+console-input-language.workspace = true
+console-notifications.workspace = true
+console-panel-user-interface.workspace = true
+console-program-contract.workspace = true
+serde_json = "1"
+
+[lints]
+workspace = true

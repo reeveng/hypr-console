@@ -2,9 +2,9 @@
 
 use super::num;
 use crate::Cursor;
-use types::Fixed;
+use font_types::Fixed;
 
-pub type FontMatrix = types::Matrix<Fixed>;
+pub type FontMatrix = font_types::Matrix<Fixed>;
 
 #[must_use]
 #[cfg_attr(

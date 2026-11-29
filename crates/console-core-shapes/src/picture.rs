@@ -4,8 +4,8 @@
 //! return points on the actual shape. `bottom_centered` places a measured
 //! size above the bottom anchor in whole pixels.
 
+use console_core_geometry::LineSegment;
 use console_core_geometry::{Bounds, Circle, Point, Rectangle, Side, Size, Triangle};
-use console_core_line::LineSegment;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, toward_zero_i32, toward_zero_u32};
 

@@ -9,8 +9,8 @@ use console_core_fonts::Font;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
 use console_input_key_symbols::Keysym;
-use console_panel::ui::painting::{self, Frame};
-use console_panel::ui::shapes::Edge;
+use console_panel_user_interface::ui::painting::{self, Frame};
+use console_panel_user_interface::ui::shapes::Edge;
 
 use crate::settings::{Alignment, label_at};
 use crate::toolbar::panel;

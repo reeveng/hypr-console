@@ -1,0 +1,28 @@
+[package]
+name = "console-application-settings-battery"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-operating-system-linux.workspace = true
+console-application-music.workspace = true
+console-application-settings-controls = { path = "../console-application-settings-controls" }
+console-application-settings-security = { path = "../console-application-settings-security" }
+console-battery.workspace = true
+console-core-arguments.workspace = true
+console-core-external-programs.workspace = true
+console-core-internal-programs.workspace = true
+console-core-localization.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-state-machine.workspace = true
+console-core-words.workspace = true
+console-lock-screen.workspace = true
+console-notifications.workspace = true
+console-panel-user-interface.workspace = true
+console-program-contract.workspace = true
+
+[lints]
+workspace = true

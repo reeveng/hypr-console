@@ -1,10 +1,10 @@
 use core::num::NonZeroU16;
 
 use console_core_fixed_capacity_vectors::FixedVec;
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{index, wrapped};
 use console_core_paths::ContainsAnswer;
-use console_core_size::Size;
 
 use super::hairline::{HairPoint, intersect_segment};
 use crate::alpha_runs::{AlphaRun, AlphaRuns};

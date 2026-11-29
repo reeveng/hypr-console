@@ -10,7 +10,8 @@ use crate::{Color, IntRect};
 use crate::color::PremultipliedColorU8;
 use crate::geom::{offset_in_rect, visible_rect};
 
-pub const BYTES_PER_PIXEL: ::console_core_api_compatibility::NativeSize = 4;
+pub const BYTES_PER_PIXEL:
+  ::console_core_application_programming_interface_compatibility::NativeSize = 4;
 
 #[derive(Clone, PartialEq)]
 pub struct Pixmap {
@@ -72,9 +73,11 @@ impl Pixmap {
 
   #[cfg(feature = "png-format")]
   pub fn decode_png(data: &[u8]) -> std::io::Result<Self> {
-    let picture =
-      console_core_png_files::decoded_rgba(data, console_core_png_files::Reduction::HighByte)
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    let picture = console_core_portable_network_graphics_files::decoded_rgba(
+      data,
+      console_core_portable_network_graphics_files::Reduction::HighByte,
+    )
+    .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     let dimensions = picture.size;
     let Ok(decoded_size) = IntSize::from_wh(dimensions.width, dimensions.height);
     let size = decoded_size.ok_or(std::io::ErrorKind::InvalidData)?;
@@ -422,8 +425,8 @@ impl<'a> PixmapRef<'a> {
 
     let Ok(width) = self.width();
     let Ok(height) = self.height();
-    console_core_png_files::encoded_rgba(
-      console_core_size::Size { width, height },
+    console_core_portable_network_graphics_files::encoded_rgba(
+      console_core_geometry::Size { width, height },
       &demultiplied_data,
     )
     .map_err(std::io::Error::other)
@@ -622,7 +625,9 @@ const BYTES_IN_PIXEL: u64 = 4;
     reason = "Vec byte capacity is limited by the host allocator's maximum signed address offset"
   )
 )]
-const MAX_BUFFER_LENGTH: console_core_api_compatibility::NativeSize = isize::MAX.unsigned_abs();
+const MAX_BUFFER_LENGTH:
+  console_core_application_programming_interface_compatibility::NativeSize =
+  isize::MAX.unsigned_abs();
 
 fn data_len_for_size(size: IntSize) -> Result<Option<u64>, Never> {
   let Ok((width, height)) = size.dimensions();

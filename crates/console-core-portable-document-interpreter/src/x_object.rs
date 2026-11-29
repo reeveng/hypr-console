@@ -7,6 +7,7 @@ use crate::interpret::state::{ActiveTransferFunction, Opacity};
 use crate::{BlendMode, CacheKey, ClipPath, Image, RasterImage, StencilImage};
 use crate::{FillRule, InterpreterWarning, WarningSinkFn, interpret};
 use crate::{ImageData, LumaData, RgbData};
+use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{nearest_f32_from_u64, toward_zero_u8};
 use console_core_portable_document_functions::{Function, Interpolation, PdfSample, interpolate};
@@ -24,7 +25,6 @@ use console_core_portable_document_syntax::object::stream::{
   FilterResult, ImageColorSpace, ImageDecodeParams, ImageSamples,
 };
 use console_core_portable_document_syntax::page::Resources;
-use console_core_size::Size;
 use kurbo::{Affine, Rect, Shape};
 use std::borrow::Cow;
 use std::iter;

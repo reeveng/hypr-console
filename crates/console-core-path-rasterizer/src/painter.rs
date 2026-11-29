@@ -5,8 +5,8 @@ use console_core_number_conversion::{
   nearest_f32_from_i64, nearest_f32_from_u64, toward_zero_i32,
 };
 
+use console_core_geometry::Size;
 use console_core_paths::{IsIdentityAnswer, PathStroker, SCALAR_MAX, Scalar, ScalarProximity};
-use console_core_size::Size;
 
 use crate::geom::{PixelPosition, ScreenIntRect};
 use crate::mask::SubMaskRef;

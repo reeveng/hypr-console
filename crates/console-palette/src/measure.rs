@@ -1,6 +1,6 @@
 //! What was asked of each pairing, and what it actually reached.
 
-use console_core_color::{self as color, Short};
+use console_core_color::Short;
 use console_core_color::{Ansi, Ground};
 use console_core_never::Never;
 
@@ -170,8 +170,9 @@ pub fn measure(configuration: &Configuration, palette: &Palette) -> Result<Vec<R
           let ink = palette.must(front)?;
           let ground = palette.must(back)?;
 
-          let Ok(got) = color::contrast(Ansi(ink), Ground(ground));
-          let Ok(got_lightness_contrast) = color::lightness_contrast(Ansi(ink), Ground(ground));
+          let Ok(got) = console_core_color::contrast(Ansi(ink), Ground(ground));
+          let Ok(got_lightness_contrast) =
+            console_core_color::lightness_contrast(Ansi(ink), Ground(ground));
 
           Ok(Row {
             front: front.clone(),

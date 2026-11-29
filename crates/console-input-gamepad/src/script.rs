@@ -89,7 +89,7 @@ fn thumbstick_named(said: &str) -> Result<String, Never> {
 
 impl Step {
   pub fn read(line: &str) -> Result<Option<Step>, GamepadError> {
-    let Ok(bare) = console_core_ini_files::without_a_comment(line);
+    let Ok(bare) = console_core_initialization_files::without_a_comment(line);
     let words: Vec<&str> = bare.split_whitespace().collect();
     let (verb, rest) = match words.split_first() {
       None => return Ok(None),

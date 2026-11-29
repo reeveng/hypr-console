@@ -151,8 +151,8 @@ impl TupleIndex {
   }
 }
 
-impl types::Scalar for TupleIndex {
-  type Raw = <u16 as types::Scalar>::Raw;
+impl font_types::Scalar for TupleIndex {
+  type Raw = <u16 as font_types::Scalar>::Raw;
 
   fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
     let Ok(value_1) = self.0.to_raw();
@@ -233,8 +233,8 @@ impl TupleVariationCount {
   }
 }
 
-impl types::Scalar for TupleVariationCount {
-  type Raw = <u16 as types::Scalar>::Raw;
+impl font_types::Scalar for TupleVariationCount {
+  type Raw = <u16 as font_types::Scalar>::Raw;
 
   fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
     let Ok(value_3) = self.0.to_raw();
@@ -683,8 +683,8 @@ impl Iterator for PackedPointNumbersIter<'_> {
   fn size_hint(
     &self,
   ) -> (
-    ::console_core_api_compatibility::NativeSize,
-    Option<::console_core_api_compatibility::NativeSize>,
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    Option<::console_core_application_programming_interface_compatibility::NativeSize>,
   ) {
     let Ok(value_51) = console_core_number_conversion::index({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(self.count);

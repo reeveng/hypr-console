@@ -63,7 +63,7 @@
 //! The frames came out of GStreamer into a GTK paintable once, and went with
 //! the toolkit. They come back through `film` now: the row that shows a film
 //! is the row that shows a photograph, and what is drawn in it is whatever
-//! frame the player last handed `console_panel::frames`. Every read of the
+//! frame the player last handed `console_panel_user_interface::frames`. Every read of the
 //! rows keeps the player in step with what was pressed -- play, pause, a seek,
 //! a speed, a subtitle track -- and the clock under the picture comes back out
 //! of the player on the same read.
@@ -84,9 +84,7 @@ use crate::playing::Running;
 use crate::reel::Reel;
 use crate::units::Fraction;
 use crate::waking::Wake;
-use crate::watching::{
-  Alone, Since, ViewerEffect, Watch as Watched, Watching, alone, awake, stirred,
-};
+use crate::watching::{Alone, Since, ViewerEffect, Watch, Watching, alone, awake, stirred};
 use crate::{playing, saying};
 use console_content_types::Table;
 use console_core_arguments::{Command, CommandLine, Flag, NoSubcommand, Operands, Takes, read};
@@ -98,10 +96,10 @@ use console_core_number_conversion::{Float, toward_zero_u64};
 use console_core_places::Folder;
 use console_core_state_machine::{Machine, Transition};
 use console_core_subtitle_files::Seconds;
-use console_music_player::sounding::{PlaybackApp, Progress, Sounding};
-use console_panel::card::Card;
-use console_panel::icons::Icon;
-use console_panel::page::{
+use console_music_service::sounding::{PlaybackApp, Progress, Sounding};
+use console_panel_user_interface::card::Card;
+use console_panel_user_interface::icons::Icon;
+use console_panel_user_interface::page::{
   ActionOutcome, Active, Aside, Bar, ButtonPress, Ends, Handler, Page, Picture, Row, Rows,
   Subject, WakeOutcome,
 };
@@ -153,6 +151,7 @@ fn listing(folder: &Path) -> Result<Vec<(String, String)>, Never> {
 }
 
 struct Looking {
+  cores: console_concurrency::Cores,
   folder: PathBuf,
   watching: Watching,
   began: Instant,
@@ -171,7 +170,7 @@ struct PlaybackBookmark {
 }
 
 impl Looking {
-  fn of(asked: &Path) -> Result<Option<Looking>, Never> {
+  fn of(asked: &Path, cores: console_concurrency::Cores) -> Result<Option<Looking>, Never> {
     let (folder, opened) =
       match ::core::primitive::bool::then_some(paths::status(asked) == Ok(Status::Directory), ())
       {
@@ -209,6 +208,7 @@ impl Looking {
       )
     )]
     Ok(Some(Looking {
+      cores,
       folder,
       watching,
       began: Instant::now(),
@@ -323,7 +323,9 @@ impl Looking {
     match self.sound.take() {
       Some(sound) => Ok(sound),
       None => Sounding::for_app(PlaybackApp::Viewer, |progress| match progress {
-        Progress::Ended => console_panel::frames::tell(console_panel::frames::Notice::Rows),
+        Progress::Ended => console_panel_user_interface::frames::tell(
+          console_panel_user_interface::frames::Notice::Rows,
+        ),
         Progress::ASecondPlayed => Ok(()),
       }),
     }
@@ -448,15 +450,20 @@ impl Looking {
         let Ok(()) = self.stop();
 
         let Ok(sound) = self.sound();
-        let room = match console_panel::frames::room(&at) {
+        let room = match console_panel_user_interface::frames::room(&at) {
           Ok(Some(room)) => room,
           Ok(None) | Err(_) => Size {
             width: 1280,
             height: 720,
           },
         };
-        let Ok(started) =
-          Film::start(PlaybackRequest { from, ..wanted_2 }, &facts_2, room, sound);
+        let Ok(started) = Film::start(
+          PlaybackRequest { from, ..wanted_2 },
+          &facts_2,
+          room,
+          sound,
+          self.cores,
+        );
 
         self.film = Some(started);
       }
@@ -633,7 +640,7 @@ impl Looking {
       (Some(()), None) | (None, _) => {}
     }
 
-    let Ok(found) = Looking::of(at);
+    let Ok(found) = Looking::of(at, self.cores);
 
     match found {
       Some(looking) => {
@@ -652,7 +659,7 @@ impl Looking {
   fn edit(
     &mut self,
     edit: Edit,
-    framed: Option<console_panel::zoom::Framed>,
+    framed: Option<console_panel_user_interface::zoom::Framed>,
   ) -> Result<EditReply, Never> {
     let Ok(at) = self.at();
     let Ok((wide, tall)) = self.shape();
@@ -686,7 +693,7 @@ impl Looking {
       }
     };
 
-    let into = match editing::saved(&at, change) {
+    let into = match editing::saved(self.cores, &at, change) {
       Ok(into) => into,
       Err(why) => {
         console_core_logging::warn!("{why}");
@@ -697,7 +704,7 @@ impl Looking {
       }
     };
 
-    let Ok(found) = Looking::of(&into);
+    let Ok(found) = Looking::of(&into, self.cores);
 
     match found {
       Some(found_2) => {
@@ -715,7 +722,7 @@ impl Looking {
     heard: crate::watching::ViewerEvent,
   ) -> Result<Vec<Effect<ViewerEffect>>, Never> {
     let Ok(Transition { state, effects }) =
-      Watched::transition(self.watching.clone(), Event::Custom(heard));
+      Watch::transition(self.watching.clone(), Event::Custom(heard));
 
     self.watching = state;
 
@@ -733,7 +740,7 @@ enum Request {
   View,
   Location,
   Time,
-  Edit(Edit, Option<console_panel::zoom::Framed>),
+  Edit(Edit, Option<console_panel_user_interface::zoom::Framed>),
   Open(PathBuf),
   Wake,
 }
@@ -878,7 +885,7 @@ fn ask(held: &Shared, request: Request) -> Result<Option<Reply>, Never> {
 fn press(
   held: &Shared,
   heard: ViewerEvent,
-  showing: &dyn console_panel::page::Showing,
+  showing: &dyn console_panel_user_interface::page::Showing,
 ) -> Result<(), Never> {
   let Ok(effects) = changed(held, Request::Event(heard));
 
@@ -896,7 +903,7 @@ fn changed(held: &Shared, request: Request) -> Result<Vec<Effect<ViewerEffect>>,
 
 fn perform(
   effects: Vec<Effect<ViewerEffect>>,
-  showing: &dyn console_panel::page::Showing,
+  showing: &dyn console_panel_user_interface::page::Showing,
 ) -> Result<(), Never> {
   for effect in effects {
     match effect {
@@ -904,7 +911,7 @@ fn perform(
       Effect::Custom(ViewerEffect::TurnToTheCard) => showing.turn_to(CARD),
       Effect::Spawn(runs) => {
         let Ok(whole) = whole(&runs);
-        let Ok(()) = console_panel::running::left_running(&whole);
+        let Ok(()) = console_panel_user_interface::running::left_running(&whole);
       }
       Effect::Run(_)
       | Effect::Stream(_)
@@ -926,13 +933,18 @@ fn perform(
 fn shown_in_the_files(
   held: &Shared,
   at: &Path,
-) -> Result<impl Fn(&dyn console_panel::page::Showing) + Send + Sync + 'static, Never> {
+) -> Result<
+  impl Fn(&dyn console_panel_user_interface::page::Showing) + Send + Sync + 'static,
+  Never,
+> {
   let asking = held.clone();
   let path = at.to_path_buf();
 
-  Ok(move |showing: &dyn console_panel::page::Showing| {
-    let Ok(()) = press(&asking, ViewerEvent::Shown(path.clone()), showing);
-  })
+  Ok(
+    move |showing: &dyn console_panel_user_interface::page::Showing| {
+      let Ok(()) = press(&asking, ViewerEvent::Shown(path.clone()), showing);
+    },
+  )
 }
 
 fn whole(runs: &console_program_contract::Command) -> Result<Vec<String>, Never> {
@@ -1024,8 +1036,9 @@ fn what_is_this(
         let Ok(heading) = row.heading();
 
         match (heading, row.naming) {
-          (console_panel::page::Heading::Yes, false) => row,
-          (console_panel::page::Heading::Yes, true) | (console_panel::page::Heading::No, _) => {
+          (console_panel_user_interface::page::Heading::Yes, false) => row,
+          (console_panel_user_interface::page::Heading::Yes, true)
+          | (console_panel_user_interface::page::Heading::No, _) => {
             let asking = held.clone();
             let facts_2 = facts.to_string();
 
@@ -1045,7 +1058,7 @@ fn what_is_this(
 
 fn what_else(
   held: &Shared,
-  showing: &dyn console_panel::page::Showing,
+  showing: &dyn console_panel_user_interface::page::Showing,
   kind: Kind,
   facts: &str,
   tracks: u32,
@@ -1134,7 +1147,7 @@ fn unsaved(why: &EditError) -> Result<String, Never> {
 
 fn edited(
   held: &Shared,
-  showing: &dyn console_panel::page::Showing,
+  showing: &dyn console_panel_user_interface::page::Showing,
   edit: Edit,
 ) -> Result<(), Never> {
   let Ok(framed) = showing.framed();
@@ -1164,7 +1177,7 @@ fn edited(
 
 fn how_fast(
   held: &Shared,
-  showing: &dyn console_panel::page::Showing,
+  showing: &dyn console_panel_user_interface::page::Showing,
   name: &str,
 ) -> Result<(), Never> {
   let setting = held.clone();
@@ -1186,7 +1199,7 @@ fn how_fast(
 
 fn which_words(
   held: &Shared,
-  showing: &dyn console_panel::page::Showing,
+  showing: &dyn console_panel_user_interface::page::Showing,
   name: &str,
   tracks: u32,
 ) -> Result<(), Never> {
@@ -1306,8 +1319,8 @@ enum Closer {
 
 fn zooming(icon: Icon, closer: Closer) -> Result<ButtonPress, Never> {
   let factor = match closer {
-    Closer::Yes => console_panel::zoom::STEP,
-    Closer::No => 1.0 / console_panel::zoom::STEP,
+    Closer::Yes => console_panel_user_interface::zoom::STEP,
+    Closer::No => 1.0 / console_panel_user_interface::zoom::STEP,
   };
 
   ButtonPress::new(icon, Active::No, move |showing| showing.zoom_by(factor))
@@ -1458,7 +1471,7 @@ fn media_rows(held: &Shared) -> Result<Vec<Row>, Never> {
     };
 
     let aside = match ::core::primitive::bool::then_some(thing.path == standing, ()) {
-      ::core::option::Option::Some(()) => console_panel::page::NOW,
+      ::core::option::Option::Some(()) => console_panel_user_interface::page::NOW,
       ::core::option::Option::None => "",
     };
 
@@ -1473,7 +1486,7 @@ fn media_rows(held: &Shared) -> Result<Vec<Row>, Never> {
         let Ok(selectable) = row_2.selectable(path);
         let Ok(shows) = shown_in_the_files(held, &thing.path);
         let Ok(offering) =
-          console_panel::page::shown_or_selected(&thing.name, &thing.path, shows);
+          console_panel_user_interface::page::shown_or_selected(&thing.name, &thing.path, shows);
         let Ok(row_3) = selectable.offering(offering);
 
         rows.push(row_3);
@@ -1482,13 +1495,13 @@ fn media_rows(held: &Shared) -> Result<Vec<Row>, Never> {
     }
   }
 
-  console_panel::page::lettered(rows)
+  console_panel_user_interface::page::lettered(rows)
 }
 
 fn looked_at(
   held: &Shared,
   at: &Path,
-  showing: &dyn console_panel::page::Showing,
+  showing: &dyn console_panel_user_interface::page::Showing,
 ) -> Result<(), Never> {
   let Ok(effects) = changed(held, Request::Open(at.to_path_buf()));
 
@@ -1545,8 +1558,11 @@ fn by_default() -> Result<Option<PathBuf>, Never> {
   )
 }
 
-fn standing_on(asked: &Path) -> Result<Option<Looking>, Never> {
-  let Ok(here) = Looking::of(asked);
+fn standing_on(
+  asked: &Path,
+  cores: console_concurrency::Cores,
+) -> Result<Option<Looking>, Never> {
+  let Ok(here) = Looking::of(asked, cores);
 
   match here {
     Some(looking) => return Ok(Some(looking)),
@@ -1561,7 +1577,7 @@ fn standing_on(asked: &Path) -> Result<Option<Looking>, Never> {
     None => return Ok(None),
   };
 
-  Looking::of(&first)
+  Looking::of(&first, cores)
 }
 
 pub const WHO: &str = "viewer";
@@ -1609,7 +1625,8 @@ pub fn worth_opening(arguments: &[String]) -> Result<Worth, Never> {
     ::core::option::Option::None => {}
   }
 
-  let Ok(found) = Looking::of(&asked_3);
+  let Ok(cores) = console_concurrency::Cores::one();
+  let Ok(found) = Looking::of(&asked_3, cores);
 
   match found {
     Some(_) => Ok(Worth::Opening),
@@ -1716,7 +1733,7 @@ fn restore_playback(
   Ok(())
 }
 
-pub fn card(arguments: &[String]) -> Result<Card, Never> {
+pub fn card(arguments: &[String], cores: console_concurrency::Cores) -> Result<Card, Never> {
   let line = match read(&COMMAND, arguments) {
     Ok(line) => line,
     Err(_invalid_arguments) => return saying_only(NO_FOLDER),
@@ -1728,7 +1745,7 @@ pub fn card(arguments: &[String]) -> Result<Card, Never> {
     None => return saying_only(NO_FOLDER),
   };
 
-  let Ok(found) = standing_on(&asked_3);
+  let Ok(found) = standing_on(&asked_3, cores);
 
   let mut looking = match found {
     Some(looking) => looking,
@@ -1776,7 +1793,8 @@ mod tests {
   -> Result<(), Box<dyn Error>> {
     let folder = a_folder_with_a_film()?;
     let source = folder.join("silent.mkv");
-    let Ok(opened) = Looking::of(&source);
+    let Ok(cores) = console_concurrency::Cores::one();
+    let Ok(opened) = Looking::of(&source, cores);
     let mut looking = opened.ok_or("a folder with a film in it opens on the film")?;
 
     let Ok(()) = looking.in_step();

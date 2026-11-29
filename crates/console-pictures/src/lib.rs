@@ -9,7 +9,7 @@
 //!
 //! **What decodes it is this process, and ffmpeg only for what is left.** The
 //! formats a photograph, a screenshot and an icon arrive in are read by crates
-//! in this tree, and a film's first picture by `console-films`, which
+//! in this tree, and a film's first picture by `console-film-decoding`, which
 //! reads MPEG-4 and Matroska and the four codecs a film is written in. What
 //! none of them reads -- HEIF and AVIF off a phone, TIFF, a film in another
 //! container -- is handed to ffmpeg by `stills`, which asks ffprobe for the
@@ -31,12 +31,12 @@
 //! cannot be.**
 //! Most of what the viewer, the thumbnails and the covers meet is a photograph
 //! or a screenshot, and two programs started for every one of them is most of
-//! the time a folder takes to show. `console-core-jpeg-files` reads a JPEG in
+//! the time a folder takes to show. `console-core-joint-photographic-experts-group-files` reads a JPEG in
 //! this process, at the smallest of its own sizes that covers the room, and the
 //! way the camera was held -- which ffprobe does not say, so a portrait was
 //! measured lying on its side. What it refuses, arithmetic coding or twelve
-//! bits a sample, goes to ffmpeg as everything did before. `console-core-png-files` reads a PNG
-//! whole, whatever kind it is, `console-core-gif-files` the first frame of a
+//! bits a sample, goes to ffmpeg as everything did before. `console-core-portable-network-graphics-files` reads a PNG
+//! whole, whatever kind it is, `console-core-graphics-interchange-format-files` the first frame of a
 //! GIF and `console-core-webp-files` the first frame of a WebP, lossy or
 //! lossless, and each is drawn down from there. The first twelve bytes of a
 //! file say which of them it is.
@@ -85,15 +85,15 @@ use std::path::{Path, PathBuf};
 
 use console_concurrency::Cores;
 use console_core_geometry::{Point, Rectangle, Size};
-use console_core_jpeg_files::{JpegError, Task};
+use console_core_joint_photographic_experts_group_files::{JpegError, Task};
 use console_core_never::Never;
 use console_core_number_conversion::whole_u32;
 use console_core_picture_scaling::{Scaling, Source, scaled};
+use console_core_raster_image_decoding::DecodeMode;
 pub use console_core_raster_image_decoding::Format;
-use console_core_raster_image_decoding::{self as raster, DecodeMode};
 use console_core_shapes::Pixels;
 use console_core_webp_files::WebpError;
-use console_films::FilmError;
+use console_film_decoding::FilmError;
 
 pub const SVG: &str = "svg";
 
@@ -143,7 +143,7 @@ struct Opened {
   bytes: Vec<u8>,
 }
 
-pub use console_core_pixel_buffers::PackedPixels as Bitmap;
+pub type Bitmap = console_core_pixel_buffers::PackedPixels;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FullSize {
@@ -192,7 +192,7 @@ fn opened(at: &Path) -> Result<Option<Opened>, Never> {
     Err(_unreadable_so_ffmpeg_will_say_why) => return Ok(None),
   };
 
-  let format = match raster::format(&opening) {
+  let format = match console_core_raster_image_decoding::format(&opening) {
     Ok(format) => format,
     Err(_unrecognized) => return Ok(None),
   };
@@ -204,40 +204,43 @@ fn opened(at: &Path) -> Result<Option<Opened>, Never> {
 }
 
 fn measured(opened: &Opened) -> Result<Option<Size<u32>>, Never> {
-  Ok(raster::measured(opened.format, &opened.bytes).ok())
+  Ok(
+    match console_core_raster_image_decoding::measured(opened.format, &opened.bytes) {
+      Ok(size) => Some(size),
+      Err(_measure_with_ffmpeg) => None,
+    },
+  )
 }
 
-fn drawn(opened: (Format, &[u8]), covering: Size<u32>) -> Result<Option<Bitmap>, Never> {
+fn drawn(
+  cores: Cores,
+  opened: (Format, &[u8]),
+  covering: Size<u32>,
+) -> Result<Option<Bitmap>, Never> {
   let (format, bytes) = opened;
   let spread = match format {
     Format::Jpeg => (covering.width.max(covering.height) >= SPREAD_FROM).then_some(()),
     Format::Webp => Some(()),
     Format::Png | Format::Gif => None,
   };
-  let cores = match spread {
-    Some(()) => {
-      let Ok(cores) = Cores::counted();
-      Some(cores)
-    }
-    None => None,
-  };
-  let jpeg = |tasks: &[Task<'_>]| match cores {
-    Some(cores) => on_every_core(cores, tasks),
+  let parallel_cores = spread.map(|()| cores);
+  let jpeg = |tasks: &[Task<'_>]| match parallel_cores {
+    Some(workers) => on_every_core(workers, tasks),
     None => tasks.iter().try_for_each(Task::done),
   };
-  let webp = |tasks: &[console_core_webp_files::Task<'_>]| match cores {
-    Some(cores) => webp_on_every_core(cores, tasks),
+  let webp = |tasks: &[console_core_webp_files::Task<'_>]| match parallel_cores {
+    Some(workers) => webp_on_every_core(workers, tasks),
     None => tasks
       .iter()
       .try_for_each(console_core_webp_files::Task::done),
   };
-  let jpeg_spread: Option<console_core_jpeg_files::Spread<'_>> =
-    (format == Format::Jpeg && cores.is_some()).then_some(&jpeg);
+  let jpeg_spread: Option<console_core_joint_photographic_experts_group_files::Spread<'_>> =
+    (format == Format::Jpeg && parallel_cores.is_some()).then_some(&jpeg);
   let webp_spread: Option<console_core_webp_files::Spread<'_>> =
-    (format == Format::Webp && cores.is_some()).then_some(&webp);
+    (format == Format::Webp && parallel_cores.is_some()).then_some(&webp);
 
   Ok(
-    raster::decoded(
+    match console_core_raster_image_decoding::decoded(
       format,
       bytes,
       DecodeMode::Standalone {
@@ -245,12 +248,18 @@ fn drawn(opened: (Format, &[u8]), covering: Size<u32>) -> Result<Option<Bitmap>,
         jpeg_spread,
         webp_spread,
       },
-    )
-    .ok(),
+    ) {
+      Ok(bitmap) => Some(bitmap),
+      Err(_decode_with_ffmpeg) => None,
+    },
   )
 }
 
-fn from_opened(opened: Option<&Opened>, shape: Shape) -> Result<Option<Pixels>, Never> {
+fn from_opened(
+  cores: Cores,
+  opened: Option<&Opened>,
+  shape: Shape,
+) -> Result<Option<Pixels>, Never> {
   let opened_3 = match opened {
     Some(opened_2) => opened_2,
     None => return Ok(None),
@@ -282,8 +291,10 @@ fn from_opened(opened: Option<&Opened>, shape: Shape) -> Result<Option<Pixels>, 
   let wanted = (covering, shape, made);
 
   let shrunk = match opened_3.format {
-    format @ (Format::Jpeg | Format::Png | Format::Gif) => whole_shrunk((format, bytes), wanted),
-    Format::Webp => webp_shrunk(bytes, wanted),
+    format @ (Format::Jpeg | Format::Png | Format::Gif) => {
+      whole_shrunk(cores, (format, bytes), wanted)
+    }
+    Format::Webp => webp_shrunk(cores, bytes, wanted),
   };
 
   let bytes_3 = match shrunk {
@@ -316,12 +327,13 @@ fn region(had: Size<u32>, shape: Shape) -> Result<Rectangle<u32>, Never> {
 }
 
 fn whole_shrunk(
+  cores: Cores,
   opened: (Format, &[u8]),
   wanted: (Size<u32>, Shape, Size<u32>),
 ) -> Result<Option<Vec<u8>>, Never> {
   let (covering, shape, made) = wanted;
 
-  let picture = match drawn(opened, covering) {
+  let picture = match drawn(cores, opened, covering) {
     Ok(Some(picture)) => picture,
     Ok(None) => return Ok(None),
   };
@@ -348,6 +360,7 @@ impl console_core_webp_files::Receiver for Bands {
 }
 
 fn webp_shrunk(
+  cores: Cores,
   bytes: &[u8],
   wanted: (Size<u32>, Shape, Size<u32>),
 ) -> Result<Option<Vec<u8>>, Never> {
@@ -370,15 +383,11 @@ fn webp_shrunk(
     covering.width.max(covering.height) >= SPREAD_FROM,
     (),
   ) {
-    ::core::option::Option::Some(()) => {
-      let Ok(cores) = Cores::counted();
-
-      console_core_webp_files::decoded_in_bands(
-        bytes,
-        &|tasks| webp_on_every_core(cores, tasks),
-        (region, &mut bands),
-      )
-    }
+    ::core::option::Option::Some(()) => console_core_webp_files::decoded_in_bands(
+      bytes,
+      &|tasks| webp_on_every_core(cores, tasks),
+      (region, &mut bands),
+    ),
     ::core::option::Option::None => console_core_webp_files::decoded_in_bands(
       bytes,
       &|tasks| {
@@ -452,7 +461,7 @@ pub fn measure(at: &Path) -> Result<Option<Size<u32>>, PictureError> {
 }
 
 fn film_measured(at: &Path) -> Result<Option<Size<u32>>, PictureError> {
-  let film = console_films::open(at);
+  let film = console_film_decoding::open(at);
 
   let film_3 = match film {
     Ok(Some(film_2)) => film_2,
@@ -497,8 +506,11 @@ pub fn fit_within(had: Size<u32>, within: Size<u32>) -> Result<Size<u32>, Never>
   })
 }
 
-fn first_picture(at: &Path) -> Result<Option<console_films::Picture>, PictureError> {
-  let film = console_films::open(at);
+fn first_picture(
+  cores: Cores,
+  at: &Path,
+) -> Result<Option<console_film_decoding::Picture>, PictureError> {
+  let film = console_film_decoding::open(at);
 
   let film_3 = match film {
     Ok(Some(film_2)) => film_2,
@@ -506,7 +518,7 @@ fn first_picture(at: &Path) -> Result<Option<console_films::Picture>, PictureErr
     Err(fault) => return unless_decoding(fault),
   };
 
-  match film_3.first_picture() {
+  match film_3.first_picture(&cores) {
     Ok(picture) => Ok(picture),
     Err(fault) => unless_decoding(fault),
   }
@@ -607,29 +619,36 @@ fn drawn_from_paths(at: &Path, within: Size<u32>) -> Result<Option<Pixels>, Pict
 #[cfg(test)]
 fn fixture_path(extension: &str) -> Result<PathBuf, console_core_temporary_directories::Unmade> {
   let directory = console_core_temporary_directories::private("picture")?;
+  let resolved = directory
+    .canonicalize()
+    .map_err(|fault| console_core_temporary_directories::Unmade::Making(directory, fault))?;
 
-  Ok(directory.join("picture").with_extension(extension))
+  Ok(resolved.join("picture").with_extension(extension))
 }
 
-pub fn decoded(at: &Path, within: Size<u32>) -> Result<Option<Pixels>, PictureError> {
+pub fn decoded(
+  cores: Cores,
+  at: &Path,
+  within: Size<u32>,
+) -> Result<Option<Pixels>, PictureError> {
   let Ok(drawn_as) = is_a_drawing(at);
 
   match drawn_as {
-    Rendering::AsPixels => read(at, within),
+    Rendering::AsPixels => read(cores, at, within),
     Rendering::AsPaths => drawn_from_paths(at, within),
   }
 }
 
-fn read(at: &Path, within: Size<u32>) -> Result<Option<Pixels>, PictureError> {
+fn read(cores: Cores, at: &Path, within: Size<u32>) -> Result<Option<Pixels>, PictureError> {
   let Ok(opened) = opened(at);
-  let Ok(read) = from_opened(opened.as_ref(), Shape::Fitted(within));
+  let Ok(read) = from_opened(cores, opened.as_ref(), Shape::Fitted(within));
 
   match read {
     Some(pixels) => return Ok(Some(pixels)),
     None => {}
   }
 
-  let first = first_picture(at)?;
+  let first = first_picture(cores, at)?;
 
   let picture = match first {
     Some(picture) => picture,
@@ -639,15 +658,15 @@ fn read(at: &Path, within: Size<u32>) -> Result<Option<Pixels>, PictureError> {
   let Ok(had) = picture.size();
   let Ok(made) = fit_within(had, within);
 
-  let Ok(cores) = match ::core::primitive::bool::then_some(
+  let Ok(rendering_cores) = match ::core::primitive::bool::then_some(
     within.width.max(within.height) >= SPREAD_FROM,
     (),
   ) {
-    ::core::option::Option::Some(()) => Cores::counted(),
+    ::core::option::Option::Some(()) => Ok(cores),
     ::core::option::Option::None => Cores::one(),
   };
 
-  let Ok(drawn) = picture.color_pixels_at(made, cores);
+  let Ok(drawn) = picture.color_pixels_at(made, rendering_cores);
   let Ok(pixels) = drawn.into_strided();
 
   Ok(Some(pixels))
@@ -815,16 +834,16 @@ pub fn read_portable_pixmap(
   Ok(pixels)
 }
 
-pub fn square(at: &Path, size: Size<u32>) -> Result<Option<Pixels>, PictureError> {
+pub fn square(cores: Cores, at: &Path, size: Size<u32>) -> Result<Option<Pixels>, PictureError> {
   let Ok(opened) = opened(at);
-  let Ok(read) = from_opened(opened.as_ref(), Shape::Squared(size));
+  let Ok(read) = from_opened(cores, opened.as_ref(), Shape::Squared(size));
 
   match read {
     Some(pixels) => return Ok(Some(pixels)),
     None => {}
   }
 
-  let first = first_picture(at)?;
+  let first = first_picture(cores, at)?;
 
   let picture = match first {
     Some(picture) => picture,
@@ -837,7 +856,7 @@ pub fn square(at: &Path, size: Size<u32>) -> Result<Option<Pixels>, PictureError
   Ok(Some(pixels))
 }
 
-pub fn full_size(at: &Path) -> Result<FullSize, Never> {
+pub fn full_size(cores: Cores, at: &Path) -> Result<FullSize, Never> {
   let Ok(opened) = opened(at);
 
   let opened_3 = match opened {
@@ -855,7 +874,7 @@ pub fn full_size(at: &Path) -> Result<FullSize, Never> {
 
   let bytes = opened_3.bytes.as_slice();
 
-  let drawn = drawn((format, bytes), upright);
+  let drawn = drawn(cores, (format, bytes), upright);
 
   Ok(match drawn {
     Ok(Some(bitmap)) => FullSize::Decoded(format, bitmap),
@@ -1052,7 +1071,8 @@ mod tests {
     let area = u64::from(size.width).saturating_mul(u64::from(size.height));
     let Ok(area_2) = console_core_number_conversion::index(area);
     let rgba = colour.repeat(area_2);
-    let written = console_core_png_files::encoded(&Bitmap { size, bytes: rgba })?;
+    let written =
+      console_core_portable_network_graphics_files::encoded(&Bitmap { size, bytes: rgba })?;
 
     console_core_atomic_writes::whole(at, &written)?;
 
@@ -1069,6 +1089,7 @@ mod tests {
   #[test]
   fn what_comes_back_is_the_size_this_crate_said_and_the_colour_that_was_written()
   -> Result<(), Box<dyn Error>> {
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at = fixture_path("png")?;
     make_picture(
       &at,
@@ -1080,6 +1101,7 @@ mod tests {
     )?;
 
     let read = decoded(
+      cores,
       &at,
       Size {
         width: 20,
@@ -1114,15 +1136,17 @@ mod tests {
   #[test]
   fn a_film_comes_back_as_its_first_frame_and_not_as_every_frame_in_it()
   -> Result<(), Box<dyn Error>> {
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at = fixture_path("mkv")?;
 
     console_core_atomic_writes::whole(
       &at,
-      include_bytes!("../../console-films/tests/films/red-then-blue.av1.mkv"),
+      include_bytes!("../../console-film-decoding/tests/films/red-then-blue.av1.mkv"),
     )?;
 
     let measured = measure(&at);
     let read = decoded(
+      cores,
       &at,
       Size {
         width: 48,
@@ -1164,6 +1188,7 @@ mod tests {
 
   #[test]
   fn a_drawing_comes_back_at_the_size_it_was_drawn_for() -> Result<(), Box<dyn Error>> {
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at_2 = fixture_path("svg")?;
     console_core_atomic_writes::whole(
             &at_2,
@@ -1171,6 +1196,7 @@ mod tests {
         )?;
 
     let read = decoded(
+      cores,
       &at_2,
       Size {
         width: 32,
@@ -1195,6 +1221,7 @@ mod tests {
 
   #[test]
   fn a_tall_drawing_keeps_its_shape_inside_a_square() -> Result<(), Box<dyn Error>> {
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at_2 = fixture_path("svg")?;
     console_core_atomic_writes::whole(
             &at_2,
@@ -1202,6 +1229,7 @@ mod tests {
         )?;
 
     let read = decoded(
+      cores,
       &at_2,
       Size {
         width: 32,
@@ -1221,6 +1249,7 @@ mod tests {
 
   #[test]
   fn the_square_middle_is_the_middle_and_not_a_squashed_whole() -> Result<(), Box<dyn Error>> {
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at = fixture_path("png")?;
     make_picture(
       &at,
@@ -1232,6 +1261,7 @@ mod tests {
     )?;
 
     let read = square(
+      cores,
       &at,
       Size {
         width: 10,
@@ -1259,12 +1289,14 @@ mod tests {
 
   #[test]
   fn a_photograph_held_on_its_side_is_measured_and_drawn_upright() -> Result<(), Box<dyn Error>> {
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at = photograph(include_bytes!(
-      "../../console-core-jpeg-files/tests/pictures/turned.jpg"
+      "../../console-core-joint-photographic-experts-group-files/tests/pictures/turned.jpg"
     ))?;
 
     let measured = measure(&at);
     let read = decoded(
+      cores,
       &at,
       Size {
         width: 53,
@@ -1285,7 +1317,9 @@ mod tests {
 
     let read_2 = read?;
     let held = read_2.ok_or("no photograph")?;
-    let expected = include_bytes!("../../console-core-jpeg-files/tests/pictures/turned.rgb");
+    let expected = include_bytes!(
+      "../../console-core-joint-photographic-experts-group-files/tests/pictures/turned.rgb"
+    );
     let rgb = held
       .bytes
       .as_chunks::<4>()
@@ -1309,11 +1343,13 @@ mod tests {
   #[test]
   fn a_photograph_comes_back_at_the_size_it_was_fitted_or_squared_to()
   -> Result<(), Box<dyn Error>> {
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at = photograph(include_bytes!(
-      "../../console-core-jpeg-files/tests/pictures/subsampled.jpg"
+      "../../console-core-joint-photographic-experts-group-files/tests/pictures/subsampled.jpg"
     ))?;
 
     let fitted = decoded(
+      cores,
       &at,
       Size {
         width: 20,
@@ -1321,6 +1357,7 @@ mod tests {
       },
     );
     let spread = decoded(
+      cores,
       &at,
       Size {
         width: SPREAD_FROM,
@@ -1328,6 +1365,7 @@ mod tests {
       },
     );
     let squared = square(
+      cores,
       &at,
       Size {
         width: 10,
@@ -1359,15 +1397,19 @@ mod tests {
   #[test]
   fn a_png_is_read_here_with_its_alpha_and_measured_from_its_header() -> Result<(), Box<dyn Error>>
   {
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at = fixture_path("png")?;
 
     console_core_atomic_writes::whole(
       &at,
-      include_bytes!("../../console-core-png-files/tests/pictures/rgba-8.png"),
+      include_bytes!(
+        "../../console-core-portable-network-graphics-files/tests/pictures/rgba-8.png"
+      ),
     )?;
 
     let measured = measure(&at);
     let read = decoded(
+      cores,
       &at,
       Size {
         width: 23,
@@ -1375,6 +1417,7 @@ mod tests {
       },
     );
     let squared = square(
+      cores,
       &at,
       Size {
         width: 8,
@@ -1399,7 +1442,9 @@ mod tests {
     assert_eq!((held.width, held.height), (23, 17));
     assert!(
       held.bytes.as_slice()
-        == include_bytes!("../../console-core-png-files/tests/pictures/rgba-8.rgba"),
+        == include_bytes!(
+          "../../console-core-portable-network-graphics-files/tests/pictures/rgba-8.rgba"
+        ),
       "not what libpng draws"
     );
     assert_eq!(
@@ -1412,15 +1457,19 @@ mod tests {
 
   #[test]
   fn a_gif_is_read_here_as_its_first_frame() -> Result<(), Box<dyn Error>> {
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at_2 = fixture_path("gif")?;
 
     console_core_atomic_writes::whole(
       &at_2,
-      include_bytes!("../../console-core-gif-files/tests/pictures/two-frames.gif"),
+      include_bytes!(
+        "../../console-core-graphics-interchange-format-files/tests/pictures/two-frames.gif"
+      ),
     )?;
 
     let measured = measure(&at_2);
     let read = decoded(
+      cores,
       &at_2,
       Size {
         width: 23,
@@ -1442,7 +1491,9 @@ mod tests {
     );
     assert!(
       held.bytes.as_slice()
-        == include_bytes!("../../console-core-gif-files/tests/pictures/two-frames.rgba"),
+        == include_bytes!(
+          "../../console-core-graphics-interchange-format-files/tests/pictures/two-frames.rgba"
+        ),
       "not the first frame"
     );
 
@@ -1452,6 +1503,7 @@ mod tests {
   #[test]
   fn a_lossless_webp_is_read_here_with_its_alpha_and_measured_from_its_header()
   -> Result<(), Box<dyn Error>> {
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at = fixture_path("webp")?;
 
     console_core_atomic_writes::whole(
@@ -1461,6 +1513,7 @@ mod tests {
 
     let measured = measure(&at);
     let read = decoded(
+      cores,
       &at,
       Size {
         width: 53,
@@ -1493,6 +1546,7 @@ mod tests {
   #[test]
   fn a_lossy_webp_is_read_here_with_its_alpha_and_measured_from_its_header()
   -> Result<(), Box<dyn Error>> {
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at = fixture_path("webp")?;
 
     console_core_atomic_writes::whole(
@@ -1502,6 +1556,7 @@ mod tests {
 
     let measured = measure(&at);
     let read = decoded(
+      cores,
       &at,
       Size {
         width: 45,
@@ -1533,6 +1588,7 @@ mod tests {
 
   #[test]
   fn a_lossy_webp_spread_over_the_cores_is_what_libwebp_draws() -> Result<(), Box<dyn Error>> {
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at = fixture_path("webp")?;
 
     console_core_atomic_writes::whole(
@@ -1541,6 +1597,7 @@ mod tests {
     )?;
 
     let read = decoded(
+      cores,
       &at,
       Size {
         width: SPREAD_FROM,
@@ -1582,6 +1639,7 @@ mod tests {
 
   #[test]
   fn a_lossy_webp_squared_is_the_middle_of_what_libwebp_draws() -> Result<(), Box<dyn Error>> {
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at = fixture_path("webp")?;
 
     console_core_atomic_writes::whole(
@@ -1590,6 +1648,7 @@ mod tests {
     )?;
 
     let read = square(
+      cores,
       &at,
       Size {
         width: 32,
@@ -1631,11 +1690,13 @@ mod tests {
 
   #[test]
   fn a_jpeg_in_ink_is_read_here_too() -> Result<(), Box<dyn Error>> {
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at = photograph(include_bytes!(
-      "../../console-core-jpeg-files/tests/pictures/cmyk.jpg"
+      "../../console-core-joint-photographic-experts-group-files/tests/pictures/cmyk.jpg"
     ))?;
 
     let read = decoded(
+      cores,
       &at,
       Size {
         width: 20,
@@ -1655,10 +1716,12 @@ mod tests {
   #[test]
   fn a_file_that_is_not_a_picture_is_no_picture_rather_than_a_fault() -> Result<(), Box<dyn Error>>
   {
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at = fixture_path("png")?;
     console_core_atomic_writes::whole(&at, b"this is not a picture")?;
 
     let read = decoded(
+      cores,
       &at,
       Size {
         width: 64,

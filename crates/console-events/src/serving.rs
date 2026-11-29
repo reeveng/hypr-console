@@ -19,10 +19,10 @@
 //! on that thread as well, which waits in one `poll` over the door, every
 //! connection, and a pipe that a source's word wakes it through.
 //!
-//! What sources say still arrives on a sync_channel, because a source is a thread of
-//! its own that this does not own and `Holding` hands it a `SyncSender`. One thread
-//! carries every event group's words across and writes a byte down the pipe,
-//! which is the one place a channel meets `poll`.
+//! Each source gets a bounded publisher that wakes the relay's poll loop.
+//! The relay keeps the workers in a scope until serving ends. The serving loop
+//! owns the publication receivers so blocked publishers are released before
+//! the scope joins them, including when the loop unwinds.
 //!
 //! ## One program that stops reading is not everyone's silence
 //!
@@ -83,25 +83,30 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
-use std::io::{ErrorKind, IoSlice, Read, Write};
-use std::os::fd::AsFd;
+use std::io::{self, ErrorKind, IoSlice, Read, Write};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
-use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
+use std::sync::Arc;
+use std::sync::mpsc::{
+  Receiver, SendError, SyncSender, TryRecvError, TrySendError, sync_channel,
+};
 use std::time::Duration;
 
+use console_core_effect::{Cause, Clock, Exit, Layer, LiveClock, acquire_release};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index};
+use console_core_tracing::{Descriptor, Observation, Span, log};
+use console_operating_system_linux::latch::{self, Latch};
 use console_program_contract::{Change, EventGroup};
-use console_program_lifetime::threads;
-use console_waiting::latch::{self, Latch};
 use rustix::event::{Nsecs, PollFd, PollFlags, Secs, Timespec, poll};
 
 use crate::Unserved;
+use crate::endpoint::Endpoint;
 use crate::ipc::{self, Fault, Reply, Request, Trace};
 use crate::pool::{Pool, Who};
-use crate::sources::Subscribed;
+use crate::sources::{self, Origin, Subscribed, Workers};
 use crate::wire::{self, Message};
 use crate::workspace::{self, Published};
 
@@ -117,16 +122,179 @@ const READS_PER_TURN: u32 = 4;
 const WRITE_BYTES: u64 = 64 << 10;
 const ACCEPTS_PER_TURN: u32 = 32;
 const PUBLICATIONS_PER_TURN: u32 = 64;
+const PUBLICATION_CAPACITY: u32 = 256;
 const IPC_FAULT_RESERVE: u64 = 128;
+const MAX_CLIENTS: u32 = 256;
+const REQUEST_TIME: Duration = Duration::from_secs(1);
 
 struct Client {
   connection: UnixStream,
   heard: Vec<u8>,
+  request_due: Option<Duration>,
   outbox: VecDeque<u8>,
   workspace: WorkspaceWatch,
 }
 
-pub type Holding = fn(&EventGroup, SyncSender<Change>) -> Result<Subscribed, Never>;
+pub type Holding = fn(&EventGroup, Publisher) -> io::Result<Subscribed>;
+
+#[derive(Clone)]
+pub struct Publisher {
+  events: SyncSender<Change>,
+  #[cfg_attr(
+    dylint_lib = "explicit081_no_shared_ownership",
+    expect(
+      explicit081_no_shared_ownership,
+      reason = "all producers signal the same nonblocking latch after handing their event to the bounded queue"
+    )
+  )]
+  wake: Arc<File>,
+  #[cfg_attr(
+    dylint_lib = "explicit081_no_shared_ownership",
+    expect(
+      explicit081_no_shared_ownership,
+      reason = "the bounded queue must notify the async producer when the relay drains a slot or disconnects"
+    )
+  )]
+  space: Arc<PublicationSpace>,
+}
+
+impl Publisher {
+  pub fn send(&self, change: Change) -> Result<(), SendError<Change>> {
+    self.events.send(change)?;
+    let Ok(()) = self.wake();
+
+    Ok(())
+  }
+
+  pub fn try_send(&self, change: Change) -> Result<(), TrySendError<Change>> {
+    self.events.try_send(change)?;
+    let Ok(()) = self.wake();
+
+    Ok(())
+  }
+
+  #[doc = "Publish from the relay's single async producer, waking when a queue slot is available."]
+  pub(crate) async fn send_async(&self, change: Change) -> Result<(), SendError<Change>> {
+    let _waiter = PublicationWait(&self.space);
+    let mut pending = Some(change);
+    std::future::poll_fn(move |cx| {
+      let mut waiting = self.space.0.lock();
+      let queued = match pending.take() {
+        Some(next) => next,
+        None => return std::task::Poll::Pending,
+      };
+
+      match self.try_send(queued) {
+        Ok(()) => std::task::Poll::Ready(Ok(())),
+        Err(TrySendError::Full(retry)) => {
+          pending = Some(retry);
+          *waiting = Some(cx.waker().clone());
+          std::task::Poll::Pending
+        }
+        Err(TrySendError::Disconnected(unsent)) => std::task::Poll::Ready(Err(SendError(unsent))),
+      }
+    })
+    .await
+  }
+
+  fn wake(&self) -> Result<(), Never> {
+    match rustix::io::write(self.wake.as_ref(), &[1]) {
+      Ok(_) => {}
+      Err(rustix::io::Errno::AGAIN | rustix::io::Errno::PIPE) => return Ok(()),
+      Err(fault) => {
+        console_core_logging::warn!("console-events: could not wake the pool: {fault}")
+      }
+    }
+
+    Ok(())
+  }
+}
+
+#[derive(Default)]
+struct PublicationSpace(console_core_synchronization::nonpoison::Mutex<Option<std::task::Waker>>);
+
+impl PublicationSpace {
+  fn wake(&self) -> Result<(), Never> {
+    let waiting = self.0.lock().take();
+
+    match waiting {
+      Some(waker) => waker.wake(),
+      None => {}
+    }
+
+    Ok(())
+  }
+}
+
+struct PublicationWait<'a>(&'a PublicationSpace);
+
+impl Drop for PublicationWait<'_> {
+  fn drop(&mut self) {
+    drop(self.0.0.lock().take());
+  }
+}
+
+pub(crate) struct Publications {
+  events: Option<Receiver<Change>>,
+  #[cfg_attr(
+    dylint_lib = "explicit081_no_shared_ownership",
+    expect(
+      explicit081_no_shared_ownership,
+      reason = "the bounded queue must notify the async producer when the relay drains a slot or disconnects"
+    )
+  )]
+  space: Arc<PublicationSpace>,
+}
+
+impl Publications {
+  pub(crate) fn try_recv(&self) -> Result<Change, TryRecvError> {
+    let receiver = self.events.as_ref().ok_or(TryRecvError::Disconnected)?;
+    let change = receiver.try_recv()?;
+    let Ok(()) = self.space.wake();
+
+    Ok(change)
+  }
+
+  #[cfg(test)]
+  pub(crate) fn try_iter(&self) -> Result<impl Iterator<Item = Change> + '_, Never> {
+    Ok(self.events.iter().flat_map(Receiver::try_iter).inspect(|_| {
+      let Ok(()) = self.space.wake();
+    }))
+  }
+}
+
+impl Drop for Publications {
+  fn drop(&mut self) {
+    drop(self.events.take());
+    let Ok(()) = self.space.wake();
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "the relay and async publisher share a single queue-space notification across threads"
+  )
+)]
+pub(crate) fn publication_channel(wake: File) -> Result<(Publisher, Publications), Never> {
+  let Ok(capacity) = console_core_number_conversion::index(PUBLICATION_CAPACITY);
+  let (events, published) = sync_channel(capacity);
+  let space = Arc::new(PublicationSpace::default());
+  let publisher = Publisher {
+    events,
+    wake: Arc::new(wake),
+    space: Arc::clone(&space),
+  };
+
+  Ok((
+    publisher,
+    Publications {
+      events: Some(published),
+      space,
+    },
+  ))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Door {
@@ -159,6 +327,7 @@ fn refused(fault: &std::io::Error) -> Result<Rejected, Never> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Watched {
+  Stop,
   Latch,
   Door,
   Client(Who),
@@ -168,8 +337,9 @@ struct Serving<'source> {
   pool: Pool,
   clients: BTreeMap<Who, Client>,
   held: Vec<EventGroup>,
-  sources: SyncSender<Change>,
-  holding: &'source dyn Fn(&EventGroup, SyncSender<Change>) -> Result<Subscribed, Never>,
+  sources: Publisher,
+  holding: &'source dyn Fn(&EventGroup, Publisher) -> io::Result<Subscribed>,
+  workers: &'source mut Workers,
   carried: u64,
   publishing: Publication,
   workspace: WorkspaceDesk,
@@ -197,26 +367,201 @@ enum Publication {
 
 pub fn serve(
   socket: &Path,
-  holding: impl Fn(&EventGroup, SyncSender<Change>) -> Result<Subscribed, Never>,
+  holding: impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed>,
 ) -> Result<(), Unserved> {
   serve_traced(socket, holding, Trace::Quiet)
 }
 
 pub fn serve_traced(
   socket: &Path,
-  holding: impl Fn(&EventGroup, SyncSender<Change>) -> Result<Subscribed, Never>,
+  holding: impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed>,
   trace: Trace,
 ) -> Result<(), Unserved> {
-  let listening = bound(socket)?;
+  let Ok(clock) = LiveClock::started();
+  let ended = scoped(
+    socket,
+    holding,
+    trace,
+    &clock,
+    None,
+    None::<(Descriptor, fn(Observation))>,
+  );
+
+  match ended {
+    Exit::Success(()) | Exit::Failure(Cause::Interrupt) => Ok(()),
+    Exit::Failure(Cause::Fail(fault)) => Err(fault),
+    Exit::Failure(cause) => Err(Unserved::Scope(Box::new(cause))),
+  }
+}
+
+#[doc = "Serve until the owner signals the stop descriptor, then release clients, sources and the socket."]
+#[must_use]
+#[cfg_attr(
+  dylint_lib = "explicit002_infallible_result",
+  expect(
+    explicit002_infallible_result,
+    reason = "the relay reports its stop and cleanup through Exit"
+  )
+)]
+pub fn serve_until(
+  socket: &Path,
+  holding: impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed>,
+  trace: Trace,
+  clock: &impl Clock,
+  stopped: BorrowedFd<'_>,
+) -> Exit<(), Unserved> {
+  scoped(
+    socket,
+    holding,
+    trace,
+    clock,
+    Some(stopped),
+    None::<(Descriptor, fn(Observation))>,
+  )
+}
+
+#[doc = "Serve with the Linux source, the relay clock and journal tracing."]
+#[must_use]
+#[cfg_attr(
+  dylint_lib = "explicit002_infallible_result",
+  expect(
+    explicit002_infallible_result,
+    reason = "Exit carries relay shutdown and cleanup outcomes"
+  )
+)]
+pub fn serve_live(
+  socket: &Path,
+  trace: Trace,
+  clock: &LiveClock,
+  descriptor: Descriptor,
+  stopped: Option<BorrowedFd<'_>>,
+) -> Exit<(), Unserved> {
+  let tracing = match trace {
+    Trace::Quiet => None,
+    Trace::Enabled => Some((descriptor, |observation| {
+      let Ok(()) = log(observation);
+    })),
+  };
+
+  scoped(
+    socket,
+    |group, say| sources::hold_with(*clock, group, say),
+    trace,
+    clock,
+    stopped,
+    tracing,
+  )
+}
+
+struct Services<'a, C, H, R>
+where
+  C: Clock,
+  R: Fn(Observation),
+{
+  clock: &'a C,
+  holding: H,
+  trace: Trace,
+  _span: Option<Span<'a, C, R>>,
+}
+
+#[must_use]
+#[cfg_attr(
+  dylint_lib = "explicit002_infallible_result",
+  expect(
+    explicit002_infallible_result,
+    reason = "Exit includes worker and listening socket cleanup failures"
+  )
+)]
+pub(crate) fn scoped(
+  socket: &Path,
+  holding: impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed>,
+  trace: Trace,
+  clock: &impl Clock,
+  stopped: Option<BorrowedFd<'_>>,
+  tracing: Option<(Descriptor, impl Fn(Observation))>,
+) -> Exit<(), Unserved> {
+  let Ok(service_layer) = Layer::scoped(
+    |_: &mut ()| {
+      let span = tracing.map(|(descriptor, record)| {
+        let Ok(span) = Span::started(clock, record, descriptor);
+
+        span
+      });
+
+      Ok(Services {
+        clock,
+        holding,
+        trace,
+        _span: span,
+      })
+    },
+    |services: Services<'_, _, _, _>, _exit: &Exit<(), Unserved>| {
+      drop(services);
+
+      Ok(())
+    },
+  );
+  service_layer.provide(&mut (), |_, context| {
+    let Ok(services) = context.service();
+
+    Endpoint::provide(socket, |listener| {
+      let Ok(worker_resource) = acquire_release(
+        |_: &mut ()| Ok(Workers::default()),
+        |workers: Workers, _exit: &Exit<(), Unserved>| close_workers(workers),
+      );
+      worker_resource.scoped(&mut (), |_, workers| {
+        let served = run(
+          listener,
+          &services.holding,
+          services.trace,
+          services.clock,
+          stopped,
+          workers,
+        );
+
+        match served {
+          Ok(exit) => exit,
+          Err(fault) => Exit::Failure(Cause::Fail(fault)),
+        }
+      })
+    })
+  })
+}
+
+fn close_workers(workers: Workers) -> Result<(), Unserved> {
+  let Ok(exits) = workers.close();
+  let mut failure = None;
+
+  for (source, exit) in exits {
+    let cause = match exit {
+      Exit::Success(()) | Exit::Failure(Cause::Interrupt) => continue,
+      Exit::Failure(cause) => Cause::Fail(Unserved::Source(source, Box::new(cause))),
+    };
+    failure = Some(match failure {
+      None => cause,
+      Some(earlier) => Cause::Sequential(Box::new(earlier), Box::new(cause)),
+    });
+  }
+
+  match failure {
+    None => Ok(()),
+    Some(Cause::Fail(fault)) => Err(fault),
+    Some(cause) => Err(Unserved::Scope(Box::new(cause))),
+  }
+}
+
+fn run(
+  listening: &UnixListener,
+  holding: impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed>,
+  trace: Trace,
+  clock: &impl Clock,
+  stopped: Option<BorrowedFd<'_>>,
+  workers: &mut Workers,
+) -> Result<Exit<(), Unserved>, Unserved> {
   let waking = latch::pipe().map_err(Unserved::Waking)?;
   let Latch { waiting, saying } = waking;
   let workspace_wake = saying.try_clone().map_err(Unserved::Waking)?;
-  let (sources, arriving) = sync_channel::<Change>(256);
-  let (carrying, published) = sync_channel::<Change>(256);
-
-  let Ok(()) = threads::let_go(std::thread::spawn(move || {
-    let Ok(()) = relay_sources(arriving, carrying, saying);
-  }));
+  let Ok((sources, published)) = publication_channel(saying);
 
   let Ok(latest) = stale();
   let serving = Serving {
@@ -225,6 +570,7 @@ pub fn serve_traced(
     held: Vec::new(),
     sources,
     holding: &holding,
+    workers,
     carried: 0,
     publishing: Publication::Idle,
     workspace: WorkspaceDesk {
@@ -237,10 +583,13 @@ pub fn serve_traced(
   };
 
   let served = iterate((serving, Door::Open), |(mut serving_2, door)| {
-    let ready = match ready(&serving_2, &listening, &waiting, door) {
+    let Ok(before_wait) = clock.elapsed();
+    let ready = match ready(&serving_2, listening, &waiting, door, before_wait, stopped) {
       Ok(ready) => ready,
-      Err(fault) => return Ok(Step::Halt(Err(fault))),
+      Err(fault) => return Ok(Step::Halt(Exit::Failure(Cause::Fail(fault)))),
     };
+    let Ok(now) = clock.elapsed();
+    let Ok(()) = expire_requests(&mut serving_2, now);
 
     let mut door_2 = match door {
       Door::Resting => Door::Retrying,
@@ -249,6 +598,7 @@ pub fn serve_traced(
 
     for (watched, flags) in ready {
       match watched {
+        Watched::Stop => return Ok(Step::Halt(Exit::Failure(Cause::Interrupt))),
         Watched::Latch => {
           let Ok(()) = latch::drain(&waiting);
           serving_2.publishing = Publication::Queued;
@@ -261,18 +611,20 @@ pub fn serve_traced(
             ::core::option::Option::Some(()) => {
               let fault = std::io::Error::from(ErrorKind::BrokenPipe);
 
-              return Ok(Step::Halt(Err(Unserved::Waking(fault))));
+              return Ok(Step::Halt(Exit::Failure(Cause::Fail(Unserved::Waking(
+                fault,
+              )))));
             }
             ::core::option::Option::None => {}
           }
         }
         Watched::Door => {
-          let Ok(let_in) = let_in(&mut serving_2, &listening, door_2);
+          let Ok(let_in) = let_in(&mut serving_2, listening, door_2);
 
           door_2 = let_in;
         }
         Watched::Client(who) => {
-          let Ok(()) = read_client(&mut serving_2, who, flags);
+          let Ok(()) = read_client(&mut serving_2, who, flags, now);
         }
       }
     }
@@ -290,78 +642,10 @@ pub fn serve_traced(
     Ok(Step::Again((serving_2, door_2)))
   });
 
-  match served {
-    Ok(served_2) => served_2,
-    Err(Endless) => Ok(()),
-  }
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit055_no_unbounded_loop",
-  expect(
-    explicit055_no_unbounded_loop,
-    reason = "the daemon stores the source sender and its receiver ends when the daemon drops it; a failed forward or wake ends the relay too"
-  )
-)]
-fn relay_sources(
-  arriving: Receiver<Change>,
-  carrying: SyncSender<Change>,
-  mut saying: std::fs::File,
-) -> Result<(), Never> {
-  for change in arriving {
-    match carrying.send(change) {
-      Ok(()) => {}
-      Err(_no_one_is_listening) => return Ok(()),
-    }
-
-    match saying.write_all(&[1]) {
-      Ok(()) => {}
-      Err(fault) => {
-        match ::core::primitive::bool::then_some(fault.kind() == ErrorKind::WouldBlock, ()) {
-          ::core::option::Option::Some(()) => continue,
-          ::core::option::Option::None => {
-            console_core_logging::warn!("console-events: could not wake the pool: {fault}");
-
-            return Ok(());
-          }
-        }
-      }
-    }
-  }
-
-  Ok(())
-}
-
-fn bound(socket: &Path) -> Result<UnixListener, Unserved> {
-  let at = match socket.parent() {
-    Some(at) => at,
-    None => return Err(Unserved::Rootless),
-  };
-  let made = std::fs::create_dir_all(at);
-
-  made.map_err(|fault| Unserved::Holding(at.to_path_buf(), fault))?;
-
-  let deleted = std::fs::remove_file(socket);
-
-  match deleted {
-    Ok(()) => {}
-    Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => {
-          return Err(Unserved::Unbound(socket.to_path_buf(), fault));
-        }
-      }
-    }
-  }
-
-  let listening =
-    UnixListener::bind(socket).map_err(|fault| Unserved::Unbound(socket.to_path_buf(), fault))?;
-  let nonblocking = listening.set_nonblocking(true);
-
-  nonblocking.map_err(|fault| Unserved::Unbound(socket.to_path_buf(), fault))?;
-
-  Ok(listening)
+  Ok(match served {
+    Ok(exit) => exit,
+    Err(Endless) => Exit::Success(()),
+  })
 }
 
 fn ready(
@@ -369,9 +653,22 @@ fn ready(
   listening: &UnixListener,
   waiting: &std::os::fd::OwnedFd,
   door: Door,
+  now: Duration,
+  stopped: Option<BorrowedFd<'_>>,
 ) -> Result<Vec<(Watched, PollFlags)>, Unserved> {
-  let mut watch = vec![PollFd::new(waiting, PollFlags::IN)];
-  let mut which = vec![Watched::Latch];
+  let mut watch = Vec::new();
+  let mut which = Vec::new();
+
+  match stopped {
+    Some(stop) => {
+      watch.push(PollFd::from_borrowed_fd(stop, PollFlags::IN));
+      which.push(Watched::Stop);
+    }
+    None => {}
+  }
+
+  watch.push(PollFd::new(waiting, PollFlags::IN));
+  which.push(Watched::Latch);
 
   match door {
     Door::Open | Door::Retrying => {
@@ -394,7 +691,13 @@ fn ready(
     which.push(Watched::Client(*who));
   }
 
-  let Ok(breath) = breath(door, serving.publishing);
+  let request_wait = serving
+    .clients
+    .values()
+    .filter_map(|client| client.request_due)
+    .min()
+    .map(|due| due.saturating_sub(now));
+  let Ok(breath) = breath(door, serving.publishing, request_wait);
 
   match poll(&mut watch, breath.as_ref()) {
     Ok(_) => {}
@@ -411,23 +714,32 @@ fn ready(
   )
 }
 
-fn breath(door: Door, publishing: Publication) -> Result<Option<Timespec>, Never> {
-  Ok(match (door, publishing) {
-    (_, Publication::Queued) => Some(Timespec {
-      tv_sec: 0,
-      tv_nsec: 0,
-    }),
-    (Door::Resting, Publication::Idle) => {
-      let Ok(seconds) = fitted::<u64, Secs>(BREATH.as_secs());
-      let Ok(nanoseconds) = fitted::<u32, Nsecs>(BREATH.subsec_nanos());
-
-      Some(Timespec {
-        tv_sec: seconds,
-        tv_nsec: nanoseconds,
-      })
-    }
+fn breath(
+  door: Door,
+  publishing: Publication,
+  request_wait: Option<Duration>,
+) -> Result<Option<Timespec>, Never> {
+  let service_wait = match (door, publishing) {
+    (_, Publication::Queued) => Some(Duration::ZERO),
+    (Door::Resting, Publication::Idle) => Some(BREATH),
     (Door::Open | Door::Retrying, Publication::Idle) => None,
-  })
+  };
+
+  Ok(
+    [request_wait, service_wait]
+      .into_iter()
+      .flatten()
+      .min()
+      .map(|gap| {
+        let Ok(seconds) = fitted::<u64, Secs>(gap.as_secs());
+        let Ok(nanoseconds) = fitted::<u32, Nsecs>(gap.subsec_nanos());
+
+        Timespec {
+          tv_sec: seconds,
+          tv_nsec: nanoseconds,
+        }
+      }),
+  )
 }
 
 fn let_in(
@@ -466,6 +778,13 @@ fn let_in(
 }
 
 fn arrived(serving: &mut Serving<'_>, stream: UnixStream) -> Result<(), Never> {
+  let Ok(clients) = fixed_index(serving.clients.len());
+
+  match (clients >= u64::from(MAX_CLIENTS)).then_some(()) {
+    Some(()) => return Ok(()),
+    None => {}
+  }
+
   match stream.set_nonblocking(true) {
     Ok(()) => {}
     Err(fault) => {
@@ -482,10 +801,26 @@ fn arrived(serving: &mut Serving<'_>, stream: UnixStream) -> Result<(), Never> {
     Client {
       connection: stream,
       heard: Vec::new(),
+      request_due: None,
       outbox: VecDeque::new(),
       workspace: WorkspaceWatch::Off,
     },
   );
+
+  Ok(())
+}
+
+fn expire_requests(serving: &mut Serving<'_>, now: Duration) -> Result<(), Never> {
+  let expired: Vec<_> = serving
+    .clients
+    .iter()
+    .filter(|(_, client)| client.request_due.is_some_and(|due| due <= now))
+    .map(|(who, _)| *who)
+    .collect();
+
+  for who in expired {
+    let Ok(()) = let_go(serving, who);
+  }
 
   Ok(())
 }
@@ -497,7 +832,12 @@ fn arrived(serving: &mut Serving<'_>, stream: UnixStream) -> Result<(), Never> {
     reason = "arrived sets each client descriptor nonblocking before accepting requests"
   )
 )]
-fn read_client(serving: &mut Serving<'_>, who: Who, flags: PollFlags) -> Result<(), Never> {
+fn read_client(
+  serving: &mut Serving<'_>,
+  who: Who,
+  flags: PollFlags,
+  now: Duration,
+) -> Result<(), Never> {
   match ::core::primitive::bool::then_some(
     flags.intersects(PollFlags::IN | PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL),
     (),
@@ -536,7 +876,15 @@ fn read_client(serving: &mut Serving<'_>, who: Who, flags: PollFlags) -> Result<
         None => return Ok(()),
       };
 
-      match frame(&mut client.heard, part, serving.trace) {
+      let decoded = frame(&mut client.heard, part, serving.trace);
+      client.request_due = match client.heard.is_empty().then_some(()) {
+        Some(()) => None,
+        None => client
+          .request_due
+          .or(Some(now.saturating_add(REQUEST_TIME))),
+      };
+
+      match decoded {
         Ok(Some(Frame::Legacy(message))) => {
           let Ok(()) = received(serving, who, message);
         }
@@ -631,17 +979,23 @@ fn stale() -> Result<Published, Never> {
 }
 
 impl WorkspaceDesk {
-  fn start(&mut self) -> Result<(), Fault> {
+  fn start(&mut self, workers: &mut Workers) -> Result<(), Fault> {
     match &self.source {
       Some(_) => return Ok(()),
       None => {}
     }
 
     let wake = self.wake.try_clone().map_err(|_| Fault::Unavailable)?;
-    let source = workspace::Subscription::start(wake).map_err(|fault| {
+    let (source, worker) = workspace::Subscription::start(wake).map_err(|fault| {
       console_core_logging::warn!("console-events: starting the workspace source: {fault}");
       Fault::Unavailable
     })?;
+    worker
+      .fork_in(workers, Origin::Workspace)
+      .map_err(|fault| {
+        console_core_logging::warn!("console-events: starting the workspace worker: {fault}");
+        Fault::Unavailable
+      })?;
     self.source = Some(source);
 
     Ok(())
@@ -706,7 +1060,7 @@ fn answer_request(
       .line(serial.0)
       .map_err(|_not_serializable| Fault::Unavailable),
     Request::GetWorkspace { max_age_ms } => {
-      serving.workspace.start()?;
+      serving.workspace.start(serving.workers)?;
       let latest = &serving.workspace.latest;
       let current = latest
         .fresh_at
@@ -721,7 +1075,7 @@ fn answer_request(
       Ok(line)
     }
     Request::WatchWorkspace => {
-      serving.workspace.start()?;
+      serving.workspace.start(serving.workers)?;
       let client = serving.clients.get_mut(&who).ok_or(Fault::Unavailable)?;
       client.workspace = WorkspaceWatch::Current;
       let Ok(line) = ipc::workspace_frame(&serving.workspace.latest.payload, serial.0);
@@ -830,10 +1184,25 @@ fn hold(serving: &mut Serving<'_>, event_group: &EventGroup) -> Result<(), Never
     ::core::option::Option::None => {}
   }
 
-  let Ok(held_now) = (serving.holding)(event_group, serving.sources.clone());
+  let held_now = match (serving.holding)(event_group, serving.sources.clone()) {
+    Ok(held) => held,
+    Err(fault) => {
+      console_core_logging::warn!("console-events: starting {event_group:?}: {fault}");
+
+      return Ok(());
+    }
+  };
 
   match held_now {
     Subscribed::Yes => serving.held.push(event_group.clone()),
+    Subscribed::Worker(worker) => {
+      match worker.fork_in(serving.workers, Origin::Group(event_group.clone())) {
+        Ok(()) => serving.held.push(event_group.clone()),
+        Err(fault) => {
+          console_core_logging::warn!("console-events: starting {event_group:?}: {fault}")
+        }
+      }
+    }
     Subscribed::No => {
       let Ok(token) = wire::token(event_group);
 
@@ -849,7 +1218,7 @@ fn hold(serving: &mut Serving<'_>, event_group: &EventGroup) -> Result<(), Never
 
 fn publish_pending(
   serving: &mut Serving<'_>,
-  published: &Receiver<Change>,
+  published: &Publications,
 ) -> Result<Publication, Never> {
   for _publication in 0..PUBLICATIONS_PER_TURN {
     let change = match published.try_recv() {
@@ -989,6 +1358,136 @@ fn wrote(client: &mut Client, newest: &str) -> Result<Wrote, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn asynchronous_publication_resumes_when_a_slot_opens() -> Result<(), Box<dyn std::error::Error>>
+  {
+    let wake = latch::pipe()?;
+    let Ok((say, events)) = publication_channel(wake.saying);
+    fill_publications(&say)?;
+    let Ok((send, parked)) = wait_for_publication(say);
+    let running = console_core_effect::Runtime::default().start(send, ())?;
+
+    parked.recv_timeout(Duration::from_secs(2))?;
+    let next = events.try_recv()?;
+    assert_eq!(next.text, "earlier");
+    assert!(matches!(running.wait(), Exit::Success(())));
+    let Ok(queued) = events.try_iter();
+    let remaining = queued
+      .map(|change| change.text)
+      .collect::<Vec<_>>();
+    let Ok(remaining_count) = console_core_number_conversion::fitted::<_, u32>(remaining.len());
+    assert_eq!(remaining_count, PUBLICATION_CAPACITY);
+    assert_eq!(remaining.last().map(String::as_str), Some("later"));
+    Ok(())
+  }
+
+  #[test]
+  fn interrupting_a_blocked_publication_leaves_the_queue_intact()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let wake = latch::pipe()?;
+    let Ok((say, events)) = publication_channel(wake.saying);
+    fill_publications(&say)?;
+    let Ok((send, parked)) = wait_for_publication(say);
+    let running = console_core_effect::Runtime::default().start(send, ())?;
+
+    parked.recv_timeout(Duration::from_secs(2))?;
+    running.interrupt();
+    assert!(matches!(running.wait(), Exit::Failure(Cause::Interrupt)));
+    let Ok(queued) = events.try_iter();
+    let remaining = queued
+      .map(|change| change.text)
+      .collect::<Vec<_>>();
+    let Ok(remaining_count) = console_core_number_conversion::fitted::<_, u32>(remaining.len());
+    assert_eq!(remaining_count, PUBLICATION_CAPACITY);
+    assert!(remaining.iter().all(|change| change == "earlier"));
+    Ok(())
+  }
+
+  fn fill_publications(say: &Publisher) -> Result<(), TrySendError<Change>> {
+    for _ in 0..PUBLICATION_CAPACITY {
+      say.try_send(Change {
+        event_group: EventGroup::Compositor,
+        text: String::from("earlier"),
+      })?;
+    }
+
+    Ok(())
+  }
+
+  fn wait_for_publication(
+    say: Publisher,
+  ) -> Result<(
+    console_core_effect::Effect<(), SendError<Change>>,
+    Receiver<()>,
+  ), Never> {
+    use std::future::{Future, poll_fn};
+    use std::task::Poll;
+
+    let (park, parked) = sync_channel(1);
+    let send = console_core_effect::Effect::from_async(move |_| {
+      let publisher = say.clone();
+      let notify = park.clone();
+      async move {
+        let change = Change {
+          event_group: EventGroup::Compositor,
+          text: String::from("later"),
+        };
+        let mut sending = std::pin::pin!(publisher.send_async(change));
+        poll_fn(move |cx| match sending.as_mut().poll(cx) {
+          Poll::Ready(result) => Poll::Ready(result),
+          Poll::Pending => {
+            match notify.try_send(()) {
+              Ok(()) | Err(TrySendError::Full(())) | Err(TrySendError::Disconnected(())) => Poll::Pending,
+            }
+          }
+        })
+        .await
+      }
+    });
+    Ok((send, parked))
+  }
+
+  #[test]
+  fn stopping_preserves_a_named_source_cleanup_failure() -> io::Result<()> {
+    let stop = latch::pipe()?;
+    let Ok(worker) = sources::Worker::new(stop.saying, || {
+      Exit::Failure(Cause::Sequential(
+        Box::new(Cause::Interrupt),
+        Box::new(Cause::Fail(io::Error::other("cleanup failed"))),
+      ))
+    });
+    let Ok(resource) = acquire_release(
+      |_: &mut ()| Ok(Workers::default()),
+      |workers, _exit: &Exit<(), Unserved>| close_workers(workers),
+    );
+    let ended = resource.scoped(&mut (), |_, workers| {
+      match worker.fork_in(workers, Origin::Group(EventGroup::Compositor)) {
+        Ok(()) => {}
+        Err(fault) => return Exit::Failure(Cause::Fail(Unserved::Waking(fault))),
+      }
+
+      Exit::Failure(Cause::Interrupt)
+    });
+
+    assert!(matches!(
+      ended,
+      Exit::Failure(Cause::Sequential(relay, source))
+        if matches!(relay.as_ref(), Cause::Interrupt)
+          && matches!(
+            source.as_ref(),
+            Cause::Fail(Unserved::Source(Origin::Group(EventGroup::Compositor), failure))
+              if matches!(
+                failure.as_ref(),
+                Cause::Sequential(worker_exit, cleanup)
+                  if matches!(worker_exit.as_ref(), Cause::Interrupt)
+                    && matches!(cleanup.as_ref(), Cause::Fail(fault) if fault.to_string() == "cleanup failed")
+              )
+          )
+    ));
+
+    Ok(())
+  }
 
   #[test]
   fn frames_are_bounded_before_appending_and_survive_read_boundaries() {

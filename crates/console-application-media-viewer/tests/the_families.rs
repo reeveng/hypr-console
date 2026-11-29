@@ -1,7 +1,7 @@
 //! What this panel's desktop file claims, held against the one place the
 //! families are written down.
 //!
-//! `console_settings::defaults::KINDS` is that place, and the entry beside it
+//! `console_application_settings::defaults::KINDS` is that place, and the entry beside it
 //! says why it has to be one place: a kind of thing is a family of types, and
 //! the type left out of a second copy is the one that opens somewhere
 //! surprising. An `.opus` file opening in a browser is what that cost last
@@ -17,9 +17,9 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use console_core_ini_files::{Key, Under};
+use console_application_settings::defaults::KINDS;
+use console_core_initialization_files::{Key, Under};
 use console_core_never::Never;
-use console_settings::defaults::KINDS;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -70,7 +70,7 @@ fn mimeapps() -> Result<String, Failure> {
 
 fn claimed() -> Result<BTreeSet<String>, Failure> {
   let held = desktop_file()?;
-  let Ok(said) = console_core_ini_files::field(&held, ENTRY, Key("MimeType"));
+  let Ok(said) = console_core_initialization_files::field(&held, ENTRY, Key("MimeType"));
   let types = said.ok_or("a MimeType line")?;
 
   Ok(
@@ -164,7 +164,7 @@ fn nothing_claimed_is_a_kind_this_panel_cannot_show() -> Result<(), Failure> {
 #[test]
 fn the_desktop_file_hands_the_panel_the_file_that_was_opened() -> Result<(), Failure> {
   let held = desktop_file()?;
-  let Ok(said) = console_core_ini_files::field(&held, ENTRY, Key("Exec"));
+  let Ok(said) = console_core_initialization_files::field(&held, ENTRY, Key("Exec"));
   let exec = said.ok_or("an Exec line")?;
 
   assert!(exec.contains("viewer"), "{exec}");
@@ -221,7 +221,7 @@ fn no_type_is_handed_to_two_panels() -> Result<(), Failure> {
 #[test]
 fn every_decoder_a_claimed_type_needs_is_a_package_the_manifest_names() -> Result<(), Failure> {
   let held = read(Fixture::Manifest)?;
-  let Ok(lines) = console_core_ini_files::lines(&held, Under("packages"));
+  let Ok(lines) = console_core_initialization_files::lines(&held, Under("packages"));
   let named: BTreeSet<&str> = lines.into_iter().collect();
   let Ok(packages) = console_application_media_viewer::decoding::packages();
   let missing: Vec<&str> = packages
@@ -283,7 +283,7 @@ fn the_panel_is_shown_and_set_as_the_default_together_or_not_at_all() -> Result<
   let listed = held
     .lines()
     .any(|line| line.trim() == "/usr/share/applications/console-media-viewer.desktop");
-  let Ok(hidden) = console_core_ini_files::field(&desktop, ENTRY, Key("NoDisplay"));
+  let Ok(hidden) = console_core_initialization_files::field(&desktop, ENTRY, Key("NoDisplay"));
   let shown = !hidden.is_some_and(|said| said.eq_ignore_ascii_case("true"));
   let is_default = defaults
     .lines()

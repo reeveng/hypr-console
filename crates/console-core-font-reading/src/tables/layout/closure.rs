@@ -1,6 +1,6 @@
 //! Support Layout Closure
 
-use types::{BigEndian, GlyphId16, Offset16};
+use font_types::{BigEndian, GlyphId16, Offset16};
 
 use super::{
   ArrayOfOffsets, ChainedClassSequenceRule, ChainedClassSequenceRuleSet, ChainedSequenceContext,

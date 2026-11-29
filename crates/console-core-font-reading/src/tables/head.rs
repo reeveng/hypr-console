@@ -4,7 +4,7 @@ use crate::table_ref::{MinByteRange, TopLevelTable};
 use crate::{Emptiness, FontData, FontRead, Overlap, Presence, ReadError};
 use console_core_never::Never;
 use core::ops::Range;
-use types::{BigEndian, Fixed, FixedSize, LongDateTime, MajorMinor, Scalar, Tag};
+use font_types::{BigEndian, Fixed, FixedSize, LongDateTime, MajorMinor, Scalar, Tag};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, bytemuck::AnyBitPattern)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

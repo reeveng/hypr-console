@@ -1,8 +1,8 @@
 //! Generic refinement regions: a bitmap decoded against a reference one.
 
-use console_core_fax_images::Color;
+use console_core_facsimile_images::Color;
 use console_core_geometry::Point;
-use console_core_mq_decoding::{Context, Decoder as Arithmetic};
+use console_core_mq_decoding::{Context, Decoder};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 
@@ -173,7 +173,7 @@ pub(crate) fn decode_region(
   let mut bitmap = Bitmap::new(info.size, info.origin, Color::White)?;
   let Ok(bits) = header.template.context_bits();
   let mut contexts = arithmetic::contexts(bits)?;
-  let Ok(mut decoder) = Arithmetic::new(header.data);
+  let Ok(mut decoder) = Decoder::new(header.data);
   let against = Reference {
     bitmap: reference,
     shift,
@@ -204,7 +204,7 @@ pub(crate) struct Settings {
 
 pub(crate) fn decode(
   bitmap: &mut Bitmap,
-  arithmetic: &mut Arithmetic<'_>,
+  arithmetic: &mut Decoder<'_>,
   contexts: &mut [Context],
   reference: &Reference<'_>,
   settings: &Settings,
@@ -237,7 +237,7 @@ pub(crate) fn decode(
 
 fn decode_row(
   bitmap: &mut Bitmap,
-  arithmetic: &mut Arithmetic<'_>,
+  arithmetic: &mut Decoder<'_>,
   contexts: &mut [Context],
   with: (&Neighbourhood, &Reference<'_>),
   row: (u32, u32),

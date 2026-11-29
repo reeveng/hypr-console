@@ -1,10 +1,11 @@
-{ lib, rustPlatform, pkg-config, makeWrapper, mesa, wpewebkit, python3, withTests ? false
+{ lib, rustPlatform, pkg-config, makeWrapper, mesa, wpewebkit, callPackage, withTests ? false
 , glib-networking, gst_all_1, src, brotli, libidn2, libnghttp2, libpsl
 , libselinux, libsepol, pcre2, sqlite, util-linuxMinimal, zstd }:
 
 let
   source = import ./source.nix { inherit lib src; };
   worker = "crates/console-browser-renderer-webkit";
+  testExecutables = callPackage ./cargo-test-executables.nix { src = source; };
   gstreamerPlugins = with gst_all_1; [
     gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav
   ];
@@ -29,7 +30,7 @@ rustPlatform.buildRustPackage {
     set -o pipefail
     test_binary=$(cargo test --manifest-path ${worker}/Cargo.toml --offline --locked \
       --no-run --message-format=json \
-      | ${python3}/bin/python3 ${./test-executables.py})
+      | ${testExecutables}/bin/console-cargo-test-executables)
     install -Dm755 "$test_binary" "$out/libexec/console-webkit-tests"
   '';
 

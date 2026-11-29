@@ -134,6 +134,10 @@ impl<'tcx> LateLintPass<'tcx> for Explicit034NoUnclaimedAnswer {
         if matches!(kind, rustc_hir::intravisit::FnKind::Closure) {
             return;
         }
+        // The compiler marks the future from an async function as must-use.
+        if kind.asyncness().is_async() {
+            return;
+        }
         // The generated signature is only ours to mark when the macro is ours.
         if fn_span.in_external_macro(cx.sess().source_map()) {
             return;

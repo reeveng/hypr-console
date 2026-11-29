@@ -1,12 +1,12 @@
 use console_core_color::{Hue, Oklch};
 use console_core_fonts::{Font, TextStyle, Weight};
 use console_core_geometry::{Point, Size};
-use console_core_ini_files::{Key, Under, field};
+use console_core_initialization_files::{Key, Under, field};
 use console_core_never::Never;
 use console_core_places::Base;
 use console_input_key_symbols::Keysym;
-use console_panel::ui::painting::{self, Frame, Run};
-use console_panel::ui::shapes::{Edge, Panel, Round, Shape, Text};
+use console_panel_user_interface::ui::painting::{self, Frame, Run};
+use console_panel_user_interface::ui::shapes::{Edge, Panel, Round, Shape, Text};
 
 pub const DARK: (Oklch, Oklch) = (
   Oklch {

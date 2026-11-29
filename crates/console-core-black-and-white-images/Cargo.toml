@@ -14,7 +14,7 @@ console-core-mq-decoding.workspace = true
 console-core-never.workspace = true
 console-core-geometry.workspace = true
 console-core-number-conversion.workspace = true
-console-core-fax-images.workspace = true
+console-core-facsimile-images.workspace = true
 
 [lints]
 workspace = true

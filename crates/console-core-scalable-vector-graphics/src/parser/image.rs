@@ -1,5 +1,4 @@
 use std::io::ErrorKind;
-use std::path::Path as FilePath;
 use std::sync::Arc;
 
 use console_core_never::Never;
@@ -125,7 +124,7 @@ impl ImageHrefResolver<'_> {
   )
 )]
 fn read_local_image(href: &str, options: &Options<'_>) -> Result<Option<ImageKind>, Never> {
-  let Ok(path) = options.get_abs_path(FilePath::new(href));
+  let Ok(path) = options.get_abs_path(std::path::Path::new(href));
   let data = match std::fs::read(&path) {
     Ok(data) => data,
     Err(problem) => {
@@ -434,7 +433,7 @@ pub(crate) fn get_href_data(
   href: &str,
   state: &converter::State,
 ) -> Result<Option<ImageKind>, Never> {
-  let url = match console_core_urls::DataUrl::process(href) {
+  let url = match console_core_uniform_resource_locators::DataUrl::process(href) {
     Ok(url) => url,
     Err(_not_an_inline_image) => {
       return Ok((state.opt.image_href_resolver.resolve_string)(

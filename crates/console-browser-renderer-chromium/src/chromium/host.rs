@@ -8,7 +8,7 @@ use std::io;
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::path::PathBuf;
 
-use console_browser_renderer::{self as frame, invalid};
+use console_browser_renderer::invalid;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
@@ -127,7 +127,7 @@ impl Host {
   }
 
   fn receive_tab(&mut self, control: BorrowedFd<'_>) -> io::Result<()> {
-    let packet = frame::receive(control)?;
+    let packet = console_browser_renderer::receive(control)?;
     let channel = packet
       .frame
       .ok_or_else(|| invalid("Chromium tab has no channel"))?;

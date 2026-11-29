@@ -5,6 +5,7 @@ use console_core_font_metrics::metrics::GlyphMetrics;
 use console_core_font_metrics::outline::{
   DrawSettings, Engine, HintingInstance, HintingOptions, Target,
 };
+use console_core_font_metrics::raw::FontRead;
 use console_core_font_metrics::raw::TableProvider;
 use console_core_font_metrics::raw::ps::cff::{
   CffFontRef, GlyphIndexing, Subfont, charset::Charset, v1::Cff,
@@ -12,7 +13,6 @@ use console_core_font_metrics::raw::ps::cff::{
 use console_core_font_metrics::raw::ps::string::Sid;
 use console_core_font_metrics::raw::ps::type1::Type1Font;
 use console_core_font_metrics::raw::tables::post::{DEFAULT_GLYPH_NAMES, Post};
-use console_core_font_metrics::raw::{FontData as ReadFontData, FontRead};
 use console_core_font_metrics::{FontRef, GlyphId, MetadataProvider, OutlineGlyphCollection};
 use kurbo::BezPath;
 use std::collections::HashMap;
@@ -83,7 +83,7 @@ impl CffFontBlob {
       let bytes = cart.as_ref();
       let font =
         CffFontRef::new(bytes, 0, None).map_err(|_invalid_ref| FontDataFault::CffFace)?;
-      let Ok(font_data) = ReadFontData::new(bytes);
+      let Ok(font_data) = console_core_font_metrics::raw::FontData::new(bytes);
       let cff = Cff::read(font_data).map_err(|_invalid_data| FontDataFault::CffTable)?;
       let charset = font.charset();
       let mut subfonts = Vec::new();

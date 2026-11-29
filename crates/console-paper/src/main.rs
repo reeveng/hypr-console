@@ -15,7 +15,7 @@ use std::time::Instant;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_state_machine::Machine;
-use console_paper::{self as paper, Motion, Request, Socket};
+use console_paper::{Motion, Request, Socket};
 
 use decoder::Decoder;
 use display::Wall;
@@ -64,13 +64,13 @@ fn parse_color(color: &std::ffi::OsStr) -> io::Result<[u8; 3]> {
   let checked_value = color
     .to_str()
     .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "expected an RGB color"))?;
-  paper::color(checked_value)
+  console_paper::color(checked_value)
 }
 
 fn run(command: Command) -> io::Result<()> {
   match command {
     Command::Ask(request) => {
-      let reply = paper::ask(&request)?;
+      let reply = console_paper::ask(&request)?;
       io::stdout().lock().write_all(reply.as_bytes())
     }
     Command::Serve(color) => {

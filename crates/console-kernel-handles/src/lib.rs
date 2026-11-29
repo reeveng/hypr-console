@@ -144,7 +144,7 @@ pub use rights::{Contains, Right, Rights};
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
-pub use console_core_bytes::ByteCount as Bytes;
+pub use console_core_bytes::ByteCount;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
 use core::fmt;
@@ -162,11 +162,11 @@ pub const MESSAGE_HANDLES_LIMIT: u32 = 64;
 
 pub const WAITING_MESSAGES_LIMIT: u32 = 64;
 
-pub const OBJECT_COST: Bytes = Bytes(256);
+pub const OBJECT_COST: ByteCount = ByteCount(256);
 
-pub const HANDLE_COST: Bytes = Bytes(32);
+pub const HANDLE_COST: ByteCount = ByteCount(32);
 
-pub const MESSAGE_COST: Bytes = Bytes(64);
+pub const MESSAGE_COST: ByteCount = ByteCount(64);
 
 const TABLE_STEPS: u64 = 5;
 
@@ -174,8 +174,8 @@ const MESSAGE_STEPS: u64 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Budget {
-  pub share: Bytes,
-  pub charged: Bytes,
+  pub share: ByteCount,
+  pub charged: ByteCount,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -382,8 +382,8 @@ impl Task {
 
   fn budget(&self) -> Result<Budget, Never> {
     Ok(Budget {
-      share: Bytes(self.share),
-      charged: Bytes(self.charged),
+      share: ByteCount(self.share),
+      charged: ByteCount(self.charged),
     })
   }
 }
@@ -466,7 +466,7 @@ fn next_id(from: u64) -> Result<u64, HandleError> {
   }
 }
 
-fn total(costs: &[Bytes]) -> Result<u64, HandleError> {
+fn total(costs: &[ByteCount]) -> Result<u64, HandleError> {
   let added = costs
     .iter()
     .try_fold(0_u64, |sum, cost| sum.checked_add(cost.0));
@@ -545,7 +545,11 @@ fn rights(granted: &[Right]) -> Result<Rights, Never> {
   Rights::from_rights(granted)
 }
 
-fn empty_job(parent: Option<ObjectId>, policy: Policy, share: Bytes) -> Result<Object, Never> {
+fn empty_job(
+  parent: Option<ObjectId>,
+  policy: Policy,
+  share: ByteCount,
+) -> Result<Object, Never> {
   Ok(Object::TaskObj(Task {
     parent,
     jobs: BTreeSet::new(),
@@ -593,7 +597,7 @@ impl Process {
 }
 
 impl Kernel {
-  pub fn boot(memory: Bytes) -> Result<Boot, HandleError> {
+  pub fn boot(memory: ByteCount) -> Result<Boot, HandleError> {
     let least = OBJECT_COST.0.saturating_add(HANDLE_COST.0);
     let objects = memory
       .0
@@ -619,17 +623,17 @@ impl Kernel {
     )
   )]
   pub fn boot_with_memory_backing(
-    memory: Bytes,
-    byte_limit: Bytes,
+    memory: ByteCount,
+    byte_limit: ByteCount,
     object_limit: usize,
   ) -> Result<Boot, HandleError> {
     let Ok(objects) = fixed_index(object_limit);
-    let bytes = Bytes(byte_limit.0.min(memory.0));
+    let bytes = ByteCount(byte_limit.0.min(memory.0));
 
     Self::boot_reserved(memory, BackingLimits { bytes, objects })
   }
 
-  fn boot_reserved(memory: Bytes, reserve: BackingLimits) -> Result<Boot, HandleError> {
+  fn boot_reserved(memory: ByteCount, reserve: BackingLimits) -> Result<Boot, HandleError> {
     let backing = Backing::reserve_at_boot(reserve)?;
     let mut kernel = Kernel {
       backing,
@@ -681,7 +685,7 @@ impl Kernel {
     &mut self,
     by: ProcessId,
     parent: HandleValue,
-    share: Bytes,
+    share: ByteCount,
   ) -> Result<HandleValue, HandleError> {
     self.allowed(by, Condition::NewJob)?;
 
@@ -769,7 +773,7 @@ impl Kernel {
 
     match ::core::primitive::bool::then_some(paying == into, ()) {
       ::core::option::Option::Some(()) => {
-        let both = total(&[Bytes(made), HANDLE_COST])?;
+        let both = total(&[ByteCount(made), HANDLE_COST])?;
 
         self.afford(paying, both)?;
       }
@@ -990,7 +994,7 @@ impl Kernel {
   pub fn create_memory(
     &mut self,
     by: ProcessId,
-    size: Bytes,
+    size: ByteCount,
   ) -> Result<HandleValue, HandleError> {
     self.allowed(by, Condition::NewMemoryObject)?;
 
@@ -1000,7 +1004,7 @@ impl Kernel {
     let _next_handle = next_id(self.next_handle)?;
     let _next_object = next_id(self.next_object)?;
     let cost = total(&[OBJECT_COST, size])?;
-    let made = total(&[Bytes(cost), HANDLE_COST])?;
+    let made = total(&[ByteCount(cost), HANDLE_COST])?;
 
     self.afford(paying, made)?;
 
@@ -1048,8 +1052,8 @@ impl Kernel {
     let _next_local = next_id(owner.next_handle)?;
     let _next_handle = next_id(self.next_handle)?;
     let _next_object = next_id(self.next_object)?;
-    let cost = total(&[OBJECT_COST, Bytes(4096)])?;
-    let made = total(&[Bytes(cost), HANDLE_COST])?;
+    let cost = total(&[OBJECT_COST, ByteCount(4096)])?;
+    let made = total(&[ByteCount(cost), HANDLE_COST])?;
 
     self.afford(paying, made)?;
 
@@ -1404,7 +1408,7 @@ impl Kernel {
 
     match owed {
       0 => self.forgotten(job, parent, share, waiting),
-      1.. => self.narrowed(job, parent, Bytes(share), Bytes(owed)),
+      1.. => self.narrowed(job, parent, ByteCount(share), ByteCount(owed)),
     }
   }
 
@@ -1412,8 +1416,8 @@ impl Kernel {
     &mut self,
     job: ObjectId,
     parent: Option<ObjectId>,
-    share: Bytes,
-    owed: Bytes,
+    share: ByteCount,
+    owed: ByteCount,
   ) -> Result<(), HandleError> {
     let held = self.job(job)?;
 

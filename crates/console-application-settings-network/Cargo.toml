@@ -1,0 +1,33 @@
+[package]
+name = "console-application-settings-network"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-application-settings-controls = { path = "../console-application-settings-controls" }
+console-application-settings-navigation = { path = "../console-application-settings-navigation" }
+console-bluetooth-client.workspace = true
+console-bluetooth-pairing-agent.workspace = true
+console-bus.workspace = true
+console-core-atomic-writes.workspace = true
+console-core-controls.workspace = true
+console-core-external-programs.workspace = true
+console-core-geometry.workspace = true
+console-core-logging.workspace = true
+console-core-media-access-control-addresses.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-places.workspace = true
+console-core-quick-response-codes.workspace = true
+console-notifications.workspace = true
+console-panel-user-interface.workspace = true
+console-pictures.workspace = true
+console-program-contract.workspace = true
+
+[dev-dependencies]
+console-bluetooth-client = { workspace = true, features = ["written"] }
+
+[lints]
+workspace = true

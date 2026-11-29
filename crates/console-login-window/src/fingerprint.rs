@@ -240,7 +240,10 @@ pub fn work(request: WorkerRequest<'_>, now: Instant) -> Result<ExitCode, Never>
 
       match session {
         Some(account) => account,
-        None => return Ok(ExitCode::FAILURE),
+        None => {
+          console_core_logging::debug!("cannot identify the account for fingerprint unlock");
+          return Ok(ExitCode::FAILURE);
+        }
       }
     }
     requested_person => requested_person,
@@ -335,7 +338,10 @@ fn enrolled(person: &str, now: Instant) -> Result<Enrollment, Never> {
 
   let listed = match (devices.kind, devices.values.as_slice()) {
     (Kind::Answer, [Value::List(listed)]) => listed,
-    _ => return Ok(Enrollment::Absent),
+    _ => {
+      console_core_logging::debug!("fingerprint device listing returned {:?}", devices.fault);
+      return Ok(Enrollment::Absent);
+    }
   };
 
   for device in listed {
@@ -370,7 +376,12 @@ fn enrolled(person: &str, now: Instant) -> Result<Enrollment, Never> {
           [_, ..] => return Ok(Enrollment::Present),
           [] => {}
         },
-        _ => {}
+        _ => {
+          console_core_logging::debug!(
+            "fingerprint enrollment listing returned {:?}",
+            reply.fault
+          );
+        }
       },
       Err(fault) => {
         console_core_logging::debug!("cannot list enrolled fingerprints: {fault}");

@@ -759,6 +759,7 @@ mod the_tree {
   fn only_the_palette_holds_a_color() -> Result<(), Box<dyn Error>> {
     let allowed: BTreeSet<String> = [
       "home/@user@/.config/console/hypr/hyprland.lua",
+      "home/@user@/.config/console/kdeglobals",
       "home/@user@/.config/kdeglobals",
       "home/@user@/.config/console/palette.css",
       "home/@user@/.config/console/palette.toml",

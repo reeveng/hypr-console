@@ -52,20 +52,16 @@ pub enum Method {
 }
 
 impl Method {
-  pub const ALL: [Self; 3] = [Self::Pattern, Self::Fingerprint, Self::Password];
+  pub const ALL: [Self; 3] = [Self::Fingerprint, Self::Pattern, Self::Password];
 }
 
-pub fn preferred() -> Result<Method, Never> {
+pub fn preferred() -> Result<Option<Method>, Never> {
   let Ok(value) = console_defaults::setting(METHOD_SETTING);
-  let Ok(chosen) = value.as_deref().map_or(Ok(None), Method::from_key);
-  Ok(match chosen {
-    ::core::option::Option::Some(present) => present,
-    ::core::option::Option::None => crate::Method::Pattern,
-  })
+  value.as_deref().map_or(Ok(None), Method::from_key)
 }
 
-pub fn prefer(method: Method) -> Result<(), Never> {
-  let Ok(value) = method.key();
+pub fn prefer(method: Option<Method>) -> Result<(), Never> {
+  let Ok(value) = method.map_or(Ok("automatic"), |choice| choice.key());
   console_defaults::set(console_defaults::Setting {
     key: METHOD_SETTING,
     value,
@@ -126,7 +122,7 @@ pub fn session_pattern() -> Result<Result<StoredPattern, PatternStoreError>, Nev
 
 pub fn for_method(
   pattern: &Result<StoredPattern, PatternStoreError>,
-  method: Method,
+  method: Option<Method>,
 ) -> Result<LockScreen, Never> {
   let told = console_defaults::setting(SETTING)?;
   configured(told.as_deref(), pattern, method)
@@ -135,10 +131,10 @@ pub fn for_method(
 fn configured(
   setting: Option<&str>,
   pattern: &Result<StoredPattern, PatternStoreError>,
-  method: Method,
+  method: Option<Method>,
 ) -> Result<LockScreen, Never> {
   match (setting, pattern, method) {
-    (None, Ok(StoredPattern::Absent), Method::Pattern) => Ok(LockScreen::Off),
+    (None, Ok(StoredPattern::Absent), None | Some(Method::Pattern)) => Ok(LockScreen::Off),
     (value, _, _) => read(value),
   }
 }
@@ -179,20 +175,21 @@ mod tests {
   #[test]
   fn alternate_unlock_methods_can_enable_locking_without_a_pattern() {
     let absent = Ok(StoredPattern::Absent);
+    assert_eq!(configured(None, &absent, None), Ok(LockScreen::Off));
     assert_eq!(
-      configured(None, &absent, Method::Pattern),
+      configured(None, &absent, Some(Method::Pattern)),
       Ok(LockScreen::Off)
     );
     assert_eq!(
-      configured(None, &absent, Method::Password),
+      configured(None, &absent, Some(Method::Password)),
       Ok(LockScreen::On)
     );
     assert_eq!(
-      configured(None, &absent, Method::Fingerprint),
+      configured(None, &absent, Some(Method::Fingerprint)),
       Ok(LockScreen::On)
     );
     assert_eq!(
-      configured(Some("off"), &absent, Method::Fingerprint),
+      configured(Some("off"), &absent, Some(Method::Fingerprint)),
       Ok(LockScreen::Off)
     );
   }
@@ -202,14 +199,8 @@ mod tests {
   -> Result<(), Box<dyn std::error::Error>> {
     let chosen = stored_pattern::hashed("aec")?;
     let pattern = Ok(StoredPattern::Hash(chosen));
-    assert_eq!(
-      configured(None, &pattern, Method::Pattern),
-      Ok(LockScreen::On)
-    );
-    assert_eq!(
-      configured(Some("off"), &pattern, Method::Pattern),
-      Ok(LockScreen::Off)
-    );
+    assert_eq!(configured(None, &pattern, None), Ok(LockScreen::On));
+    assert_eq!(configured(Some("off"), &pattern, None), Ok(LockScreen::Off));
 
     Ok(())
   }

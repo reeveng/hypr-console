@@ -1,4 +1,5 @@
 //! Map audio requests to PipeWire client commands and WirePlumber properties.
+//! Desktop sound effects carry the gain already calibrated to the volume preview.
 
 use std::fs::File;
 use std::io;
@@ -30,6 +31,8 @@ const VOLUME_PREVIEW: &str = concat!(
   "state.restore-target = false node.dont-fallback = true ",
   "node.dont-reconnect = true node.dont-move = true }",
 );
+const SOUND_EFFECT: &str =
+  "{ application.name = \"Sound Effects\" console.balance.indexed-gain = 1.0 }";
 
 pub(crate) fn cue(
   format: Pcm,
@@ -40,7 +43,10 @@ pub(crate) fn cue(
     format,
     Output {
       target,
-      properties: target.map(|_| VOLUME_PREVIEW),
+      properties: Some(match target {
+        Some(_) => VOLUME_PREVIEW,
+        None => SOUND_EFFECT,
+      }),
       latency: target.map(|_| Duration::from_millis(20)),
     },
   );

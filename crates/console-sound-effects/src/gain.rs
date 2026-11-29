@@ -1,4 +1,6 @@
 //! Read the gain applied by the playback graph before the listener's volume.
+//! The output graph installs its peak smoother under a separate filename so
+//! PipeWire Pulse can refresh its own copy of the gain meter independently.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -27,6 +29,12 @@ fn directory() -> io::Result<PathBuf> {
 pub fn prepare() -> io::Result<()> {
   let directory = directory()?;
   let plugin = directory.join(PLUGIN);
+  console_core_atomic_writes::whole_with_folders(&plugin, PAGE).map_err(io::Error::other)
+}
+
+pub fn prepare_peak_smoothing() -> io::Result<()> {
+  let directory = directory()?;
+  let plugin = directory.join("console-peak-gain.so");
   console_core_atomic_writes::whole_with_folders(&plugin, PAGE).map_err(io::Error::other)
 }
 

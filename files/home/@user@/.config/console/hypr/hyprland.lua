@@ -80,13 +80,15 @@ hl.layer_rule({
 -- Hyprland draws lower orders later within the background layer.
 hl.layer_rule({ match = { namespace = "^console-paper-live$" }, order = -1 })
 
-hl.env("XCURSOR_SIZE", "48")
-hl.env("HYPRCURSOR_SIZE", "48")
+hl.env("XCURSOR_SIZE", "24")
+hl.env("HYPRCURSOR_SIZE", "24")
 hl.env("MOZ_ENABLE_WAYLAND", "1")
 
 local cursor_plugin = os.getenv("CONSOLE_CURSOR_PLUGIN")
 if cursor_plugin then
     hl.plugin.load(cursor_plugin)
+else
+    pcall(dofile, "/home/@user@/.config/console/hypr/cursor.lua")
 end
 
 -- A browser of the Firefox family makes itself a fresh profile per installation

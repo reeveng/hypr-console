@@ -169,15 +169,26 @@ fn set_night_mode(next: Switch) -> Result<(), Never> {
   set_playback_switch(sound::NIGHT_MODE, next)
 }
 
-fn set_playback_switch(setting: &str, next: Switch) -> Result<(), Never> {
-  let Ok(mut wpctl) = Program::Wpctl.command();
+pub(super) fn set_playback_switch(setting: &str, next: Switch) -> Result<(), Never> {
   let value = match next {
     Switch::On => "true",
     Switch::Off => "false",
   };
-  let response = wpctl.args(["settings", "--save", setting, value]).output();
+  save_playback_setting(PlaybackSetting { setting, value })
+}
 
-  report_leveling(setting, response)
+pub(super) struct PlaybackSetting<'a> {
+  pub setting: &'a str,
+  pub value: &'a str,
+}
+
+pub(super) fn save_playback_setting(setting: PlaybackSetting<'_>) -> Result<(), Never> {
+  let Ok(mut wpctl) = Program::Wpctl.command();
+  let response = wpctl
+    .args(["settings", "--save", setting.setting, setting.value])
+    .output();
+
+  report_leveling(setting.setting, response)
 }
 
 fn set_app_leveling(key: &str, next: Switch) -> Result<(), Never> {
@@ -246,6 +257,7 @@ fn sound_tab() -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
     speakers: &speakers,
     leveling: &leveling,
     night: &night,
+    playback: crate::playback::Reading::Fresh,
   })
 }
 
@@ -260,6 +272,7 @@ fn sound_meanwhile() -> Result<Vec<console_panel_user_interface::page::Row>, Nev
     speakers: &speakers,
     leveling: &leveling,
     night: &night,
+    playback: crate::playback::Reading::Cached,
   })
 }
 
@@ -269,6 +282,7 @@ struct SoundReadings<'a> {
   speakers: &'a str,
   leveling: &'a str,
   night: &'a str,
+  playback: crate::playback::Reading,
 }
 
 fn sound_settings(
@@ -280,6 +294,7 @@ fn sound_settings(
     speakers,
     leveling,
     night,
+    playback,
   } = readings;
   let Ok(sinks_2) = sound::read(sinks);
   let bypassed = match {
@@ -334,6 +349,9 @@ fn sound_settings(
     }
     Ok(None) => {}
   }
+
+  let Ok(playback_rows) = crate::playback::rows(playback);
+  rows.extend(playback_rows);
 
   let Ok(effects) = SoundEffects::current();
   let Ok(switch) = sound_effects(effects);

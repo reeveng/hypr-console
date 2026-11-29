@@ -8,6 +8,15 @@ local noise_floor = settings["noise-floor"] or 0
 local full_gain_level = settings["full-gain-level"] or 1
 local automatic_setting = "console.balanced-playback.automatic-leveling"
 local night_setting = "console.balanced-playback.night-mode"
+local output_leveling = "console.balanced-playback.output-leveling"
+local night_scale = 0.65
+-- Allow a decibel of headroom above the single-source reference.
+local mix_headroom = 10 ^ (1 / 20)
+local mix_ceiling = peak / math.sqrt(2)
+local bands = { "bass", "mid", "treble" }
+local function band_setting(band)
+  return "console.balanced-playback." .. band
+end
 -- WirePlumber's configured filter rules allocate their indices from zero.
 local stream_graph_param = "audioconvert.filter-graph.100"
 local filters = {}
@@ -36,39 +45,60 @@ end
 -- State. Only the channel counts in use are loaded here.
 local channel_templates = {}
 
+local function output_controls()
+  local enabled = Settings.get_boolean(output_leveling)
+  local target = sustained * mix_headroom
+  if Settings.get_boolean(night_setting) then
+    target = target * night_scale
+  end
+  -- At fixed gain a full-scale sine stays below the peak stage's bound.
+  local values = {
+    output_mult = enabled and 1 or 0,
+    output_add = enabled and 0 or 0.03,
+    sustained_limit = mix_ceiling / target,
+  }
+  for _, band in ipairs(bands) do
+    values[band .. "_gain"] = Settings.get_int(band_setting(band))
+  end
+  return values
+end
+
 local function graph(channels, profile, meter, indexed_gain)
   local shape, values
-  if profile == "indexed" or profile == "notification" then
+  if profile == "indexed" or profile == "indexed-night" or profile == "notification" then
     local gain = indexed_gain or 0.5
+    if profile == "indexed-night" then
+      gain = gain * night_scale
+    end
     local first = math.min(gain, 10)
     shape, values = "indexed", { first_gain = first, second_gain = gain / first }
+  elseif profile == "output" then
+    shape, values = "output", output_controls()
+    values.ceiling = mix_ceiling
   else
-    local ceiling = profile == "output" and peak / math.sqrt(2) or peak
-    local target = profile == "output" and sustained * 1.5
-        or profile == "night" and sustained * 0.65 or sustained
-    shape = profile == "output" and "output" or "stream"
-    values = { ceiling = ceiling, sustained_limit = ceiling / target }
-    if shape == "stream" and profile ~= "call" and max_gain > 1 then
+    local target = profile == "night" and sustained * night_scale or sustained
+    shape, values = "stream", { ceiling = peak, sustained_limit = peak / target }
+    if profile ~= "call" and max_gain > 1 then
       shape = "boosted"
-      local floor = ceiling / max_gain
-      local slope = (ceiling - floor) / (full_gain_level - noise_floor)
+      local floor = peak / max_gain
+      local slope = (peak - floor) / (full_gain_level - noise_floor)
       local extra = floor * 0.20
       local history_scale = extra / (2 * sustained)
       values.gain_floor = floor
       values.boost_scale = -slope / 100
-      values.boost_bias = ceiling + slope * noise_floor
+      values.boost_bias = peak + slope * noise_floor
       values.history_scale = history_scale
       values.history_bias = floor - history_scale * peak
       values.history_max = floor + extra
     end
-    if meter then
-      shape = shape .. "_meter"
-      values.meter_low = meter % 65536
-      values.meter_high = meter // 65536
-    end
+  end
+  if meter then
+    shape = shape .. "_meter"
+    values.meter_low = meter % 65536
+    values.meter_high = meter // 65536
   end
   local templates = channel_templates[channels]
-      or State("console-playback-graphs-v1-" .. channels):load()
+      or State("console-playback-graphs-v2-" .. channels):load()
   local template = templates[shape]
   if not template then
     log:warning("missing generated playback graph for " .. shape .. "/" .. channels)
@@ -127,10 +157,11 @@ local function profile_for(entry)
   if entry.role == "communication" or entry.role == "phone" then
     return "call"
   end
-  if Settings.get_boolean(night_setting) then
-    return "night"
+  local night = Settings.get_boolean(night_setting)
+  if entry.indexed_gain then
+    return night and "indexed-night" or "indexed"
   end
-  return entry.indexed_gain and "indexed" or "live"
+  return night and "night" or "live"
 end
 
 local function stream_change(current, profile, channels, meter)
@@ -151,7 +182,7 @@ local function update_stream(entry)
   local description = Pod.None()
   if channels then
     local filter
-    if profile == "indexed" then
+    if profile == "indexed" or profile == "indexed-night" then
       filter = graph(channels, profile, nil, entry.indexed_gain)
     elseif next.meter and profile ~= "notification" then
       filter = graph(channels, profile, next.meter)
@@ -213,12 +244,46 @@ local function filter_name(serial)
   return "console.balance." .. serial
 end
 
+local function apply_output_controls(entry, values)
+  if not entry.capture then return end
+  local params = {
+    "output-gain:Mult", Pod.Float(values.output_mult),
+    "output-gain:Add", Pod.Float(values.output_add),
+    "sustained-limit:Mult", Pod.Float(values.sustained_limit),
+  }
+  for _, band in ipairs(bands) do
+    local gain = Pod.Float(values[band .. "_gain"])
+    for channel = 1, entry.channels do
+      params[#params + 1] = "eq-" .. band .. "-" .. channel .. ":Gain"
+      params[#params + 1] = gain
+    end
+  end
+  entry.capture:set_param("Props", Pod.Object {
+    "Spa:Pod:Object:Param:Props", "Props",
+    params = Pod.Struct(params),
+  })
+end
+
+local function update_outputs()
+  local values = output_controls()
+  for _, entry in pairs(filters) do
+    apply_output_controls(entry, values)
+  end
+end
+
+Settings.subscribe(output_leveling, update_outputs)
+Settings.subscribe(night_setting, update_outputs)
+for _, band in ipairs(bands) do
+  Settings.subscribe(band_setting(band), update_outputs)
+end
+
 local function create_filter(entry, meter)
   local serial = entry.serial
   local name = filter_name(serial)
   local positions = output_positions(entry.node.properties)
   local filter = graph(#positions, "output", meter)
   if not filter then return end
+  entry.channels = #positions
   generation = generation + 1
   entry.generation = tostring(generation)
   local args = Json.Object {
@@ -296,6 +361,7 @@ local function recover_filter(serial, removed_generation)
   if entry and entry.module and entry.generation == removed_generation then
     local module = entry.module
     entry.module = nil
+    entry.capture = nil
     module:unload()
     log:warning(entry.node, "balanced playback filter disappeared; restarting")
     retry_filter(entry)
@@ -364,6 +430,11 @@ SimpleEventHook {
     if parent then
       -- Proxy properties are gone when the removal event is dispatched.
       local added_generation = properties["console.balance.generation"]
+      local entry = filters[parent]
+      if properties["console.balance.sink"] and entry and entry.generation == added_generation then
+        entry.capture = node
+        apply_output_controls(entry, output_controls())
+      end
       node:connect("pw-proxy-destroyed", function()
         recover_filter(parent, added_generation)
       end)

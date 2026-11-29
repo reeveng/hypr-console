@@ -1,4 +1,5 @@
-//! Detect fast pointer motion and animate the cursor on a separate worker.
+//! Detect fast changes of direction and animate the cursor on a separate worker.
+//! A shake travels farther than its net displacement over recent motion.
 //! The machine receives timed observations and requests a frame or a scale
 //! update. Its driver waits for motion or the next requested frame, and the
 //! scoped writer keeps only the newest scale waiting for the compositor. Each
@@ -30,7 +31,8 @@ const DECAY: Duration = Duration::from_millis(35);
 const SEND_TIMEOUT: Duration = Duration::from_millis(150);
 const MAXIMUM: Scale = Scale(2.5);
 const NORMAL: Scale = Scale(1.0);
-const MIN_DISTANCE: Distance = Distance(50.0);
+const MIN_DISTANCE: LogicalPixels = LogicalPixels(50.0);
+const MAX_DISPLACEMENT_FRACTION: f64 = 0.6;
 const REST_POSITION: Position = Position(0.003);
 const REST_VELOCITY: Velocity = Velocity(0.10);
 
@@ -83,7 +85,55 @@ impl Scale {
     reason = "the protocol measures motion in logical pixels"
   )
 )]
-struct Distance(f64);
+struct LogicalPixels(f64);
+
+#[derive(Clone, Copy)]
+struct Motion {
+  horizontal: LogicalPixels,
+  vertical: LogicalPixels,
+  distance: LogicalPixels,
+}
+
+impl Motion {
+  const STILL: Self = Self {
+    horizontal: LogicalPixels(0.0),
+    vertical: LogicalPixels(0.0),
+    distance: LogicalPixels(0.0),
+  };
+
+  fn read(packet: &[u8; 24]) -> io::Result<Self> {
+    let (horizontal, vertical, distance) = match packet.as_chunks::<8>() {
+      ([horizontal, vertical, distance], []) => (
+        f64::from_le_bytes(*horizontal),
+        f64::from_le_bytes(*vertical),
+        f64::from_le_bytes(*distance),
+      ),
+      _ => {
+        return Err(io::Error::new(
+          io::ErrorKind::InvalidData,
+          "incomplete cursor motion",
+        ));
+      }
+    };
+
+    match (horizontal.is_finite()
+      && vertical.is_finite()
+      && distance.is_finite()
+      && distance > 0.0)
+      .then_some(())
+    {
+      Some(()) => Ok(Self {
+        horizontal: LogicalPixels(horizontal),
+        vertical: LogicalPixels(vertical),
+        distance: LogicalPixels(distance),
+      }),
+      None => Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "invalid cursor motion",
+      )),
+    }
+  }
+}
 
 #[derive(Clone, Copy)]
 enum Phase {
@@ -147,37 +197,43 @@ impl Animation {
 #[derive(Clone, Copy)]
 struct State {
   phase: Phase,
-  recent: Distance,
+  recent: Motion,
   last_motion: Duration,
 }
 
 impl State {
-  fn moved(&mut self, now: Duration, distance: Distance) -> Result<Option<Effect>, Never> {
+  fn moved(&mut self, now: Duration, motion: Motion) -> Result<Option<Effect>, Never> {
     let age = now.saturating_sub(self.last_motion).div_duration_f64(DECAY);
-    self.recent = Distance(self.recent.0 * (-age).exp() + distance.0);
+    let remaining = (-age).exp();
+    self.recent = Motion {
+      horizontal: LogicalPixels(self.recent.horizontal.0 * remaining + motion.horizontal.0),
+      vertical: LogicalPixels(self.recent.vertical.0 * remaining + motion.vertical.0),
+      distance: LogicalPixels(self.recent.distance.0 * remaining + motion.distance.0),
+    };
     self.last_motion = now;
+    let displacement = self.recent.horizontal.0.hypot(self.recent.vertical.0);
+    let shaking = self.recent.distance.0 >= MIN_DISTANCE.0
+      && displacement <= self.recent.distance.0 * MAX_DISPLACEMENT_FRACTION;
 
-    Ok(
-      match (self.phase, (self.recent.0 >= MIN_DISTANCE.0).then_some(())) {
-        (_, None) => None,
-        (Phase::Still, Some(())) => {
-          let initial = Sample {
-            position: Position(NORMAL.0),
-            velocity: Velocity(0.0),
-          };
-          let Ok(animation) = Animation::grow(initial, now);
-          self.phase = Phase::Moving(animation);
+    Ok(match (self.phase, shaking.then_some(())) {
+      (_, None) => None,
+      (Phase::Still, Some(())) => {
+        let initial = Sample {
+          position: Position(NORMAL.0),
+          velocity: Velocity(0.0),
+        };
+        let Ok(animation) = Animation::grow(initial, now);
+        self.phase = Phase::Moving(animation);
 
-          Some(Effect::ScheduleFrame(now.saturating_add(FRAME)))
-        }
-        (Phase::Moving(animation), Some(())) => {
-          let Ok(continued) = animation.continued(now);
-          self.phase = Phase::Moving(continued);
+        Some(Effect::ScheduleFrame(now.saturating_add(FRAME)))
+      }
+      (Phase::Moving(animation), Some(())) => {
+        let Ok(continued) = animation.continued(now);
+        self.phase = Phase::Moving(continued);
 
-          None
-        }
-      },
-    )
+        None
+      }
+    })
   }
 
   fn frame(&mut self, now: Duration) -> Result<Option<Effect>, Never> {
@@ -211,7 +267,7 @@ impl State {
 }
 
 enum Request {
-  Moved(Duration, Distance),
+  Moved(Duration, Motion),
   Frame(Duration),
 }
 
@@ -246,7 +302,7 @@ impl SingleEffectMachine for Cursor {
     Ok(SingleTransition {
       state: State {
         phase: Phase::Still,
-        recent: Distance(0.0),
+        recent: Motion::STILL,
         last_motion: Duration::ZERO,
       },
       effect: None,
@@ -258,7 +314,7 @@ impl SingleEffectMachine for Cursor {
     request: Request,
   ) -> Result<SingleTransition<State, Effect>, Never> {
     let Ok(effect) = match request {
-      Request::Moved(now, distance) => state.moved(now, distance),
+      Request::Moved(now, motion) => state.moved(now, motion),
       Request::Frame(now) => state.frame(now),
     };
     Ok(SingleTransition { state, effect })
@@ -266,7 +322,7 @@ impl SingleEffectMachine for Cursor {
 }
 
 enum Input {
-  Motion(Distance),
+  Motion(Motion),
   Frame,
   Closed,
   Interrupted,
@@ -286,21 +342,11 @@ fn input(socket: impl AsFd, until_frame: Option<Duration>) -> io::Result<Input> 
     Err(fault) => return Err(io::Error::from(fault)),
   }
 
-  let mut packet = [0; 8];
+  let mut packet = [0; 24];
 
   match recv(socket, &mut packet, RecvFlags::TRUNC) {
     Ok((0, _)) => Ok(Input::Closed),
-    Ok((8, 8)) => {
-      let distance = f64::from_le_bytes(packet);
-
-      match (distance.is_finite() && distance > 0.0).then_some(()) {
-        Some(()) => Ok(Input::Motion(Distance(distance))),
-        None => Err(io::Error::new(
-          io::ErrorKind::InvalidData,
-          "invalid cursor motion",
-        )),
-      }
-    }
+    Ok((24, 24)) => Motion::read(&packet).map(Input::Motion),
     Ok(_) => Err(io::Error::new(
       io::ErrorKind::InvalidData,
       "incomplete cursor motion",
@@ -419,7 +465,7 @@ impl Drive {
     let (request, scheduled) = match received {
       Ok(Input::Closed) => return Ok(Step::Halt(Ok(()))),
       Ok(Input::Interrupted) => return Ok(Step::Again(self)),
-      Ok(Input::Motion(distance)) => (Request::Moved(now, distance), self.frame),
+      Ok(Input::Motion(motion)) => (Request::Moved(now, motion), self.frame),
       Ok(Input::Frame) => (Request::Frame(now), None),
       Err(fault) => return Ok(Step::Halt(Err(fault))),
     };
@@ -499,16 +545,22 @@ mod tests {
   fn observe(
     state: State,
     ms: u64,
-    distance: Distance,
+    horizontal: LogicalPixels,
   ) -> Result<SingleTransition<State, Effect>, Never> {
-    Cursor::handle(state, Request::Moved(Duration::from_millis(ms), distance))
+    let motion = Motion {
+      horizontal,
+      vertical: LogicalPixels(0.0),
+      distance: LogicalPixels(horizontal.0.abs()),
+    };
+
+    Cursor::handle(state, Request::Moved(Duration::from_millis(ms), motion))
   }
 
   #[test]
   fn ordinary_motion_stays_at_normal_size() {
     let Ok(initial) = Cursor::initialize(&(), None);
     let normal = (0_u64..50).fold(initial.state, |state, sample| {
-      let Ok(moved) = observe(state, sample.saturating_mul(10), Distance(4.0));
+      let Ok(moved) = observe(state, sample.saturating_mul(10), LogicalPixels(4.0));
       assert_eq!(moved.effect, None);
 
       moved.state
@@ -518,10 +570,20 @@ mod tests {
   }
 
   #[test]
+  fn a_fast_sweep_stays_at_normal_size() {
+    let Ok(initial) = Cursor::initialize(&(), None);
+    let Ok(first) = observe(initial.state, 1, LogicalPixels(100.0));
+    let Ok(next) = observe(first.state, 10, LogicalPixels(100.0));
+    assert_eq!(first.effect, None);
+    assert_eq!(next.effect, None);
+    assert!(matches!(next.state.phase, Phase::Still));
+  }
+
+  #[test]
   fn rapid_motion_requests_frames_and_stops_when_the_spring_settles() {
     let Ok(initial) = Cursor::initialize(&(), None);
-    let Ok(first) = observe(initial.state, 1, Distance(36.0));
-    let Ok(fast) = observe(first.state, 10, Distance(36.0));
+    let Ok(first) = observe(initial.state, 1, LogicalPixels(36.0));
+    let Ok(fast) = observe(first.state, 10, LogicalPixels(-36.0));
     assert_eq!(
       fast.effect,
       Some(Effect::ScheduleFrame(Duration::from_millis(18)))
@@ -553,8 +615,10 @@ mod tests {
   #[test]
   fn moving_quickly_during_the_return_keeps_the_scale_and_velocity() -> Result<(), &'static str> {
     let Ok(initial) = Cursor::initialize(&(), None);
-    let Ok(first) = observe(initial.state, 20, Distance(60.0));
-    let Ok(repeated) = observe(first.state, 200, Distance(60.0));
+    let Ok(leading) = observe(initial.state, 10, LogicalPixels(60.0));
+    let Ok(first) = observe(leading.state, 20, LogicalPixels(-60.0));
+    let Ok(changing) = observe(first.state, 190, LogicalPixels(60.0));
+    let Ok(repeated) = observe(changing.state, 200, LogicalPixels(-60.0));
     let (previous, redirected) = match (first.state.phase, repeated.state.phase) {
       (Phase::Moving(previous), Phase::Moving(redirected)) => (previous, redirected),
       (Phase::Still, _) | (_, Phase::Still) => return Err("the cursor was at rest"),

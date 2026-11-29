@@ -122,6 +122,11 @@ fn main() -> ExitCode {
 
 #[must_use]
 fn show_lock() -> core::result::Result<ExitCode, Never> {
+  static JOURNAL: console_core_logging::LogDestination = console_core_logging::LogDestination {
+    minimum: console_core_logging::Severity::Info,
+    write: |record| eprintln!("{}", record.message),
+  };
+  let _installed = console_core_logging::install(&JOURNAL);
   let Ok(ran) = ran();
 
   Ok(match ran {

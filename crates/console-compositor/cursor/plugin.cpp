@@ -1,3 +1,5 @@
+// Hyprland's inline globals must resolve to the compositor's instances.
+#pragma GCC visibility push(default)
 #include <hyprland/src/Compositor.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
@@ -6,6 +8,7 @@
 #include <hyprland/src/pointer/PointerManager.hpp>
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
+#pragma GCC visibility pop
 #include <hyprutils/utils/ScopeGuard.hpp>
 
 #include <algorithm>
@@ -29,6 +32,14 @@ namespace {
 using Pointer::CPointerManager;
 
 static_assert(std::endian::native == std::endian::little && sizeof(double) == 8 && std::numeric_limits<double>::is_iec559);
+
+struct Motion {
+    double horizontal = 0.0;
+    double vertical = 0.0;
+    double distance = 0.0;
+};
+
+static_assert(sizeof(Motion) == 3 * sizeof(double));
 
 // The Rust worker owns the gesture and animation policy. A local socketpair
 // keeps its request/reply channel private to the session and avoids blocking
@@ -81,10 +92,10 @@ public:
         try {
             motion = Event::bus()->m_events.input.mouse.move.listen([this](const Vector2D&, Event::SCallbackInfo&) {
                 const auto current = Pointer::mgr()->position();
-                const auto distance = current.distance(lastPosition);
+                const auto delta = current - lastPosition;
                 lastPosition = current;
                 if (g_pInputManager->m_lastInputMouse)
-                    move(distance);
+                    move(delta);
             });
         } catch (...) {
             stop();
@@ -97,21 +108,24 @@ public:
     double scale() const { return factor; }
 
 private:
-    void move(double distance) {
+    void move(const Vector2D& delta) {
+        const auto distance = delta.size();
         if (worker < 0 || !std::isfinite(distance) || distance <= 0.0)
             return;
-        travelled += distance;
+        travelled.horizontal += delta.x;
+        travelled.vertical += delta.y;
+        travelled.distance += distance;
         flushMotion();
         if (factor > 1.0)
             damage();
     }
 
     void flushMotion() {
-        if (worker < 0 || travelled == 0.0)
+        if (worker < 0 || travelled.distance == 0.0)
             return;
         const auto sent = send(worker, &travelled, sizeof(travelled), MSG_DONTWAIT | MSG_NOSIGNAL);
         if (sent == static_cast<ssize_t>(sizeof(travelled))) {
-            travelled = 0.0;
+            travelled = {};
             wl_event_source_fd_update(source, WL_EVENT_READABLE);
         } else if (sent < 0 && (errno == EAGAIN || errno == EINTR)) {
             wl_event_source_fd_update(source, WL_EVENT_READABLE | WL_EVENT_WRITABLE);
@@ -201,7 +215,7 @@ private:
     std::vector<PHLMONITORREF> lockedMonitors;
     CRegion damagedBoxes;
     int worker = -1;
-    double travelled = 0.0;
+    Motion travelled;
     double factor = 1.0;
 };
 

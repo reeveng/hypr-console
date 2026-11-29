@@ -9,6 +9,8 @@ use console_login_window::stored_pattern::{PatternStoreError, StoredPattern};
 use console_panel_user_interface::page::{Aside, Handler, Row, Showing};
 use console_response_times::measuring::{self, Measuring};
 
+use crate::enrollment::Enrollment;
+
 const LOCK_SCREEN: &str = "Lock Screen";
 
 pub fn lock_screen(chosen: LockScreen) -> Result<Row, Never> {
@@ -59,17 +61,23 @@ pub fn apply_lock_timing(
   Ok(())
 }
 
-fn unlock_method(preferred: Method) -> Result<Row, Never> {
+fn unlock_method(preferred: Option<Method>) -> Result<Row, Never> {
+  const OPTIONS: [Option<Method>; 4] = [
+    None,
+    Some(Method::Fingerprint),
+    Some(Method::Pattern),
+    Some(Method::Password),
+  ];
   let Ok(chosen) = console_core_number_conversion::fitted::<_, u32>(
-    match Method::ALL.iter().position(|method| *method == preferred) {
+    match OPTIONS.iter().position(|method| *method == preferred) {
       ::core::option::Option::Some(present) => present,
       ::core::option::Option::None => 0,
     },
   );
-  let labels = Method::ALL
-    .iter()
+  let labels = OPTIONS
+    .into_iter()
     .map(|method| {
-      let Ok(label) = method.label();
+      let Ok(label) = method.map_or(Ok("Automatic"), |choice| choice.label());
       label.to_owned()
     })
     .collect();
@@ -77,7 +85,7 @@ fn unlock_method(preferred: Method) -> Result<Row, Never> {
     let Ok(index) = console_core_number_conversion::index(which);
 
     {
-      match Method::ALL.get(index) {
+      match OPTIONS.get(index) {
         Some(method) => {
           let Ok(()) = console_lock_screen::prefer(*method);
           let Ok(()) = apply_lock_timing(showing);
@@ -118,25 +126,9 @@ fn login_rows(stored: Result<StoredPattern, PatternStoreError>) -> Result<Vec<Ro
   }
 }
 
-enum Credential {
-  Fingerprint,
-  Password,
-}
-
-fn credential_row(credential: Credential) -> Result<Row, Never> {
-  let (label, program, unavailable) = match credential {
-    Credential::Fingerprint => (
-      "Enroll Fingerprint",
-      Program::FprintdEnroll,
-      "Requires fprintd",
-    ),
-    Credential::Password => (
-      "Change Account Password",
-      Program::Passwd,
-      "Password tool unavailable",
-    ),
-  };
-  let Ok(name) = program.name();
+fn password_row() -> Result<Row, Never> {
+  const LABEL: &str = "Change Account Password";
+  let Ok(name) = Program::Passwd.name();
   let Ok(terminal) = Program::Alacritty.name();
 
   match (
@@ -148,13 +140,13 @@ fn credential_row(credential: Credential) -> Result<Row, Never> {
       Ok(console_core_external_programs::Installed::Yes),
     ) => {
       let Ok(run) = Handler::run(&[terminal, "--hold", "-e", name]);
-      Row::new(label, Aside(""), run)
+      Row::new(LABEL, Aside(""), run)
     }
     (Ok(console_core_external_programs::Installed::No), _) => {
-      Row::text(label, Aside(unavailable))
+      Row::text(LABEL, Aside("Password tool unavailable"))
     }
     (_, Ok(console_core_external_programs::Installed::No)) => {
-      Row::text(label, Aside("Terminal unavailable"))
+      Row::text(LABEL, Aside("Terminal unavailable"))
     }
   }
 }
@@ -176,15 +168,15 @@ pub fn measurements(measuring: Measuring) -> Result<Row, Never> {
   turned(MEASUREMENTS, state, turning)
 }
 
-pub fn security_rows() -> Result<Vec<Row>, Never> {
+pub(super) fn security_rows(enrollment: &Enrollment) -> Result<Vec<Row>, Never> {
   let Ok(pattern) = console_lock_screen::session_pattern();
   let Ok(preferred) = console_lock_screen::preferred();
   let Ok(chosen) = console_lock_screen::for_method(&pattern, preferred);
   let Ok(lock) = lock_screen(chosen);
   let Ok(method) = unlock_method(preferred);
   let Ok(pattern_rows) = login_rows(pattern);
-  let Ok(fingerprint) = credential_row(Credential::Fingerprint);
-  let Ok(password) = credential_row(Credential::Password);
+  let Ok(fingerprint) = enrollment.row();
+  let Ok(password) = password_row();
   let Ok(measuring) = measuring::current();
   let Ok(switch) = measurements(measuring);
 

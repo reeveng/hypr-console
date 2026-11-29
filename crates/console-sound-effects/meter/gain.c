@@ -167,8 +167,86 @@ static const Descriptor descriptor = {
     .run = run, .deactivate = deactivate, .cleanup = cleanup
 };
 
+enum PeakPort { PEAK_LIMIT, PEAK_BOUND, PEAK_GAIN, PEAK_PORTS };
+
+struct PeakSmoother {
+    float *port[PEAK_PORTS];
+    float attack, release, target, gain;
+    unsigned long hold_frames, remaining;
+};
+
+static Handle peak_instantiate(const Descriptor *plugin, unsigned long rate)
+{
+    (void)plugin;
+    struct PeakSmoother *peak = calloc(1, sizeof(*peak));
+    if (peak != NULL) {
+        peak->attack = 1.0f / (1.0f + 0.0025f * rate);
+        peak->release = 1.0f / (1.0f + 0.12f * rate);
+        peak->hold_frames = rate / 20;
+    }
+    return peak;
+}
+
+static void peak_connect(Handle handle, unsigned long number, float *data)
+{
+    struct PeakSmoother *peak = handle;
+    if (number < PEAK_PORTS) {
+        peak->port[number] = data;
+    }
+}
+
+static void peak_activate(Handle handle)
+{
+    struct PeakSmoother *peak = handle;
+    peak->gain = 1.0f;
+    peak->target = 1.0f;
+    peak->remaining = 0;
+}
+
+/* The graph delays the audio and its exact gain bound by the same 15.625 ms.
+ * This envelope reacts before that audio arrives and holds gain across bass
+ * cycles. The graph still caps it with the delayed bound for every sample. */
+static void peak_run(Handle handle, unsigned long frames)
+{
+    struct PeakSmoother *peak = handle;
+    const float *limit = peak->port[PEAK_LIMIT];
+    const float *bound = peak->port[PEAK_BOUND];
+    float *gain = peak->port[PEAK_GAIN];
+    if (limit == NULL || bound == NULL || gain == NULL) {
+        return;
+    }
+    for (unsigned long i = 0; i < frames; ++i) {
+        if (limit[i] <= peak->target) {
+            peak->target = limit[i];
+            peak->remaining = peak->hold_frames;
+        } else if (peak->remaining > 0) {
+            --peak->remaining;
+        } else {
+            peak->target += (1.0f - peak->target) * peak->release;
+        }
+        peak->gain += (peak->target - peak->gain) * peak->attack;
+        gain[i] = peak->gain < bound[i] ? peak->gain : bound[i];
+    }
+}
+
+static const int peak_ports[] = {INPUT | AUDIO, INPUT | AUDIO, OUTPUT | AUDIO};
+static const char *const peak_names[] = {"Limit", "Bound", "Gain"};
+static const struct Hint peak_hints[] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
+
+static const Descriptor peak_descriptor = {
+    .id = 767414, .label = "console_peak_gain", .properties = HARD_RT_CAPABLE,
+    .name = "Console Peak Gain", .maker = "Console", .license = "AGPL-3.0-or-later",
+    .port_count = PEAK_PORTS, .ports = peak_ports, .names = peak_names, .hints = peak_hints,
+    .instantiate = peak_instantiate, .connect = peak_connect, .activate = peak_activate,
+    .run = peak_run, .cleanup = free
+};
+
 __attribute__((visibility("default")))
 const Descriptor *ladspa_descriptor(unsigned long index)
 {
-    return index == 0 ? &descriptor : NULL;
+    switch (index) {
+    case 0: return &descriptor;
+    case 1: return &peak_descriptor;
+    default: return NULL;
+    }
 }

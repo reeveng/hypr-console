@@ -1,15 +1,18 @@
 //! PipeWire filter-chain descriptions for the WirePlumber routing hook.
 //!
 //! PipeWire limits linear multipliers to magnitude ten. The true-peak graph
-//! bounds absolute interpolation weights over four phases so neighboring
-//! samples can have distinct gains. The graph uses ASCII keys, ports, and
+//! bounds each of the four interpolation phases so neighboring samples can
+//! have distinct gains. The graph uses ASCII keys, ports, and
 //! placeholders so its compact JSON fits on one unescaped GKeyFile line.
+//! The mix uses slow first-order sections to follow sustained power. The
+//! true-peak stage handles short transients after the equalizer.
 
 use std::cmp::Ordering;
 use std::f64::consts::PI;
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use console_concurrency::for_each;
 use console_core_never::Never;
@@ -18,7 +21,11 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 const HEADROOM: f64 = 10.0;
-const LOOKAHEAD: f64 = 0.005;
+const STREAM_LOOKAHEAD: Duration = Duration::from_millis(5);
+const PEAK_LOOKAHEAD: Duration = Duration::from_micros(15_625);
+const LEVEL_ATTACK_HZ: u32 = 10;
+const MIX_ATTACK: Duration = Duration::from_millis(180);
+const MIX_RELEASE: Duration = Duration::from_millis(550);
 const RATES: [u32; 10] = [
   8000, 16000, 24000, 32000, 44100, 48000, 88200, 96000, 176400, 192000,
 ];
@@ -33,6 +40,12 @@ enum Meter {
 enum Boost {
   Disabled,
   Enabled,
+}
+
+#[derive(Clone, Copy)]
+enum GainPath {
+  Stream(Meter),
+  Output,
 }
 
 #[derive(Clone, Copy)]
@@ -59,11 +72,14 @@ struct Link {
 enum Plugin {
   Abs,
   Clamp,
+  HighShelf,
   Linear,
   LowPass,
+  LowShelf,
   Maximum,
   Mixer,
   Multiply,
+  Peaking,
   Reciprocal,
   SquareRoot,
 }
@@ -73,11 +89,14 @@ impl Plugin {
     Ok(match self {
       Self::Abs => "abs",
       Self::Clamp => "clamp",
+      Self::HighShelf => "bq_highshelf",
       Self::Linear => "linear",
       Self::LowPass => "bq_lowpass",
+      Self::LowShelf => "bq_lowshelf",
       Self::Maximum => "max",
       Self::Mixer => "mixer",
       Self::Multiply => "mult",
+      Self::Peaking => "bq_peaking",
       Self::Reciprocal => "recip",
       Self::SquareRoot => "sqrt",
     })
@@ -123,11 +142,12 @@ impl Graph {
     Ok("console-meter:Through")
   }
 
-  fn delay(&mut self, name: &str) -> Result<(), Never> {
+  fn delay(&mut self, name: &str, latency: Duration) -> Result<(), Never> {
+    let seconds = latency.as_secs_f64();
     self.nodes.push(json!({
       "type": "builtin", "name": name, "label": "delay",
-      "control": {"Delay (s)": LOOKAHEAD},
-      "config": {"max-delay": LOOKAHEAD, "latency": LOOKAHEAD},
+      "control": {"Delay (s)": seconds},
+      "config": {"max-delay": 2.0 * seconds, "latency": seconds},
     }));
 
     Ok(())
@@ -139,6 +159,19 @@ impl Graph {
     }));
 
     Ok(())
+  }
+
+  fn smooth(&mut self, name: &str, time_constant: Duration) -> Result<(), Never> {
+    let seconds = time_constant.as_secs_f64();
+    let coefficients = RATES
+      .into_iter()
+      .map(|rate| {
+        let decay = (-1.0 / (seconds * f64::from(rate))).exp();
+        json!({"rate": rate, "b0": 1.0 - decay, "b1": 0, "b2": 0, "a0": 1, "a1": -decay, "a2": 0})
+      })
+      .collect();
+
+    self.biquad(name, coefficients)
   }
 
   fn fir(&mut self, name: String, input: &str, [b0, b1, b2]: [f64; 3]) -> Result<String, Never> {
@@ -193,12 +226,12 @@ impl Shape {
     match self {
       Self::Indexed => indexed(channels),
       Self::Output(meter) => {
-        let Ok(mut graph) = dynamic(channels, 150, Boost::Disabled, Meter::Unavailable);
+        let Ok(mut graph) = dynamic(channels, Boost::Disabled, GainPath::Output);
         let Ok(()) = true_peak(&mut graph, meter);
 
         Ok(graph)
       }
-      Self::Stream(boost, meter) => dynamic(channels, 55, boost, meter),
+      Self::Stream(boost, meter) => dynamic(channels, boost, GainPath::Stream(meter)),
     }
   }
 }
@@ -220,14 +253,7 @@ fn indexed(channels: u8) -> Result<Graph, Never> {
 }
 
 fn history(graph: &mut Graph) -> Result<(), Never> {
-  let coefficients = RATES
-    .into_iter()
-    .map(|rate| {
-      let decay = (-1.0 / (3.0 * f64::from(rate))).exp();
-      json!({"rate": rate, "b0": 1.0 - decay, "b1": 0, "b2": 0, "a0": 1, "a1": -decay, "a2": 0})
-    })
-    .collect();
-  let Ok(()) = graph.biquad("history", coefficients);
+  let Ok(()) = graph.smooth("history", Duration::from_secs(3));
   let Ok(()) = graph.control(
     "history-floor",
     Plugin::Linear,
@@ -282,11 +308,29 @@ fn gain_floor(graph: &mut Graph, boost: Boost) -> Result<(), Never> {
   Ok(())
 }
 
-fn detector(attack: u32) -> Result<Graph, Never> {
+fn detector(path: GainPath) -> Result<Graph, Never> {
   let mut graph = Graph::default();
   let Ok(()) = graph.node("square", Plugin::Multiply);
-  let Ok(()) = graph.control("attack", Plugin::LowPass, json!({"Freq": attack, "Q": 0.5}));
-  let Ok(()) = graph.control("release", Plugin::LowPass, json!({"Freq": 13, "Q": 0.5}));
+
+  match path {
+    GainPath::Stream(_) => {
+      let Ok(()) = graph.control(
+        "attack",
+        Plugin::LowPass,
+        json!({"Freq": LEVEL_ATTACK_HZ, "Q": 0.5}),
+      );
+      let Ok(()) = graph.control("release", Plugin::LowPass, json!({"Freq": 13, "Q": 0.5}));
+      let Ok(()) = graph.link("square:Out", "attack:In");
+    }
+    GainPath::Output => {
+      let Ok(()) = graph.smooth("mix-power", MIX_ATTACK);
+      let Ok(()) = graph.smooth("attack", MIX_ATTACK);
+      let Ok(()) = graph.smooth("release", MIX_RELEASE);
+      let Ok(()) = graph.link("square:Out", "mix-power:In");
+      let Ok(()) = graph.link("mix-power:Out", "attack:In");
+    }
+  }
+
   let Ok(()) = graph.node("power", Plugin::Maximum);
   let Ok(()) = graph.control(
     "positive",
@@ -299,13 +343,11 @@ fn detector(attack: u32) -> Result<Graph, Never> {
     Plugin::Linear,
     json!({"Mult": "$sustained_limit"}),
   );
-  let Ok(()) = graph.delay("peak-delay");
   let Ok(()) = graph.node("limit", Plugin::Maximum);
   let Ok(()) = graph.node("reciprocal", Plugin::Reciprocal);
   let Ok(()) = graph.control("gain", Plugin::Linear, json!({"Mult": "$ceiling"}));
 
   for (source, target) in [
-    ("square:Out", "attack:In"),
     ("attack:Out", "release:In"),
     ("attack:Out", "power:In 1"),
     ("release:Out", "power:In 2"),
@@ -313,7 +355,6 @@ fn detector(attack: u32) -> Result<Graph, Never> {
     ("positive:Out", "level:In"),
     ("level:Out", "sustained-limit:In"),
     ("sustained-limit:Out", "limit:In 1"),
-    ("peak-delay:Out", "limit:In 2"),
     ("limit:Out", "reciprocal:In"),
     ("reciprocal:Out", "gain:In"),
   ] {
@@ -323,13 +364,27 @@ fn detector(attack: u32) -> Result<Graph, Never> {
   Ok(graph)
 }
 
-fn dynamic(channels: u8, attack: u32, boost: Boost, meter: Meter) -> Result<Graph, Never> {
-  let Ok(mut graph) = detector(attack);
+fn selected_gain(graph: &mut Graph, path: GainPath) -> Result<&'static str, Never> {
+  match path {
+    GainPath::Stream(Meter::Available) => graph.meter("gain:Out"),
+    GainPath::Stream(Meter::Unavailable) => Ok("gain:Out"),
+    GainPath::Output => {
+      let Ok(()) = graph.control(
+        "output-gain",
+        Plugin::Linear,
+        json!({"Mult": "$output_mult", "Add": "$output_add"}),
+      );
+      let Ok(()) = graph.link("gain:Out", "output-gain:In");
+
+      Ok("output-gain:Out")
+    }
+  }
+}
+
+fn dynamic(channels: u8, boost: Boost, path: GainPath) -> Result<Graph, Never> {
+  let Ok(mut graph) = detector(path);
   let Ok(()) = gain_floor(&mut graph, boost);
-  let Ok(gain) = match meter {
-    Meter::Available => graph.meter("gain:Out"),
-    Meter::Unavailable => Ok("gain:Out"),
-  };
+  let Ok(gain) = selected_gain(&mut graph, path);
   let mut magnitudes = Vec::new();
 
   for channel in 1..=channels {
@@ -343,11 +398,18 @@ fn dynamic(channels: u8, attack: u32, boost: Boost, meter: Meter) -> Result<Grap
       json!({"Min": -HEADROOM, "Max": HEADROOM}),
     );
     let Ok(()) = graph.node(&magnitude, Plugin::Abs);
-    let Ok(()) = graph.delay(&delay);
     let Ok(()) = graph.node(&mixed, Plugin::Multiply);
     let Ok(()) = graph.link(format!("{sample}:Out"), format!("{magnitude}:In"));
-    let Ok(()) = graph.link(format!("{sample}:Out"), format!("{delay}:In"));
-    let Ok(()) = graph.link(format!("{delay}:Out"), format!("{mixed}:In 1"));
+    let source = match path {
+      GainPath::Stream(_) => {
+        let Ok(()) = graph.delay(&delay, STREAM_LOOKAHEAD);
+        let Ok(()) = graph.link(format!("{sample}:Out"), format!("{delay}:In"));
+
+        format!("{delay}:Out")
+      }
+      GainPath::Output => format!("{sample}:Out"),
+    };
+    let Ok(()) = graph.link(source, format!("{mixed}:In 1"));
     let Ok(()) = graph.link(gain, format!("{mixed}:In 2"));
     magnitudes.push(format!("{magnitude}:Out"));
     graph.inputs.push(format!("{sample}:In"));
@@ -356,17 +418,24 @@ fn dynamic(channels: u8, attack: u32, boost: Boost, meter: Meter) -> Result<Grap
 
   let Ok(maximum) = graph.greatest("maximum", &magnitudes);
 
-  for port in ["square:In 1", "square:In 2", "peak-delay:In"] {
+  for port in ["square:In 1", "square:In 2"] {
     let Ok(()) = graph.link(maximum.as_str(), port);
+  }
+
+  match path {
+    GainPath::Stream(_) => {
+      let Ok(()) = graph.delay("peak-delay", STREAM_LOOKAHEAD);
+      let Ok(()) = graph.link(maximum.as_str(), "peak-delay:In");
+      let Ok(()) = graph.link("peak-delay:Out", "limit:In 2");
+    }
+    GainPath::Output => {}
   }
 
   Ok(graph)
 }
 
-fn interpolation_weights() -> Result<[f64; 12], Never> {
-  let mut weights = [0.0_f64; 12];
-
-  for phase in 0_u32..4 {
+fn interpolation_weights() -> Result<[[f64; 12]; 4], Never> {
+  Ok([0_u32, 1, 2, 3].map(|phase| {
     let taps = std::array::from_fn::<_, 12, _>(|tap| {
       let Ok(position) = console_core_number_conversion::wrapped::<_, u32>(tap);
       let sample = f64::from(position);
@@ -379,60 +448,79 @@ fn interpolation_weights() -> Result<[f64; 12], Never> {
       (0.42 - 0.5 * angle.cos() + 0.08 * (2.0 * angle).cos()) * sinc
     });
     let sum: f64 = taps.iter().sum();
+    taps.map(|tap| (tap / sum).abs())
+  }))
+}
 
-    for (weight, tap) in weights.iter_mut().zip(taps) {
-      *weight = weight.max((tap / sum).abs());
-    }
+fn bound_phase(
+  graph: &mut Graph,
+  name: &str,
+  ages: &[String],
+  &[a, b, c, d, e, f, g, h, i, j, k, l]: &[f64; 12],
+) -> Result<String, Never> {
+  let sum = format!("{name}-sum");
+  let Ok(()) = graph.node(&sum, Plugin::Mixer);
+  let pairs = [[a, b], [c, d], [e, f], [g, h], [i, j], [k, l]];
+
+  for (pair, (age, [first, second])) in (1_u32..).zip(ages.iter().zip(pairs)) {
+    let Ok(contribution) = graph.fir(format!("{name}-fir-{pair}"), age, [first, second, 0.0]);
+    let Ok(()) = graph.link(contribution, format!("{sum}:In {pair}"));
   }
 
-  Ok(weights)
+  Ok(format!("{sum}:Out"))
 }
 
 fn bound_channel(
   graph: &mut Graph,
   signal: &str,
   channel: u32,
-  weights: &[[f64; 2]; 6],
+  weights: &[[f64; 12]; 4],
 ) -> Result<(String, String), Never> {
   let prefix = format!("true-peak-{channel}");
   let absolute = format!("{prefix}-abs");
-  let sum = format!("{prefix}-sum");
   let Ok(()) = graph.node(&absolute, Plugin::Abs);
-  let Ok(()) = graph.node(&sum, Plugin::Mixer);
   let Ok(()) = graph.link(signal, format!("{absolute}:In"));
   let mut age = format!("{absolute}:Out");
   let mut sample = signal.to_owned();
+  let mut ages = vec![age.clone()];
 
-  for (pair, &[first, second]) in (1_u32..=6).zip(weights) {
-    let Ok(contribution) = graph.fir(format!("{prefix}-fir-{pair}"), &age, [first, second, 0.0]);
-    let Ok(()) = graph.link(contribution, format!("{sum}:In {pair}"));
-
-    match pair.cmp(&6) {
-      Ordering::Less => {
-        let Ok(next) = graph.fir(format!("{prefix}-abs-delay-{pair}"), &age, [0.0, 0.0, 1.0]);
-        let Ok(delayed) = graph.fir(format!("{prefix}-delay-{pair}"), &sample, [0.0, 0.0, 1.0]);
-        age = next;
-        sample = delayed;
-      }
-      Ordering::Equal | Ordering::Greater => {}
-    }
+  for pair in 1_u32..=5 {
+    let Ok(next) = graph.fir(format!("{prefix}-abs-delay-{pair}"), &age, [0.0, 0.0, 1.0]);
+    let Ok(delayed) = graph.fir(format!("{prefix}-delay-{pair}"), &sample, [0.0, 0.0, 1.0]);
+    age = next;
+    sample = delayed;
+    ages.push(age.clone());
   }
 
+  let [whole, quarter, half, three_quarters] = weights;
+  let phases = [(0_u32, whole), (1, quarter), (2, half), (3, three_quarters)];
+  let mut bounds = [const { String::new() }; 4];
+
+  for (bound, (phase, phase_weights)) in bounds.iter_mut().zip(phases) {
+    let Ok(output) = bound_phase(
+      graph,
+      &format!("{prefix}-phase-{phase}"),
+      &ages,
+      phase_weights,
+    );
+    *bound = output;
+  }
+
+  let Ok(bound) = graph.greatest(&format!("{prefix}-phases"), &bounds);
   let Ok(delayed) = graph.fir(format!("{prefix}-last"), &sample, [0.0, 1.0, 0.0]);
 
-  Ok((format!("{sum}:Out"), delayed))
+  Ok((bound, delayed))
 }
 
 fn true_peak(graph: &mut Graph, meter: Meter) -> Result<(), Never> {
   let Ok(weights) = interpolation_weights();
-  let [a, b, c, d, e, f, g, h, i, j, k, l] = weights;
-  let pairs = [[a, b], [c, d], [e, f], [g, h], [i, j], [k, l]];
   let signals = std::mem::take(&mut graph.outputs);
   let mut bounds = Vec::new();
   let mut delayed = Vec::new();
 
   for (channel, signal) in (1_u32..).zip(signals) {
-    let Ok((bound, sample)) = bound_channel(graph, &signal, channel, &pairs);
+    let Ok(tone) = equalized(graph, signal, channel);
+    let Ok((bound, sample)) = bound_channel(graph, &tone, channel, &weights);
     bounds.push(bound);
     delayed.push(sample);
   }
@@ -461,12 +549,20 @@ fn true_peak(graph: &mut Graph, meter: Meter) -> Result<(), Never> {
   let Ok(()) = graph.link(bound, "true-peak-floor:In");
   let Ok(()) = graph.link("true-peak-floor:Out", "true-peak-recip:In");
   let Ok(()) = graph.link("true-peak-recip:Out", "true-peak-gain:In");
+  let Ok(()) = graph.delay("true-peak-gain-delay", PEAK_LOOKAHEAD);
+  graph.nodes.push(json!({
+    "type": "ladspa", "plugin": "console-peak-gain",
+    "label": "console_peak_gain", "name": "true-peak-envelope",
+  }));
+  let Ok(()) = graph.link("true-peak-gain:Out", "true-peak-envelope:Limit");
+  let Ok(()) = graph.link("true-peak-gain:Out", "true-peak-gain-delay:In");
+  let Ok(()) = graph.link("true-peak-gain-delay:Out", "true-peak-envelope:Bound");
 
   match meter {
     Meter::Available => {
       let Ok(()) = graph.node("combined-gain", Plugin::Multiply);
-      let Ok(()) = graph.link("gain:Out", "combined-gain:In 1");
-      let Ok(()) = graph.link("true-peak-gain:Out", "combined-gain:In 2");
+      let Ok(()) = graph.link("output-gain:Out", "combined-gain:In 1");
+      let Ok(()) = graph.link("true-peak-envelope:Gain", "combined-gain:In 2");
       let Ok(_mixed) = graph.meter("combined-gain:Out");
     }
     Meter::Unavailable => {}
@@ -474,13 +570,35 @@ fn true_peak(graph: &mut Graph, meter: Meter) -> Result<(), Never> {
 
   for (channel, sample) in (1_u32..).zip(delayed) {
     let output = format!("true-peak-output-{channel}");
+    let lookahead = format!("true-peak-lookahead-{channel}");
     let Ok(()) = graph.node(&output, Plugin::Multiply);
-    let Ok(()) = graph.link(sample, format!("{output}:In 1"));
-    let Ok(()) = graph.link("true-peak-gain:Out", format!("{output}:In 2"));
+    let Ok(()) = graph.delay(&lookahead, PEAK_LOOKAHEAD);
+    let Ok(()) = graph.link(sample, format!("{lookahead}:In"));
+    let Ok(()) = graph.link(format!("{lookahead}:Out"), format!("{output}:In 1"));
+    let Ok(()) = graph.link("true-peak-envelope:Gain", format!("{output}:In 2"));
     graph.outputs.push(format!("{output}:Out"));
   }
 
   Ok(())
+}
+
+fn equalized(graph: &mut Graph, mut source: String, channel: u32) -> Result<String, Never> {
+  for (band, filter, frequency) in [
+    ("bass", Plugin::LowShelf, 120),
+    ("mid", Plugin::Peaking, 1000),
+    ("treble", Plugin::HighShelf, 6000),
+  ] {
+    let node = format!("eq-{band}-{channel}");
+    let Ok(()) = graph.control(
+      &node,
+      filter,
+      json!({"Freq": frequency, "Q": 0.707, "Gain": format!("${band}_gain")}),
+    );
+    let Ok(()) = graph.link(source, format!("{node}:In"));
+    source = format!("{node}:Out");
+  }
+
+  Ok(source)
 }
 
 const SHAPES: [(&str, Shape); 7] = [
@@ -500,6 +618,7 @@ const SHAPES: [(&str, Shape); 7] = [
 ];
 
 fn install_templates() -> io::Result<()> {
+  console_sound_effects::gain::prepare_peak_smoothing()?;
   let Ok(state) = Base::State.user();
   let base = state.ok_or(io::ErrorKind::NotFound)?;
   let wireplumber = base.join("wireplumber");
@@ -525,7 +644,7 @@ fn install_templates() -> io::Result<()> {
   )
 )]
 fn channel_templates(state: &Path, channels: u8) -> io::Result<()> {
-  let name = format!("console-playback-graphs-v1-{channels}");
+  let name = format!("console-playback-graphs-v2-{channels}");
   let mut data = Vec::new();
   writeln!(data, "[{name}]")?;
 

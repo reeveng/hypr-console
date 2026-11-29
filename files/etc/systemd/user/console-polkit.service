@@ -8,8 +8,9 @@ Type=simple
 # agent running, installing something is not a wrong password, it is nothing at
 # all: the button does nothing and there is no way to find out why.
 #
-# The KDE one because Qt on this machine is already dressed in the palette by
-# kdeglobals, so the box comes out in the same colors as everything else.
+# This Qt service reads Console's palette through KDE's platform theme.
+Environment=QT_QPA_PLATFORMTHEME=kde
+Environment=XDG_CONFIG_DIRS=%h/.config/console:/etc/xdg
 ExecStart=/usr/lib/polkit-kde-authentication-agent-1
 ExecStopPost=-/usr/local/bin/console-report-crash %n
 Restart=always

@@ -3,7 +3,8 @@ use std::path::PathBuf;
 
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
-use rustix::fs::{FileType, Mode, OFlags, ResolveFlags, fstat, open, openat2};
+use rustix::fs::{FileType, Mode, OFlags, ResolveFlags, fstat, open, openat, openat2};
+use rustix::io::Errno;
 
 pub const PAM_DIRECTORY: &str = "/etc/console-auth";
 
@@ -40,24 +41,36 @@ impl PamService {
     Ok(match self.configured_type() {
       Ok(FileType::RegularFile) => Availability::Available,
       Ok(_) => Availability::Unavailable,
-      Err(_inaccessible_or_absent) => Availability::Unavailable,
+      Err(Errno::NOENT) => Availability::Unavailable,
+      Err(fault) => {
+        let Ok(name) = self.name();
+        console_core_logging::warn!("cannot open PAM service {name}: {fault}");
+        Availability::Unavailable
+      }
     })
   }
 
-  fn configured_type(self) -> io::Result<FileType> {
+  fn configured_type(self) -> rustix::io::Result<FileType> {
     let rules = open(
       PAM_DIRECTORY,
       OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
       Mode::empty(),
     )?;
     let Ok(name) = self.name();
-    let file = openat2(
+    let flags = OFlags::PATH | OFlags::CLOEXEC;
+    let opened = openat2(
       &rules,
       name,
-      OFlags::PATH | OFlags::CLOEXEC,
+      flags,
       Mode::empty(),
       ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS,
-    )?;
+    );
+    let config = match opened {
+      Ok(file) => Ok(file),
+      Err(Errno::NOSYS) => openat(&rules, name, flags | OFlags::NOFOLLOW, Mode::empty()),
+      Err(fault) => Err(fault),
+    };
+    let file = config?;
     let metadata = fstat(&file)?;
     Ok(FileType::from_raw_mode(metadata.st_mode))
   }

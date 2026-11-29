@@ -34,7 +34,7 @@ use console_login_pattern::{DOTS, LOGIN, LOGIN_SIZE, ROOM, Target, dot};
 use console_screen::DRAWN_AT;
 use console_status_bar::showing::{self, Rendered};
 
-use crate::greeting::{FINGERPRINT_BUTTON, FINGERPRINT_SIZE, Fingerprint};
+use crate::greeting::{FINGERPRINT_BUTTON, FINGERPRINT_SIZE, Fingerprint, FingerprintFocus};
 
 use crate::greeting::{GreeterState, Greeting, Status};
 
@@ -292,10 +292,12 @@ pub fn under_the_bar(
   canvas: Size<u32>,
   button: &str,
 ) -> Result<Vec<Shape>, Never> {
-  let focus = match (state.bar.focus, state.fingerprint_focused) {
+  let focus = match (state.bar.focus, state.fingerprint_focus) {
     (Some(_), _) => RingFocus::Bar,
-    (None, true) => RingFocus::Fingerprint,
-    (None, false) => RingFocus::Pattern(state.greeting.pattern.at),
+    (None, FingerprintFocus::Focused) => RingFocus::Fingerprint,
+    (None, FingerprintFocus::Initial | FingerprintFocus::Elsewhere) => {
+      RingFocus::Pattern(state.greeting.pattern.at)
+    }
   };
 
   ring(
@@ -455,8 +457,8 @@ fn ring(
   let fingerprint_label = match fingerprint {
     Fingerprint::Hidden => None,
     Fingerprint::Available => Some("Use fingerprint"),
-    Fingerprint::Scanning => Some("Touch fingerprint reader"),
-    Fingerprint::Retry => Some("Retry fingerprint"),
+    Fingerprint::Scanning => Some("Touch the fingerprint reader"),
+    Fingerprint::Retry => Some("Try fingerprint again"),
   };
 
   match fingerprint_label {
@@ -659,7 +661,7 @@ mod tests {
         ..LockScreenBar::default()
       },
       fingerprint: Fingerprint::Hidden,
-      fingerprint_focused: false,
+      fingerprint_focus: FingerprintFocus::Initial,
     })
   }
 

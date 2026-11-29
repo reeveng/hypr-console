@@ -100,7 +100,7 @@ struct PasswordAttempt {
 
 pub struct Unlock {
   method: Method,
-  preferred: Method,
+  preferred: Option<Method>,
   interaction: Interaction,
   fingerprint: Option<Verifier>,
   pattern_ready: Availability,
@@ -115,7 +115,7 @@ pub struct Unlock {
 impl Unlock {
   #[must_use]
   fn new(
-    preferred: Method,
+    preferred: Option<Method>,
     pattern_ready: Availability,
     password_ready: Availability,
     fingerprint: Option<Verifier>,
@@ -133,18 +133,15 @@ impl Unlock {
       fingerprint_feedback: FingerprintFeedback::Scan,
       verification_feedback: None,
     };
-    let Ok(first) = unlock.first_method();
-    unlock.method = match unlock.availability(preferred) {
-      Ok(Availability::Available) => preferred,
-      Ok(Availability::Unavailable) => match first {
-        Some(available) => available,
-        None => Method::Pattern,
-      },
+    let Ok(opening) = opening_method(preferred, |method| unlock.availability(method));
+    unlock.method = match opening {
+      Some(method) => method,
+      None => Method::Pattern,
     };
     Ok(unlock)
   }
 
-  pub fn prepare(preferred: Method, pattern: Availability) -> Result<Self, Never> {
+  pub fn prepare(preferred: Option<Method>, pattern: Availability) -> Result<Self, Never> {
     let Ok((password, fingerprint)) = crate::preparation::check(pattern);
     Self::new(preferred, pattern, password, fingerprint)
   }
@@ -191,12 +188,17 @@ impl Unlock {
 
     match fingerprint_result {
       Some(Event::Accepted) => return Ok(Confirmation::Accepted),
-      Some(Event::Available) => match (self.preferred, self.interaction) {
-        (Method::Fingerprint, Interaction::Waiting) => {
-          let Ok(()) = self.select(Method::Fingerprint);
+      Some(Event::Available) => {
+        let Ok(opening) = opening_method(self.preferred, |method| self.availability(method));
+
+        match (opening, self.interaction) {
+          (Some(Method::Fingerprint), Interaction::Waiting) => {
+            let Ok(()) = self.select(Method::Fingerprint);
+          }
+          (Some(Method::Pattern | Method::Password) | None, _)
+          | (Some(Method::Fingerprint), Interaction::Received) => {}
         }
-        _ => {}
-      },
+      }
       Some(Event::Refused) => self.fingerprint_feedback = FingerprintFeedback::Retry,
       None => {}
     }
@@ -461,13 +463,9 @@ impl Unlock {
       None => None,
     };
 
-    for method in first_tab.into_iter().chain(available) {
-      let x = match method {
-        Method::Pattern => 13,
-        Method::Fingerprint => 13_i32.saturating_add(TAB_GAP),
-        Method::Password => 13_i32.saturating_add(TAB_GAP.saturating_mul(2)),
-      };
+    let positions = (0_i32..).map(|slot| 13_i32.saturating_add(TAB_GAP.saturating_mul(slot)));
 
+    for (method, x) in first_tab.into_iter().chain(available).zip(positions) {
       let Ok(label) = method.label();
       let Ok(tab) = button(
         Point { x, y: TABS_Y },
@@ -482,13 +480,11 @@ impl Unlock {
       Method::Pattern => {}
       Method::Fingerprint => {
         let label = match self.fingerprint_feedback {
-          FingerprintFeedback::Retry => "Retry fingerprint",
-          FingerprintFeedback::Scan => "Scan fingerprint",
+          FingerprintFeedback::Retry => "Try fingerprint again",
+          FingerprintFeedback::Scan => "Touch the fingerprint reader",
         };
-        buttons.push({
-          let Ok(explicit_value) = button(Point { x: 110, y: 260 }, 220, label, Action::Scan);
-          explicit_value
-        });
+        let Ok(scanner) = button(Point { x: 70, y: 224 }, 300, label, Action::Scan);
+        buttons.push(scanner);
       }
       Method::Password => {
         let Ok(()) = self.keyboard_buttons(&mut buttons);
@@ -553,32 +549,24 @@ impl Unlock {
     let Ok(buttons) = self.buttons();
 
     for button in buttons {
-      let style = match matches!(button.action, Action::Select(method) if method == self.method)
-        .then_some(())
-      {
-        Some(()) => PanelStyle::Highlighted,
-        None => PanelStyle::Ordinary,
+      let style = match button.action {
+        Action::Select(method) => match (method == self.method).then_some(()) {
+          Some(()) => PanelStyle::Highlighted,
+          None => PanelStyle::Ordinary,
+        },
+        Action::Scan => PanelStyle::Highlighted,
+        Action::Type(_)
+        | Action::Shift
+        | Action::Symbols
+        | Action::Erase
+        | Action::EraseWord
+        | Action::Submit => PanelStyle::Ordinary,
       };
       let Ok(()) = panel(canvas, wearing, button.bounds, style, button.label, shapes);
     }
 
     match self.method {
-      Method::Pattern => {}
-      Method::Fingerprint => {
-        let feedback = match self.fingerprint_feedback {
-          FingerprintFeedback::Retry => "Fingerprint was not verified",
-          FingerprintFeedback::Scan => "Touch or swipe the fingerprint reader",
-        };
-        let Ok(bounds) = rectangle(Point { x: 0, y: 198 }, 440);
-        let Ok(()) = panel(
-          canvas,
-          wearing,
-          bounds,
-          PanelStyle::Ordinary,
-          feedback,
-          shapes,
-        );
-      }
+      Method::Pattern | Method::Fingerprint => {}
       Method::Password => {
         let label = match &self.check {
           Some(PasswordAttempt {
@@ -620,14 +608,49 @@ impl Unlock {
   }
 }
 
+fn opening_method(
+  preferred: Option<Method>,
+  availability: impl Fn(Method) -> Result<Availability, Never>,
+) -> Result<Option<Method>, Never> {
+  Ok(
+    preferred
+      .into_iter()
+      .chain(Method::ALL)
+      .find(|method| availability(*method) == Ok(Availability::Available)),
+  )
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
 
   #[test]
+  fn automatic_unlock_starts_with_fingerprint_and_honors_an_available_preference() {
+    let available = |_| Ok(Availability::Available);
+    assert_eq!(
+      opening_method(None, available),
+      Ok(Some(Method::Fingerprint))
+    );
+    assert_eq!(
+      opening_method(Some(Method::Password), available),
+      Ok(Some(Method::Password))
+    );
+    let password_missing = |method| {
+      Ok(match method {
+        Method::Fingerprint | Method::Pattern => Availability::Available,
+        Method::Password => Availability::Unavailable,
+      })
+    };
+    assert_eq!(
+      opening_method(Some(Method::Password), password_missing),
+      Ok(Some(Method::Fingerprint))
+    );
+  }
+
+  #[test]
   fn method_tabs_appear_only_when_there_is_a_choice() {
     let Ok(mut screen) = Unlock::new(
-      Method::Pattern,
+      None,
       Availability::Available,
       Availability::Unavailable,
       None,
@@ -655,7 +678,7 @@ mod tests {
   #[test]
   fn an_unavailable_fingerprint_preference_starts_on_pattern() {
     let Ok(screen) = Unlock::new(
-      Method::Fingerprint,
+      Some(Method::Fingerprint),
       Availability::Available,
       Availability::Unavailable,
       None,
@@ -674,7 +697,7 @@ mod tests {
   #[test]
   fn switching_methods_clears_the_pending_password() {
     let Ok(mut screen) = Unlock::new(
-      Method::Pattern,
+      Some(Method::Pattern),
       Availability::Available,
       Availability::Available,
       None,
@@ -719,7 +742,7 @@ mod tests {
   #[test]
   fn a_password_can_be_the_only_available_method() {
     let Ok(mut screen) = Unlock::new(
-      Method::Fingerprint,
+      Some(Method::Fingerprint),
       Availability::Unavailable,
       Availability::Available,
       None,

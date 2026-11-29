@@ -42,7 +42,14 @@ pub struct GreeterState {
   pub greeting: Greeting,
   pub bar: LockScreenBar,
   pub fingerprint: Fingerprint,
-  pub fingerprint_focused: bool,
+  pub fingerprint_focus: FingerprintFocus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FingerprintFocus {
+  Initial,
+  Elsewhere,
+  Focused,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -73,7 +80,7 @@ impl GreeterState {
 }
 
 pub const FINGERPRINT_SIZE: Size<u32> = Size {
-  width: 278,
+  width: 300,
   height: 54,
 };
 
@@ -140,7 +147,7 @@ impl Machine for Greeter {
       },
       bar: LockScreenBar::default(),
       fingerprint: Fingerprint::Hidden,
-      fingerprint_focused: false,
+      fingerprint_focus: FingerprintFocus::Initial,
     })
   }
 
@@ -187,7 +194,7 @@ fn on_touch(
   let mut touching = match touch {
     Touch::Down(at) => {
       let Ok(mut dismissed) = barred(state, LockScreenBarEvent::Dismissed, effects);
-      dismissed.fingerprint_focused = false;
+      dismissed.fingerprint_focus = FingerprintFocus::Elsewhere;
       let Ok(hit) = fingerprint_hit(at);
 
       match (dismissed.fingerprint, hit) {
@@ -195,6 +202,7 @@ fn on_touch(
           Fingerprint::Available | Fingerprint::Scanning | Fingerprint::Retry,
           FingerprintHit::Inside,
         ) => {
+          dismissed.fingerprint_focus = FingerprintFocus::Focused;
           return scan(dismissed, effects);
         }
         (Fingerprint::Hidden, _) | (_, FingerprintHit::Outside) => dismissed,
@@ -210,10 +218,17 @@ fn on_touch(
 }
 
 fn barred(
-  state: GreeterState,
+  mut state: GreeterState,
   asked: LockScreenBarEvent,
   effects: &mut Effects,
 ) -> Result<GreeterState, Never> {
+  match (&asked, state.fingerprint_focus) {
+    (LockScreenBarEvent::Tapped(_), FingerprintFocus::Initial) => {
+      state.fingerprint_focus = FingerprintFocus::Elsewhere;
+    }
+    _ => {}
+  }
+
   let Ok(Transition {
     state: bar,
     effects: wanted,
@@ -227,37 +242,49 @@ fn barred(
 }
 
 fn on_pad(
-  state: GreeterState,
+  mut state: GreeterState,
   press: ButtonPress,
   effects: &mut Effects,
 ) -> Result<GreeterState, Never> {
+  state.fingerprint_focus = match state.fingerprint_focus {
+    FingerprintFocus::Initial | FingerprintFocus::Elsewhere => FingerprintFocus::Elsewhere,
+    FingerprintFocus::Focused => FingerprintFocus::Focused,
+  };
   let Ok(pattern_focus) = state.pattern_focus();
 
   match (
     state.bar.focus,
-    state.fingerprint_focused,
+    state.fingerprint_focus,
     press,
     pattern_focus,
     state.fingerprint,
   ) {
     (Some(_), _, _, _, _) => barred(state, LockScreenBarEvent::Pressed(press), effects),
-    (None, true, ButtonPress::Choose, _, _) => scan(state, effects),
-    (None, true, ButtonPress::Up | ButtonPress::Back, _, _) => Ok(GreeterState {
-      fingerprint_focused: false,
-      ..state
-    }),
-    (None, true, ButtonPress::Left | ButtonPress::Right | ButtonPress::Down, _, _) => Ok(state),
+    (None, FingerprintFocus::Focused, ButtonPress::Choose, _, _) => scan(state, effects),
+    (None, FingerprintFocus::Focused, ButtonPress::Up | ButtonPress::Back, _, _) => {
+      Ok(GreeterState {
+        fingerprint_focus: FingerprintFocus::Elsewhere,
+        ..state
+      })
+    }
     (
       None,
-      false,
+      FingerprintFocus::Focused,
+      ButtonPress::Left | ButtonPress::Right | ButtonPress::Down,
+      _,
+      _,
+    ) => Ok(state),
+    (
+      None,
+      FingerprintFocus::Initial | FingerprintFocus::Elsewhere,
       ButtonPress::Down,
       PatternFocus::Submit,
       Fingerprint::Available | Fingerprint::Scanning | Fingerprint::Retry,
     ) => Ok(GreeterState {
-      fingerprint_focused: true,
+      fingerprint_focus: FingerprintFocus::Focused,
       ..state
     }),
-    (None, false, ButtonPress::Up, _, _) => {
+    (None, FingerprintFocus::Initial | FingerprintFocus::Elsewhere, ButtonPress::Up, _, _) => {
       let Ok(pattern) = state.greeting.pattern.moved(Direction::Up);
 
       match ::core::primitive::bool::then_some(pattern.at == state.greeting.pattern.at, ()) {
@@ -273,7 +300,7 @@ fn on_pad(
     }
     (
       None,
-      false,
+      FingerprintFocus::Initial | FingerprintFocus::Elsewhere,
       ButtonPress::Down
       | ButtonPress::Left
       | ButtonPress::Right
@@ -394,10 +421,23 @@ fn on_reply(
       },
       ..state
     }),
-    ToGreeter::FingerprintAvailable => Ok(GreeterState {
-      fingerprint: Fingerprint::Available,
-      ..state
-    }),
+    ToGreeter::FingerprintAvailable => match (state.fingerprint, state.fingerprint_focus) {
+      (Fingerprint::Hidden, FingerprintFocus::Initial) => scan(
+        GreeterState {
+          fingerprint: Fingerprint::Available,
+          fingerprint_focus: FingerprintFocus::Focused,
+          ..state
+        },
+        effects,
+      ),
+      (Fingerprint::Hidden, FingerprintFocus::Elsewhere | FingerprintFocus::Focused) => {
+        Ok(GreeterState {
+          fingerprint: Fingerprint::Available,
+          ..state
+        })
+      }
+      (Fingerprint::Available | Fingerprint::Scanning | Fingerprint::Retry, _) => Ok(state),
+    },
     ToGreeter::FingerprintFailed => Ok(GreeterState {
       fingerprint: Fingerprint::Retry,
       ..state
@@ -483,7 +523,7 @@ mod tests {
       },
       bar: LockScreenBar::default(),
       fingerprint: Fingerprint::Hidden,
-      fingerprint_focused: false,
+      fingerprint_focus: FingerprintFocus::Elsewhere,
     };
     let Ok(events) = press_events(&[ButtonPress::Up, ButtonPress::Choose]);
     let Ok(trace) = run_from::<Greeter>(checking.clone(), &events);
@@ -510,6 +550,7 @@ mod tests {
     let Ok(effects_2) = retried.effects();
 
     assert_eq!(retried.state.fingerprint, Fingerprint::Retry);
+    assert_eq!(retried.state.fingerprint_focus, FingerprintFocus::Elsewhere);
     assert_eq!(retried.state.greeting.status, Status::Checking);
     assert_eq!(
       effects_2,
@@ -518,6 +559,37 @@ mod tests {
         Effect::Custom(GreeterEffect::Send(FromGreeter::Login("a".to_owned()))),
       ]
     );
+  }
+
+  #[test]
+  fn an_idle_greeter_focuses_and_starts_fingerprint_as_soon_as_it_is_available() {
+    let available = Event::Custom(GreeterEvent::Received(ToGreeter::FingerprintAvailable));
+    let Ok(trace) = run::<Greeter>(&Status::Waiting, &[available.clone(), available]);
+    let Ok(effects) = trace.effects();
+
+    assert_eq!(trace.state.fingerprint_focus, FingerprintFocus::Focused);
+    assert_eq!(trace.state.fingerprint, Fingerprint::Scanning);
+    assert_eq!(
+      effects,
+      vec![Effect::Custom(GreeterEffect::Send(
+        FromGreeter::Fingerprint
+      ))]
+    );
+  }
+
+  #[test]
+  fn late_fingerprint_availability_does_not_interrupt_a_pattern_in_progress() {
+    let events = [
+      Event::Custom(GreeterEvent::Pressed(ButtonPress::Choose)),
+      Event::Custom(GreeterEvent::Received(ToGreeter::FingerprintAvailable)),
+    ];
+    let Ok(trace) = run::<Greeter>(&Status::Waiting, &events);
+    let Ok(effects) = trace.effects();
+
+    assert_eq!(trace.state.fingerprint_focus, FingerprintFocus::Elsewhere);
+    assert_eq!(trace.state.fingerprint, Fingerprint::Available);
+    assert_eq!(trace.state.greeting.pattern.path, vec![0]);
+    assert!(effects.is_empty());
   }
 
   #[test]
@@ -533,7 +605,7 @@ mod tests {
       },
       bar: LockScreenBar::default(),
       fingerprint: Fingerprint::Hidden,
-      fingerprint_focused: false,
+      fingerprint_focus: FingerprintFocus::Elsewhere,
     };
     let events = [Event::Custom(GreeterEvent::Received(ToGreeter::Failed(
       String::from("no"),
@@ -564,7 +636,7 @@ mod tests {
       },
       bar: LockScreenBar::default(),
       fingerprint: Fingerprint::Hidden,
-      fingerprint_focused: false,
+      fingerprint_focus: FingerprintFocus::Elsewhere,
     };
     let Ok(trace) = run_from::<Greeter>(
       checking,

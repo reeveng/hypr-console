@@ -15,6 +15,7 @@ use console_core_number_conversion::{fitted, index, narrow_f32};
 use console_waiting::{Outcome, Ready, Schedule};
 
 const RATE: u32 = 48_000;
+const BASS_RADIANS_PER_SECOND: f64 = std::f64::consts::TAU * 60.0;
 const SEGMENT: u32 = RATE.wrapping_mul(3).wrapping_div(5);
 const FRAME_BYTES: u32 = 8;
 const SILENCE: f64 = 0.0;
@@ -22,6 +23,7 @@ const SOFT: f64 = 0.0005;
 const NORMAL: f64 = 0.018;
 const LOUD: f64 = 0.25;
 const FLOOR: f64 = 0.00005;
+const REFERENCE_RMS: f64 = 0.01596358;
 const MIX_CEILING: f64 = 0.05682;
 const LEVELS: [f64; 14] = [
   NORMAL, SILENCE, LOUD, SILENCE, SOFT, SILENCE, NORMAL, LOUD, SOFT, LOUD, NORMAL, SOFT, SILENCE,
@@ -43,6 +45,7 @@ const AUDIO: [&str; 9] = [
 enum Leveling {
   Enabled,
   Disabled,
+  Night,
 }
 
 #[derive(Clone, Copy)]
@@ -52,11 +55,18 @@ enum Transient {
 }
 
 #[derive(Clone, Copy)]
+enum Signal {
+  Noise,
+  BassTone,
+}
+
+#[derive(Clone, Copy)]
 struct Playback<'a> {
   properties: &'a str,
   transients: &'a [Range<u32>],
   leveling: Leveling,
   transient: Transient,
+  signal: Signal,
 }
 
 impl Playback<'_> {
@@ -65,6 +75,7 @@ impl Playback<'_> {
     transients: &[],
     leveling: Leveling::Enabled,
     transient: Transient::Noise,
+    signal: Signal::Noise,
   };
 }
 
@@ -278,7 +289,15 @@ fn noise() -> Result<Vec<f64>, Never> {
 }
 
 fn fixture(levels: &[f64], variant: Playback<'_>) -> Result<Vec<u8>, Never> {
-  let Ok(samples) = noise();
+  let samples = match variant.signal {
+    Signal::Noise => {
+      let Ok(samples) = noise();
+      samples
+    }
+    Signal::BassTone => (0..SEGMENT)
+      .map(|frame| (BASS_RADIANS_PER_SECOND * f64::from(frame) / f64::from(RATE)).sin())
+      .collect(),
+  };
   let power = samples.iter().map(|sample| sample * sample).sum::<f64>();
   let rms = (power / f64::from(SEGMENT)).sqrt();
   let impulses: BTreeSet<_> = variant.transients.iter().cloned().flatten().collect();
@@ -335,20 +354,14 @@ fn prepare(session: &mut Session, leveling: Leveling) -> io::Result<()> {
     session.linked("console.balance.")
   })?;
 
-  match leveling {
-    Leveling::Enabled => Ok(()),
-    Leveling::Disabled => {
-      let Ok(mut control) = session.command("wpctl");
-      let changed = control
-        .args([
-          "settings",
-          "console.balanced-playback.automatic-leveling",
-          "false",
-        ])
-        .output()?;
-      command_succeeded(changed)
-    }
-  }
+  let (setting, value) = match leveling {
+    Leveling::Enabled => return Ok(()),
+    Leveling::Disabled => ("console.balanced-playback.automatic-leveling", "false"),
+    Leveling::Night => ("console.balanced-playback.night-mode", "true"),
+  };
+  let Ok(mut control) = session.command("wpctl");
+  let changed = control.args(["settings", setting, value]).output()?;
+  command_succeeded(changed)
 }
 
 fn record(session: &mut Session, levels: &[f64], playback: Playback<'_>) -> io::Result<Vec<u8>> {
@@ -512,6 +525,54 @@ fn output_bounds_inter_sample_peaks_with_leveling_disabled() -> io::Result<()> {
     peak <= MIX_CEILING + 0.001,
     "inter-sample peak reached {peak}"
   );
+
+  Ok(())
+}
+
+#[test]
+#[ignore = "starts private WirePlumber and PipeWire sessions on a Linux host"]
+fn sustained_bass_stays_clean_through_the_playback_filters() -> io::Result<()> {
+  for (name, leveling) in [
+    ("bass-output", Leveling::Disabled),
+    ("bass-leveled", Leveling::Enabled),
+  ] {
+    let samples = monitored(
+      name,
+      &[LOUD, LOUD],
+      Playback {
+        leveling,
+        signal: Signal::BassTone,
+        ..Playback::DEFAULT
+      },
+    )?;
+    let settled = frame_range(&samples, SEGMENT..SEGMENT.saturating_mul(2))?;
+    let amplitudes = [1_u32, 2, 3, 4, 5, 6, 7].map(|harmonic| {
+      let (sine, cosine) =
+        (0_u32..)
+          .zip(settled)
+          .fold((0.0, 0.0), |(sine, cosine), (frame, &(left, _))| {
+            let phase =
+              BASS_RADIANS_PER_SECOND * f64::from(harmonic) * f64::from(frame) / f64::from(RATE);
+            (sine + left * phase.sin(), cosine + left * phase.cos())
+          });
+      sine.hypot(cosine) * 2.0 / f64::from(SEGMENT)
+    });
+    let [fundamental, harmonics @ ..] = amplitudes;
+    let distortion = harmonics
+      .iter()
+      .map(|harmonic| harmonic * harmonic)
+      .sum::<f64>()
+      .sqrt();
+    assert!(
+      fundamental > 0.01,
+      "{name} tone was missing from the output"
+    );
+    assert!(
+      distortion < fundamental * 0.01,
+      "{name} harmonic distortion was {}%",
+      distortion / fundamental * 100.0
+    );
+  }
 
   Ok(())
 }
@@ -753,6 +814,54 @@ fn indexed_playback_keeps_one_gain_across_quiet_and_loud_passages() -> io::Resul
     (last / loud - 0.25).abs() < 0.01,
     "last passage gained {last}"
   );
+  Ok(())
+}
+
+#[test]
+#[ignore = "starts private WirePlumber and PipeWire sessions on a Linux host"]
+fn mixed_output_keeps_short_dynamics_and_limits_sustained_overlap() -> io::Result<()> {
+  let single = REFERENCE_RMS * 4.0;
+  let overlap_level = single * 1.45;
+
+  for (mode, leveling, scale) in [
+    ("mix-normal", Leveling::Enabled, 1.0),
+    ("mix-night", Leveling::Night, 0.65),
+  ] {
+    let samples = monitored(
+      mode,
+      &[single, single, overlap_level, overlap_level, overlap_level],
+      Playback {
+        properties: "{ console.balance.indexed-gain = 0.25 }",
+        leveling,
+        signal: Signal::BassTone,
+        ..Playback::DEFAULT
+      },
+    )?;
+    let baseline = settled_rms(&samples)?;
+    let overlap = SEGMENT.saturating_mul(2);
+    let early = frame_range(&samples, overlap..overlap.saturating_add(RATE.wrapping_div(20)))?;
+    let steady_start = SEGMENT.saturating_mul(4);
+    let steady = frame_range(&samples, steady_start..steady_start.saturating_add(SEGMENT))?;
+    let early_rms = (early.iter().map(|(left, _)| left * left).sum::<f64>()
+      / f64::from(RATE.wrapping_div(20)))
+    .sqrt();
+    let target = REFERENCE_RMS * scale;
+    let mixed = settled_rms(steady)?;
+
+    assert!(
+      (baseline / target - 1.0).abs() < 0.03,
+      "{mode} baseline was {baseline}"
+    );
+    assert!(
+      early_rms > 1.40 * baseline,
+      "{mode} flattened the start of the overlap"
+    );
+    assert!(
+      (1.08..1.17).contains(&(mixed / baseline)),
+      "{mode} mixed level was {mixed}"
+    );
+  }
+
   Ok(())
 }
 

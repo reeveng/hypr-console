@@ -93,6 +93,7 @@ pub fn everywhere(
     whole(ours.join("palette.toml"), colors),
     whole(chrome.join("palette.css"), stylesheet),
     whole(files.join("usr/local/lib/console/palette.sh"), sh),
+    whole(ours.join("kdeglobals"), format!("{kdeglobals}\n")),
     region(home.join(".config/kdeglobals"), kdeglobals),
     region(home.join(".librewolf/console/user.js"), preferences),
     region(ours.join("hypr/hyprland.lua"), hypr),

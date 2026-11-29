@@ -178,6 +178,12 @@ fn main() -> ExitCode {
       return status;
     }
     Some((fingerprint::WORKER, [operation, person])) => {
+      static JOURNAL: console_core_logging::LogDestination =
+        console_core_logging::LogDestination {
+          minimum: console_core_logging::Severity::Debug,
+          write: |record| eprintln!("{}", record.message),
+        };
+      let _installed = console_core_logging::install(&JOURNAL);
       let Ok(status) = fingerprint::work(
         fingerprint::WorkerRequest {
           operation,

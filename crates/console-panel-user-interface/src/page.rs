@@ -46,7 +46,9 @@ use console_core_controls::{Slider, Switch};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_state_machine::{EffectDependencies, Service};
-use console_program_contract::Command;
+use console_events::again::Worthwhile;
+use console_program_contract::{Command, EventGroup};
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -88,6 +90,13 @@ pub trait Showing {
   fn turn_to(&self, tab: u32);
 
   fn run(&self, task: Task);
+
+  fn submit_background_job(
+    &self,
+    _submission: crate::background_job::Submission,
+  ) -> Result<(), Never> {
+    Ok(())
+  }
 
   fn interrupt(&self, command: &Command);
 
@@ -1183,12 +1192,6 @@ impl Watch {
 }
 
 #[derive(Clone)]
-pub struct Subscription {
-  pub event_group: console_program_contract::EventGroup,
-  pub worth: console_events::again::Worthwhile,
-}
-
-#[derive(Clone)]
 pub struct Sought {
   pub about: String,
   pub then: Answer,
@@ -1250,7 +1253,7 @@ pub struct Page {
   pub entered: Option<Act>,
   pub meanwhile: Option<Retained<dyn Fn() -> Vec<Row> + Send + Sync>>,
   pub watch: Option<Watch>,
-  pub listens: Option<Subscription>,
+  pub listens: BTreeMap<EventGroup, Worthwhile>,
   pub stirs: Option<OnWake>,
   pub set: Set,
   pub selecting: Vec<Selecting>,
@@ -1331,7 +1334,7 @@ impl Page {
       entered: None,
       meanwhile: None,
       watch: None,
-      listens: None,
+      listens: BTreeMap::new(),
       stirs: None,
       set: Set::FromTheTop,
       selecting: Vec::new(),
@@ -1487,10 +1490,10 @@ impl Page {
 
   pub fn with_subscription(
     mut self,
-    event_group: console_program_contract::EventGroup,
-    worth: console_events::again::Worthwhile,
+    event_group: EventGroup,
+    worth: Worthwhile,
   ) -> Result<Self, Never> {
-    self.listens = Some(Subscription { event_group, worth });
+    let _ = self.listens.insert(event_group, worth);
 
     Ok(self)
   }

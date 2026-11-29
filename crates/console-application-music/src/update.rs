@@ -97,9 +97,13 @@ impl EffectDependencies for MusicEffect {
       Self::Notify(_) => &[Service::Notifications],
       Self::Replace(_) | Self::ForgetTyping => &[Service::Panels],
       Self::Shuffle(_) | Self::Repeat(_) => &[Service::MediaPlayer, Service::Panels],
-      Self::Play(_) | Self::Queue(_) => {
-        &[Service::FileSystem, Service::MediaPlayer, Service::Panels, Service::Process, Service::Notifications]
-      }
+      Self::Play(_) | Self::Queue(_) => &[
+        Service::FileSystem,
+        Service::MediaPlayer,
+        Service::Panels,
+        Service::Process,
+        Service::Notifications,
+      ],
       Self::Manage(work) => match work {
         Work::FocusFirst | Work::Redraw => &[Service::Panels],
         Work::Refresh { .. } => &[Service::FileSystem, Service::Process],

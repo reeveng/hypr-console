@@ -34,7 +34,7 @@ console-core-reconnect.workspace = true
 console-core-state-machine.workspace = true
 console-program-contract.workspace = true
 console-program-lifetime.workspace = true
-console-program-runtime.workspace = true
+console-program-runtime = { workspace = true, features = ["background-jobs"] }
 console-response-times.workspace = true
 console-waiting.workspace = true
 rustix = { workspace = true, features = ["net"] }

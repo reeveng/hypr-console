@@ -17,6 +17,7 @@ use crate::{FaceInfo, ID, Language, Pitch, Source, Stretch, Style, Weight};
 const MAX_INDEX_BYTES: u32 = 8 * 1024 * 1024;
 
 #[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Stamp {
   path: PathBuf,
   device: u64,
@@ -42,12 +43,24 @@ impl Stamp {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(
+  unknown_lints,
+  explicit064_no_unvalidated_input,
+  reason = "read caps the entire JSON catalog at MAX_INDEX_BYTES before decoding the face list"
+)]
 struct IndexedFile {
   stamp: Stamp,
   faces: Vec<IndexedFace>,
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(
+  unknown_lints,
+  explicit064_no_unvalidated_input,
+  reason = "read caps the entire JSON catalog at MAX_INDEX_BYTES before decoding family and PostScript names"
+)]
 struct IndexedFace {
   index: u32,
   families: Vec<(String, Language)>,
@@ -102,13 +115,20 @@ pub(crate) fn load(
     [_, ..] => {}
   }
 
-  let Ok(cache) = console_core_places::Base::Cache.ours();
-  let cache = match cache {
-    Some(cache) => cache.join("font-catalog-v1"),
+  let Ok(cache_root) = console_core_places::Base::Cache.ours();
+  let cache = match cache_root {
+    Some(root) => root.join("font-catalog-v1"),
     None => return Ok(None),
   };
   let mut hash = DefaultHasher::new();
   directory.hash(&mut hash);
+  #[cfg_attr(
+    dylint_lib = "explicit086_no_climbing_join",
+    expect(
+      explicit086_no_climbing_join,
+      reason = "the file name contains only hexadecimal digits and the fixed JSON extension"
+    )
+  )]
   let record = cache.join(format!("{:016x}.json", hash.finish()));
   let stamps = files
     .iter()
@@ -155,6 +175,7 @@ fn read(record: &Path, stamps: &[Stamp]) -> Result<Option<Vec<IndexedFile>>, Nev
       }
     };
   let Ok(size) = console_core_number_conversion::fixed_index(bytes.len());
+
   match (size <= u64::from(MAX_INDEX_BYTES)).then_some(()) {
     Some(()) => {}
     None => return Ok(None),
@@ -179,10 +200,10 @@ fn read(record: &Path, stamps: &[Stamp]) -> Result<Option<Vec<IndexedFile>>, Nev
 }
 
 fn scan(stamps: Vec<Stamp>, files: &[PathBuf]) -> io::Result<Vec<IndexedFile>> {
-  let Ok(faces) = crate::files::read_files(files);
+  let Ok(scanned) = crate::files::read_files(files);
   stamps
     .into_iter()
-    .zip(faces)
+    .zip(scanned)
     .map(|(stamp, result)| {
       let faces = result?;
 

@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use console_music_service::library::AlbumQueue;
 
-use super::*;
 use super::catalog::{Sequence, action, catalog_watch, manage, play_sequence};
+use super::*;
 use crate::management::ArtistStart;
 
 struct Artist<'a> {
@@ -21,12 +21,15 @@ fn groups(songs: &[Song]) -> Result<BTreeMap<String, Artist<'_>>, Never> {
 
     match name {
       "" => continue,
-      _named => {},
+      _named => {}
     }
 
     artists
       .entry(name.to_lowercase())
-      .or_insert_with(|| Artist { name, tracks: Vec::new() })
+      .or_insert_with(|| Artist {
+        name,
+        tracks: Vec::new(),
+      })
       .tracks
       .push(song);
   }
@@ -73,9 +76,14 @@ fn rows(held: &Panel) -> Result<Vec<Row>, Never> {
   let artists = groups(&songs)?;
   let state = panel_state(held)?;
 
-  match state.management.artist.as_ref().and_then(|key| artists.get_key_value(key)) {
+  match state
+    .management
+    .artist
+    .as_ref()
+    .and_then(|key| artists.get_key_value(key))
+  {
     Some((key, artist)) => return tracks(held, key, artist),
-    None => {},
+    None => {}
   }
 
   let mut rows = Vec::new();
@@ -98,7 +106,7 @@ fn rows(held: &Panel) -> Result<Vec<Row>, Never> {
       let Ok(empty) = Row::placeholder("No tagged artists");
 
       Ok(vec![empty])
-    },
+    }
   }
 }
 
@@ -108,17 +116,26 @@ fn tracks(held: &Panel, key: &str, artist: &Artist<'_>) -> Result<Vec<Row>, Neve
     let Ok(()) = manage(&backing, Request::BrowseArtist(None), showing);
   });
   let Ok(title) = Row::naming(artist.name, Aside(""));
-  let play = action(held, Request::PlayArtist(ArtistStart { artist: key.to_owned(), track: None }))?;
+  let play = action(
+    held,
+    Request::PlayArtist(ArtistStart {
+      artist: key.to_owned(),
+      track: None,
+    }),
+  )?;
   let Ok(play_all) = Row::new("Play Artist", Aside(""), play);
   let mut rows = vec![back, title, play_all];
 
   for song in &artist.tracks {
     let Ok(name) = song.says();
-    let play = action(held, Request::PlayArtist(ArtistStart {
-      artist: key.to_owned(),
-      track: Some(song.path.clone()),
-    }))?;
-    let Ok(track) = Row::new(name, Aside(&song.tags.album.title), play);
+    let play_track = action(
+      held,
+      Request::PlayArtist(ArtistStart {
+        artist: key.to_owned(),
+        track: Some(song.path.clone()),
+      }),
+    )?;
+    let Ok(track) = Row::new(name, Aside(&song.tags.album.title), play_track);
     let offered = queue::offer_song(track, held, name, &song.path)?;
     rows.push(offered);
   }
@@ -135,7 +152,10 @@ pub(super) fn play_artist(start: &ArtistStart, showing: &dyn Showing) -> Result<
     None => return Ok(()),
   };
   let first = match &start.track {
-    Some(track) => match (0_u32..).zip(&artist.tracks).find(|(_, song)| &song.path == track) {
+    Some(track) => match (0_u32..)
+      .zip(&artist.tracks)
+      .find(|(_, song)| &song.path == track)
+    {
       Some((first, _song)) => first,
       None => return Ok(()),
     },

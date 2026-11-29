@@ -52,6 +52,7 @@
 //! thread the interpreter started, because one told from the loop's own thread
 //! into a full channel is a loop waiting for itself.
 
+pub mod background_job;
 pub mod commands;
 pub mod compute;
 mod executables;

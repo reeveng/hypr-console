@@ -10,6 +10,7 @@ pub trait Platform {
   type Error;
 
   fn write(&mut self) -> Result<(), Self::Error>;
+
   fn activate(&mut self) -> Result<(), Self::Error>;
 }
 
@@ -66,10 +67,10 @@ impl<E> SingleEffectMachine for Installation<E> {
     state: State<E>,
     report: Report<E>,
   ) -> Result<SingleTransition<State<E>, Effect>, Never> {
-    let (state, effect) = match (state, report) {
+    let (next, effect) = match (state, report) {
       (State::Writing, Report::Written(Ok(()))) => (State::Activating, Some(Effect::Activate)),
-      (State::Writing, Report::Written(outcome @ Err(_)))
-      | (State::Activating, Report::Activated(outcome)) => (State::Finished(outcome), None),
+      (State::Writing, Report::Written(Err(fault))) => (State::Finished(Err(fault)), None),
+      (State::Activating, Report::Activated(outcome)) => (State::Finished(outcome), None),
       (State::Writing, Report::Activated(_)) => (State::Writing, None),
       (State::Activating, Report::Written(_)) => (State::Activating, None),
       (finished @ State::Finished(_), Report::Written(_) | Report::Activated(_)) => {
@@ -77,16 +78,20 @@ impl<E> SingleEffectMachine for Installation<E> {
       }
     };
 
-    Ok(SingleTransition { state, effect })
+    Ok(SingleTransition {
+      state: next,
+      effect,
+    })
   }
 }
 
 pub fn install<P: Platform>(platform: &mut P) -> Result<(), Error<P::Error>> {
   let Ok(first) = Installation::initialize(&(), None);
-  let outcome = Installation::run_effects(first, 2, platform, |platform, effect| match effect {
-    Effect::Write => Report::Written(platform.write()),
-    Effect::Activate => Report::Activated(platform.activate()),
-  });
+  let outcome =
+    Installation::run_effects(first, 2, platform, |installing, effect| match effect {
+      Effect::Write => Report::Written(installing.write()),
+      Effect::Activate => Report::Activated(installing.activate()),
+    });
 
   match outcome {
     Ok(State::Finished(result)) => result.map_err(Error::Platform),

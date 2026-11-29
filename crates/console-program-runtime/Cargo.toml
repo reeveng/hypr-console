@@ -12,6 +12,7 @@ path = "src/lib.rs"
 [features]
 default = ["programs"]
 programs = ["dep:console-program-contract", "dep:console-core-iteration", "console-core-state-machine/std"]
+background-jobs = ["programs", "dep:console-core-effect"]
 
 [[test]]
 name = "the_commands"
@@ -23,6 +24,7 @@ required-features = ["programs"]
 
 [dependencies]
 console-program-contract = { workspace = true, optional = true }
+console-core-effect = { workspace = true, features = ["host"], optional = true }
 console-core-iteration = { workspace = true, optional = true }
 console-core-never.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }

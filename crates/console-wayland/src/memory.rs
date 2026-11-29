@@ -72,9 +72,17 @@ impl Shared {
     }
 
     let Ok(bytes) = index(self.length);
-    pixels
+    #[cfg_attr(
+      dylint_lib = "explicit088_no_arriving_length",
+      expect(
+        explicit088_no_arriving_length,
+        reason = "the range check above caps the allocation at the signed Wayland pool length"
+      )
+    )]
+    let reservation = pixels
       .try_reserve_exact(bytes.saturating_sub(pixels.len()))
-      .map_err(io::Error::other)?;
+      .map_err(io::Error::other);
+    reservation?;
     pixels.resize(pixels.capacity().min(bytes), 0);
 
     Ok(())

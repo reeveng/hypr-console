@@ -46,6 +46,7 @@ console-core-atomic-writes.workspace = true
 console-core-bounded-reads.workspace = true
 console-core-color.workspace = true
 console-concurrency.workspace = true
+console-core-effect = { workspace = true, features = ["host"] }
 console-core-fonts.workspace = true
 console-core-shapes.workspace = true
 console-core-controls.workspace = true
@@ -71,7 +72,7 @@ console-events.workspace = true
 console-gio.workspace = true
 console-program-contract.workspace = true
 console-operating-system-linux.workspace = true
-console-program-runtime.workspace = true
+console-program-runtime = { workspace = true, features = ["background-jobs"] }
 console-response-times.workspace = true
 console-pictures.workspace = true
 console-sound-effects.workspace = true

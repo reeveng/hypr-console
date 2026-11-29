@@ -822,9 +822,12 @@ fn region_frame<State>(
   let mut frame = free(&mut layer.spare, shm, hand, device)?;
   let _painted = frame
     .storage
-    .paint_using(scratch, PaintStart::Previous, |pixels| {
-      paint(state, pixels, device, scale)
-    })
+    .paint_using_with(
+      scratch,
+      PaintStart::Previous,
+      state,
+      |paint_state, pixels| paint(paint_state, pixels, device, scale),
+    )
     .map_err(SurfaceError::Memory)?;
 
   match capture {
@@ -2292,9 +2295,12 @@ impl Surface {
     let Ok(painting) = start_painting(self.bound.timing.as_ref());
     let buffer = frame
       .storage
-      .paint_using(&mut self.bound.scratch, start, |pixels| {
-        paint(state, pixels, device, scale)
-      })
+      .paint_using_with(
+        &mut self.bound.scratch,
+        start,
+        state,
+        |paint_state, pixels| paint(paint_state, pixels, device, scale),
+      )
       .map_err(SurfaceError::Memory)?;
 
     let Ok(wide) = fitted::<u32, i32>(device.width);

@@ -186,7 +186,7 @@ impl FontCatalog {
     Ok(Self(fonts))
   }
 
-  /// Pass the current thread's discovered faces and prepared fonts to another drawing thread.
+  #[doc = "Pass the current thread's discovered faces and prepared fonts to another drawing thread."]
   #[cfg_attr(
     dylint_lib = "explicit056_no_hidden_panic_api",
     expect(
@@ -196,8 +196,8 @@ impl FontCatalog {
   )]
   pub fn for_another_draw_thread() -> Result<Self, Never> {
     TEXT.with(|held| {
-      let mut held = held.borrow_mut();
-      let system = held.get_or_insert_with(|| {
+      let mut cached = held.borrow_mut();
+      let system = cached.get_or_insert_with(|| {
         let Ok(system) = TextSystem::new();
 
         system
@@ -240,10 +240,11 @@ impl<Key: Eq + Hash, Value: Default> Recent<Key, Value> {
     })
   }
 
-  fn fetch<Error>(
+  fn fetch<Context, Error>(
     &mut self,
     key: Key,
-    generate: impl FnOnce() -> Result<Value, Error>,
+    context: Context,
+    generate: impl FnOnce(Context) -> Result<Value, Error>,
     cost: impl FnOnce(&Value) -> Result<u64, Never>,
   ) -> Result<&Value, Error> {
     self.transient = Value::default();
@@ -256,7 +257,7 @@ impl<Key: Eq + Hash, Value: Default> Recent<Key, Value> {
     let value = match self.previous.remove(&key) {
       Some(value) => value,
       None => {
-        let generated = generate()?;
+        let generated = generate(context)?;
 
         generated
       }
@@ -801,11 +802,10 @@ impl TextSystem {
     let Ok(tint_alpha) = tint.alpha();
     let tint_key = [tint_red, tint_green, tint_blue, tint_alpha];
 
-    let glyphs = &mut self.glyphs;
-    let fonts = &mut self.fonts;
     let cached = self.surfaces.fetch(
       (key, stretch, tint_key),
-      || {
+      (&mut self.glyphs, &mut self.fonts),
+      |(glyphs, fonts)| {
         let Ok(image) = glyphs.get_stretched_image_uncached(fonts, key, stretch);
 
         raster_image(image, tint)
@@ -817,11 +817,10 @@ impl TextSystem {
   }
 
   fn ink_bounds(&mut self, key: CacheKey) -> Result<Option<InkBounds>, Never> {
-    let glyphs = &mut self.glyphs;
-    let fonts = &mut self.fonts;
-    let Ok(bounds) = self.ink_bounds.fetch::<Never>(
+    let Ok(bounds) = self.ink_bounds.fetch::<_, Never>(
       key,
-      || {
+      (&mut self.glyphs, &mut self.fonts),
+      |(glyphs, fonts)| {
         let Ok(image) = glyphs.get_image_uncached(fonts, key);
 
         Ok(image.map(|glyph| {
@@ -956,15 +955,15 @@ mod tests {
     let cost = |_: &u32| Ok(1);
 
     for key in [1, 2, 3] {
-      let Ok(_entry) = cache.fetch::<Never>(key, || Ok(key), cost);
+      let Ok(_entry) = cache.fetch::<_, Never>(key, key, Ok, cost);
     }
 
-    let Ok(reused) = cache.fetch::<Never>(1, || Ok(100), cost);
+    let Ok(reused) = cache.fetch::<_, Never>(1, 100, Ok, cost);
     assert_eq!(*reused, 1);
-    let Ok(_entry) = cache.fetch::<Never>(4, || Ok(4), cost);
-    let Ok(expired) = cache.fetch::<Never>(2, || Ok(200), cost);
+    let Ok(_entry) = cache.fetch::<_, Never>(4, 4, Ok, cost);
+    let Ok(expired) = cache.fetch::<_, Never>(2, 200, Ok, cost);
     assert_eq!(*expired, 200);
-    let Ok(reused_again) = cache.fetch::<Never>(1, || Ok(100), cost);
+    let Ok(reused_again) = cache.fetch::<_, Never>(1, 100, Ok, cost);
     assert_eq!(*reused_again, 1);
   }
 

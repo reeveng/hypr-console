@@ -99,11 +99,12 @@ enum ScratchInput<'a> {
 }
 
 impl PaintScratch {
-  fn paint(
+  fn paint<State>(
     &mut self,
     memory: &Shared,
     input: ScratchInput<'_>,
-    paint: impl FnOnce(&mut [u8]) -> Result<(), Never>,
+    state: &mut State,
+    paint: impl FnOnce(&mut State, &mut [u8]) -> Result<(), Never>,
   ) -> io::Result<()> {
     memory.resize_pixels(&mut self.0)?;
 
@@ -116,7 +117,7 @@ impl PaintScratch {
       ScratchInput::Shared => memory.read_pixels_at(&mut self.0, 0)?,
     }
 
-    let Ok(()) = paint(&mut self.0);
+    let Ok(()) = paint(state, &mut self.0);
 
     memory.write_pixels(&self.0)
   }
@@ -240,6 +241,16 @@ impl ShmBuffer {
     start: PaintStart,
     paint: impl FnOnce(&mut [u8]) -> Result<(), Never>,
   ) -> io::Result<&wl_buffer::WlBuffer> {
+    self.paint_using_with(scratch, start, &mut (), |(), pixels| paint(pixels))
+  }
+
+  pub(crate) fn paint_using_with<State>(
+    &mut self,
+    scratch: &mut PaintScratch,
+    start: PaintStart,
+    state: &mut State,
+    paint: impl FnOnce(&mut State, &mut [u8]) -> Result<(), Never>,
+  ) -> io::Result<&wl_buffer::WlBuffer> {
     let input = match (start, self.pixels.as_deref(), &self.scratch_contents) {
       (PaintStart::Blank, _, _) | (PaintStart::Previous, None, ScratchContents::Empty) => {
         ScratchInput::Blank
@@ -248,7 +259,7 @@ impl ShmBuffer {
       (PaintStart::Previous, None, ScratchContents::Published) => ScratchInput::Shared,
     };
 
-    scratch.paint(&self.memory, input, paint)?;
+    scratch.paint(&self.memory, input, state, paint)?;
     self.pixels = None;
     self.scratch_contents = ScratchContents::Published;
     let Ok(buffer) = self.buffer();
@@ -310,20 +321,20 @@ mod tests {
     let small = Shared::of(32)?;
     let mut scratch = PaintScratch::default();
 
-    scratch.paint(&large, ScratchInput::Blank, |pixels| {
+    scratch.paint(&large, ScratchInput::Blank, &mut (), |(), pixels| {
       pixels.fill(17);
 
       Ok(())
     })?;
     let original = scratch.0.as_ptr();
-    scratch.paint(&small, ScratchInput::Blank, |pixels| {
+    scratch.paint(&small, ScratchInput::Blank, &mut (), |(), pixels| {
       assert_eq!(pixels, &[0; 32]);
       pixels.fill(35);
 
       Ok(())
     })?;
     assert_eq!(scratch.0.as_ptr(), original);
-    scratch.paint(&large, ScratchInput::Shared, |pixels| {
+    scratch.paint(&large, ScratchInput::Shared, &mut (), |(), pixels| {
       assert_eq!(pixels, &[17; 64]);
 
       Ok(())

@@ -837,7 +837,10 @@ mod tests {
 
     assert_eq!(cropped.area, area);
     assert_eq!(cropped.pixels, expected.pixels);
-    assert!(captured.crop(Area { left: 0, ..area }).is_err());
+    assert!(matches!(
+      captured.crop(Area { left: 0, ..area }),
+      Err(fault) if fault.kind() == io::ErrorKind::InvalidInput
+    ));
 
     Ok(())
   }

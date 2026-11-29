@@ -72,6 +72,7 @@
 //! it out, which is the honest cost: the program that asked for it is the one
 //! that knows what it means.
 
+pub mod background_job;
 pub mod effect;
 pub mod event;
 pub mod file_changes;

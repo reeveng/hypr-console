@@ -366,14 +366,12 @@ mod tests {
   #[test]
   fn the_sound_tab_refreshes_when_an_application_starts_playing() -> Result<(), &'static str> {
     let Ok(page) = page("Sound");
-    let subscription = page.listens.ok_or("the Sound tab has no subscription")?;
-
+    let subscription = page
+      .listens
+      .get(&console_program_contract::EventGroup::Sound)
+      .ok_or("the Sound tab has no subscription")?;
     assert_eq!(
-      subscription.event_group,
-      console_program_contract::EventGroup::Sound
-    );
-    assert_eq!(
-      (subscription.worth)("Event 'new' on sink-input #74"),
+      subscription("Event 'new' on sink-input #74"),
       Ok(Worth::Querying)
     );
 

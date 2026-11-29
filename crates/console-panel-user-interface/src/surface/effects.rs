@@ -8,9 +8,9 @@ use console_core_number_conversion::fitted;
 use console_input_text::TextField;
 
 use super::{CardModel, Opened, Prompt, Reveal, Secret, Sure, nth, stood_on, zoomed_to};
-use crate::marks;
 use crate::page::{Answer, Confirmation, Initial, Row, Showing, Subject};
 use crate::tasks::{self, Task};
+use crate::{background_job, marks};
 
 pub(super) enum Source<'a> {
   Page,
@@ -53,6 +53,7 @@ struct Front {
   selecting: Cell<Option<Vec<String>>>,
   pressed: Option<console_program_contract::Command>,
   started: Cell<Vec<Task>>,
+  background: Cell<Vec<background_job::Submission>>,
   interrupted: Cell<Vec<console_program_contract::Command>>,
 }
 
@@ -76,6 +77,7 @@ impl Front {
       selecting: Cell::new(None),
       pressed: None,
       started: Cell::new(Vec::new()),
+      background: Cell::new(Vec::new()),
       interrupted: Cell::new(Vec::new()),
     })
   }
@@ -125,6 +127,7 @@ impl Front {
       selecting,
       pressed,
       started,
+      background,
       interrupted,
     } = self;
 
@@ -197,6 +200,10 @@ impl Front {
       let Ok(()) = tasks::start_from(&state.tasks, task, pressed.as_ref());
     }
 
+    for submission in background.into_inner() {
+      let Ok(()) = background_job::submit(submission);
+    }
+
     for command in interrupted.into_inner() {
       let Ok(()) = tasks::interrupt_from(&state.tasks, &command);
     }
@@ -254,6 +261,14 @@ impl Showing for Front {
     let mut started = self.started.take();
     started.push(task);
     self.started.set(started);
+  }
+
+  fn submit_background_job(&self, submission: background_job::Submission) -> Result<(), Never> {
+    let mut background = self.background.take();
+    background.push(submission);
+    self.background.set(background);
+
+    Ok(())
   }
 
   fn leave_running(&self, arguments: Vec<String>) {

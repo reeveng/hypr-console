@@ -1,7 +1,10 @@
 //! Show the actual playback order and route queue edits through the panel actor.
 
 use console_music_service::library::AlbumQueue;
-use console_music_service::{queue, queue::{Edit, Placement, Track}};
+use console_music_service::{
+  queue,
+  queue::{Edit, Placement, Track},
+};
 use console_panel_user_interface::page::{SELECT, SHOW_IN_FILES, Subject};
 
 use super::*;
@@ -56,7 +59,11 @@ fn entry(held: &Panel, track: &Track) -> Result<Row, Never> {
   let destination = held.clone();
   let selected = track.entry;
   let Ok(play) = Handler::and_stay(move |showing| {
-    let Ok(()) = press(&destination, MusicEvent::Queue(Edit::Jump(selected)), showing);
+    let Ok(()) = press(
+      &destination,
+      MusicEvent::Queue(Edit::Jump(selected)),
+      showing,
+    );
   });
   let Ok(title) = name(track);
   let Ok(row) = Row::new(&title, Aside(""), play);
@@ -64,9 +71,18 @@ fn entry(held: &Panel, track: &Track) -> Result<Row, Never> {
 
   row.offering(move |showing| {
     let removing = panel.clone();
-    showing.sure(&title, Subject(""), &["Remove from Queue"], Box::new(move |confirmed, _| {
-      let Ok(()) = press(&removing, MusicEvent::Queue(Edit::Remove(selected)), confirmed);
-    }));
+    showing.sure(
+      &title,
+      Subject(""),
+      &["Remove from Queue"],
+      Box::new(move |confirmed, _| {
+        let Ok(()) = press(
+          &removing,
+          MusicEvent::Queue(Edit::Remove(selected)),
+          confirmed,
+        );
+      }),
+    );
 
     ActionOutcome::Stay
   })
@@ -80,22 +96,33 @@ pub(super) fn offer_song(row: Row, held: &Panel, title: &str, path: &Path) -> Re
 
   row.offering(move |showing| {
     let editing = panel.clone();
-    let path = location.clone();
+    let chosen_path = location.clone();
     let selecting = key.clone();
-    showing.sure(&name, Subject(""), &["Play Next", "Add to Queue", SHOW_IN_FILES, SELECT], Box::new(move |picked, choice| {
-      let event = match choice {
-        0 => MusicEvent::Queue(Edit::Insert { path, placement: Placement::Next }),
-        1 => MusicEvent::Queue(Edit::Insert { path, placement: Placement::Last }),
-        2 => MusicEvent::Shown(path),
-        3 => {
-          picked.select(vec![selecting]);
+    showing.sure(
+      &name,
+      Subject(""),
+      &["Play Next", "Add to Queue", SHOW_IN_FILES, SELECT],
+      Box::new(move |picked, choice| {
+        let event = match choice {
+          0 => MusicEvent::Queue(Edit::Insert {
+            path: chosen_path,
+            placement: Placement::Next,
+          }),
+          1 => MusicEvent::Queue(Edit::Insert {
+            path: chosen_path,
+            placement: Placement::Last,
+          }),
+          2 => MusicEvent::Shown(chosen_path),
+          3 => {
+            picked.select(vec![selecting]);
 
-          return;
-        }
-        _unknown => return,
-      };
-      let Ok(()) = press(&editing, event, picked);
-    }));
+            return;
+          }
+          _unknown => return,
+        };
+        let Ok(()) = press(&editing, event, picked);
+      }),
+    );
 
     ActionOutcome::Stay
   })
@@ -107,19 +134,24 @@ pub(super) fn edit(edit: &Edit, showing: &dyn Showing) -> Result<(), Never> {
       let Ok(playing) = player::about();
 
       match playing {
-        player::About::Yes => {},
-        player::About::No => return catalog::play_sequence(
-          AlbumQueue { tracks: vec![path.clone()], first: 0 },
-          catalog::Sequence::Tracks,
-          showing,
-        ),
+        player::About::Yes => {}
+        player::About::No => {
+          return catalog::play_sequence(
+            AlbumQueue {
+              tracks: vec![path.clone()],
+              first: 0,
+            },
+            catalog::Sequence::Tracks,
+            showing,
+          );
+        }
       }
     }
-    Edit::Jump(_) | Edit::Remove(_) => {},
+    Edit::Jump(_) | Edit::Remove(_) => {}
   }
 
   match queue::edit(edit) {
-    Ok(()) => {},
+    Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!("could not edit the music queue: {fault}");
       let Ok(()) = console_notifications::notify(

@@ -114,7 +114,11 @@ impl Playlist {
   ) -> Result<Playlist, Never> {
     let Ok(list) = Self::opened(songs, song);
 
-    Ok(Self { over: Over::On, context, ..list })
+    Ok(Self {
+      over: Over::On,
+      context,
+      ..list
+    })
   }
 
   pub(crate) fn context(&self) -> Result<Context, Never> {
@@ -227,13 +231,21 @@ impl Playlist {
       Over::On | Over::Again => 0,
     };
 
-    Ok((self.at..end).chain(0..wrap).filter_map(|position| {
-      let Ok(slot) = self.at_position(position);
-      let slot = slot?;
-      let Ok(index) = index(slot);
+    Ok(
+      (self.at..end)
+        .chain(0..wrap)
+        .filter_map(|position| {
+          let Ok(queued) = self.at_position(position);
+          let slot = queued?;
+          let Ok(song_index) = index(slot);
 
-      self.songs.get(index).map(|song| (position, song.as_path()))
-    }).collect())
+          self
+            .songs
+            .get(song_index)
+            .map(|song| (position, song.as_path()))
+        })
+        .collect(),
+    )
   }
 
   pub(crate) fn jump(&mut self, position: u32) -> Result<Moved, Never> {
@@ -253,7 +265,11 @@ impl Playlist {
     let previous = (0_u32..).zip(&self.order).find_map(|(position, slot)| {
       let Ok(index) = index(*slot);
 
-      self.songs.get(index).filter(|queued| **queued == path).map(|_| position)
+      self
+        .songs
+        .get(index)
+        .filter(|queued| **queued == path)
+        .map(|_| position)
     });
 
     match previous {
@@ -306,14 +322,18 @@ impl Playlist {
       (None, _) | (Some(_), Some(())) => return Ok(()),
     };
 
-    self.order = (0_u32..).zip(std::mem::take(&mut self.order))
+    self.order = (0_u32..)
+      .zip(std::mem::take(&mut self.order))
       .filter(|(at, _)| *at != position)
       .map(|(_, held)| match (held > slot).then_some(()) {
         Some(()) => held.saturating_sub(1),
         None => held,
-      }).collect();
-    self.songs = (0_u32..).zip(std::mem::take(&mut self.songs))
-      .filter_map(|(at, song)| (at != slot).then_some(song)).collect();
+      })
+      .collect();
+    self.songs = (0_u32..)
+      .zip(std::mem::take(&mut self.songs))
+      .filter_map(|(at, song)| (at != slot).then_some(song))
+      .collect();
     self.at = match (position < self.at).then_some(()) {
       Some(()) => self.at.saturating_sub(1),
       None => self.at,

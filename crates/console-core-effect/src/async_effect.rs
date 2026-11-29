@@ -740,6 +740,44 @@ impl Runtime {
     Self(clock::Clock::Test(clock))
   }
 
+  #[must_use]
+  #[cfg_attr(
+    dylint_lib = "explicit002_infallible_result",
+    expect(
+      explicit002_infallible_result,
+      reason = "the calling thread drives the root to its typed Exit, including cleanup"
+    )
+  )]
+  pub fn run<A, E, R>(&self, effect: Effect<A, E, R>, services: R) -> Exit<A, E>
+  where
+    A: Send + 'static,
+    E: Send + 'static,
+    R: Send + Sync + 'static,
+  {
+    let Ok(context) = self.context(services);
+    let clock = context.clock.clone();
+
+    drive(scoped(effect, context), DriverWait::Timers(&clock))
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit081_no_shared_ownership",
+    expect(
+      explicit081_no_shared_ownership,
+      reason = "the root and its fibers share the scoped services and cancellation token"
+    )
+  )]
+  fn context<E, R>(&self, services: R) -> Result<ContextOf<E, R>, Never> {
+    let Ok(root_clock) = self.0.for_root();
+
+    Ok(ContextOf {
+      services: Arc::new(services),
+      clock: root_clock,
+      cancel: Arc::new(Cancel::default()),
+      scope: Arc::new(Scope::default()),
+    })
+  }
+
   #[cfg_attr(
     dylint_lib = "explicit081_no_shared_ownership",
     expect(
@@ -754,14 +792,8 @@ impl Runtime {
     R: Send + Sync + 'static,
   {
     let (send, reply) = deferred();
-    let Ok(root_clock) = self.0.for_root();
-    let cancel = Arc::new(Cancel::default());
-    let context = ContextOf {
-      services: Arc::new(services),
-      clock: root_clock,
-      cancel: Arc::clone(&cancel),
-      scope: Arc::new(Scope::default()),
-    };
+    let Ok(context) = self.context(services);
+    let cancel = Arc::clone(&context.cancel);
     let driver = thread::Builder::new()
       .name(std::string::String::from("console-effect"))
       .spawn(move || {

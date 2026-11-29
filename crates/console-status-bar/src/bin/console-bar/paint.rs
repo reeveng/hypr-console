@@ -542,8 +542,8 @@ impl Painter {
     Ok(())
   }
 
-  fn schedule(&mut self, job: Job, fonts: WorkerFonts) -> Result<(), Never> {
-    let fonts = match fonts {
+  fn schedule(&mut self, job: Job, font_request: WorkerFonts) -> Result<(), Never> {
+    let fonts = match font_request {
       WorkerFonts::Share => {
         let Ok(catalog) = FontCatalog::for_another_draw_thread();
 

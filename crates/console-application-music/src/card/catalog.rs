@@ -3,10 +3,10 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use console_core_external_programs::Program;
 use console_events::again::Worth;
+use console_operating_system_linux::program_runtime::background_job::command_waiting_for_completion;
 use console_panel_user_interface::page::{ButtonStyle, Subject};
-use console_program_contract::Command;
+use console_program_contract::{Command, ExitStatus, Notification};
 
 use super::*;
 use crate::looking::FileRevision;
@@ -46,11 +46,11 @@ pub(super) fn manage_effect(
 }
 
 fn scan_task(held: &Panel, showing: &dyn Showing, id: u64) -> Result<Option<Request>, Never> {
-  let Ok(index) = crate::update::INDEX.at();
-  let program = match index.to_str() {
-    Some(program) => program,
-    None => {
-      console_core_logging::warn!("could not start the Music Library scan: {index:?}");
+  let Ok(analyze) = Command::internal(crate::update::INDEX, &["--analyze"]);
+  let command = match command_waiting_for_completion(&analyze) {
+    Ok(command) => command,
+    Err(fault) => {
+      console_core_logging::warn!("could not start the Music Library scan: {fault}");
       let Ok(()) = console_notifications::notify(
         console_notifications::Application("Music Library"),
         "Could not start the Music Library scan",
@@ -64,29 +64,6 @@ fn scan_task(held: &Panel, showing: &dyn Showing, id: u64) -> Result<Option<Requ
       }));
     }
   };
-  let Ok(cache) = console_core_places::Base::Cache.called();
-  let Ok(config) = console_core_places::Base::Configuration.called();
-  let Ok(state) = console_core_places::Base::State.called();
-  let arguments = [
-    "--user",
-    "--quiet",
-    "--collect",
-    "--wait",
-    "--same-dir",
-    "--service-type=exec",
-    "--expand-environment=no",
-    "--setenv",
-    cache,
-    "--setenv",
-    config,
-    "--setenv",
-    state,
-    "--",
-    program,
-    "--analyze",
-  ];
-  let Ok(command) = Command::external(Program::SystemdRun, &arguments);
-
   let Ok(()) = task(held, showing, command, id, Job::Scan);
 
   Ok(None)

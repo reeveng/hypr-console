@@ -1,0 +1,89 @@
+//! A panel can submit a background job effect and observe its activity after
+//! returning to the page or reopening the window.
+
+use std::path::Path;
+
+use console_core_effect::{Exit, Runtime};
+use console_core_never::Never;
+use console_events::again::Worth;
+use console_notifications::Application;
+use console_operating_system_linux::program_runtime::background_job::{
+  BackgroundJobs, changed, changes,
+};
+use console_program_contract::background_job::{Action, Activity, Name};
+use console_program_lifetime::threads;
+use console_program_runtime::background_job::{Platform, action};
+
+use crate::frames::{Notice, tell};
+use crate::page::Page;
+
+pub struct Submission {
+  pub action: Action,
+  pub application: Application,
+  pub failure: &'static str,
+}
+
+pub fn watch(page: Page) -> Result<Page, Never> {
+  let Ok(subscription) = changes();
+
+  match subscription {
+    Some(group) => page.with_subscription(group, refresh),
+    None => Ok(page),
+  }
+}
+
+pub fn activity(job: Name) -> Result<Activity, Never> {
+  Ok(match BackgroundJobs.activity(job) {
+    Ok(activity) => activity,
+    Err(fault) => {
+      console_core_logging::warn!("checking background job {job:?}: {fault}");
+
+      Activity::Idle
+    }
+  })
+}
+
+fn refresh(line: &str) -> Result<Worth, Never> {
+  let Ok(observed) = changed(Path::new(line));
+
+  Ok(match observed {
+    Some(()) => Worth::Querying,
+    None => Worth::Ignoring,
+  })
+}
+
+pub(crate) fn submit(submission: Submission) -> Result<(), Never> {
+  let Submission {
+    action: request,
+    application,
+    failure,
+  } = submission;
+  let Ok(effect) = action(request);
+  let started = std::thread::Builder::new()
+    .name(String::from("background-job"))
+    .spawn(move || {
+      match Runtime::default().run(effect, BackgroundJobs) {
+        Exit::Success(()) => {}
+        Exit::Failure(fault) => {
+          let Ok(()) = report(application, failure, &fault);
+        }
+      }
+
+      let Ok(()) = tell(Notice::Rows);
+    });
+
+  match started {
+    Ok(worker) => threads::let_go(worker),
+    Err(fault) => report(application, failure, &fault),
+  }
+}
+
+fn report(
+  application: Application,
+  failure: &str,
+  fault: &impl std::fmt::Display,
+) -> Result<(), Never> {
+  console_core_logging::warn!("{failure}: {fault}");
+
+  console_notifications::notify(application, failure, None)
+}

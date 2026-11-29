@@ -121,8 +121,9 @@ fn step(mut pending: Pending, effects: &mut Queue<Effect>) -> Result<State, Neve
     Mode::Audio => 1,
   };
   let Ok(count) = console_core_number_conversion::index(limit);
-  let batch: Vec<_> = std::iter::from_fn(|| pending.remaining.pop_front())
-    .take(count)
+  let batch: Vec<_> = pending
+    .remaining
+    .drain(..count.min(pending.remaining.len()))
     .collect();
 
   Ok(match batch.first() {
@@ -230,7 +231,8 @@ fn index(mode: Mode) -> std::io::Result<()> {
           Err(fault) => return Ok(Step::Halt(Err(fault))),
         },
         Effect::Read(batch, how) => {
-          match console_concurrency::map(cores, &batch, |song| measured(song.clone(), cache, how)) {
+          match console_concurrency::map(cores, &batch, |song| measured(song.clone(), cache, how))
+          {
             Ok(read) => {
               let measured = read.into_iter().map(|Ok(item)| item).collect();
               next = Some(Request::Measured(measured));

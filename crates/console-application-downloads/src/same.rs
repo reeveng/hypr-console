@@ -149,60 +149,70 @@ pub fn about(path: &Path) -> Result<Vec<OsString>, Never> {
   ])
 }
 
-fn ffmpeg(from: &Path, to: &Path, between: &[&str]) -> Result<Vec<OsString>, Never> {
-  let said = |word: &&str| OsString::from(*word);
+#[derive(Clone, Copy)]
+pub enum Threads {
+  Automatic,
+  One,
+}
+
+fn ffmpeg(
+  from: &Path,
+  to: &Path,
+  between: &[&str],
+  threads: Threads,
+) -> Result<Vec<OsString>, Never> {
+  let Ok(program) = Program::Ffmpeg.name();
+  let (filters, codecs): (&[&str], &[&str]) = match threads {
+    Threads::Automatic => (&[], &[]),
+    Threads::One => (&["-filter_threads", "1"], &["-threads", "1"]),
+  };
 
   Ok(
-    ["ffmpeg", "-loglevel", "error", "-y", "-i"]
-      .iter()
-      .map(said)
+    [program, "-loglevel", "error", "-y"]
+      .into_iter()
+      .chain(filters.iter().copied())
+      .chain(codecs.iter().copied())
+      .chain(["-i"])
+      .map(OsString::from)
       .chain(std::iter::once(from.as_os_str().to_owned()))
-      .chain(between.iter().map(said))
+      .chain(between.iter().chain(codecs).copied().map(OsString::from))
       .chain(std::iter::once(to.as_os_str().to_owned()))
       .collect(),
   )
 }
 
-pub fn cover(from: &Path, to: &Path) -> Result<Vec<OsString>, Never> {
-  ffmpeg(from, to, &["-map", "0:v", "-frames:v", "1"])
+pub fn cover(from: &Path, to: &Path, threads: Threads) -> Result<Vec<OsString>, Never> {
+  ffmpeg(from, to, &["-map", "0:v", "-frames:v", "1"], threads)
 }
 
-pub fn sound(from: &Path, to: &Path, picture: Option<&str>) -> Result<Vec<OsString>, Never> {
-  let said = |word: &str| OsString::from(word);
+pub fn sound(
+  from: &Path,
+  to: &Path,
+  picture: Option<&str>,
+  threads: Threads,
+) -> Result<Vec<OsString>, Never> {
+  let metadata = picture.map(|encoded| format!("METADATA_BLOCK_PICTURE={encoded}"));
   let mut arguments = vec![
-    said("ffmpeg"),
-    said("-loglevel"),
-    said("error"),
-    said("-y"),
-    said("-i"),
-    from.as_os_str().to_owned(),
-    said("-map"),
-    said("0:a"),
-    said("-c:a"),
-    said("libopus"),
-    said("-b:a"),
-    said(BITRATE),
-    said("-map_metadata"),
-    said("0"),
+    "-map",
+    "0:a",
+    "-c:a",
+    "libopus",
+    "-b:a",
+    BITRATE,
+    "-map_metadata",
+    "0",
   ];
 
-  match picture {
-    Some(picture_2) => {
-      arguments.push(said("-metadata"));
-      arguments.push(OsString::from(format!(
-        "METADATA_BLOCK_PICTURE={picture}",
-        picture = picture_2
-      )));
-    }
+  match metadata.as_deref() {
+    Some(comment) => arguments.extend(["-metadata", comment]),
     None => {}
   }
 
-  arguments.push(to.as_os_str().to_owned());
-  Ok(arguments)
+  ffmpeg(from, to, &arguments, threads)
 }
 
 pub fn film(from: &Path, to: &Path) -> Result<Vec<OsString>, Never> {
-  ffmpeg(from, to, &["-map", "0", "-c", "copy"])
+  ffmpeg(from, to, &["-map", "0", "-c", "copy"], Threads::Automatic)
 }
 
 pub fn block(mime: &str, picture: &[u8]) -> Result<String, Never> {
@@ -332,8 +342,11 @@ mod tests {
   #[test]
   fn a_song_carries_its_words_and_its_cover_over() {
     let (from, to) = (Path::new("/a/one.mp3"), Path::new("/a/one.opus"));
-    let Ok(with) = sound(from, to, Some("Zm9v"));
-    let Ok(without) = sound(from, to, None);
+    let Ok(with) = sound(from, to, Some("Zm9v"), Threads::One);
+    let Ok(without) = sound(from, to, None, Threads::Automatic);
+
+    assert_eq!(with.iter().filter(|word| *word == "-threads").count(), 2);
+    assert!(!without.iter().any(|word| word == "-threads"));
 
     assert!(with.contains(&OsString::from("METADATA_BLOCK_PICTURE=Zm9v")));
     assert!(with.contains(&OsString::from("-map_metadata")));

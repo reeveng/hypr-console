@@ -58,12 +58,17 @@ pub(crate) fn path(value: &Value) -> Result<Option<PathBuf>, Never> {
 }
 
 pub fn tracks() -> Result<Vec<Track>, ConnectionError> {
-  let answer = called(Call { method: GET, signature: "", values: Vec::new() })?;
+  let answer = called(Call {
+    method: GET,
+    signature: "",
+    values: Vec::new(),
+  })?;
 
   match answer.values.as_slice() {
-    [Value::Unsigned64(revision), Value::List(tracks)] => {
-      tracks.iter().map(|track| read_track(track, *revision)).collect()
-    }
+    [Value::Unsigned64(revision), Value::List(tracks)] => tracks
+      .iter()
+      .map(|track| read_track(track, *revision))
+      .collect(),
     _malformed => Err(ConnectionError::Rejected("unreadable queue".to_owned())),
   }
 }
@@ -74,11 +79,20 @@ fn read_track(value: &Value, revision: u64) -> Result<Track, ConnectionError> {
   match pair {
     Some((Value::Unsigned32(position), uri)) => {
       let Ok(location) = path(uri);
-      let track = location.ok_or_else(|| ConnectionError::Rejected("invalid track URI".to_owned()))?;
+      let track =
+        location.ok_or_else(|| ConnectionError::Rejected("invalid track URI".to_owned()))?;
 
-      Ok(Track { entry: Entry { revision, position: *position }, path: track })
+      Ok(Track {
+        entry: Entry {
+          revision,
+          position: *position,
+        },
+        path: track,
+      })
     }
-    Some(_) | None => Err(ConnectionError::Rejected("unreadable queue entry".to_owned())),
+    Some(_) | None => Err(ConnectionError::Rejected(
+      "unreadable queue entry".to_owned(),
+    )),
   }
 }
 
@@ -91,7 +105,11 @@ pub fn edit(change: &Edit) -> Result<(), ConnectionError> {
         Placement::Last => Truth::No,
       };
 
-      Call { method: ENQUEUE, signature: "sb", values: vec![location, Value::Truth(next)] }
+      Call {
+        method: ENQUEUE,
+        signature: "sb",
+        values: vec![location, Value::Truth(next)],
+      }
     }
     Edit::Jump(entry) => {
       let Ok(call) = entry_call(JUMP, entry);
@@ -113,7 +131,10 @@ fn entry_call(method: &'static str, entry: &Entry) -> Result<Call, Never> {
   Ok(Call {
     method,
     signature: "tu",
-    values: vec![Value::Unsigned64(entry.revision), Value::Unsigned32(entry.position)],
+    values: vec![
+      Value::Unsigned64(entry.revision),
+      Value::Unsigned32(entry.position),
+    ],
   })
 }
 
@@ -136,9 +157,9 @@ fn called(call: Call) -> Result<Message, ConnectionError> {
 
   match answer.kind {
     Kind::Answer => Ok(answer),
-    Kind::Call | Kind::ErrorReply | Kind::Signal => {
-      Err(ConnectionError::Rejected("the player refused the queue request".to_owned()))
-    }
+    Kind::Call | Kind::ErrorReply | Kind::Signal => Err(ConnectionError::Rejected(
+      "the player refused the queue request".to_owned(),
+    )),
   }
 }
 
@@ -168,14 +189,22 @@ impl Machine for PlaybackQueue {
   type Request = Request;
   type Effect = Effect;
 
-  fn initialize(_: &(), previous: Option<Playlist>, _: &mut Queue<Effect>) -> Result<Playlist, Never> {
+  fn initialize(
+    _: &(),
+    previous: Option<Playlist>,
+    _: &mut Queue<Effect>,
+  ) -> Result<Playlist, Never> {
     Ok(match previous {
       Some(list) => list,
       None => Playlist::default(),
     })
   }
 
-  fn handle(mut list: Playlist, request: Request, effects: &mut Queue<Effect>) -> Result<Playlist, Never> {
+  fn handle(
+    mut list: Playlist,
+    request: Request,
+    effects: &mut Queue<Effect>,
+  ) -> Result<Playlist, Never> {
     let Ok(moved) = match request {
       Request::Insert { path, placement } => list.insert(path, placement),
       Request::Jump(position) => list.jump(position),
@@ -188,7 +217,7 @@ impl Machine for PlaybackQueue {
 
     match moved {
       Moved::Yes => effects.offer(Effect::Start)?,
-      Moved::No => {},
+      Moved::No => {}
     }
 
     Ok(list)

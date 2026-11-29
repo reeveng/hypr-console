@@ -47,7 +47,7 @@
 //! announce itself everywhere it matters.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::Path;
 use std::sync::mpsc;
@@ -77,6 +77,7 @@ use console_events::subscription::{Received, Subscriber, Subscriptions};
 use console_input_text::{InputDeletion, TextField, Typed};
 use console_operating_system_linux::program_lifetime::BoundToParent;
 use console_operating_system_linux::program_runtime::commands::{Linux, Timing};
+use console_program_contract::EventGroup;
 use console_program_runtime::commands::{Invocation, Streams};
 
 use console_draw_surface::{
@@ -94,7 +95,7 @@ use crate::keys::{
 use crate::marks;
 use crate::page::{
   Action, ActionOutcome, Answer, Bare, Beside, Choices, Confirmation, Control, Handler, Heading,
-  Holds, Nudged, Page, Picture, Progress, Row, Step, Subscription, WakeOutcome, Wears, walked,
+  Holds, Nudged, Page, Picture, Progress, Row, Step, WakeOutcome, Wears, walked,
 };
 use crate::scrolling::{self, LogicalPixels};
 use crate::shape;
@@ -5964,7 +5965,7 @@ const FRONT_EVENTS: u16 = 32;
 struct InFront {
   watching: Option<(u32, BoundToParent)>,
   subscriptions: Subscriptions,
-  now: Option<Subscription>,
+  now: BTreeSet<EventGroup>,
   events: mpsc::Receiver<Received>,
 }
 
@@ -5984,7 +5985,7 @@ impl InFront {
     Ok(InFront {
       watching: None,
       subscriptions,
-      now: None,
+      now: BTreeSet::new(),
       events,
     })
   }
@@ -5996,42 +5997,41 @@ impl InFront {
   }
 
   fn listen(&mut self, page: Option<&Page>) -> Result<(), Never> {
-    let wanted = page.and_then(|current| current.listens.clone());
+    self.now.retain(|group| {
+      match page.filter(|current| current.listens.contains_key(group)) {
+        Some(_) => true,
+        None => {
+          let Ok(()) = self.subscriptions.unsubscribe(group);
 
-    match (wanted.as_ref().map(|one| &one.event_group)
-      == self.now.as_ref().map(|one| &one.event_group))
-    .then_some(())
-    {
-      Some(()) => return Ok(()),
-      None => {}
-    }
-
-    match self.now.take() {
-      Some(former) => {
-        let Ok(()) = self.subscriptions.unsubscribe(&former.event_group);
+          false
+        }
       }
-      None => {}
-    }
+    });
 
-    match wanted.as_ref() {
-      Some(current) => {
-        let Ok(()) = self.subscriptions.subscribe(&current.event_group);
+    for group in page.into_iter().flat_map(|current| current.listens.keys()) {
+      match self.now.get(group) {
+        Some(_) => {}
+        None => {
+          let Ok(()) = self.subscriptions.subscribe(group);
+          let _ = self.now.insert(group.clone());
+        }
       }
-      None => {}
     }
 
-    self.now = wanted;
     Ok(())
   }
 
-  fn changed(&self) -> Result<Worth, Never> {
+  fn changed(&self, page: Option<&Page>) -> Result<Worth, Never> {
     let Ok(batch) = index(FRONT_EVENTS);
     let mut count = 0u16;
     let mut changed = Worth::Ignoring;
 
     for event in self.events.try_iter().take(batch) {
       count = count.saturating_add(1);
-      let Ok(wanted) = worth(&event, self.now.as_ref());
+      let Ok(wanted) = match page {
+        Some(current) => worth(&event, current),
+        None => Ok(Worth::Ignoring),
+      };
 
       match wanted {
         Worth::Querying => changed = Worth::Querying,
@@ -6040,7 +6040,7 @@ impl InFront {
     }
 
     Ok(
-      match (count == FRONT_EVENTS && self.now.is_some()).then_some(()) {
+      match (count == FRONT_EVENTS && !self.now.is_empty()).then_some(()) {
         Some(()) => Worth::Querying,
         None => changed,
       },
@@ -6071,21 +6071,17 @@ fn forwarded(
   }))
 }
 
-fn worth(event: &Received, listening: Option<&Subscription>) -> Result<Worth, Never> {
-  Ok(match (event, listening) {
-    (Received::Connected, Some(_)) => Worth::Querying,
-    (Received::Event(change), Some(one)) => {
-      match ::core::primitive::bool::then_some(change.event_group == one.event_group, ()) {
-        ::core::option::Option::Some(()) => {
-          let Ok(worth) = (one.worth)(&change.text);
-
-          worth
-        }
-        ::core::option::Option::None => Worth::Ignoring,
-      }
-    }
-    (Received::Connected | Received::Event(_), None) => Worth::Ignoring,
-  })
+fn worth(event: &Received, page: &Page) -> Result<Worth, Never> {
+  match event {
+    Received::Connected => Ok(match page.listens.is_empty().then_some(()) {
+      Some(()) => Worth::Ignoring,
+      None => Worth::Querying,
+    }),
+    Received::Event(change) => match page.listens.get(&change.event_group) {
+      Some(filter) => filter(&change.text),
+      None => Ok(Worth::Ignoring),
+    },
+  }
 }
 
 struct Reading {
@@ -7020,7 +7016,7 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
 
   let Ok(page) = nth(&state.model.pages, state.model.here);
   let Ok(()) = front.follow(state, page);
-  let Ok(changed) = front.changed();
+  let Ok(changed) = front.changed(page);
 
   match changed {
     Worth::Querying => *stale = Stale::Yes,
@@ -12775,9 +12771,11 @@ mod tests {
     let event_group = console_program_contract::EventGroup::Path(into.to_path_buf());
     let Ok(looking) = page("Sound", &["Speakers"]);
     let Ok(looking_2) = looking.with_subscription(event_group, worth);
+    let Ok(looking_3) =
+      looking_2.with_subscription(console_program_contract::EventGroup::Units, worth);
     let waking = crate::frames::WakeReceiver::open()?;
 
-    let Ok(()) = front.listen(Some(&looking_2));
+    let Ok(()) = front.listen(Some(&looking_3));
     let Ok(joined) = woke_at_all(
       &waking,
       rustix::event::Timespec {
@@ -12788,7 +12786,7 @@ mod tests {
 
     assert_eq!(joined, crate::frames::FrameReceived::Yes);
     assert_eq!(
-      front.changed(),
+      front.changed(Some(&looking_3)),
       Ok(console_events::again::Worth::Querying),
       "getting into the pool did not wake the loop to read the tab again"
     );
@@ -12812,7 +12810,7 @@ mod tests {
       );
 
       Ok(match (written, woke) {
-        (Ok(()), Ok(_woken)) => match front.changed() {
+        (Ok(()), Ok(_woken)) => match front.changed(Some(&looking_3)) {
           Ok(console_events::again::Worth::Querying) => Some(()),
           Ok(console_events::again::Worth::Ignoring) => None,
         },

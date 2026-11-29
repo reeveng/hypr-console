@@ -56,7 +56,7 @@ where
   E: From<io::Error> + fmt::Display,
 {
   let Ok(lock) = acquire_release(
-    |_: &mut ()| -> Result<OwnedFd, E> {
+    |_: &mut UserService<'_, _>| -> Result<OwnedFd, E> {
       let file = rustix::fs::open(
         at,
         OFlags::CREATE | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
@@ -74,19 +74,20 @@ where
     },
   );
   let mut platform = UserService { unit, write };
-  let outcome = lock.scoped(&mut (), |_, _file| {
-    match installation::install(&mut platform) {
+  let outcome = lock.scoped(
+    &mut platform,
+    |installing, _file| match installation::install(installing) {
       Ok(()) => Exit::Success(()),
       Err(installation::Error::Platform(fault)) => Exit::Failure(Cause::Fail(fault)),
-      Err(installation::Error::Incomplete) => Exit::Failure(Cause::Fail(
-        io::Error::other("user service installation did not finish").into(),
-      )),
-    }
-  });
+      Err(installation::Error::Incomplete) => Exit::Failure(Cause::Fail(E::from(
+        io::Error::other("user service installation did not finish"),
+      ))),
+    },
+  );
 
   match outcome {
     Exit::Success(()) => Ok(()),
     Exit::Failure(Cause::Fail(fault)) => Err(fault),
-    Exit::Failure(cause) => Err(io::Error::other(cause.to_string()).into()),
+    Exit::Failure(cause) => Err(E::from(io::Error::other(cause.to_string()))),
   }
 }

@@ -768,9 +768,11 @@ name = "console-application-downloads"
 version = "0.1.0"
 dependencies = [
  "console-actor",
+ "console-concurrency",
  "console-core-arguments",
  "console-core-atomic-writes",
  "console-core-directory-listing",
+ "console-core-effect",
  "console-core-external-programs",
  "console-core-file-names",
  "console-core-geometry",
@@ -4671,6 +4673,7 @@ dependencies = [
  "console-core-bounded-reads",
  "console-core-color",
  "console-core-controls",
+ "console-core-effect",
  "console-core-external-programs",
  "console-core-fonts",
  "console-core-geometry",
@@ -4887,6 +4890,7 @@ name = "console-program-runtime"
 version = "0.1.0"
 dependencies = [
  "console-core-bytes",
+ "console-core-effect",
  "console-core-external-programs",
  "console-core-internal-programs",
  "console-core-iteration",

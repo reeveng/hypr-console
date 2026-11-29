@@ -27,11 +27,14 @@ use console_core_directory_listing::Descend;
 use console_core_internal_programs::InternalProgram;
 
 use console_application_downloads::getting;
-use console_application_downloads::same::{self, Wants};
+use console_application_downloads::same::{self, Threads, Wants};
 use console_application_downloads::store::{self, Kind};
 use console_core_never::Never;
 use console_music_service::selection::Selection;
 use console_notifications::saying::Content;
+
+#[path = "downloads-format/music.rs"]
+mod music;
 
 const THERE: &str = "there";
 
@@ -119,7 +122,9 @@ fn main() -> ExitCode {
     }
     (Presence::Present, None) => {
       let Ok(library) = getting::into(Kind::Sound);
-      let Ok(()) = format_music(&library);
+      let Ok(status) = music::format(&library);
+
+      return status;
     }
     (Presence::Absent, chosen) => {
       let Ok(()) = format(chosen.map(Path::new));
@@ -162,48 +167,6 @@ fn format(folder: Option<&Path>) -> Result<(), Never> {
   }
 
   notify(converted, &where_)
-}
-
-fn format_music(folder: &Path) -> Result<(), Never> {
-  let Ok(listed) = console_core_directory_listing::recursive(folder, |path| {
-    let Ok(descend) = visible_entry(path);
-
-    descend
-  });
-  let mut converted = Converted::default();
-
-  for entry in listed {
-    let path = match entry {
-      Ok(path) => path,
-      Err(fault) => {
-        console_core_logging::warn!("listing tracks for conversion: {fault}");
-        let Ok(()) = converted.record(Made::None);
-
-        continue;
-      }
-    };
-
-    match music_candidate(&path) {
-      Ok(Some(kind)) => {
-        let Ok(result) = made_one(&path, kind, Purpose::MusicLibrary);
-        let Ok(()) = converted.record(result);
-      }
-      Ok(None) => {}
-      Err(fault) => {
-        console_core_logging::warn!("checking {} for conversion: {fault}", path.display());
-        let Ok(()) = converted.record(Made::None);
-      }
-    }
-  }
-
-  match converted.made {
-    0 => {}
-    _ => {
-      let Ok(()) = refresh_music_catalog();
-    }
-  }
-
-  notify(converted, &[folder.to_path_buf()])
 }
 
 fn refresh_music_catalog() -> Result<(), Never> {
@@ -351,7 +314,11 @@ fn made_one(path: &Path, conversion: Kind, purpose: Purpose) -> Result<Made, Nev
       return Ok(Made::None);
     }
   };
-  let Ok(converted) = convert(&files, conversion);
+  let threads = match purpose {
+    Purpose::Folder => Threads::Automatic,
+    Purpose::MusicLibrary => Threads::One,
+  };
+  let Ok(converted) = convert(&files, conversion, threads);
 
   match converted {
     Ran::Fine => put_in_place(&files, original, purpose),
@@ -384,7 +351,7 @@ struct Conversion<'a> {
   destination: &'a Path,
 }
 
-fn convert(files: &Conversion<'_>, kind: Kind) -> Result<Ran, Never> {
+fn convert(files: &Conversion<'_>, kind: Kind, threads: Threads) -> Result<Ran, Never> {
   match kind {
     Kind::Film => {
       let Ok(film) = same::film(files.original, files.prepared);
@@ -392,8 +359,8 @@ fn convert(files: &Conversion<'_>, kind: Kind) -> Result<Ran, Never> {
       ran(&film)
     }
     Kind::Sound => {
-      let Ok(image) = cover(files);
-      let Ok(sound) = same::sound(files.original, files.prepared, image.as_deref());
+      let Ok(image) = cover(files, threads);
+      let Ok(sound) = same::sound(files.original, files.prepared, image.as_deref(), threads);
 
       ran(&sound)
     }
@@ -472,9 +439,9 @@ fn replace_original(files: &Conversion<'_>, purpose: Purpose) -> std::io::Result
   console_gio::trash(files.original)
 }
 
-fn cover(files: &Conversion<'_>) -> Result<Option<String>, Never> {
+fn cover(files: &Conversion<'_>, threads: Threads) -> Result<Option<String>, Never> {
   let jpg = files.prepared.with_file_name("cover.jpg");
-  let Ok(arguments) = same::cover(files.original, &jpg);
+  let Ok(arguments) = same::cover(files.original, &jpg, threads);
   let Ok(read) = ran(&arguments);
 
   match read {

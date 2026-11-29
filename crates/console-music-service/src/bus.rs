@@ -57,9 +57,9 @@ use crate::bookmark::{self, Bookmark, QueueSaved};
 use crate::library;
 use crate::playlist::{Context, Moved, Order, Playlist, SavedQueue};
 use crate::queue;
-use console_core_state_machine::Machine;
 use crate::sounding::{Sounding, Wanted};
 use crate::{art, tags};
+use console_core_state_machine::Machine;
 
 const CHANGED: &str = "org.freedesktop.DBus.Properties";
 
@@ -334,7 +334,7 @@ impl PlayerState {
 
     match context {
       Context::Library => self.album = None,
-      Context::Album => {},
+      Context::Album => {}
     }
 
     for effect in result.effects {
@@ -897,18 +897,31 @@ pub struct Turn {
 
 fn queue_reply(held: &PlayerState, message: &Message) -> Result<Turn, Never> {
   let Ok(upcoming) = held.list.upcoming();
-  let tracks = upcoming.into_iter().map(|(position, path)| {
-    let Ok(uri) = queue::uri(path);
+  let tracks = upcoming
+    .into_iter()
+    .map(|(position, path)| {
+      let Ok(uri) = queue::uri(path);
 
-    Value::Group(vec![Value::Unsigned32(position), uri])
-  }).collect();
+      Value::Group(vec![Value::Unsigned32(position), uri])
+    })
+    .collect();
   let Ok(reply) = message.answering();
-  let Ok(answer) = reply.carrying("ta(us)", vec![Value::Unsigned64(held.queue_revision), Value::List(tracks)]);
+  let Ok(answer) = reply.carrying(
+    "ta(us)",
+    vec![Value::Unsigned64(held.queue_revision), Value::List(tracks)],
+  );
 
-  Ok(Turn { say: Some(answer), changed: Modified::No })
+  Ok(Turn {
+    say: Some(answer),
+    changed: Modified::No,
+  })
 }
 
-fn queue_request(held: &PlayerState, method: &str, values: &[Value]) -> Result<Option<queue::Request>, Never> {
+fn queue_request(
+  held: &PlayerState,
+  method: &str,
+  values: &[Value],
+) -> Result<Option<queue::Request>, Never> {
   Ok(match (method, values) {
     (queue::ENQUEUE, [uri, Value::Truth(next)]) => {
       let Ok(path) = queue::path(uri);
@@ -917,8 +930,12 @@ fn queue_request(held: &PlayerState, method: &str, values: &[Value]) -> Result<O
         Truth::No => queue::Placement::Last,
       };
 
-      path.filter(|location| library::queueable(location) == Ok(library::Playable::Yes))
-        .map(|location| queue::Request::Insert { path: location, placement })
+      path
+        .filter(|location| library::queueable(location) == Ok(library::Playable::Yes))
+        .map(|location| queue::Request::Insert {
+          path: location,
+          placement,
+        })
     }
     (queue::JUMP | queue::REMOVE, [Value::Unsigned64(revision), Value::Unsigned32(position)]) => {
       (*revision == held.queue_revision).then(|| match method {
@@ -934,16 +951,25 @@ fn queue_edit(held: &mut PlayerState, message: &Message, method: &str) -> Result
   let Ok(request) = queue_request(held, method, &message.values);
 
   Ok(match request {
-    Some(request) => {
-      let Ok(()) = held.edit_queue(request);
+    Some(edit) => {
+      let Ok(()) = held.edit_queue(edit);
       let Ok(answer) = message.answering();
 
-      Turn { say: Some(answer), changed: Modified::Yes }
+      Turn {
+        say: Some(answer),
+        changed: Modified::Yes,
+      }
     }
     None => {
-      let Ok(complaint) = message.complaining(ValidationError::InvalidArgs, "the track or queue entry is no longer available");
+      let Ok(complaint) = message.complaining(
+        ValidationError::InvalidArgs,
+        "the track or queue entry is no longer available",
+      );
 
-      Turn { say: Some(complaint), changed: Modified::No }
+      Turn {
+        say: Some(complaint),
+        changed: Modified::No,
+      }
     }
   })
 }
@@ -965,7 +991,9 @@ pub fn handle_message(held: &mut PlayerState, message: &Message) -> Result<Turn,
 
   match (on, member) {
     (queue::INTERFACE, queue::GET) => queue_reply(held, message),
-    (queue::INTERFACE, queue::ENQUEUE | queue::JUMP | queue::REMOVE) => queue_edit(held, message, member),
+    (queue::INTERFACE, queue::ENQUEUE | queue::JUMP | queue::REMOVE) => {
+      queue_edit(held, message, member)
+    }
     (LOOKING, "Introspect") => {
       let Ok(answer) = message.answering();
       let Ok(value) = Value::word(XML);

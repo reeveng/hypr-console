@@ -26,6 +26,8 @@ Use [`Seeded`] to choose between two executors with a reproducible sequence.
 "#
 )]
 
+#[cfg(feature = "background-jobs")]
+pub mod background_job;
 #[cfg(feature = "programs")]
 pub mod commands;
 pub mod configuration;

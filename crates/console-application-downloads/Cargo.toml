@@ -26,6 +26,8 @@ name = "downloads-format"
 path = "src/bin/downloads-format.rs"
 
 [dependencies]
+console-concurrency.workspace = true
+console-core-effect = { workspace = true, features = ["host"] }
 console-core-geometry.workspace = true
 console-notifications.workspace = true
 console-default-applications.workspace = true

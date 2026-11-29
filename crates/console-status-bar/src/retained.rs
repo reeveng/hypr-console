@@ -328,8 +328,8 @@ fn variants(
     };
 
     match bounds {
-      Some(bounds) => {
-        let piece = Patch::extract(device, &scratch, bounds)?;
+      Some(area) => {
+        let piece = Patch::extract(device, &scratch, area)?;
         painted.push((volume, piece));
       }
       None => {}

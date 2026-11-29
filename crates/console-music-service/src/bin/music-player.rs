@@ -331,7 +331,9 @@ fn answering(
     NameRequestResult::InQueue | NameRequestResult::Exists => {
       return match (ordered, song) {
         (Some(Ordered::Album(tracks)), _) => tell_existing(&mut bus, OpenRequest::Album(&tracks)),
-        (Some(Ordered::Tracks(tracks)), _) => tell_existing(&mut bus, OpenRequest::Tracks(&tracks)),
+        (Some(Ordered::Tracks(tracks)), _) => {
+          tell_existing(&mut bus, OpenRequest::Tracks(&tracks))
+        }
         (None, Some(path)) => {
           let Ok(uri) = console_core_file_uniform_resource_locators::url(&path);
 

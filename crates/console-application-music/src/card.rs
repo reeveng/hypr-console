@@ -6,6 +6,7 @@
 
 mod artists;
 mod catalog;
+mod conversion;
 mod metadata;
 mod queue;
 
@@ -37,7 +38,7 @@ use console_panel_user_interface::page::{
   Showing,
 };
 use console_panel_user_interface::running;
-use console_program_contract::{Effect, Event, EventGroup, ExitStatus, Notification};
+use console_program_contract::{Effect, Event, EventGroup};
 
 const TALL: u32 = 8;
 
@@ -601,7 +602,10 @@ fn music_page(held: &Panel, purpose: Holds) -> Result<Page, Never> {
 
   match purpose {
     Holds::Management => {
-      searchable.with_subscription(EventGroup::Player, player::worth_asking_after)
+      let Ok(watching_player) =
+        searchable.with_subscription(EventGroup::Player, player::worth_asking_after);
+
+      console_panel_user_interface::background_job::watch(watching_player)
     }
     Holds::Library | Holds::Playing => Ok(searchable),
   }
@@ -627,7 +631,7 @@ fn library_rows(held: &Panel, purpose: Holds) -> Result<LoadedRows, Never> {
 
       match typed.is_empty().then_some(()) {
         Some(()) => {
-          let Ok(convert) = convert_music_row();
+          let Ok(convert) = conversion::row();
           rows.insert(0, convert);
         }
         None => {}
@@ -649,42 +653,6 @@ fn library_rows(held: &Panel, purpose: Holds) -> Result<LoadedRows, Never> {
   loaded.then(move |showing| {
     let Ok(()) = press(&after, event, showing);
   })
-}
-
-fn convert_music_row() -> Result<Row, Never> {
-  use console_core_internal_programs::InternalProgram::DownloadsFormat;
-  use console_panel_user_interface::page::Subject;
-  use console_panel_user_interface::tasks::Task;
-
-  let Ok(command) =
-    console_program_contract::Command::internal(DownloadsFormat, &["--music-library"]);
-  let requested = command.clone();
-  let Ok(does) = Handler::and_stay(move |showing| {
-    let convert = requested.clone();
-
-    showing.sure(
-      "Convert the Music Library to Opus?",
-      Subject("Includes album folders. Re-encoding is lossy. Originals go to Trash."),
-      &["Convert"],
-      Box::new(move |confirmed, _| {
-        let Ok(task) = Task::of(convert);
-        let Ok(attributed) =
-          task.from_application(console_notifications::Application("Music Library"));
-        let Ok(tracked) = attributed.then(|answer| match &answer.status {
-          ExitStatus::Success | ExitStatus::Interrupt => Ok(None),
-          ExitStatus::Failure(_) => {
-            let Ok(note) = Notification::of("Music Library conversion could not finish");
-
-            Ok(Some(note))
-          }
-        });
-        confirmed.run(tracked);
-      }),
-    );
-  });
-  let Ok(row) = Row::new("Convert Music to Opus", Aside(""), does);
-
-  row.while_running(&command, "Converting Music to Opus")
 }
 
 fn now_playing_shortcut() -> Result<Option<Row>, Never> {
@@ -758,7 +726,15 @@ fn held_as(holds: Holds) -> Result<Card, Never> {
 
         let Ok(artists) = artists::page(held);
 
-        vec![music, albums, review, suggestions, playing, artists, upcoming]
+        vec![
+          music,
+          albums,
+          review,
+          suggestions,
+          playing,
+          artists,
+          upcoming,
+        ]
       }
     })
   })

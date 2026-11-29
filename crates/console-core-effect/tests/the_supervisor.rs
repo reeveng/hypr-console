@@ -230,10 +230,10 @@ fn a_stop_pending_when_backoff_ends_prevents_the_next_attempt() {
   )
 )]
 fn shutdown_deadline_aborts_a_process_with_an_uncooperative_worker() -> std::io::Result<()> {
+  use console_waiting::{clock::LiveClock, until_some_handed_on_result};
   use std::os::unix::process::ExitStatusExt;
   use std::process::Command;
   use std::sync::mpsc::{Receiver, sync_channel};
-  use console_waiting::{clock::LiveClock, until_some_handed_on_result};
 
   use console_core_effect::Scope;
 
@@ -284,7 +284,8 @@ fn shutdown_deadline_aborts_a_process_with_an_uncooperative_worker() -> std::io:
     }
     Err(&std::env::VarError::NotPresent) => {
       let executable = std::env::current_exe()?;
-      let Ok(patience) = Schedule::asking_every(Duration::from_secs(5), Duration::from_millis(10));
+      let Ok(patience) =
+        Schedule::asking_every(Duration::from_secs(5), Duration::from_millis(10));
 
       for mode in ["worker", "cleanup"] {
         let mut child = Command::new(&executable)

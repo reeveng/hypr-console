@@ -59,7 +59,7 @@
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_wayland::buffer::{PreparedFrame, ShmBuffer};
+use console_wayland::buffer::{PaintScratch, PaintStart, PreparedFrame, ShmBuffer};
 use console_wayland::protocols::wp::fractional_scale::v1::client::{
   wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
 };
@@ -172,6 +172,7 @@ enum Attached {
 struct Frames {
   kept: Option<(Target, Frame)>,
   spare: Option<Frame>,
+  scratch: PaintScratch,
 }
 
 #[derive(Clone, Copy)]
@@ -348,6 +349,7 @@ impl Screen {
     self.board.size = None;
     self.board.pointer_events.clear();
     self.board.pointer_down = false;
+    self.board.frames.scratch = PaintScratch::default();
 
     Ok(())
   }
@@ -413,11 +415,17 @@ impl Screen {
       },
       None => Frame::new(&self.board.shm, &hand, size)?,
     };
-    let pixels = frame.storage.pixels().map_err(SurfaceError::Memory)?;
-    paint(pixels, size.width, size.height);
     let buffer = frame
       .storage
-      .painted_buffer()
+      .paint_using(
+        &mut self.board.frames.scratch,
+        PaintStart::Previous,
+        |pixels| {
+          paint(pixels, size.width, size.height);
+
+          Ok(())
+        },
+      )
       .map_err(SurfaceError::Memory)?;
     let Ok(()) = up.commit(buffer, target);
     frame.use_ = Attached::Held;

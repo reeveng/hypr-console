@@ -97,7 +97,10 @@ impl Devices {
         None => {}
       }
 
-      match self.directory.read_node(name.as_ref(), ReadMode::Nonblocking) {
+      match self
+        .directory
+        .read_node(name.as_ref(), ReadMode::Nonblocking)
+      {
         Ok(file) => {
           let Ok(screen) = screen(&path, &file);
           self.held.push(Node { path, file, screen });

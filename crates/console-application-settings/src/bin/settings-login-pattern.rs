@@ -303,7 +303,7 @@ fn draw(
       let Ok(()) = surface.resize(logical_3);
       let Ok(painting) = painter(logical_3, shapes_2, "settings-login-pattern");
 
-      match surface.draw(painting) {
+      match surface.redraw(painting) {
         Ok(()) => {}
         Err(fault) => eprintln!("settings-login-pattern: drawing the pattern failed: {fault}"),
       }

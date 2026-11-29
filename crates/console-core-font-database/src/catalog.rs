@@ -1,0 +1,219 @@
+//! A per-user index of installed faces. The directory walk still supplies the
+//! order and live file names. A warm index avoids opening font contents until
+//! a caller actually needs a face. Any changed file invalidates its directory
+//! entry, and atomic publication lets other processes keep reading it.
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io;
+use std::ops::RangeInclusive;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use console_core_never::Never;
+use serde::{Deserialize, Serialize};
+
+use crate::{FaceInfo, ID, Language, Pitch, Source, Stretch, Style, Weight};
+
+const MAX_INDEX_BYTES: u32 = 8 * 1024 * 1024;
+
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
+struct Stamp {
+  path: PathBuf,
+  device: u64,
+  inode: u64,
+  bytes: u64,
+  modified: (i64, i64),
+  changed: (i64, i64),
+}
+
+impl Stamp {
+  fn read(path: &Path) -> io::Result<Self> {
+    let metadata = std::fs::metadata(path)?;
+
+    Ok(Self {
+      path: path.to_path_buf(),
+      device: metadata.dev(),
+      inode: metadata.ino(),
+      bytes: metadata.len(),
+      modified: (metadata.mtime(), metadata.mtime_nsec()),
+      changed: (metadata.ctime(), metadata.ctime_nsec()),
+    })
+  }
+}
+
+#[derive(Serialize, Deserialize)]
+struct IndexedFile {
+  stamp: Stamp,
+  faces: Vec<IndexedFace>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct IndexedFace {
+  index: u32,
+  families: Vec<(String, Language)>,
+  post_script_name: String,
+  style: Style,
+  weight: Weight,
+  variable_weight: Option<RangeInclusive<f32>>,
+  stretch: Stretch,
+  pitch: Pitch,
+}
+
+impl From<FaceInfo> for IndexedFace {
+  fn from(face: FaceInfo) -> Self {
+    Self {
+      index: face.index,
+      families: face.families,
+      post_script_name: face.post_script_name,
+      style: face.style,
+      weight: face.weight,
+      variable_weight: face.variable_weight,
+      stretch: face.stretch,
+      pitch: face.pitch,
+    }
+  }
+}
+
+impl IndexedFace {
+  fn restore(self, path: &Path) -> Result<FaceInfo, Never> {
+    let Ok(id) = ID::dummy();
+
+    Ok(FaceInfo {
+      id,
+      source: Source::File(path.to_path_buf()),
+      index: self.index,
+      families: self.families,
+      post_script_name: self.post_script_name,
+      style: self.style,
+      weight: self.weight,
+      variable_weight: self.variable_weight,
+      stretch: self.stretch,
+      pitch: self.pitch,
+    })
+  }
+}
+
+pub(crate) fn load(
+  directory: &Path,
+  files: &[PathBuf],
+) -> io::Result<Option<Vec<Vec<FaceInfo>>>> {
+  match files {
+    [] => return Ok(None),
+    [_, ..] => {}
+  }
+
+  let Ok(cache) = console_core_places::Base::Cache.ours();
+  let cache = match cache {
+    Some(cache) => cache.join("font-catalog-v1"),
+    None => return Ok(None),
+  };
+  let mut hash = DefaultHasher::new();
+  directory.hash(&mut hash);
+  let record = cache.join(format!("{:016x}.json", hash.finish()));
+  let stamps = files
+    .iter()
+    .map(|file| Stamp::read(file))
+    .collect::<io::Result<Vec<_>>>()?;
+
+  let Ok(previous) = read(&record, &stamps);
+  let indexed = match previous {
+    Some(indexed) => indexed,
+    None => {
+      let indexed = scan(stamps, files)?;
+      let Ok(()) = publish(&record, &indexed);
+
+      indexed
+    }
+  };
+
+  Ok(Some(
+    indexed
+      .into_iter()
+      .map(|file| {
+        file
+          .faces
+          .into_iter()
+          .map(|face| {
+            let Ok(restored) = face.restore(&file.stamp.path);
+
+            restored
+          })
+          .collect()
+      })
+      .collect(),
+  ))
+}
+
+fn read(record: &Path, stamps: &[Stamp]) -> Result<Option<Vec<IndexedFile>>, Never> {
+  let bytes =
+    match console_core_atomic_writes::read_prefix(record, MAX_INDEX_BYTES.saturating_add(1)) {
+      Ok(bytes) => bytes,
+      Err(fault) => {
+        console_core_logging::debug!("Opening font index '{}': {fault}", record.display());
+
+        return Ok(None);
+      }
+    };
+  let Ok(size) = console_core_number_conversion::fixed_index(bytes.len());
+  match (size <= u64::from(MAX_INDEX_BYTES)).then_some(()) {
+    Some(()) => {}
+    None => return Ok(None),
+  }
+
+  let indexed: Vec<IndexedFile> = match serde_json::from_slice(&bytes) {
+    Ok(indexed) => indexed,
+    Err(fault) => {
+      console_core_logging::debug!("Reading font index '{}': {fault}", record.display());
+
+      return Ok(None);
+    }
+  };
+
+  Ok(
+    indexed
+      .iter()
+      .map(|file| &file.stamp)
+      .eq(stamps)
+      .then_some(indexed),
+  )
+}
+
+fn scan(stamps: Vec<Stamp>, files: &[PathBuf]) -> io::Result<Vec<IndexedFile>> {
+  let Ok(faces) = crate::files::read_files(files);
+  stamps
+    .into_iter()
+    .zip(faces)
+    .map(|(stamp, result)| {
+      let faces = result?;
+
+      Ok(IndexedFile {
+        stamp,
+        faces: faces.into_iter().map(IndexedFace::from).collect(),
+      })
+    })
+    .collect()
+}
+
+fn publish(record: &Path, indexed: &[IndexedFile]) -> Result<(), Never> {
+  let bytes = match serde_json::to_vec(indexed) {
+    Ok(bytes) => bytes,
+    Err(fault) => {
+      console_core_logging::debug!("Encoding font index '{}': {fault}", record.display());
+
+      return Ok(());
+    }
+  };
+  let Ok(size) = console_core_number_conversion::fixed_index(bytes.len());
+
+  match (size <= u64::from(MAX_INDEX_BYTES)).then_some(()) {
+    Some(()) => match console_core_atomic_writes::whole_with_folders(record, &bytes) {
+      Ok(()) => {}
+      Err(fault) => {
+        console_core_logging::debug!("Publishing font index '{}': {fault}", record.display())
+      }
+    },
+    None => {}
+  }
+
+  Ok(())
+}

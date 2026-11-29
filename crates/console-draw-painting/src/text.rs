@@ -35,12 +35,19 @@ use crate::{Cannot, Run};
 const PAINT_LAYOUTS: u16 = 256;
 const CACHEABLE_TEXT_BYTES: u16 = 256;
 const CACHED_RASTER_SCALES: u8 = 8;
+const IMAGE_GENERATION_BYTES: u64 = 1024 * 1024;
+const INK_GENERATION_BYTES: u64 = 128 * 1024;
+const RASTER_ENTRY_BYTES: u64 = 128;
+
+type TintedKey = (CacheKey, GlyphStretch, [u8; 4]);
+type InkBounds = (i32, i32);
 
 struct TextSystem {
   fonts: FontSystem,
   icon_family: String,
   glyphs: GlyphCache,
-  surfaces: HashMap<(CacheKey, GlyphStretch, [u8; 4]), Glyph>,
+  surfaces: Recent<TintedKey, Option<Glyph>>,
+  ink_bounds: Recent<CacheKey, Option<InkBounds>>,
   raster_scales: Vec<Size<u32>>,
   layouts: Vec<Option<PaintLayout>>,
 }
@@ -179,6 +186,28 @@ impl FontCatalog {
     Ok(Self(fonts))
   }
 
+  /// Pass the current thread's discovered faces and prepared fonts to another drawing thread.
+  #[cfg_attr(
+    dylint_lib = "explicit056_no_hidden_panic_api",
+    expect(
+      explicit056_no_hidden_panic_api,
+      reason = "drawing threads hand off their fonts between text operations, outside the current thread's cache borrow"
+    )
+  )]
+  pub fn for_another_draw_thread() -> Result<Self, Never> {
+    TEXT.with(|held| {
+      let mut held = held.borrow_mut();
+      let system = held.get_or_insert_with(|| {
+        let Ok(system) = TextSystem::new();
+
+        system
+      });
+      let Ok(fonts) = system.fonts.with_prepared_platform_fonts();
+
+      Ok(Self(fonts))
+    })
+  }
+
   pub fn use_on_draw_thread(self) -> Result<(), Never> {
     let Ok(system) = TextSystem::with_fonts(self.0);
     TEXT.set(Some(system));
@@ -190,6 +219,71 @@ impl FontCatalog {
 struct Glyph {
   surface: Pixmap,
   at: Point<i32>,
+}
+
+struct Recent<Key, Value> {
+  current: HashMap<Key, Value>,
+  previous: HashMap<Key, Value>,
+  transient: Value,
+  used: u64,
+  limit: u64,
+}
+
+impl<Key: Eq + Hash, Value: Default> Recent<Key, Value> {
+  fn new(limit: u64) -> Result<Self, Never> {
+    Ok(Self {
+      current: HashMap::new(),
+      previous: HashMap::new(),
+      transient: Value::default(),
+      used: 0,
+      limit,
+    })
+  }
+
+  fn fetch<Error>(
+    &mut self,
+    key: Key,
+    generate: impl FnOnce() -> Result<Value, Error>,
+    cost: impl FnOnce(&Value) -> Result<u64, Never>,
+  ) -> Result<&Value, Error> {
+    self.transient = Value::default();
+
+    match self.current.contains_key(&key).then_some(()) {
+      Some(()) => return Ok(self.current.entry(key).or_default()),
+      None => {}
+    }
+
+    let value = match self.previous.remove(&key) {
+      Some(value) => value,
+      None => {
+        let generated = generate()?;
+
+        generated
+      }
+    };
+    let Ok(bytes) = cost(&value);
+
+    match (bytes > self.limit).then_some(()) {
+      Some(()) => {
+        self.transient = value;
+
+        return Ok(&self.transient);
+      }
+      None => {}
+    }
+
+    match (self.used.saturating_add(bytes) > self.limit).then_some(()) {
+      Some(()) => {
+        self.previous = core::mem::take(&mut self.current);
+        self.used = 0;
+      }
+      None => {}
+    }
+
+    self.used = self.used.saturating_add(bytes);
+
+    Ok(self.current.entry(key).or_insert(value))
+  }
 }
 
 pub use console_core_text_layout::Style;
@@ -326,14 +420,11 @@ impl Layout {
               height: ScaleFactor(1.0),
             },
           );
-          let Ok(image) = system
-            .glyphs
-            .get_image(&mut system.fonts, physical.cache_key);
+          let Ok(ink) = system.ink_bounds(physical.cache_key);
 
-          match image {
-            Some(glyph_image) => {
-              let top = physical.y.saturating_sub(glyph_image.placement.top);
-              let Ok(height) = fitted::<u32, i32>(glyph_image.placement.height);
+          match ink {
+            Some((above, height)) => {
+              let top = physical.y.saturating_sub(above);
               let bottom = top.saturating_add(height);
               bounds = Some(match bounds {
                 Some((first, last)) => (first.min(top), last.max(bottom)),
@@ -657,12 +748,15 @@ impl TextSystem {
     let Ok(db) = fonts.db();
     let Ok(icon_family) = icon_family(db);
     let layouts = (0..PAINT_LAYOUTS).map(|_| None).collect();
+    let Ok(surfaces) = Recent::new(IMAGE_GENERATION_BYTES);
+    let Ok(ink_bounds) = Recent::new(INK_GENERATION_BYTES);
 
     Ok(Self {
       fonts,
       icon_family,
       glyphs,
-      surfaces: HashMap::new(),
+      surfaces,
+      ink_bounds,
       raster_scales: Vec::new(),
       layouts,
     })
@@ -681,8 +775,9 @@ impl TextSystem {
     match (count >= CACHED_RASTER_SCALES).then_some(()) {
       Some(()) => {
         let Ok(glyphs) = GlyphCache::new();
+        let Ok(surfaces) = Recent::new(IMAGE_GENERATION_BYTES);
         self.glyphs = glyphs;
-        self.surfaces.clear();
+        self.surfaces = surfaces;
         self.raster_scales.clear();
       }
       None => {}
@@ -706,109 +801,172 @@ impl TextSystem {
     let Ok(tint_alpha) = tint.alpha();
     let tint_key = [tint_red, tint_green, tint_blue, tint_alpha];
 
-    let slot = match self.surfaces.entry((key, stretch, tint_key)) {
-      std::collections::hash_map::Entry::Occupied(image) => return Ok(Some(image.into_mut())),
-      std::collections::hash_map::Entry::Vacant(slot) => slot,
-    };
+    let glyphs = &mut self.glyphs;
+    let fonts = &mut self.fonts;
+    let cached = self.surfaces.fetch(
+      (key, stretch, tint_key),
+      || {
+        let Ok(image) = glyphs.get_stretched_image_uncached(fonts, key, stretch);
 
-    let Ok(image) = self
-      .glyphs
-      .get_stretched_image(&mut self.fonts, key, stretch);
-    let image_3 = match image {
-      Some(image_2) => image_2,
-      None => return Ok(None),
-    };
-
-    match ::core::primitive::bool::then_some(
-      image_3.placement.width == 0 || image_3.placement.height == 0,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => return Ok(None),
-      ::core::option::Option::None => {}
-    }
-
-    let Ok(bytes) = fitted::<_, u64>(image_3.data.len());
-    let Ok(pixmap) = Pixmap::new(image_3.placement.width, image_3.placement.height);
-    let mut surface = pixmap.ok_or(Cannot::Buffer {
-      device: Size {
-        width: image_3.placement.width,
-        height: image_3.placement.height,
+        raster_image(image, tint)
       },
-      bytes,
-    })?;
+      image_cost,
+    )?;
 
-    match image_3.content {
-      GlyphContent::Mask => {
-        for (alpha, target) in image_3.data.iter().zip(
-          ({
-            let Ok(value) = surface.data_mut();
-            value
-          })
-          .as_chunks_mut::<4>()
-          .0,
-        ) {
-          let alpha_2 = u16::from(*alpha)
-            .saturating_mul(u16::from({
-              let Ok(value) = tint.alpha();
-              value
-            }))
-            .saturating_add(127)
-            .saturating_div(255);
-          let Ok(alpha_3) = fitted::<_, u8>(alpha_2);
-          let Ok(color_u8) = ColorU8::from_rgba(
-            {
-              let Ok(value) = tint.red();
-              value
-            },
-            {
-              let Ok(value) = tint.green();
-              value
-            },
-            {
-              let Ok(value) = tint.blue();
-              value
-            },
-            alpha_3,
-          );
-          let Ok(pixel) = crate::raster::buffer_pixel(color_u8);
-
-          *target = pixel;
-        }
-      }
-      GlyphContent::Color => {
-        for (source, target) in image_3.data.as_chunks::<4>().0.iter().zip(
-          ({
-            let Ok(value) = surface.data_mut();
-            value
-          })
-          .as_chunks_mut::<4>()
-          .0,
-        ) {
-          let [red, green, blue, alpha] = *source;
-          let Ok(color_u8) = ColorU8::from_rgba(red, green, blue, alpha);
-          let Ok(pixel) = crate::raster::buffer_pixel(color_u8);
-
-          *target = pixel;
-        }
-      }
-    }
-
-    let image_4 = Glyph {
-      surface,
-      at: Point {
-        x: image_3.placement.left,
-        y: image_3.placement.top,
-      },
-    };
-
-    Ok(Some(slot.insert(image_4)))
+    Ok(cached.as_ref())
   }
+
+  fn ink_bounds(&mut self, key: CacheKey) -> Result<Option<InkBounds>, Never> {
+    let glyphs = &mut self.glyphs;
+    let fonts = &mut self.fonts;
+    let Ok(bounds) = self.ink_bounds.fetch::<Never>(
+      key,
+      || {
+        let Ok(image) = glyphs.get_image_uncached(fonts, key);
+
+        Ok(image.map(|glyph| {
+          let Ok(height) = fitted::<u32, i32>(glyph.placement.height);
+
+          (glyph.placement.top, height)
+        }))
+      },
+      |_| Ok(RASTER_ENTRY_BYTES),
+    );
+
+    Ok(*bounds)
+  }
+}
+
+fn image_cost(value: &Option<Glyph>) -> Result<u64, Never> {
+  let pixels = match value {
+    Some(glyph) => {
+      let Ok(data) = glyph.surface.data();
+      let Ok(bytes) = fitted::<_, u64>(data.len());
+
+      bytes
+    }
+    None => 0,
+  };
+
+  Ok(RASTER_ENTRY_BYTES.saturating_add(pixels))
+}
+
+fn raster_image(
+  image: Option<console_core_text_layout::GlyphImage>,
+  tint: ColorU8,
+) -> Result<Option<Glyph>, Cannot> {
+  let image_3 = match image {
+    Some(image_2) => image_2,
+    None => return Ok(None),
+  };
+
+  match ::core::primitive::bool::then_some(
+    image_3.placement.width == 0 || image_3.placement.height == 0,
+    (),
+  ) {
+    ::core::option::Option::Some(()) => return Ok(None),
+    ::core::option::Option::None => {}
+  }
+
+  let Ok(bytes) = fitted::<_, u64>(image_3.data.len());
+  let Ok(pixmap) = Pixmap::new(image_3.placement.width, image_3.placement.height);
+  let mut surface = pixmap.ok_or(Cannot::Buffer {
+    device: Size {
+      width: image_3.placement.width,
+      height: image_3.placement.height,
+    },
+    bytes,
+  })?;
+
+  match image_3.content {
+    GlyphContent::Mask => {
+      for (alpha, target) in image_3.data.iter().zip(
+        ({
+          let Ok(value) = surface.data_mut();
+          value
+        })
+        .as_chunks_mut::<4>()
+        .0,
+      ) {
+        let alpha_2 = u16::from(*alpha)
+          .saturating_mul(u16::from({
+            let Ok(value) = tint.alpha();
+            value
+          }))
+          .saturating_add(127)
+          .saturating_div(255);
+        let Ok(alpha_3) = fitted::<_, u8>(alpha_2);
+        let Ok(color_u8) = ColorU8::from_rgba(
+          {
+            let Ok(value) = tint.red();
+            value
+          },
+          {
+            let Ok(value) = tint.green();
+            value
+          },
+          {
+            let Ok(value) = tint.blue();
+            value
+          },
+          alpha_3,
+        );
+        let Ok(pixel) = crate::raster::buffer_pixel(color_u8);
+
+        *target = pixel;
+      }
+    }
+    GlyphContent::Color => {
+      for (source, target) in image_3.data.as_chunks::<4>().0.iter().zip(
+        ({
+          let Ok(value) = surface.data_mut();
+          value
+        })
+        .as_chunks_mut::<4>()
+        .0,
+      ) {
+        let [red, green, blue, alpha] = *source;
+        let Ok(color_u8) = ColorU8::from_rgba(red, green, blue, alpha);
+        let Ok(pixel) = crate::raster::buffer_pixel(color_u8);
+
+        *target = pixel;
+      }
+    }
+  }
+
+  let image_4 = Glyph {
+    surface,
+    at: Point {
+      x: image_3.placement.left,
+      y: image_3.placement.top,
+    },
+  };
+
+  Ok(Some(image_4))
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
   use console_core_path_rasterizer::Transform;
+
+  #[test]
+  fn the_raster_cache_keeps_reused_entries_and_discards_old_ones() {
+    let Ok(mut cache) = Recent::new(2);
+    let cost = |_: &u32| Ok(1);
+
+    for key in [1, 2, 3] {
+      let Ok(_entry) = cache.fetch::<Never>(key, || Ok(key), cost);
+    }
+
+    let Ok(reused) = cache.fetch::<Never>(1, || Ok(100), cost);
+    assert_eq!(*reused, 1);
+    let Ok(_entry) = cache.fetch::<Never>(4, || Ok(4), cost);
+    let Ok(expired) = cache.fetch::<Never>(2, || Ok(200), cost);
+    assert_eq!(*expired, 200);
+    let Ok(reused_again) = cache.fetch::<Never>(1, || Ok(100), cost);
+    assert_eq!(*reused_again, 1);
+  }
 
   #[test]
   fn drawing_reports_a_borrowed_text_cache() -> Result<(), Box<dyn std::error::Error>> {

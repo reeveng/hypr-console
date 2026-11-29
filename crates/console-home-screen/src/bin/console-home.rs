@@ -1886,7 +1886,7 @@ fn redraw(
     Some(changed) => {
       let Ok(painting) = painter(logical, changed, "console-home");
 
-      match surface.draw(painting) {
+      match surface.redraw(painting) {
         Ok(()) => {}
         Err(fault) => eprintln!("console-home: {fault}"),
       }

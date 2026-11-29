@@ -5,8 +5,8 @@ use console_application_calculator_configuration::{Error, Format, Request};
 use console_program_runtime::configuration;
 use rustix::process::{Signal, getpid, kill_process};
 
-use super::*;
 use super::tests::{metadata, mkdir, symlink};
+use super::*;
 
 type Failure = Box<dyn std::error::Error>;
 const OLD: &[u8; 6] = b"CALC\x01D";
@@ -33,10 +33,12 @@ impl<F: FnMut(WriteStep<'_>) -> io::Result<()>> configuration::File for Driven<F
         | Unwritten::Keeping(_, cause)
         | Unwritten::Filling(_, cause)
         | Unwritten::Settling(_, cause)
-        | Unwritten::Moving(_, cause) => match (cause.kind() == io::ErrorKind::StorageFull).then_some(()) {
-          Some(()) => Error::Full,
-          None => Error::Unavailable,
-        },
+        | Unwritten::Moving(_, cause) => {
+          match (cause.kind() == io::ErrorKind::StorageFull).then_some(()) {
+            Some(()) => Error::Full,
+            None => Error::Unavailable,
+          }
+        }
         Unwritten::Cleaning(..) => Error::Unavailable,
       })
   }
@@ -158,8 +160,9 @@ fn calculator_restarts_after_each_interruption_and_disk_full() -> Result<(), Fai
       "complete" => {}
       _ => {
         let file = ScopedFile::open(&at)?;
-        let before =
-          |current: WriteStep<'_>| interrupt_at(current, step, || Err(io::Error::from(Errno::NOSPC)));
+        let before = |current: WriteStep<'_>| {
+          interrupt_at(current, step, || Err(io::Error::from(Errno::NOSPC)))
+        };
         let mut full = Driven { file, before };
         assert_eq!(
           console_application_calculator_configuration::run(
@@ -262,13 +265,20 @@ fn assert_no_staging_file(folder: &Path) -> Result<(), Failure> {
       Some(()) => Ok(()),
       None => Err(Failure::from(fault)),
     },
-    Ok(_unexpected) => Err(Failure::from(format!("staging file remains at {}", at.display()))),
+    Ok(_unexpected) => Err(Failure::from(format!(
+      "staging file remains at {}",
+      at.display()
+    ))),
   }
 }
 
 fn remove_directory(at: &Path) -> io::Result<()> {
   let target = Location::new(at)?;
 
-  rustix::fs::unlinkat(&target.directory, &target.name, rustix::fs::AtFlags::REMOVEDIR)
-    .map_err(io::Error::from)
+  rustix::fs::unlinkat(
+    &target.directory,
+    &target.name,
+    rustix::fs::AtFlags::REMOVEDIR,
+  )
+  .map_err(io::Error::from)
 }

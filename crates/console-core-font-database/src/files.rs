@@ -106,43 +106,50 @@ impl Database {
   }
 
   pub(crate) fn load_fonts_dir_impl(&mut self, dir: &Path, seen: &mut Seen) -> Result<(), Never> {
-    let directory = match std::fs::read_dir(dir) {
-      Ok(directory) => directory,
-      Err(fault) => {
-        console_core_logging::debug!("Skipping font directory '{}': {}", dir.display(), fault);
+    let Ok(files) = font_files(dir, seen);
 
-        return Ok(());
+    self.load_files(&files)
+  }
+
+  #[cfg(unix)]
+  pub(crate) fn load_system_font_dir(
+    &mut self,
+    dir: &Path,
+    seen: &mut Seen,
+  ) -> Result<(), Never> {
+    let Ok(files) = font_files(dir, seen);
+
+    match crate::catalog::load(dir, &files) {
+      Ok(Some(fonts)) => {
+        for (path, faces) in files.iter().zip(fonts) {
+          let Ok(()) = self.record_faces(path, faces);
+        }
+
+        Ok(())
       }
-    };
-    let walk = Walk {
-      files: Vec::new(),
-      pending: Vec::from([directory]),
-      seen,
-    };
-
-    match console_core_iteration::iterate(walk, step) {
-      Ok(files) => self.load_files(&files),
-      Err(endless) => {
-        console_core_logging::error!(
-          "Font directory walk under '{}' ended: {endless}",
+      Ok(None) => self.load_files(&files),
+      Err(fault) => {
+        console_core_logging::debug!(
+          "Using an uncached font scan for '{}': {fault}",
           dir.display()
         );
 
-        Ok(())
+        self.load_files(&files)
       }
     }
   }
 
-  fn load_files(&mut self, files: &[PathBuf]) -> Result<(), Never> {
-    let Ok(cores) = Cores::limited(NonZeroU32::MIN.saturating_add(3));
-    let answers = match for_each(cores, files, |path| read_faces(path)) {
-      Ok(answers) => answers,
-      Err(fault) => {
-        console_core_logging::warn!("Loading fonts concurrently: {fault}");
+  #[cfg(not(unix))]
+  pub(crate) fn load_system_font_dir(
+    &mut self,
+    dir: &Path,
+    seen: &mut Seen,
+  ) -> Result<(), Never> {
+    self.load_fonts_dir_impl(dir, seen)
+  }
 
-        files.iter().map(|path| read_faces(path)).collect()
-      }
-    };
+  fn load_files(&mut self, files: &[PathBuf]) -> Result<(), Never> {
+    let Ok(answers) = read_files(files);
 
     for (path, answer) in files.iter().zip(answers) {
       match answer {
@@ -224,6 +231,49 @@ impl Database {
 
     Ok(())
   }
+}
+
+fn font_files(dir: &Path, seen: &mut Seen) -> Result<Vec<PathBuf>, Never> {
+  let directory = match std::fs::read_dir(dir) {
+    Ok(directory) => directory,
+    Err(fault) => {
+      console_core_logging::debug!("Skipping font directory '{}': {fault}", dir.display());
+
+      return Ok(Vec::new());
+    }
+  };
+  let walk = Walk {
+    files: Vec::new(),
+    pending: Vec::from([directory]),
+    seen,
+  };
+
+  Ok(match console_core_iteration::iterate(walk, step) {
+    Ok(files) => files,
+    Err(endless) => {
+      console_core_logging::error!(
+        "Font directory walk under '{}' ended: {endless}",
+        dir.display()
+      );
+
+      Vec::new()
+    }
+  })
+}
+
+pub(crate) fn read_files(
+  files: &[PathBuf],
+) -> Result<Vec<std::io::Result<Vec<FaceInfo>>>, Never> {
+  let Ok(cores) = Cores::limited(NonZeroU32::MIN.saturating_add(3));
+
+  Ok(match for_each(cores, files, |path| read_faces(path)) {
+    Ok(answers) => answers,
+    Err(fault) => {
+      console_core_logging::warn!("Loading fonts concurrently: {fault}");
+
+      files.iter().map(|path| read_faces(path)).collect()
+    }
+  })
 }
 
 fn read_faces(path: &Path) -> std::io::Result<Vec<FaceInfo>> {

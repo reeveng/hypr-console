@@ -340,6 +340,29 @@ impl Patch {
     })
   }
 
+  pub fn crop(&self, area: Area) -> io::Result<Self> {
+    match (area.left >= self.area.left
+      && area.top >= self.area.top
+      && area.right <= self.area.right
+      && area.bottom <= self.area.bottom)
+      .then_some(())
+    {
+      Some(()) => {}
+      None => return invalid_pixels(),
+    }
+
+    let Ok(size) = self.tile_size();
+    let local = Area {
+      left: area.left.saturating_sub(self.area.left),
+      top: area.top.saturating_sub(self.area.top),
+      right: area.right.saturating_sub(self.area.left),
+      bottom: area.bottom.saturating_sub(self.area.top),
+    };
+    let cropped = Self::extract(size, &self.pixels, local)?;
+
+    Ok(Self { area, ..cropped })
+  }
+
   pub fn tile_size(&self) -> Result<Size<u32>, Never> {
     let Ok(width) = self.area.width();
     let Ok(height) = self.area.height();
@@ -782,6 +805,39 @@ mod tests {
         7, 7, 7, 7, 7, 7, 7, 7,
       ],
     );
+
+    Ok(())
+  }
+
+  #[test]
+  fn cropping_a_patch_matches_extracting_the_same_region_of_the_frame() -> io::Result<()> {
+    let size = Size {
+      width: 5,
+      height: 4,
+    };
+    let pixels: Vec<u8> = (0..80).collect();
+    let captured = Patch::extract(
+      size,
+      &pixels,
+      Area {
+        left: 1,
+        top: 1,
+        right: 5,
+        bottom: 4,
+      },
+    )?;
+    let area = Area {
+      left: 2,
+      top: 2,
+      right: 4,
+      bottom: 4,
+    };
+    let expected = Patch::extract(size, &pixels, area)?;
+    let cropped = captured.crop(area)?;
+
+    assert_eq!(cropped.area, area);
+    assert_eq!(cropped.pixels, expected.pixels);
+    assert!(captured.crop(Area { left: 0, ..area }).is_err());
 
     Ok(())
   }

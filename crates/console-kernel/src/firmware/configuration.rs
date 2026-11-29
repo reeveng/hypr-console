@@ -67,7 +67,9 @@ pub(crate) fn calculator(system: *const SystemTable) -> Result<Calculator, Never
       .and_then(|table| table.runtime_services.cast::<RuntimeServices>().as_ref())
   };
 
-  Ok(Calculator(services.map(|table| (table.get_variable, table.set_variable))))
+  Ok(Calculator(
+    services.map(|table| (table.get_variable, table.set_variable)),
+  ))
 }
 
 impl File for Calculator {

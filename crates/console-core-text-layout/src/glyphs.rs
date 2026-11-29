@@ -403,6 +403,15 @@ impl GlyphCache {
     self.rasterize(font_system, cache_key, GlyphStretch::ONE)
   }
 
+  pub fn get_stretched_image_uncached(
+    &mut self,
+    font_system: &mut FontSystem,
+    cache_key: CacheKey,
+    stretch: GlyphStretch,
+  ) -> Result<Option<GlyphImage>, Never> {
+    self.rasterize(font_system, cache_key, stretch)
+  }
+
   fn rasterize(
     &mut self,
     font_system: &mut FontSystem,

@@ -70,7 +70,11 @@ pub fn wait(
       Ok(_) => {
         let stop_signal = match polled {
           [signal, ..] => signal,
-          [] => return Ok(Step::Halt(Err(io::Error::from(io::ErrorKind::InvalidInput)))),
+          [] => {
+            return Ok(Step::Halt(Err(io::Error::from(
+              io::ErrorKind::InvalidInput,
+            ))));
+          }
         };
 
         match stop_signal.revents().is_empty().then_some(()) {

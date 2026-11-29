@@ -587,7 +587,10 @@ pub(crate) fn line_change(event_group: EventGroup, frame: &Line) -> Result<Chang
     None => line,
   };
   let Ok(text) = decode(ended);
-  Ok(Change { event_group, text: text.text.into_owned() })
+  Ok(Change {
+    event_group,
+    text: text.text.into_owned(),
+  })
 }
 
 #[cfg(test)]

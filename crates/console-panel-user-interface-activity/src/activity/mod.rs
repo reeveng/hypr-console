@@ -23,8 +23,8 @@ use console_panel_user_interface_list::list::{self, Label};
 use console_panel_user_interface_strip::strip;
 
 pub use data::{
-  Action, BrowserHistory, Coverage, Day, Kind, Lane, LaneView, Page, Period, Refresh, Scope, Source,
-  View, VisitedPage, duration,
+  Action, BrowserHistory, Coverage, Day, Kind, Lane, LaneView, Page, Period, Refresh, Scope,
+  Source, View, VisitedPage, duration,
 };
 pub use theme::Theme;
 

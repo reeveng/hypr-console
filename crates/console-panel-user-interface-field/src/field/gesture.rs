@@ -32,7 +32,10 @@ pub enum Selection {
 
 impl Gesture {
   #[cfg_attr(
-    all(all(dylint_lib = "explicit039_no_reading_the_clock", not(test)), not(test)),
+    all(
+      all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
+      not(test)
+    ),
     expect(
       explicit039_no_reading_the_clock,
       reason = "the pointer event boundary observes the time of the click"
@@ -79,7 +82,10 @@ impl Gesture {
   }
 
   #[cfg_attr(
-    all(all(dylint_lib = "explicit039_no_reading_the_clock", not(test)), not(test)),
+    all(
+      all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
+      not(test)
+    ),
     expect(
       explicit039_no_reading_the_clock,
       reason = "the pointer event boundary observes when the hold ended"

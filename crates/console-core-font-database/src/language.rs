@@ -8,6 +8,10 @@
   reason = "public variants retain the upstream Windows language identifiers used in font name records"
 )]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(
+  all(unix, feature = "fs"),
+  derive(serde::Serialize, serde::Deserialize)
+)]
 #[repr(u16)]
 pub enum Language {
   Unknown = 0,

@@ -871,7 +871,7 @@ fn paint(
     Ok(None) => return Ok(()),
   };
 
-  surface.draw(|pixels, device, _scale| {
+  surface.redraw(|pixels, device, _scale| {
     match console_draw_painting::onto(pixels, Frame { device, points }, shapes) {
       Ok(()) => {}
       Err(why) => eprintln!("console-overview: {why}"),

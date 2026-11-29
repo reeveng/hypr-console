@@ -569,7 +569,7 @@ fn draw(surface: &mut Surface, drawing: Drawing<'_>) -> Result<showing::Rendered
     Some(shapes_2) => {
       let Ok(painting) = painter(logical_3, shapes_2, "lock-screen");
 
-      match surface.draw(painting) {
+      match surface.redraw(painting) {
         Ok(()) => {}
         Err(fault) => {
           let Ok(()) = rendered.forget();

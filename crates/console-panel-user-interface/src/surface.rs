@@ -7580,8 +7580,8 @@ fn paint_card(
   };
 
   match finished {
-    Some(report) => surface.draw_notifying(report, paint),
-    None => surface.draw(paint),
+    Some(report) => surface.redraw_notifying(report, paint),
+    None => surface.redraw(paint),
   }
 }
 

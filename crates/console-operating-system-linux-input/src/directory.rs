@@ -110,9 +110,13 @@ mod tests {
 
     let _inside_node = grant.read_node(OsStr::new("event0"), ReadMode::Blocking)?;
     let link = grant.read_node(OsStr::new("event1"), ReadMode::Blocking);
-    assert!(matches!(link, Err(fault) if fault.raw_os_error() == Some(Errno::LOOP.raw_os_error())));
+    assert!(
+      matches!(link, Err(fault) if fault.raw_os_error() == Some(Errno::LOOP.raw_os_error()))
+    );
     let traversal = grant.read_node(OsStr::new("../outside"), ReadMode::Blocking);
-    assert!(matches!(traversal, Err(fault) if fault.raw_os_error() == Some(Errno::XDEV.raw_os_error())));
+    assert!(
+      matches!(traversal, Err(fault) if fault.raw_os_error() == Some(Errno::XDEV.raw_os_error()))
+    );
 
     Ok(())
   }

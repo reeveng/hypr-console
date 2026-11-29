@@ -68,14 +68,14 @@ impl Database {
 
   fn load_known_dirs(&mut self) -> Result<(), Never> {
     let mut seen = Seen::new();
-    let Ok(()) = self.load_fonts_dir_impl(Path::new("/usr/share/fonts/"), &mut seen);
-    let Ok(()) = self.load_fonts_dir_impl(Path::new("/usr/local/share/fonts/"), &mut seen);
+    let Ok(()) = self.load_system_font_dir(Path::new("/usr/share/fonts/"), &mut seen);
+    let Ok(()) = self.load_system_font_dir(Path::new("/usr/local/share/fonts/"), &mut seen);
     let Ok(home) = console_core_places::home();
 
     match home {
       Some(home_2) => {
-        let Ok(()) = self.load_fonts_dir_impl(&home_2.join(".fonts"), &mut seen);
-        let Ok(()) = self.load_fonts_dir_impl(&home_2.join(".local/share/fonts"), &mut seen);
+        let Ok(()) = self.load_system_font_dir(&home_2.join(".fonts"), &mut seen);
+        let Ok(()) = self.load_system_font_dir(&home_2.join(".local/share/fonts"), &mut seen);
       }
       None => {}
     }
@@ -172,7 +172,7 @@ impl Database {
         },
         Err(_not_under_home) => dir.path,
       };
-      let Ok(()) = self.load_fonts_dir_impl(&path, &mut seen);
+      let Ok(()) = self.load_system_font_dir(&path, &mut seen);
     }
 
     Ok(())

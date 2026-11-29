@@ -73,7 +73,53 @@ pub struct ShmBuffer {
   objects: Objects,
   memory: Shared,
   pixels: Option<Vec<u8>>,
+  scratch_contents: ScratchContents,
   stride: u32,
+}
+
+#[derive(Default)]
+pub struct PaintScratch(Vec<u8>);
+
+pub enum PaintStart {
+  #[doc = "Begin with transparent pixels without reading the previous frame."]
+  Blank,
+  #[doc = "Begin with the last pixels painted into this buffer, or transparent pixels for a new buffer."]
+  Previous,
+}
+
+enum ScratchContents {
+  Empty,
+  Published,
+}
+
+enum ScratchInput<'a> {
+  Blank,
+  Heap(&'a [u8]),
+  Shared,
+}
+
+impl PaintScratch {
+  fn paint(
+    &mut self,
+    memory: &Shared,
+    input: ScratchInput<'_>,
+    paint: impl FnOnce(&mut [u8]) -> Result<(), Never>,
+  ) -> io::Result<()> {
+    memory.resize_pixels(&mut self.0)?;
+
+    match input {
+      ScratchInput::Blank => self.0.fill(0),
+      ScratchInput::Heap(pixels) => {
+        self.0.clear();
+        self.0.extend_from_slice(pixels);
+      }
+      ScratchInput::Shared => memory.read_pixels_at(&mut self.0, 0)?,
+    }
+
+    let Ok(()) = paint(&mut self.0);
+
+    memory.write_pixels(&self.0)
+  }
 }
 
 impl ShmBuffer {
@@ -153,6 +199,7 @@ impl ShmBuffer {
       objects: Objects { buffer, pool },
       memory,
       pixels: None,
+      scratch_contents: ScratchContents::Empty,
       stride,
     })
   }
@@ -160,6 +207,7 @@ impl ShmBuffer {
   pub(crate) fn keep_painted(&mut self, size: Size<u32>) -> io::Result<PreparedFrame> {
     let memory = self.memory.duplicate()?;
     self.pixels = None;
+    self.scratch_contents = ScratchContents::Empty;
 
     Ok(PreparedFrame { size, memory })
   }
@@ -173,20 +221,53 @@ impl ShmBuffer {
     let pixels = match &mut self.pixels {
       Some(pixels) => pixels,
       empty @ None => {
-        let allocated = self.memory.allocate_pixels()?;
+        let mut allocated = self.memory.allocate_pixels()?;
+
+        match self.scratch_contents {
+          ScratchContents::Empty => {}
+          ScratchContents::Published => self.memory.read_pixels_at(&mut allocated, 0)?,
+        }
+
         empty.insert(allocated)
       }
     };
     Ok(pixels)
   }
 
-  #[cfg(feature = "surface")]
-  pub(crate) fn take_pixels(&mut self) -> io::Result<Vec<u8>> {
-    let mut pixels = match self.pixels.take() {
-      Some(pixels) => return Ok(pixels),
-      None => self.memory.allocate_pixels()?,
+  pub fn paint_using(
+    &mut self,
+    scratch: &mut PaintScratch,
+    start: PaintStart,
+    paint: impl FnOnce(&mut [u8]) -> Result<(), Never>,
+  ) -> io::Result<&wl_buffer::WlBuffer> {
+    let input = match (start, self.pixels.as_deref(), &self.scratch_contents) {
+      (PaintStart::Blank, _, _) | (PaintStart::Previous, None, ScratchContents::Empty) => {
+        ScratchInput::Blank
+      }
+      (PaintStart::Previous, Some(pixels), _) => ScratchInput::Heap(pixels),
+      (PaintStart::Previous, None, ScratchContents::Published) => ScratchInput::Shared,
     };
-    self.memory.read_pixels_at(&mut pixels, 0)?;
+
+    scratch.paint(&self.memory, input, paint)?;
+    self.pixels = None;
+    self.scratch_contents = ScratchContents::Published;
+    let Ok(buffer) = self.buffer();
+
+    Ok(buffer)
+  }
+
+  #[cfg(feature = "surface")]
+  pub(crate) fn take_pixels(&mut self, scratch: &mut PaintScratch) -> io::Result<Vec<u8>> {
+    let pixels = match self.pixels.take() {
+      Some(pixels) => pixels,
+      None => {
+        self.memory.resize_pixels(&mut scratch.0)?;
+        self.memory.read_pixels_at(&mut scratch.0, 0)?;
+
+        std::mem::take(&mut scratch.0)
+      }
+    };
+    self.scratch_contents = ScratchContents::Empty;
 
     Ok(pixels)
   }
@@ -194,6 +275,7 @@ impl ShmBuffer {
   #[cfg(feature = "surface")]
   pub(crate) fn retained_memory(&mut self) -> Result<&Shared, Never> {
     self.pixels = None;
+    self.scratch_contents = ScratchContents::Empty;
 
     Ok(&self.memory)
   }
@@ -215,5 +297,42 @@ impl ShmBuffer {
   #[must_use]
   pub fn into_memory(self) -> Result<(Shared, u32), Never> {
     Ok((self.memory, self.stride))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn one_workspace_paints_separate_buffers_without_mixing_their_pixels() -> io::Result<()> {
+    let large = Shared::of(64)?;
+    let small = Shared::of(32)?;
+    let mut scratch = PaintScratch::default();
+
+    scratch.paint(&large, ScratchInput::Blank, |pixels| {
+      pixels.fill(17);
+
+      Ok(())
+    })?;
+    let original = scratch.0.as_ptr();
+    scratch.paint(&small, ScratchInput::Blank, |pixels| {
+      assert_eq!(pixels, &[0; 32]);
+      pixels.fill(35);
+
+      Ok(())
+    })?;
+    assert_eq!(scratch.0.as_ptr(), original);
+    scratch.paint(&large, ScratchInput::Shared, |pixels| {
+      assert_eq!(pixels, &[17; 64]);
+
+      Ok(())
+    })?;
+    assert_eq!(scratch.0.as_ptr(), original);
+    let mut saved = [0; 32];
+    small.read_pixels_at(&mut saved, 0)?;
+    assert_eq!(saved, [35; 32]);
+
+    Ok(())
   }
 }

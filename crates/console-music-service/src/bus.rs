@@ -56,6 +56,8 @@ use crate::answers::{self, Reply, Song, Status};
 use crate::bookmark::{self, Bookmark, QueueSaved};
 use crate::library;
 use crate::playlist::{Context, Moved, Order, Playlist, SavedQueue};
+use crate::queue;
+use console_core_state_machine::Machine;
 use crate::sounding::{Sounding, Wanted};
 use crate::{art, tags};
 
@@ -94,6 +96,24 @@ const PLAYER_SAYS: [(&str, &str); 15] = [
 ];
 
 const XML: &str = r#"<node>
+  <interface name="org.console.MusicPlayer.Queue">
+    <method name="Get">
+      <arg name="Revision" type="t" direction="out"/>
+      <arg name="Tracks" type="a(us)" direction="out"/>
+    </method>
+    <method name="Enqueue">
+      <arg name="Uri" type="s" direction="in"/>
+      <arg name="Next" type="b" direction="in"/>
+    </method>
+    <method name="Jump">
+      <arg name="Revision" type="t" direction="in"/>
+      <arg name="Position" type="u" direction="in"/>
+    </method>
+    <method name="Remove">
+      <arg name="Revision" type="t" direction="in"/>
+      <arg name="Position" type="u" direction="in"/>
+    </method>
+  </interface>
   <interface name="org.console.MusicPlayer.Session">
     <method name="Checkpoint"/>
   </interface>
@@ -124,6 +144,9 @@ const XML: &str = r#"<node>
     <method name="OpenAlbum">
       <arg name="Uris" type="s" direction="in"/>
     </method>
+    <method name="OpenTracks">
+      <arg name="Uris" type="s" direction="in"/>
+    </method>
     <method name="OpenUri">
       <arg name="Uri" type="s" direction="in"/>
     </method>
@@ -152,6 +175,7 @@ pub struct PlayerState {
   pub folder: Option<PathBuf>,
   pub turn: u64,
   saved_queue: Option<SavedQueue>,
+  queue_revision: u64,
   album: Option<crate::loudness::AlbumGain>,
 }
 
@@ -163,6 +187,7 @@ enum Restored {
 impl PlayerState {
   pub fn new(sounding: Sounding, folder: Option<PathBuf>) -> Result<PlayerState, Never> {
     let Ok(list) = Playlist::of(Vec::new());
+    let Ok(seed) = seed();
     let mut held = PlayerState {
       list,
       sounding,
@@ -173,6 +198,7 @@ impl PlayerState {
       }),
       turn: 0,
       saved_queue: None,
+      queue_revision: seed.rotate_left(32),
       album: None,
     };
 
@@ -283,6 +309,7 @@ impl PlayerState {
   }
 
   pub fn remember(&mut self) -> Result<(), Never> {
+    self.queue_revision = self.queue_revision.wrapping_add(1);
     let Ok(queue) = self.list.checkpoint();
 
     match (self.saved_queue.as_ref() != Some(&queue)).then_some(()) {
@@ -300,6 +327,25 @@ impl PlayerState {
     self.remember_position()
   }
 
+  fn edit_queue(&mut self, request: queue::Request) -> Result<(), Never> {
+    let Ok(result) = queue::PlaybackQueue::transition(std::mem::take(&mut self.list), request);
+    self.list = result.state;
+    let Ok(context) = self.list.context();
+
+    match context {
+      Context::Library => self.album = None,
+      Context::Album => {},
+    }
+
+    for effect in result.effects {
+      match effect {
+        queue::Effect::Start => self.started()?,
+      }
+    }
+
+    self.remember()
+  }
+
   pub fn remember_position(&self) -> Result<(), Never> {
     let Ok(song) = self.list.song();
 
@@ -314,6 +360,14 @@ impl PlayerState {
   }
 
   pub fn opened_album(&mut self, argument: &str) -> Result<(), Never> {
+    self.opened_sequence(argument, Context::Album)
+  }
+
+  pub fn opened_tracks(&mut self, argument: &str) -> Result<(), Never> {
+    self.opened_sequence(argument, Context::Library)
+  }
+
+  fn opened_sequence(&mut self, argument: &str, context: Context) -> Result<(), Never> {
     let Ok(saved) = library::album_paths(argument);
     let library::AlbumQueue { mut tracks, first } = match saved {
       Some(queue) => queue,
@@ -331,8 +385,15 @@ impl PlayerState {
       None => return Ok(()),
     }
 
-    let Ok(gain) = crate::loudness::album_gain(&tracks);
-    let Ok(list) = Playlist::album(tracks, &path);
+    let gain = match context {
+      Context::Library => None,
+      Context::Album => {
+        let Ok(gain) = crate::loudness::album_gain(&tracks);
+
+        gain
+      }
+    };
+    let Ok(list) = Playlist::sequence(tracks, &path, context);
     self.album = gain;
     self.list = list;
 
@@ -748,6 +809,11 @@ fn doing(held: &mut PlayerState, method: &str, values: &[Value]) -> Result<(), N
 
       held.opened_album(&argument)
     }
+    "OpenTracks" => {
+      let Ok(argument) = word(values, 0);
+
+      held.opened_tracks(&argument)
+    }
     "OpenUri" => {
       let Ok(at) = word(values, 0);
       let Ok(at_2) = local(&at);
@@ -829,6 +895,59 @@ pub struct Turn {
   pub changed: Modified,
 }
 
+fn queue_reply(held: &PlayerState, message: &Message) -> Result<Turn, Never> {
+  let Ok(upcoming) = held.list.upcoming();
+  let tracks = upcoming.into_iter().map(|(position, path)| {
+    let Ok(uri) = queue::uri(path);
+
+    Value::Group(vec![Value::Unsigned32(position), uri])
+  }).collect();
+  let Ok(reply) = message.answering();
+  let Ok(answer) = reply.carrying("ta(us)", vec![Value::Unsigned64(held.queue_revision), Value::List(tracks)]);
+
+  Ok(Turn { say: Some(answer), changed: Modified::No })
+}
+
+fn queue_request(held: &PlayerState, method: &str, values: &[Value]) -> Result<Option<queue::Request>, Never> {
+  Ok(match (method, values) {
+    (queue::ENQUEUE, [uri, Value::Truth(next)]) => {
+      let Ok(path) = queue::path(uri);
+      let placement = match next {
+        Truth::Yes => queue::Placement::Next,
+        Truth::No => queue::Placement::Last,
+      };
+
+      path.filter(|location| library::queueable(location) == Ok(library::Playable::Yes))
+        .map(|location| queue::Request::Insert { path: location, placement })
+    }
+    (queue::JUMP | queue::REMOVE, [Value::Unsigned64(revision), Value::Unsigned32(position)]) => {
+      (*revision == held.queue_revision).then(|| match method {
+        queue::JUMP => queue::Request::Jump(*position),
+        _remove => queue::Request::Remove(*position),
+      })
+    }
+    _unknown => None,
+  })
+}
+
+fn queue_edit(held: &mut PlayerState, message: &Message, method: &str) -> Result<Turn, Never> {
+  let Ok(request) = queue_request(held, method, &message.values);
+
+  Ok(match request {
+    Some(request) => {
+      let Ok(()) = held.edit_queue(request);
+      let Ok(answer) = message.answering();
+
+      Turn { say: Some(answer), changed: Modified::Yes }
+    }
+    None => {
+      let Ok(complaint) = message.complaining(ValidationError::InvalidArgs, "the track or queue entry is no longer available");
+
+      Turn { say: Some(complaint), changed: Modified::No }
+    }
+  })
+}
+
 pub fn handle_message(held: &mut PlayerState, message: &Message) -> Result<Turn, Never> {
   let (on, member) = match (message.interface.as_deref(), message.member.as_deref()) {
     (Some(on), Some(member)) => (on, member),
@@ -845,6 +964,8 @@ pub fn handle_message(held: &mut PlayerState, message: &Message) -> Result<Turn,
   };
 
   match (on, member) {
+    (queue::INTERFACE, queue::GET) => queue_reply(held, message),
+    (queue::INTERFACE, queue::ENQUEUE | queue::JUMP | queue::REMOVE) => queue_edit(held, message, member),
     (LOOKING, "Introspect") => {
       let Ok(answer) = message.answering();
       let Ok(value) = Value::word(XML);

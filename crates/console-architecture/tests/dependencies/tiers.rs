@@ -115,7 +115,11 @@ fn tier(package: &Package) -> Result<Tier, Never> {
     | "console-core-external-programs"
     | "console-boot-entries" => Tier::PrivilegedAdapter,
     "console-architecture" | "console-development-tasks" | "console-vocabulary" => Tier::Tool,
-    _ => match package.metadata.pointer("/console/portable").and_then(serde_json::Value::as_bool) {
+    _ => match package
+      .metadata
+      .pointer("/console/portable")
+      .and_then(serde_json::Value::as_bool)
+    {
       Some(true) => Tier::Portable,
       Some(false) | None => match (
         name.starts_with("console-test-"),

@@ -176,7 +176,7 @@ use super::retained::{
   BufferEvent, BufferRevision, Change, Geometry, Ownership, Patch, Retained,
 };
 pub use crate::buffer::PreparedFrame;
-use crate::buffer::ShmBuffer;
+use crate::buffer::{PaintScratch, PaintStart, ShmBuffer};
 use crate::key_repeat::{self, Cadence, RepeatInfo};
 use crate::registry;
 use crate::waiting::{self, Flushed, WaitError};
@@ -799,7 +799,7 @@ fn submit_retained(
 }
 
 fn region_frame<State>(
-  layer: &mut RegionLayer,
+  (layer, scratch): (&mut RegionLayer, &mut PaintScratch),
   shm: &wl_shm::WlShm,
   hand: &QueueHandle<Bound>,
   (device, scale): (Size<u32>, Scale),
@@ -820,11 +820,11 @@ fn region_frame<State>(
     }
   };
   let mut frame = free(&mut layer.spare, shm, hand, device)?;
-  let pixels = frame.storage.pixels().map_err(SurfaceError::Memory)?;
-  let Ok(()) = paint(state, pixels, device, scale);
   let _painted = frame
     .storage
-    .painted_buffer()
+    .paint_using(scratch, PaintStart::Previous, |pixels| {
+      paint(state, pixels, device, scale)
+    })
     .map_err(SurfaceError::Memory)?;
 
   match capture {
@@ -1046,6 +1046,7 @@ pub struct Bound {
   dmabuf: Option<dmabuf::Import>,
   shown: Option<Frame>,
   spare: Vec<Frame>,
+  scratch: PaintScratch,
   retained: Retained,
   retained_geometry: Option<(Size<u32>, Scale)>,
   logical: Option<Size<u32>>,
@@ -1233,6 +1234,7 @@ impl Bound {
       dmabuf,
       shown: None,
       spare: Vec::new(),
+      scratch: PaintScratch::default(),
       retained: Retained::default(),
       retained_geometry: None,
       logical: None,
@@ -1623,6 +1625,7 @@ impl Surface {
     self.bound.keyboard_events.clear();
     self.bound.shown = None;
     self.bound.spare = Vec::new();
+    self.bound.scratch = PaintScratch::default();
     self.bound.retained = Retained::default();
     self.bound.retained_geometry = None;
 
@@ -1890,6 +1893,16 @@ impl Surface {
     })
   }
 
+  #[doc = "Paint a whole frame from transparent pixels in the surface's reusable workspace."]
+  pub fn redraw(
+    &mut self,
+    paint: impl FnOnce(&mut [u8], Size<u32>, Scale) -> Result<(), Never>,
+  ) -> Result<(), SurfaceError> {
+    self.draw_from(PaintStart::Blank, &mut (), |(), pixels, device, scale| {
+      paint(pixels, device, scale)
+    })
+  }
+
   pub fn animation_frame(&self) -> Result<AnimationFrame, Never> {
     Ok(match self.bound.animation {
       Some(_) => AnimationFrame::Waiting,
@@ -2065,7 +2078,7 @@ impl Surface {
       layer
     });
     let painted = region_frame(
-      layer,
+      (layer, &mut self.bound.scratch),
       &self.bound.shm,
       &hand,
       (device, scale),
@@ -2113,9 +2126,29 @@ impl Surface {
     finished: DrawingSender,
     paint: impl FnOnce(&mut [u8], Size<u32>, Scale) -> Result<(), Never>,
   ) -> Result<(), SurfaceError> {
+    self.draw_notifying_from(PaintStart::Previous, finished, paint)
+  }
+
+  #[doc = "Paint a whole frame from transparent pixels and report its presentation."]
+  pub fn redraw_notifying(
+    &mut self,
+    finished: DrawingSender,
+    paint: impl FnOnce(&mut [u8], Size<u32>, Scale) -> Result<(), Never>,
+  ) -> Result<(), SurfaceError> {
+    self.draw_notifying_from(PaintStart::Blank, finished, paint)
+  }
+
+  fn draw_notifying_from(
+    &mut self,
+    start: PaintStart,
+    finished: DrawingSender,
+    paint: impl FnOnce(&mut [u8], Size<u32>, Scale) -> Result<(), Never>,
+  ) -> Result<(), SurfaceError> {
     self.track_drawing(finished)?;
 
-    match self.draw(paint) {
+    match self.draw_from(start, &mut (), |(), pixels, device, scale| {
+      paint(pixels, device, scale)
+    }) {
       Ok(()) => Ok(()),
       Err(fault) => {
         self.bound.drawing = None;
@@ -2232,6 +2265,15 @@ impl Surface {
     state: &mut State,
     paint: impl FnOnce(&mut State, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
   ) -> Result<(), SurfaceError> {
+    self.draw_from(PaintStart::Previous, state, paint)
+  }
+
+  fn draw_from<State>(
+    &mut self,
+    start: PaintStart,
+    state: &mut State,
+    paint: impl FnOnce(&mut State, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
+  ) -> Result<(), SurfaceError> {
     let logical = match self.bound.logical {
       Some(logical) => logical,
       None => return Ok(()),
@@ -2248,12 +2290,11 @@ impl Surface {
 
     let mut frame = free(&mut self.bound.spare, &self.bound.shm, &hand, device)?;
     let Ok(painting) = start_painting(self.bound.timing.as_ref());
-    let pixels = frame.storage.pixels().map_err(SurfaceError::Memory)?;
-
-    let Ok(()) = paint(state, pixels, device, scale);
     let buffer = frame
       .storage
-      .painted_buffer()
+      .paint_using(&mut self.bound.scratch, start, |pixels| {
+        paint(state, pixels, device, scale)
+      })
       .map_err(SurfaceError::Memory)?;
 
     let Ok(wide) = fitted::<u32, i32>(device.width);
@@ -2419,7 +2460,10 @@ impl Surface {
 
     match (revision == BufferRevision::default()).then_some(()) {
       Some(()) => {
-        let pixels = shown.storage.take_pixels().map_err(SurfaceError::Memory)?;
+        let pixels = shown
+          .storage
+          .take_pixels(&mut self.bound.scratch)
+          .map_err(SurfaceError::Memory)?;
         let inherited = self
           .bound
           .retained

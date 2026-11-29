@@ -41,6 +41,7 @@ pub mod decoding;
 pub mod library;
 pub mod loudness;
 pub mod playlist;
+pub mod queue;
 pub mod selection;
 pub mod sounding;
 pub mod stretching;

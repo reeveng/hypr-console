@@ -211,7 +211,9 @@ fn round(
       };
       let request = match request(notice, &listening, &mut watches, stopped) {
         Ok(Transfer::Complete(request)) => request,
-        Ok(Transfer::Interrupted) => return Ok(Step::Halt(Ok((current, WatchRound::Interrupted)))),
+        Ok(Transfer::Interrupted) => {
+          return Ok(Step::Halt(Ok((current, WatchRound::Interrupted))));
+        }
         Err(fault) => return Ok(Step::Halt(Err(fault))),
       };
       let Ok(turn) = Tree::handle(current, request);
@@ -347,7 +349,6 @@ fn added(
         console_core_logging::warn!("could not watch {}: {fault}", at.display());
       }
     }
-
   }
 
   Ok(Transfer::Complete(()))
@@ -391,7 +392,9 @@ mod tests {
     let transfer = request(notice, &listening, &mut watched, stop.waiting.as_fd())?;
     let at_destination = match transfer {
       Transfer::Complete(changed) => changed,
-      Transfer::Interrupted => return Err(Box::from(io::Error::from(io::ErrorKind::Interrupted))),
+      Transfer::Interrupted => {
+        return Err(Box::from(io::Error::from(io::ErrorKind::Interrupted)));
+      }
     };
     let Ok(turn) = Tree::handle(TreeState::Watching, at_destination);
     assert!(matches!(

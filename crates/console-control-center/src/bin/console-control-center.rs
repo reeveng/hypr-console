@@ -896,7 +896,7 @@ fn paint(surface: &mut Surface, shapes: &[Shape]) -> Result<(), SurfaceError> {
   };
 
   let Ok(painting) = console_draw_painting::painter(points, shapes, "console-control-center");
-  surface.draw(painting)
+  surface.redraw(painting)
 }
 
 fn start(program: InternalProgram) -> Result<(), Never> {

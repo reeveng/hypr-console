@@ -54,6 +54,13 @@ impl Shared {
   }
 
   pub(crate) fn allocate_pixels(&self) -> io::Result<Vec<u8>> {
+    let mut pixels = Vec::new();
+    self.resize_pixels(&mut pixels)?;
+
+    Ok(pixels)
+  }
+
+  pub(crate) fn resize_pixels(&self, pixels: &mut Vec<u8>) -> io::Result<()> {
     match self.length {
       0..=2_147_483_647 => {}
       _ => {
@@ -65,13 +72,12 @@ impl Shared {
     }
 
     let Ok(bytes) = index(self.length);
-    let mut pixels = Vec::new();
     pixels
-      .try_reserve_exact(bytes.min(2_147_483_647))
+      .try_reserve_exact(bytes.saturating_sub(pixels.len()))
       .map_err(io::Error::other)?;
     pixels.resize(pixels.capacity().min(bytes), 0);
 
-    Ok(pixels)
+    Ok(())
   }
 
   pub fn read_pixels_at(&self, pixels: &mut [u8], offset: u64) -> io::Result<()> {

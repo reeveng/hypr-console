@@ -925,6 +925,7 @@ version = "0.1.0"
 dependencies = [
  "console-actor",
  "console-bus",
+ "console-concurrency",
  "console-core-arguments",
  "console-core-atomic-writes",
  "console-core-external-programs",
@@ -938,6 +939,7 @@ dependencies = [
  "console-core-logging",
  "console-core-never",
  "console-core-number-conversion",
+ "console-core-parallel-execution",
  "console-core-places",
  "console-core-state-machine",
  "console-core-temporary-directories",
@@ -2252,6 +2254,7 @@ name = "console-core-font-database"
 version = "0.1.0"
 dependencies = [
  "console-concurrency",
+ "console-core-atomic-writes",
  "console-core-font-configuration",
  "console-core-font-reading",
  "console-core-iteration",
@@ -2261,6 +2264,8 @@ dependencies = [
  "console-core-number-conversion",
  "console-core-operation-slots",
  "console-core-places",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

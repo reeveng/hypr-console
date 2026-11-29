@@ -774,7 +774,7 @@ fn draw_current(
       let Ok(()) = surface.resize(logical);
       let Ok(paint) = painter(logical, frame, "console-input-binding-prompt");
 
-      surface.draw(paint)
+      surface.redraw(paint)
     }
     None => Ok(()),
   }

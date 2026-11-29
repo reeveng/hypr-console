@@ -15,6 +15,7 @@ use crate::suggestions::Search;
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Management {
   pub album: Option<Key>,
+  pub artist: Option<String>,
   pub scan: Status,
   pub cover: Status,
   pub saving: Status,
@@ -96,12 +97,20 @@ pub struct AlbumStart {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ArtistStart {
+  pub artist: String,
+  pub track: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Request {
   Browse(Option<Key>),
+  BrowseArtist(Option<String>),
   Opened,
   Refresh,
   Cover(crate::album_art::Lookup),
   PlayAlbum(AlbumStart),
+  PlayArtist(ArtistStart),
   OpenMetadata(FoundTrack),
   OpenMusicBrainz {
     query: Search,
@@ -133,6 +142,7 @@ pub enum Work {
     changes: Vec<(PathBuf, Visibility)>,
   },
   PlayAlbum(AlbumStart),
+  PlayArtist(ArtistStart),
   SearchSong {
     id: u64,
     query: Search,
@@ -150,6 +160,10 @@ impl Management {
     let work = match request {
       Request::Browse(album) => {
         self.album = album;
+        vec![Work::FocusFirst]
+      }
+      Request::BrowseArtist(artist) => {
+        self.artist = artist;
         vec![Work::FocusFirst]
       }
       Request::Opened => match self.scan {
@@ -180,6 +194,7 @@ impl Management {
         }
       },
       Request::PlayAlbum(paths) => vec![Work::PlayAlbum(paths)],
+      Request::PlayArtist(start) => vec![Work::PlayArtist(start)],
       Request::OpenMetadata(file) => {
         let Ok(work) = self.open_metadata(file);
         work

@@ -868,7 +868,7 @@ fn draw(surface: &mut Surface, stack: &Stack, layer: FocusLayer) -> Result<(), C
   let shapes = stack.shapes.clone();
   let points = stack.room;
 
-  surface.draw(move |pixels, device, _scale| {
+  surface.redraw(move |pixels, device, _scale| {
     match onto(pixels, Frame { device, points }, &shapes) {
       Ok(()) => {}
       Err(why) => eprintln!("console-notify: {why}"),

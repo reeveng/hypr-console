@@ -56,7 +56,9 @@ impl Device {
   pub fn open(path: &Path) -> io::Result<Device> {
     let name = match (path.parent(), path.file_name()) {
       (Some(parent), Some(name)) => {
-        match (parent == Path::new(INPUT) && name.as_encoded_bytes().starts_with(NODE)).then_some(()) {
+        match (parent == Path::new(INPUT) && name.as_encoded_bytes().starts_with(NODE))
+          .then_some(())
+        {
           Some(()) => name,
           None => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
         }

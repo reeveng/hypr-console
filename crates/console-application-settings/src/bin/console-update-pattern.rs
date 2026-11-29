@@ -361,7 +361,7 @@ impl PromptWindow {
       Some(drawing) => {
         let Ok(()) = self.surface.resize(canvas);
         let Ok(paint) = painter(canvas, drawing, WHO);
-        self.surface.draw(paint)?;
+        self.surface.redraw(paint)?;
       }
       None => {}
     }

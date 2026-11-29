@@ -257,9 +257,15 @@ impl Publications {
 
   #[cfg(test)]
   pub(crate) fn try_iter(&self) -> Result<impl Iterator<Item = Change> + '_, Never> {
-    Ok(self.events.iter().flat_map(Receiver::try_iter).inspect(|_| {
-      let Ok(()) = self.space.wake();
-    }))
+    Ok(
+      self
+        .events
+        .iter()
+        .flat_map(Receiver::try_iter)
+        .inspect(|_| {
+          let Ok(()) = self.space.wake();
+        }),
+    )
   }
 }
 
@@ -1373,9 +1379,7 @@ mod tests {
     assert_eq!(next.text, "earlier");
     assert!(matches!(running.wait(), Exit::Success(())));
     let Ok(queued) = events.try_iter();
-    let remaining = queued
-      .map(|change| change.text)
-      .collect::<Vec<_>>();
+    let remaining = queued.map(|change| change.text).collect::<Vec<_>>();
     let Ok(remaining_count) = console_core_number_conversion::fitted::<_, u32>(remaining.len());
     assert_eq!(remaining_count, PUBLICATION_CAPACITY);
     assert_eq!(remaining.last().map(String::as_str), Some("later"));
@@ -1395,9 +1399,7 @@ mod tests {
     running.interrupt();
     assert!(matches!(running.wait(), Exit::Failure(Cause::Interrupt)));
     let Ok(queued) = events.try_iter();
-    let remaining = queued
-      .map(|change| change.text)
-      .collect::<Vec<_>>();
+    let remaining = queued.map(|change| change.text).collect::<Vec<_>>();
     let Ok(remaining_count) = console_core_number_conversion::fitted::<_, u32>(remaining.len());
     assert_eq!(remaining_count, PUBLICATION_CAPACITY);
     assert!(remaining.iter().all(|change| change == "earlier"));
@@ -1417,10 +1419,13 @@ mod tests {
 
   fn wait_for_publication(
     say: Publisher,
-  ) -> Result<(
-    console_core_effect::Effect<(), SendError<Change>>,
-    Receiver<()>,
-  ), Never> {
+  ) -> Result<
+    (
+      console_core_effect::Effect<(), SendError<Change>>,
+      Receiver<()>,
+    ),
+    Never,
+  > {
     use std::future::{Future, poll_fn};
     use std::task::Poll;
 
@@ -1436,11 +1441,11 @@ mod tests {
         let mut sending = std::pin::pin!(publisher.send_async(change));
         poll_fn(move |cx| match sending.as_mut().poll(cx) {
           Poll::Ready(result) => Poll::Ready(result),
-          Poll::Pending => {
-            match notify.try_send(()) {
-              Ok(()) | Err(TrySendError::Full(())) | Err(TrySendError::Disconnected(())) => Poll::Pending,
+          Poll::Pending => match notify.try_send(()) {
+            Ok(()) | Err(TrySendError::Full(())) | Err(TrySendError::Disconnected(())) => {
+              Poll::Pending
             }
-          }
+          },
         })
         .await
       }

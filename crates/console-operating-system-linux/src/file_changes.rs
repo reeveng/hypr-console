@@ -143,7 +143,7 @@ impl Directories {
       .filter(|descriptor| !wanted.contains_key(descriptor))
     {
       match inotify::remove_watch(&self.watch.0, *descriptor) {
-        Ok(()) => {},
+        Ok(()) => {}
         Err(Errno::INVAL) => continue,
         Err(fault) => console_core_logging::warn!("could not remove a file watch: {fault}"),
       }
@@ -157,10 +157,16 @@ impl Directories {
   pub fn changed(&self, folders: &[PathBuf]) -> io::Result<Option<FileInvalidation>> {
     let mut room = [MaybeUninit::uninit(); 16 << 10];
     let Ok(mut reader) = self.watch.reader(&mut room);
-    let watched = self.watched.try_borrow().map_err(|_refreshing| Errno::BUSY)?;
+    let watched = self
+      .watched
+      .try_borrow()
+      .map_err(|_refreshing| Errno::BUSY)?;
     let scope = WatchScope {
       requested: folders.iter().map(PathBuf::as_path).collect(),
-      ancestors: folders.iter().flat_map(|folder| folder.ancestors()).collect(),
+      ancestors: folders
+        .iter()
+        .flat_map(|folder| folder.ancestors())
+        .collect(),
     };
     let Ok(initial) = InvalidationBatch::initialize(&(), None);
     let mut change = initial.state;
@@ -209,7 +215,9 @@ impl WatchScope<'_> {
     for directory in directories.into_iter().flatten() {
       let Ok(at) = changed_path(directory, name);
       let relevant = self.ancestors.contains(at.as_path())
-        || at.parent().is_some_and(|parent| self.requested.contains(parent));
+        || at
+          .parent()
+          .is_some_and(|parent| self.requested.contains(parent));
 
       match relevant.then_some(()) {
         Some(()) => {
@@ -241,7 +249,10 @@ impl SingleEffectMachine for InvalidationBatch {
       None => None,
     };
 
-    Ok(SingleTransition { state, effect: None })
+    Ok(SingleTransition {
+      state,
+      effect: None,
+    })
   }
 
   fn handle(
@@ -282,14 +293,10 @@ mod tests {
   fn repeated_notices_keep_the_path_and_distinct_notices_require_a_rescan() {
     let at = PathBuf::from("first");
     let Ok(initial) = InvalidationBatch::initialize(&(), None);
-    let Ok(first) = InvalidationBatch::handle(
-      initial.state,
-      FileInvalidation::Changed(at.clone()),
-    );
-    let Ok(repeat) = InvalidationBatch::handle(
-      first.state,
-      FileInvalidation::Changed(at.clone()),
-    );
+    let Ok(first) =
+      InvalidationBatch::handle(initial.state, FileInvalidation::Changed(at.clone()));
+    let Ok(repeat) =
+      InvalidationBatch::handle(first.state, FileInvalidation::Changed(at.clone()));
     assert_eq!(repeat.state, Some(FileInvalidation::Changed(at.clone())));
 
     let Ok(distinct) = InvalidationBatch::handle(

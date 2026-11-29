@@ -4,8 +4,10 @@
 //! has album and recording review tabs whose actions go through the same
 //! card actor. The panel by the bar has only Now Playing.
 
+mod artists;
 mod catalog;
 mod metadata;
+mod queue;
 
 use catalog::{albums_page, manage_effect, review_page};
 use console_core_arguments::{Command, Operands};
@@ -131,6 +133,7 @@ fn carry(
 
     Effect::Custom(MusicEffect::Manage(work)) => return manage_effect(held, work, showing),
     Effect::Custom(MusicEffect::Play(path)) => play_track(path, showing)?,
+    Effect::Custom(MusicEffect::Queue(edit)) => queue::edit(edit, showing)?,
     Effect::Run(runs) => {
       let Ok(task) = console_panel_user_interface::tasks::Task::of(runs.clone());
 
@@ -500,15 +503,11 @@ fn played(held: &Panel, song: &Song, folder: &Path) -> Result<Row, Never> {
   let says = song.says()?;
   let aside = song.aside(folder)?;
   let plays = plays(held, &song.path, Kind::ASong)?;
-  let shows = shown_in_the_files(held, &song.path)?;
-  let Ok(offering) =
-    console_panel_user_interface::page::shown_or_selected(says, &song.path, shows);
-
   let Ok(row) = Row::stacked_action(Picture::None, says, Aside(&aside), plays);
   let Ok(key) = player::on_bus(&song.path);
   let Ok(row_2) = row.selectable(&key);
 
-  row_2.offering(offering)
+  queue::offer_song(row_2, held, says, &song.path)
 }
 
 fn shown_in_the_files(
@@ -740,13 +739,16 @@ enum Holds {
 fn held_as(holds: Holds) -> Result<Card, Never> {
   Card::supervised::<Music, _>((), move |held| {
     let Ok(playing) = playing_page(held);
+    let Ok(upcoming) = queue::page(held);
 
     Ok(match holds {
-      Holds::Playing => vec![playing],
+      Holds::Playing => vec![playing, upcoming],
       Holds::Library => {
         let Ok(music) = music_page(held, holds);
 
-        vec![music, playing]
+        let Ok(artists) = artists::page(held);
+
+        vec![music, playing, artists, upcoming]
       }
       Holds::Management => {
         let Ok(music) = music_page(held, holds);
@@ -754,7 +756,9 @@ fn held_as(holds: Holds) -> Result<Card, Never> {
         let Ok(review) = review_page(held);
         let Ok(suggestions) = suggestions_page(held);
 
-        vec![music, albums, review, suggestions, playing]
+        let Ok(artists) = artists::page(held);
+
+        vec![music, albums, review, suggestions, playing, artists, upcoming]
       }
     })
   })

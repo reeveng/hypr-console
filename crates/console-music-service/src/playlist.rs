@@ -29,6 +29,7 @@
 //! the call site: a player that shuffled the same way every morning would be
 //! worse than one no one can check.
 
+use crate::queue::Placement;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use std::path::{Path, PathBuf};
@@ -106,14 +107,14 @@ impl Playlist {
     Ok(Playlist { at, ..held })
   }
 
-  pub(crate) fn album(songs: Vec<PathBuf>, song: &Path) -> Result<Playlist, Never> {
+  pub(crate) fn sequence(
+    songs: Vec<PathBuf>,
+    song: &Path,
+    context: Context,
+  ) -> Result<Playlist, Never> {
     let Ok(list) = Self::opened(songs, song);
 
-    Ok(Self {
-      over: Over::On,
-      context: Context::Album,
-      ..list
-    })
+    Ok(Self { over: Over::On, context, ..list })
   }
 
   pub(crate) fn context(&self) -> Result<Context, Never> {
@@ -211,6 +212,114 @@ impl Playlist {
         })
         .map(PathBuf::as_path),
     )
+  }
+
+  fn at_position(&self, position: u32) -> Result<Option<u32>, Never> {
+    let Ok(index) = index(position);
+
+    Ok(self.order.get(index).copied())
+  }
+
+  pub(crate) fn upcoming(&self) -> Result<Vec<(u32, &Path)>, Never> {
+    let Ok(end) = fitted::<_, u32>(self.order.len());
+    let wrap = match self.over {
+      Over::Round => self.at,
+      Over::On | Over::Again => 0,
+    };
+
+    Ok((self.at..end).chain(0..wrap).filter_map(|position| {
+      let Ok(slot) = self.at_position(position);
+      let slot = slot?;
+      let Ok(index) = index(slot);
+
+      self.songs.get(index).map(|song| (position, song.as_path()))
+    }).collect())
+  }
+
+  pub(crate) fn jump(&mut self, position: u32) -> Result<Moved, Never> {
+    let Ok(found) = self.at_position(position);
+
+    match found {
+      Some(_) => {
+        self.at = position;
+
+        Ok(Moved::Yes)
+      }
+      None => Ok(Moved::No),
+    }
+  }
+
+  pub(crate) fn insert(&mut self, path: PathBuf, placement: Placement) -> Result<Moved, Never> {
+    let previous = (0_u32..).zip(&self.order).find_map(|(position, slot)| {
+      let Ok(index) = index(*slot);
+
+      self.songs.get(index).filter(|queued| **queued == path).map(|_| position)
+    });
+
+    match previous {
+      Some(position) => match (position == self.at).then_some(()) {
+        Some(()) => return Ok(Moved::No),
+        None => {
+          let Ok(()) = self.remove(position);
+        }
+      },
+      None => {}
+    }
+
+    let Ok(current) = self.at_position(self.at);
+    let Ok(end) = fitted::<_, u32>(self.songs.len());
+    let (at, slot) = match (placement, current) {
+      (Placement::Next, Some(slot)) => (self.at.saturating_add(1), slot.saturating_add(1)),
+      (Placement::Last, _) | (Placement::Next, None) => (end, end),
+    };
+    let Ok(position) = index(at);
+    let Ok(insertion) = index(slot);
+    let following = self.order.split_off(position);
+
+    for held in &mut self.order {
+      let Ok(shifted_entry) = shifted(*held, Insertion(slot));
+      *held = shifted_entry;
+    }
+
+    self.order.push(slot);
+    self.order.extend(following.into_iter().map(|held| {
+      let Ok(shifted_entry) = shifted(held, Insertion(slot));
+
+      shifted_entry
+    }));
+    let songs = self.songs.split_off(insertion);
+    self.songs.push(path);
+    self.songs.extend(songs);
+    self.context = Context::Library;
+
+    Ok(match current {
+      Some(_) => Moved::No,
+      None => Moved::Yes,
+    })
+  }
+
+  pub(crate) fn remove(&mut self, position: u32) -> Result<(), Never> {
+    let Ok(removed) = self.at_position(position);
+
+    let slot = match (removed, (position == self.at).then_some(())) {
+      (Some(slot), None) => slot,
+      (None, _) | (Some(_), Some(())) => return Ok(()),
+    };
+
+    self.order = (0_u32..).zip(std::mem::take(&mut self.order))
+      .filter(|(at, _)| *at != position)
+      .map(|(_, held)| match (held > slot).then_some(()) {
+        Some(()) => held.saturating_sub(1),
+        None => held,
+      }).collect();
+    self.songs = (0_u32..).zip(std::mem::take(&mut self.songs))
+      .filter_map(|(at, song)| (at != slot).then_some(song)).collect();
+    self.at = match (position < self.at).then_some(()) {
+      Some(()) => self.at.saturating_sub(1),
+      None => self.at,
+    };
+
+    Ok(())
   }
 
   pub fn ordering(&self) -> Result<Order, Never> {
@@ -324,6 +433,15 @@ impl Playlist {
       None => THE_FRONT_OF_THE_LIST,
     })
   }
+}
+
+struct Insertion(u32);
+
+fn shifted(held: u32, insertion: Insertion) -> Result<u32, Never> {
+  Ok(match (held >= insertion.0).then_some(()) {
+    Some(()) => held.saturating_add(1),
+    None => held,
+  })
 }
 
 fn listed(songs: u32) -> Result<Vec<u32>, Never> {

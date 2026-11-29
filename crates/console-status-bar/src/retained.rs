@@ -70,6 +70,13 @@ impl Scene<'_> {
 }
 
 pub fn pixels(drawn: &Rendered, device: Size<u32>) -> io::Result<Vec<u8>> {
+  let mut pixels = frame_storage(device)?;
+  paint_pixels(drawn, device, &mut pixels)?;
+
+  Ok(pixels)
+}
+
+fn frame_storage(device: Size<u32>) -> io::Result<Vec<u8>> {
   let bytes = u64::from(device.width)
     .saturating_mul(u64::from(device.height))
     .saturating_mul(4);
@@ -85,13 +92,17 @@ pub fn pixels(drawn: &Rendered, device: Size<u32>) -> io::Result<Vec<u8>> {
     .try_reserve_exact(length.min(2_147_483_647))
     .map_err(io::Error::other)?;
   pixels.resize(pixels.capacity().min(length), 0);
+
+  Ok(pixels)
+}
+
+fn paint_pixels(drawn: &Rendered, device: Size<u32>, pixels: &mut [u8]) -> io::Result<()> {
   let frame = Frame {
     device,
     points: drawn.room,
   };
-  onto(&mut pixels, frame, &drawn.shapes).map_err(io::Error::other)?;
 
-  Ok(pixels)
+  onto(pixels, frame, &drawn.shapes).map_err(io::Error::other)
 }
 
 #[must_use]
@@ -175,7 +186,8 @@ impl VolumeTiles {
     }
 
     let Ok(baseline) = scene.render();
-    let variants = variants(scene, &baseline, device)?;
+    let Ok(owning_slot) = sound_bounds(&baseline, device);
+    let variants = variants(scene, &baseline, device, owning_slot)?;
     let Variants { painted, damage } = match variants {
       Some(ready) => ready,
       None => return Ok(None),
@@ -189,7 +201,6 @@ impl VolumeTiles {
         }));
       }
     };
-    let Ok(owning_slot) = sound_bounds(&baseline, device);
     let bounds = match owning_slot {
       Some(bounds) => bounds,
       None => return Ok(None),
@@ -216,10 +227,10 @@ impl VolumeTiles {
     let mut patches = Vec::with_capacity(painted.len());
 
     for (volume, image) in painted {
-      let patch = Patch::extract(device, &image, area)?;
+      let patch = image.crop(area)?;
       let tile = match aligned {
         Some(tile) => {
-          let packed = Patch::extract(device, &image, tile.area)?;
+          let packed = image.crop(tile.area)?;
           Some(packed)
         }
         None => None,
@@ -262,7 +273,7 @@ impl VolumeTiles {
 }
 
 struct Variants {
-  painted: Vec<(Volume, Vec<u8>)>,
+  painted: Vec<(Volume, Patch)>,
   damage: Option<Area>,
 }
 
@@ -270,8 +281,10 @@ fn variants(
   scene: Scene<'_>,
   baseline: &Rendered,
   device: Size<u32>,
+  bounds: Option<Area>,
 ) -> io::Result<Option<Variants>> {
   let baseline_pixels = pixels(baseline, device)?;
+  let mut scratch = frame_storage(device)?;
   let mut damage: Option<Area> = None;
   let mut painted = Vec::with_capacity(ALL.len());
   let mut held = scene.held.clone();
@@ -304,8 +317,8 @@ fn variants(
       None => return Ok(None),
     }
 
-    let image = pixels(&drawn, device)?;
-    let Ok(changed) = Area::between(device, &baseline_pixels, &image);
+    paint_pixels(&drawn, device, &mut scratch)?;
+    let Ok(changed) = Area::between(device, &baseline_pixels, &scratch);
     damage = match (damage, changed) {
       (Some(previous), Some(area)) => {
         let Ok(combined) = previous.union(area);
@@ -313,7 +326,14 @@ fn variants(
       }
       (previous, None) | (None, previous) => previous,
     };
-    painted.push((volume, image));
+
+    match bounds {
+      Some(bounds) => {
+        let piece = Patch::extract(device, &scratch, bounds)?;
+        painted.push((volume, piece));
+      }
+      None => {}
+    }
   }
 
   Ok(Some(Variants { painted, damage }))

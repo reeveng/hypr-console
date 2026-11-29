@@ -7,7 +7,9 @@ use std::process::ExitCode;
 use console_application_music::cleanup::Reconciliation;
 use console_application_music::looking::{FileRevision, Song, TagState};
 use console_application_music::{album_art, albums, library, looking, review, scan, suggestions};
+use console_concurrency::{Cores, HostWorkers};
 use console_core_never::Never;
+use console_core_parallel_execution::Workers;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
 use console_music_service::{loudness, tags};
 
@@ -29,13 +31,18 @@ enum State {
   Finished,
 }
 
+struct Measurement {
+  song: Song,
+  audio: Option<review::Audio>,
+}
+
 enum Request {
-  Measured(Song, Option<review::Audio>),
+  Measured(Vec<Measurement>),
 }
 
 enum Effect {
   RemoveTracks,
-  Read(Song, Mode),
+  Read(Vec<Song>, Mode),
   Checkpoint(Vec<Song>),
   Publish(Pending),
 }
@@ -79,12 +86,15 @@ impl Machine for Index {
   fn handle(state: State, request: Request, effects: &mut Queue<Effect>) -> Result<State, Never> {
     match (state, request) {
       (State::Finished, _) => Ok(State::Finished),
-      (State::Pending(mut pending), Request::Measured(song, audio)) => {
-        pending.songs.push(song);
-        pending.audio.push(audio);
+      (State::Pending(mut pending), Request::Measured(read)) => {
+        for Measurement { song, audio } in read {
+          pending.songs.push(song);
+          pending.audio.push(audio);
+        }
+
         let Ok(count) = console_core_number_conversion::fitted::<_, u32>(pending.songs.len());
 
-        match (pending.mode, count.wrapping_rem(50)) {
+        match (pending.mode, count.wrapping_rem(TAGS_PER_BATCH)) {
           (Mode::Tags, 0) => {
             let all = pending
               .songs
@@ -103,10 +113,21 @@ impl Machine for Index {
   }
 }
 
+const TAGS_PER_BATCH: u32 = 50;
+
 fn step(mut pending: Pending, effects: &mut Queue<Effect>) -> Result<State, Never> {
-  Ok(match pending.remaining.pop_front() {
-    Some(song) => {
-      let Ok(()) = effects.offer(Effect::Read(song, pending.mode));
+  let limit = match pending.mode {
+    Mode::Tags => TAGS_PER_BATCH,
+    Mode::Audio => 1,
+  };
+  let Ok(count) = console_core_number_conversion::index(limit);
+  let batch: Vec<_> = std::iter::from_fn(|| pending.remaining.pop_front())
+    .take(count)
+    .collect();
+
+  Ok(match batch.first() {
+    Some(_) => {
+      let Ok(()) = effects.offer(Effect::Read(batch, pending.mode));
 
       State::Pending(pending)
     }
@@ -118,7 +139,7 @@ fn step(mut pending: Pending, effects: &mut Queue<Effect>) -> Result<State, Neve
   })
 }
 
-fn measured(mut song: Song, cache: &Path, mode: Mode) -> Result<Request, Never> {
+fn measured(mut song: Song, cache: &Path, mode: Mode) -> Result<Measurement, Never> {
   let Ok(state) = song.tag_state();
 
   match state {
@@ -144,7 +165,7 @@ fn measured(mut song: Song, cache: &Path, mode: Mode) -> Result<Request, Never> 
     }
   };
 
-  Ok(Request::Measured(song, audio))
+  Ok(Measurement { song, audio })
 }
 
 fn wrote<'a>(at: &Path, songs: impl IntoIterator<Item = &'a Song>) -> std::io::Result<()> {
@@ -195,6 +216,8 @@ fn index(mode: Mode) -> std::io::Result<()> {
   let Ok(cleanup) = Reconciliation::observe(&known, &songs);
   let initial = (songs, mode);
   let Ok(start) = Index::initial_transition(&initial, None);
+  let Ok(parallelism) = HostWorkers.parallelism();
+  let Ok(cores) = Cores::limited(parallelism);
   let done = console_core_iteration::iterate(start, |Transition { state, effects }| {
     use console_core_iteration::Step;
 
@@ -206,9 +229,14 @@ fn index(mode: Mode) -> std::io::Result<()> {
           Ok(()) => {}
           Err(fault) => return Ok(Step::Halt(Err(fault))),
         },
-        Effect::Read(song, how) => {
-          let Ok(observed) = measured(song, cache, how);
-          next = Some(observed);
+        Effect::Read(batch, how) => {
+          match console_concurrency::map(cores, &batch, |song| measured(song.clone(), cache, how)) {
+            Ok(read) => {
+              let measured = read.into_iter().map(|Ok(item)| item).collect();
+              next = Some(Request::Measured(measured));
+            }
+            Err(fault) => return Ok(Step::Halt(Err(std::io::Error::other(fault)))),
+          }
         }
         Effect::Checkpoint(visited) => {
           let Ok(checkpoint) = cleanup.checkpoint(&visited);

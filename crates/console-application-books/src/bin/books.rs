@@ -5166,7 +5166,7 @@ fn draw(app: &mut App, surface: &mut Surface) -> Result<(), Never> {
 
   let Ok(painting) =
     console_panel_user_interface::ui::painting::painter(room, &shapes_2, "books");
-  let drawn = surface.draw(painting);
+  let drawn = surface.redraw(painting);
 
   match drawn {
     Ok(()) => {}

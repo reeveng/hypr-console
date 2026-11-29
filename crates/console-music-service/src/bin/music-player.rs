@@ -175,10 +175,16 @@ const ALBUM_URIS: Flag = Flag {
   about: "play an ordered album from newline-separated local file URIs",
 };
 
+const TRACK_URIS: Flag = Flag {
+  spelling: "--tracks-uris",
+  takes: Takes::Value("FILE_URIS"),
+  about: "play these tracks in order using per-track loudness",
+};
+
 const COMMAND: Command = Command {
   name: "music-player",
   about: "the player, answering on the session bus, with the music under FOLDER",
-  flags: &[FOLDER_URI, OPEN_URI, ALBUM_URIS],
+  flags: &[FOLDER_URI, OPEN_URI, ALBUM_URIS, TRACK_URIS],
   operands: Operands::Optional("FOLDER"),
 };
 
@@ -186,7 +192,13 @@ const COMMAND: Command = Command {
 struct Starting {
   folder: Option<PathBuf>,
   song: Option<PathBuf>,
-  album: Option<String>,
+  ordered: Option<Ordered>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Ordered {
+  Album(String),
+  Tracks(String),
 }
 
 fn starting(words: &[String]) -> Result<Starting, ValidationError> {
@@ -216,9 +228,20 @@ fn starting(words: &[String]) -> Result<Starting, ValidationError> {
   };
 
   let Ok(album) = line.value(ALBUM_URIS);
+  let Ok(tracks) = line.value(TRACK_URIS);
+  let ordered = match (album, tracks) {
+    (Some(album_uris), None) => Some(Ordered::Album(album_uris.to_owned())),
+    (None, Some(track_uris)) => Some(Ordered::Tracks(track_uris.to_owned())),
+    (None, None) => None,
+    (Some(_), Some(_)) => {
+      let Ok(refusal) = line.refusal(Reason::ExtraArgument(TRACK_URIS.spelling.to_owned()));
+
+      return Err(refusal);
+    }
+  };
 
   Ok(Starting {
-    album: album.map(str::to_owned),
+    ordered,
     folder: {
       let checked_value = uri_path(FOLDER_URI)?;
       checked_value
@@ -233,12 +256,14 @@ fn starting(words: &[String]) -> Result<Starting, ValidationError> {
 
 enum OpenRequest<'a> {
   Album(&'a str),
+  Tracks(&'a str),
   Song(&'a str),
 }
 
 fn tell_existing(bus: &mut Bus, request: OpenRequest<'_>) -> Result<(), ConnectionError> {
   let (method, location) = match request {
     OpenRequest::Album(tracks) => ("OpenAlbum", tracks),
+    OpenRequest::Tracks(tracks) => ("OpenTracks", tracks),
     OpenRequest::Song(uri) => ("OpenUri", uri),
   };
   let Ok(asked) = Message::call(&Whom {
@@ -277,7 +302,7 @@ mod tests {
       Ok(Starting {
         folder: Some(PathBuf::from(&literal)),
         song: None,
-        album: None,
+        ordered: None,
       })
     );
     assert_eq!(
@@ -285,7 +310,7 @@ mod tests {
       Ok(Starting {
         folder: Some(decoded),
         song: None,
-        album: None,
+        ordered: None,
       })
     );
   }
@@ -295,7 +320,7 @@ fn answering(
   Starting {
     folder,
     song,
-    album,
+    ordered,
   }: Starting,
 ) -> Result<(), ConnectionError> {
   let mut bus = Bus::session()?;
@@ -304,8 +329,9 @@ fn answering(
   match got {
     NameRequestResult::PrimaryOwner | NameRequestResult::AlreadyOwner => {}
     NameRequestResult::InQueue | NameRequestResult::Exists => {
-      return match (album, song) {
-        (Some(tracks), _) => tell_existing(&mut bus, OpenRequest::Album(&tracks)),
+      return match (ordered, song) {
+        (Some(Ordered::Album(tracks)), _) => tell_existing(&mut bus, OpenRequest::Album(&tracks)),
+        (Some(Ordered::Tracks(tracks)), _) => tell_existing(&mut bus, OpenRequest::Tracks(&tracks)),
         (None, Some(path)) => {
           let Ok(uri) = console_core_file_uniform_resource_locators::url(&path);
 
@@ -324,9 +350,13 @@ fn answering(
   let Ok(sounding) = Sounding::new(move |progress| wake(&audio, progress));
   let Ok(mut player) = PlayerState::new(sounding, folder);
 
-  match (album, song) {
-    (Some(tracks), _) => {
+  match (ordered, song) {
+    (Some(Ordered::Album(tracks)), _) => {
       let Ok(()) = player.opened_album(&tracks);
+      let Ok(()) = player.remember();
+    }
+    (Some(Ordered::Tracks(tracks)), _) => {
+      let Ok(()) = player.opened_tracks(&tracks);
       let Ok(()) = player.remember();
     }
     (None, Some(path)) => {

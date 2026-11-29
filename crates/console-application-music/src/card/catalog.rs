@@ -39,6 +39,7 @@ pub(super) fn manage_effect(
       return Ok(Some(reply));
     }
     Work::PlayAlbum(start) => play_album(start, showing)?,
+    Work::PlayArtist(start) => super::artists::play_artist(start, showing)?,
   }
 
   Ok(None)
@@ -142,7 +143,7 @@ fn saved(id: u64, result: std::io::Result<()>) -> Result<Request, Never> {
 }
 
 fn play_album(start: &AlbumStart, showing: &dyn Showing) -> Result<(), Never> {
-  use console_music_service::library::{AlbumQueue, album_argument};
+  use console_music_service::library::AlbumQueue;
 
   let folder = folder()?;
   let songs = visible_songs(&folder)?;
@@ -162,10 +163,28 @@ fn play_album(start: &AlbumStart, showing: &dyn Showing) -> Result<(), Never> {
     None => 0,
   };
   let tracks = albums::paths(album)?;
-  let Ok(arguments) = album_argument(&AlbumQueue { tracks, first });
+
+  play_sequence(AlbumQueue { tracks, first }, Sequence::Album, showing)
+}
+
+pub(super) enum Sequence {
+  Album,
+  Tracks,
+}
+
+pub(super) fn play_sequence(
+  queue: console_music_service::library::AlbumQueue,
+  sequence: Sequence,
+  showing: &dyn Showing,
+) -> Result<(), Never> {
+  let Ok(arguments) = console_music_service::library::album_argument(&queue);
+  let option = match sequence {
+    Sequence::Album => "--album-uris",
+    Sequence::Tracks => "--tracks-uris",
+  };
   let Ok(command) = Command::internal(
     console_core_internal_programs::InternalProgram::MusicPlayer,
-    &["--album-uris", &arguments],
+    &[option, &arguments],
   );
   let Ok(words) = running::words_of(&command);
   showing.leave_running(words);

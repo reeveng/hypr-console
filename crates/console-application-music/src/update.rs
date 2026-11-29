@@ -28,6 +28,7 @@ use console_core_never::Never;
 use crate::library::Kind;
 use crate::management::{self, Management, Work};
 use crate::player::{Order, Over};
+use console_music_service::queue::Edit;
 
 pub const PLAY: u32 = 2;
 
@@ -74,6 +75,7 @@ pub enum MusicEvent {
   Repeating(Over),
   Chose { path: PathBuf, kind: Kind },
   Shown(PathBuf),
+  Queue(Edit),
   Manage(management::Request),
 }
 
@@ -86,6 +88,7 @@ pub enum MusicEffect {
   Repeat(Over),
   Manage(Work),
   Play(PathBuf),
+  Queue(Edit),
 }
 
 impl EffectDependencies for MusicEffect {
@@ -94,7 +97,9 @@ impl EffectDependencies for MusicEffect {
       Self::Notify(_) => &[Service::Notifications],
       Self::Replace(_) | Self::ForgetTyping => &[Service::Panels],
       Self::Shuffle(_) | Self::Repeat(_) => &[Service::MediaPlayer, Service::Panels],
-      Self::Play(_) => &[Service::FileSystem, Service::MediaPlayer, Service::Process],
+      Self::Play(_) | Self::Queue(_) => {
+        &[Service::FileSystem, Service::MediaPlayer, Service::Panels, Service::Process, Service::Notifications]
+      }
       Self::Manage(work) => match work {
         Work::FocusFirst | Work::Redraw => &[Service::Panels],
         Work::Refresh { .. } => &[Service::FileSystem, Service::Process],
@@ -102,7 +107,9 @@ impl EffectDependencies for MusicEffect {
           &[Service::FileSystem, Service::Network, Service::Process]
         }
         Work::Select { .. } | Work::ConfirmSong { .. } => &[Service::FileSystem],
-        Work::PlayAlbum(_) => &[Service::MediaPlayer, Service::Process],
+        Work::PlayAlbum(_) | Work::PlayArtist(_) => {
+          &[Service::FileSystem, Service::MediaPlayer, Service::Process]
+        }
       },
     })
   }
@@ -257,6 +264,10 @@ fn decide(
       vec![Effect::Custom(MusicEffect::Play(path.clone()))],
     ),
 
+    MusicEvent::Queue(edit) => Transition::new(
+      state.clone(),
+      vec![Effect::Custom(MusicEffect::Queue(edit.clone()))],
+    ),
     MusicEvent::Manage(request) => {
       let Ok((management, work)) = state.management.clone().update(request.clone());
       let effects = work

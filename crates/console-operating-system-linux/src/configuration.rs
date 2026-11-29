@@ -72,7 +72,8 @@ impl AsRef<Path> for Leaf<'_> {
 
 #[must_use]
 fn map_io(kind: io::ErrorKind) -> Result<Error, Never> {
-  match (kind == io::ErrorKind::StorageFull || kind == io::ErrorKind::QuotaExceeded).then_some(()) {
+  match (kind == io::ErrorKind::StorageFull || kind == io::ErrorKind::QuotaExceeded).then_some(())
+  {
     Some(()) => Ok(Error::Full),
     None => match (kind == io::ErrorKind::InvalidData).then_some(()) {
       Some(()) => Ok(Error::InvalidData),

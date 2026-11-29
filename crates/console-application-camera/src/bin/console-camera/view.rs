@@ -238,7 +238,7 @@ pub(super) fn paint(
     None => {}
   }
 
-  surface.draw(|pixels, device, _scale| {
+  surface.redraw(|pixels, device, _scale| {
     let frame = Frame { points, device };
     let painted = match painting::onto(pixels, frame, &background) {
       Ok(()) => match picture {

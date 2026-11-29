@@ -7,6 +7,7 @@ use console_core_geometry::{Point, Size};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
+use console_draw_painting::text::FontCatalog;
 use console_draw_surface::{
   Hover, PointerCursor, RepaintHover, Scale, Surface, SurfaceError, Visible,
 };
@@ -117,12 +118,18 @@ struct Job {
   device: Size<u32>,
 }
 
+struct Preparation {
+  job: Job,
+  fonts: Option<FontCatalog>,
+}
+
 struct Answer {
   generation: u64,
   tiles: io::Result<Option<VolumeTiles>>,
 }
 
 enum State {
+  BeforeFirstPreparation,
   Idle,
   Preparing { current: u64, pending: Option<Job> },
   Stopped,
@@ -135,14 +142,19 @@ enum Request {
 }
 
 enum Effect {
-  Prepare(Job),
+  Prepare { job: Job, fonts: WorkerFonts },
   Install(Answer),
+}
+
+enum WorkerFonts {
+  Share,
+  Reuse,
 }
 
 impl EffectDependencies for Effect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
-      Self::Prepare(_) => &[Service::Compute],
+      Self::Prepare { .. } => &[Service::Compute],
       Self::Install(_) => &[],
     })
   }
@@ -159,15 +171,19 @@ impl SingleEffectMachine for State {
     _previous: Option<Self>,
   ) -> Result<SingleTransition<Self, Effect>, Never> {
     Ok(SingleTransition {
-      state: Self::Idle,
+      state: Self::BeforeFirstPreparation,
       effect: None,
     })
   }
 
   fn handle(state: Self, request: Request) -> Result<SingleTransition<Self, Effect>, Never> {
     let (next, effect) = match (state, request) {
+      (Self::BeforeFirstPreparation, Request::Invalidate(job)) => {
+        let Ok(started) = starting(job, WorkerFonts::Share);
+        started
+      }
       (Self::Idle, Request::Invalidate(job)) => {
-        let Ok(started) = starting(job);
+        let Ok(started) = starting(job, WorkerFonts::Reuse);
         started
       }
       (Self::Preparing { current, .. }, Request::Invalidate(job)) => (
@@ -180,7 +196,7 @@ impl SingleEffectMachine for State {
       (Self::Preparing { current, pending }, Request::Finished(answer)) => {
         match ((current == answer.generation).then_some(()), pending) {
           (Some(()), Some(job)) => {
-            let Ok(started) = starting(job);
+            let Ok(started) = starting(job, WorkerFonts::Reuse);
             started
           }
           (Some(()), None) => (Self::Idle, Some(Effect::Install(answer))),
@@ -193,6 +209,9 @@ impl SingleEffectMachine for State {
           ),
         }
       }
+      (Self::BeforeFirstPreparation, Request::Finished(_)) => {
+        (Self::BeforeFirstPreparation, None)
+      }
       (Self::Idle, Request::Finished(_)) => (Self::Idle, None),
       (Self::Stopped, _) | (_, Request::Stopped) => (Self::Stopped, None),
     };
@@ -204,13 +223,13 @@ impl SingleEffectMachine for State {
   }
 }
 
-fn starting(job: Job) -> Result<(State, Option<Effect>), Never> {
+fn starting(job: Job, fonts: WorkerFonts) -> Result<(State, Option<Effect>), Never> {
   let state = State::Preparing {
     current: job.generation,
     pending: None,
   };
 
-  Ok((state, Some(Effect::Prepare(job))))
+  Ok((state, Some(Effect::Prepare { job, fonts })))
 }
 
 struct Last {
@@ -347,7 +366,7 @@ pub(super) struct Painter {
   last: Option<Last>,
   generation: u64,
   state: State,
-  jobs: SyncSender<Job>,
+  jobs: SyncSender<Preparation>,
   worker: Latest,
   answers: Receiver<Answer>,
   wake: OwnedFd,
@@ -356,7 +375,7 @@ pub(super) struct Painter {
 impl Painter {
   pub(super) fn start() -> io::Result<Self> {
     let pipe = latch::pipe()?;
-    let (jobs, work) = sync_channel::<Job>(1);
+    let (jobs, work) = sync_channel::<Preparation>(1);
     let (send, answers) = sync_channel(1);
     let worker = Latest::start("bar device pixels".to_owned(), move || {
       prepare(&work, &send, &pipe.saying)
@@ -377,7 +396,9 @@ impl Painter {
   pub(super) fn wake(&self) -> Result<Option<BorrowedFd<'_>>, Never> {
     Ok(match self.state {
       State::Stopped => None,
-      State::Idle | State::Preparing { .. } => Some(self.wake.as_fd()),
+      State::BeforeFirstPreparation | State::Idle | State::Preparing { .. } => {
+        Some(self.wake.as_fd())
+      }
     })
   }
 
@@ -501,19 +522,9 @@ impl Painter {
     self.state = next.state;
 
     match next.effect {
-      Some(Effect::Prepare(job)) => match self.jobs.try_send(job) {
-        Ok(()) => match self.worker.schedule() {
-          Ok(()) => {}
-          Err(_stopped) => {
-            console_core_logging::warn!("console-bar: device asset worker stopped");
-            self.state = State::Stopped;
-          }
-        },
-        Err(fault) => {
-          console_core_logging::warn!("console-bar: scheduling device assets: {fault}");
-          self.state = State::Stopped;
-        }
-      },
+      Some(Effect::Prepare { job, fonts }) => {
+        let Ok(()) = self.schedule(job, fonts);
+      }
       Some(Effect::Install(answer)) => match (
         self.last.as_mut(),
         answer.tiles,
@@ -530,17 +541,52 @@ impl Painter {
 
     Ok(())
   }
+
+  fn schedule(&mut self, job: Job, fonts: WorkerFonts) -> Result<(), Never> {
+    let fonts = match fonts {
+      WorkerFonts::Share => {
+        let Ok(catalog) = FontCatalog::for_another_draw_thread();
+
+        Some(catalog)
+      }
+      WorkerFonts::Reuse => None,
+    };
+
+    match self.jobs.try_send(Preparation { job, fonts }) {
+      Ok(()) => match self.worker.schedule() {
+        Ok(()) => {}
+        Err(_stopped) => {
+          console_core_logging::warn!("console-bar: device asset worker stopped");
+          self.state = State::Stopped;
+        }
+      },
+      Err(fault) => {
+        console_core_logging::warn!("console-bar: scheduling device assets: {fault}");
+        self.state = State::Stopped;
+      }
+    }
+
+    Ok(())
+  }
 }
 
 fn prepare(
-  work: &Receiver<Job>,
+  work: &Receiver<Preparation>,
   send: &SyncSender<Answer>,
   wake: &std::fs::File,
 ) -> Result<(), Never> {
-  let job = match work.try_recv() {
-    Ok(job) => job,
+  let Preparation { job, fonts } = match work.try_recv() {
+    Ok(preparation) => preparation,
     Err(TryRecvError::Empty | TryRecvError::Disconnected) => return Ok(()),
   };
+
+  match fonts {
+    Some(catalog) => {
+      let Ok(()) = catalog.use_on_draw_thread();
+    }
+    None => {}
+  }
+
   let Ok(scene) = job.scene.scene();
   let answer = Answer {
     generation: job.generation,

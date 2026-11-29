@@ -204,7 +204,7 @@ impl<A: Copy + PartialEq> Frame<A> {
       (None, _) | (_, None) => None,
     };
 
-    surface.draw(|pixels, device, _| {
+    surface.redraw(|pixels, device, _| {
       let size = console_draw_painting::Frame {
         device,
         points: room,

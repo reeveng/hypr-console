@@ -10,9 +10,9 @@
 //! Faces are read from bytes handed in, from a file, from a directory walked
 //! whole, or from wherever fontconfig says this machine keeps its fonts. A face
 //! read from a file keeps only the path and reads the file again whenever its
-//! bytes are asked for. `make_shared_face_data` keeps one mapping instead, and a
-//! caller of it promises that the file is not changed for as long as any face
-//! shares that mapping.
+//! bytes are asked for. `make_shared_face_data` keeps one immutable copy for
+//! prepared faces in a process. System font discovery on Unix reuses the user's
+//! on-disk face index across processes and leaves font bytes to on-demand reads.
 //!
 //! [`Database::new_in`] clears the caller's storage and uses it for faces.
 
@@ -21,6 +21,8 @@
 
 extern crate alloc;
 
+#[cfg(all(unix, feature = "fs"))]
+mod catalog;
 mod faces;
 #[cfg(feature = "fs")]
 mod files;
@@ -301,6 +303,10 @@ pub struct FaceInfo {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+  all(unix, feature = "fs"),
+  derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Pitch {
   Fixed,
   Proportional,
@@ -400,6 +406,10 @@ pub enum Family<'a> {
 }
 
 #[derive(Clone, Copy, PartialOrd, Ord, PartialEq, Eq, Debug, Hash)]
+#[cfg_attr(
+  all(unix, feature = "fs"),
+  derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct Weight(pub u16);
 
 impl Default for Weight {
@@ -430,6 +440,10 @@ impl Weight {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Debug, Hash, Default)]
+#[cfg_attr(
+  all(unix, feature = "fs"),
+  derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Stretch {
   UltraCondensed,
   ExtraCondensed,
@@ -475,6 +489,10 @@ impl Stretch {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
+#[cfg_attr(
+  all(unix, feature = "fs"),
+  derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Style {
   #[default]
   Normal,

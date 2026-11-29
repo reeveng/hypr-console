@@ -1971,7 +1971,7 @@ fn draw(app: &App, surface: &mut Surface) -> Result<(), Never> {
 
   let Ok(painting) = console_panel_user_interface::ui::painting::painter(room, &shapes, "notes");
 
-  match surface.draw(painting) {
+  match surface.redraw(painting) {
     Ok(()) => {}
     Err(fault) => eprintln!("notes: {fault}"),
   }

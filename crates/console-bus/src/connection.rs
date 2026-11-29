@@ -1163,7 +1163,9 @@ mod tests {
         reason = "the test waits for the receiver with a deadline and closes its peer before joining the worker"
       )
     )]
-    worker.join().map_err(|_panic| io::Error::other("the receiver worker panicked"))?;
+    worker
+      .join()
+      .map_err(|_panic| io::Error::other("the receiver worker panicked"))?;
     let answer = received?;
     assert_eq!(answer, Err(ConnectionError::Stopped));
 

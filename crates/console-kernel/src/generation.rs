@@ -140,10 +140,8 @@ impl Session<'_> {
     let Ok(()) = line(format_args!(
       "Calculator opened. Type 12+34 and press Enter. Esc returns."
     ));
-    let loaded = console_application_calculator_configuration::run(
-      &mut self.configuration,
-      Request::Open,
-    );
+    let loaded =
+      console_application_calculator_configuration::run(&mut self.configuration, Request::Open);
 
     match loaded {
       Ok(format) => self.format = format,

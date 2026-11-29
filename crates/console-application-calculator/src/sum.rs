@@ -405,7 +405,10 @@ mod tests {
     let Ok(finished) = press_all(&[Digit(1), Digit(2), ADD, Digit(3), Digit(4), Equals]);
 
     assert_eq!(typing.shown_in(Format::Scientific), Ok(String::from("12")));
-    assert_eq!(finished.shown_in(Format::Scientific), Ok(String::from("4.6e1")));
+    assert_eq!(
+      finished.shown_in(Format::Scientific),
+      Ok(String::from("4.6e1"))
+    );
     assert_eq!(finished.shown_in(Format::Decimal), Ok(String::from("46")));
   }
 

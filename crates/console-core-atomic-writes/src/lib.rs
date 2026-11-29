@@ -377,7 +377,10 @@ impl ScopedFile {
       Ok(()) | Err(Errno::NOENT) => {
         commit_at(&self.0, live, staged, bytes, Replacement::Allowed, before)
       }
-      Err(fault) => Err(Unwritten::Making(staged.to_path_buf(), io::Error::from(fault))),
+      Err(fault) => Err(Unwritten::Making(
+        staged.to_path_buf(),
+        io::Error::from(fault),
+      )),
     }
   }
 }
@@ -662,9 +665,9 @@ fn fill_staged(
     Replacement::WithMode(_) | Replacement::Rejected => {}
   }
 
-  before(WriteStep::Write(file))
-    .map_err(|fault| Unwritten::Filling(at.to_path_buf(), fault))?;
-  file.write_all(bytes)
+  before(WriteStep::Write(file)).map_err(|fault| Unwritten::Filling(at.to_path_buf(), fault))?;
+  file
+    .write_all(bytes)
     .map_err(|fault| Unwritten::Filling(at.to_path_buf(), fault))?;
 
   match replacement {

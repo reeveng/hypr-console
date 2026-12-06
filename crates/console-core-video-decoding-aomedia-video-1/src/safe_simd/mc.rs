@@ -341,11 +341,11 @@ fn avg_16bpc_avx2_safe(
       let sum_lo = _mm256_add_epi32(_mm256_add_epi32(t1_lo, t2_lo), rnd_vec);
       let sum_hi = _mm256_add_epi32(_mm256_add_epi32(t1_hi, t2_hi), rnd_vec);
 
-      let (result_lo, result_hi) = match ::core::primitive::bool::then_some(sh == 3, ()) {
-        ::core::option::Option::Some(()) => {
+      let (result_lo, result_hi) = match sh {
+        3 => {
           (_mm256_srai_epi32(sum_lo, 3), _mm256_srai_epi32(sum_hi, 3))
         }
-        ::core::option::Option::None => {
+        _ => {
           (_mm256_srai_epi32(sum_lo, 5), _mm256_srai_epi32(sum_hi, 5))
         }
       };
@@ -432,9 +432,9 @@ fn avg_16bpc_avx512_safe(
       let t1_lo = _mm512_cvtepi16_epi32(_mm512_castsi512_si256(t1_full));
       let t2_lo = _mm512_cvtepi16_epi32(_mm512_castsi512_si256(t2_full));
       let sum_lo = _mm512_add_epi32(_mm512_add_epi32(t1_lo, t2_lo), rnd_vec);
-      let result_lo = match ::core::primitive::bool::then_some(sh == 3, ()) {
-        ::core::option::Option::Some(()) => _mm512_srai_epi32::<3>(sum_lo),
-        ::core::option::Option::None => _mm512_srai_epi32::<5>(sum_lo),
+      let result_lo = match sh {
+        3 => _mm512_srai_epi32::<3>(sum_lo),
+        _ => _mm512_srai_epi32::<5>(sum_lo),
       };
       let clamped_lo = _mm512_min_epi32(_mm512_max_epi32(result_lo, zero), max_vec);
       let packed_lo: __m256i = _mm512_cvtusepi32_epi16(clamped_lo);
@@ -442,9 +442,9 @@ fn avg_16bpc_avx512_safe(
       let t1_hi = _mm512_cvtepi16_epi32(_mm512_extracti64x4_epi64::<1>(t1_full));
       let t2_hi = _mm512_cvtepi16_epi32(_mm512_extracti64x4_epi64::<1>(t2_full));
       let sum_hi = _mm512_add_epi32(_mm512_add_epi32(t1_hi, t2_hi), rnd_vec);
-      let result_hi = match ::core::primitive::bool::then_some(sh == 3, ()) {
-        ::core::option::Option::Some(()) => _mm512_srai_epi32::<3>(sum_hi),
-        ::core::option::Option::None => _mm512_srai_epi32::<5>(sum_hi),
+      let result_hi = match sh {
+        3 => _mm512_srai_epi32::<3>(sum_hi),
+        _ => _mm512_srai_epi32::<5>(sum_hi),
       };
       let clamped_hi = _mm512_min_epi32(_mm512_max_epi32(result_hi, zero), max_vec);
       let packed_hi: __m256i = _mm512_cvtusepi32_epi16(clamped_hi);
@@ -467,11 +467,11 @@ fn avg_16bpc_avx512_safe(
       let sum_lo = _mm256_add_epi32(_mm256_add_epi32(t1_lo, t2_lo), rnd_256);
       let sum_hi = _mm256_add_epi32(_mm256_add_epi32(t1_hi, t2_hi), rnd_256);
 
-      let (result_lo, result_hi) = match ::core::primitive::bool::then_some(sh == 3, ()) {
-        ::core::option::Option::Some(()) => {
+      let (result_lo, result_hi) = match sh {
+        3 => {
           (_mm256_srai_epi32(sum_lo, 3), _mm256_srai_epi32(sum_hi, 3))
         }
-        ::core::option::Option::None => {
+        _ => {
           (_mm256_srai_epi32(sum_lo, 5), _mm256_srai_epi32(sum_hi, 5))
         }
       };
@@ -722,12 +722,9 @@ fn w_avg_16bpc_avx2_safe(
     height: h,
   })?;
 
-  let intermediate_bits = match ::core::primitive::bool::then_some(
-    ::core::primitive::i32::wrapping_shr(bitdepth_max, 11_u32) != 0,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => 2i32,
-    ::core::option::Option::None => 4i32,
+  let intermediate_bits = match ::core::cmp::Ord::cmp(&::core::convert::identity(::core::primitive::i32::wrapping_shr(bitdepth_max, 11_u32)), &::core::convert::identity(0)) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => 2i32,
+    ::core::cmp::Ordering::Equal => 4i32,
   };
 
   let sh = i32::wrapping_add(intermediate_bits, 4);
@@ -762,9 +759,9 @@ fn w_avg_16bpc_avx2_safe(
       let term2 = _mm256_mullo_epi32(t2, inv_weight_vec);
       let sum = _mm256_add_epi32(_mm256_add_epi32(term1, term2), rnd_vec);
 
-      let result = match ::core::primitive::bool::then_some(sh == 6, ()) {
-        ::core::option::Option::Some(()) => _mm256_srai_epi32(sum, 6),
-        ::core::option::Option::None => _mm256_srai_epi32(sum, 8),
+      let result = match sh {
+        6 => _mm256_srai_epi32(sum, 6),
+        _ => _mm256_srai_epi32(sum, 8),
       };
 
       let clamped = _mm256_min_epi32(_mm256_max_epi32(result, zero), max_vec);
@@ -827,12 +824,9 @@ fn w_avg_16bpc_avx512_safe(
     height: h,
   })?;
 
-  let intermediate_bits = match ::core::primitive::bool::then_some(
-    ::core::primitive::i32::wrapping_shr(bitdepth_max, 11_u32) != 0,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => 2i32,
-    ::core::option::Option::None => 4i32,
+  let intermediate_bits = match ::core::cmp::Ord::cmp(&::core::convert::identity(::core::primitive::i32::wrapping_shr(bitdepth_max, 11_u32)), &::core::convert::identity(0)) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => 2i32,
+    ::core::cmp::Ordering::Equal => 4i32,
   };
   let sh = i32::wrapping_add(intermediate_bits, 4);
   let rnd = i32::wrapping_add(
@@ -864,9 +858,9 @@ fn w_avg_16bpc_avx512_safe(
       let term2 = _mm512_mullo_epi32(t2, inv_weight_vec);
       let sum = _mm512_add_epi32(_mm512_add_epi32(term1, term2), rnd_vec);
 
-      let result = match ::core::primitive::bool::then_some(sh == 6, ()) {
-        ::core::option::Option::Some(()) => _mm512_srai_epi32::<6>(sum),
-        ::core::option::Option::None => _mm512_srai_epi32::<8>(sum),
+      let result = match sh {
+        6 => _mm512_srai_epi32::<6>(sum),
+        _ => _mm512_srai_epi32::<8>(sum),
       };
 
       let clamped = _mm512_min_epi32(_mm512_max_epi32(result, zero), max_vec);
@@ -1235,9 +1229,9 @@ fn mask_16bpc_avx512_safe(
       let term2 = _mm512_mullo_epi32(t2, inv_mask);
       let sum = _mm512_add_epi32(_mm512_add_epi32(term1, term2), rnd_vec);
 
-      let result = match ::core::primitive::bool::then_some(sh == 8, ()) {
-        ::core::option::Option::Some(()) => _mm512_srai_epi32::<8>(sum),
-        ::core::option::Option::None => _mm512_srai_epi32::<10>(sum),
+      let result = match sh {
+        8 => _mm512_srai_epi32::<8>(sum),
+        _ => _mm512_srai_epi32::<10>(sum),
       };
       let clamped = _mm512_min_epi32(_mm512_max_epi32(result, zero), max_vec);
 

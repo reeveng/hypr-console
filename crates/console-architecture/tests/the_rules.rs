@@ -23,12 +23,13 @@ use console_core_never::Never;
 type Failure = Box<dyn std::error::Error>;
 
 fn architecture() -> Result<Architecture, Failure> {
-  let root = console_repository::root()?;
+  let root = console_repository::LocalFiles::run(console_repository::root())?;
   let architecture = Architecture::read(&root)?;
 
   Ok(architecture)
 }
 
+#[cfg(test)]
 fn ratchet(rule: &str, found: BTreeSet<String>, excused: &[(&str, &str)]) -> Result<(), Never> {
   let excused_2: BTreeSet<String> = excused
     .iter()

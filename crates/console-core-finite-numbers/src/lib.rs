@@ -35,6 +35,8 @@
 //! one, every function says it succeeded, and the kinds nothing read were left
 //! behind. The forks keep upstream's spelling through a trait of their own in
 //! `console-core-paths`, so their code still reads the way it was written.
+#![no_std]
+#![forbid(unsafe_code)]
 #![cfg_attr(
   dylint_lib = "explicit067_no_unit_less_quantity",
   allow(
@@ -43,12 +45,15 @@
   )
 )]
 
+#[cfg(test)]
+extern crate std;
+
 use console_core_never::Never;
-use std::cmp::Ordering;
-use std::fmt;
-use std::hash::{Hash, Hasher};
-use std::num::{FpCategory, ParseFloatError};
-use std::str::FromStr;
+use core::cmp::Ordering;
+use core::fmt;
+use core::hash::{Hash, Hasher};
+use core::num::{FpCategory, ParseFloatError};
+use core::str::FromStr;
 
 const LEAST_POSITIVE_F32: f32 = f32::from_bits(1);
 
@@ -141,7 +146,7 @@ impl NormalizedF32 {
   }
 }
 
-impl std::ops::Mul for NormalizedF32 {
+impl core::ops::Mul for NormalizedF32 {
   type Output = NormalizedF32;
 
   fn mul(self, other: NormalizedF32) -> NormalizedF32 {
@@ -221,7 +226,7 @@ impl fmt::Display for ParseError {
   }
 }
 
-impl std::error::Error for ParseError {}
+impl core::error::Error for ParseError {}
 
 impl FromStr for FiniteF64 {
   type Err = ParseError;

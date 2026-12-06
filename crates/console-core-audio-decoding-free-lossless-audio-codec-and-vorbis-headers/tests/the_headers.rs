@@ -122,6 +122,7 @@ where
   })
 }
 
+#[cfg(test)]
 fn assert_refused<Read, Fault>(read: Result<Read, Fault>, what: &str) -> Result<(), Never>
 where
   Error: From<Fault>,

@@ -2,9 +2,10 @@
 //!
 //! Live spans stay ordered by start. Claiming a gap clears its bytes and
 //! inserts a span in that order without growing the reserved allocation.
+//! The byte buffer initializes the reserved storage as claims reach it.
 //! Released spans no longer occupy bytes, so adjacent gaps are reusable.
 
-use alloc::alloc::{Layout, alloc_zeroed};
+use alloc::alloc::Layout;
 use alloc::vec::Vec;
 
 use console_core_number_conversion::{checked_index, fixed_index, index};
@@ -28,13 +29,14 @@ pub(crate) struct BackingLimits {
 
 pub(crate) struct Backing {
   bytes: Vec<u8>,
+  byte_limit: ByteCount,
   live: Vec<Span>,
   object_limit: u64,
 }
 
 impl Backing {
   pub(crate) fn reserve_at_boot(limits: BackingLimits) -> Result<Self, HandleError> {
-    let bytes = zeroed_at_boot(limits.bytes)?;
+    let bytes = reserve_bytes(limits.bytes)?;
     let objects = checked_index(limits.objects).map_err(|_too_many| HandleError::NoResources)?;
     let _layout =
       Layout::array::<Span>(objects).map_err(|_too_large| HandleError::NoResources)?;
@@ -61,6 +63,7 @@ impl Backing {
 
     Ok(Self {
       bytes,
+      byte_limit: limits.bytes,
       live,
       object_limit: limits.objects,
     })
@@ -93,15 +96,12 @@ impl Backing {
       }
     }
 
-    let Ok(capacity) = fixed_index(self.bytes.len());
     let end = start
       .checked_add(length)
-      .filter(|end| *end <= capacity)
+      .filter(|end| *end <= self.byte_limit.0)
       .ok_or(HandleError::NoResources)?;
     let span = Span { start, end };
-    let bytes = self.contents(span)?;
-
-    bytes.fill(0);
+    self.clear_claimed(span)?;
 
     let Ok(position) = index(before);
     let mut carried = span;
@@ -113,6 +113,35 @@ impl Backing {
     self.live.push(carried);
 
     Ok(span)
+  }
+
+  fn clear_claimed(&mut self, span: Span) -> Result<(), HandleError> {
+    let Ok(initialized) = fixed_index(self.bytes.len());
+    let reused_end = initialized.min(span.end);
+
+    match bool::then_some(span.start < reused_end, ()) {
+      Some(()) => {
+        let reused = self.contents(Span {
+          start: span.start,
+          end: reused_end,
+        })?;
+        reused.fill(0);
+      }
+      None => {}
+    }
+
+    let end =
+      checked_index(initialized.max(span.end)).map_err(|_too_far| HandleError::BadState)?;
+    #[cfg_attr(
+      dylint_lib = "explicit088_no_arriving_length",
+      expect(
+        explicit088_no_arriving_length,
+        reason = "claim checked the requested end against the boot reservation, and initialized bytes are already within that limit"
+      )
+    )]
+    self.bytes.resize(end, 0);
+
+    Ok(())
   }
 
   pub(crate) fn release(&mut self, span: Span) -> Result<(), HandleError> {
@@ -153,41 +182,28 @@ impl Backing {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit058_contain_unsafe",
-  expect(
-    explicit058_contain_unsafe,
-    reason = "this boot allocation alone owns the checked zeroed buffer until it transfers ownership to Vec"
-  )
-)]
-fn zeroed_at_boot(ByteCount(count): ByteCount) -> Result<Vec<u8>, HandleError> {
-  match count {
-    0 => return Ok(Vec::default()),
-    1.. => {}
-  }
-
+fn reserve_bytes(ByteCount(count): ByteCount) -> Result<Vec<u8>, HandleError> {
   let length = checked_index(count).map_err(|_too_long| HandleError::NoResources)?;
-  let layout = Layout::array::<u8>(length).map_err(|_too_large| HandleError::NoResources)?;
-
-  // SAFETY: Layout::array checked the size and alignment for exactly length
-  // bytes, and the early return above excludes zero-sized allocations.
-  let storage = unsafe { alloc_zeroed(layout) };
-
-  match bool::then_some(storage.is_null(), ()) {
-    Some(()) => return Err(HandleError::NoResources),
-    None => {}
-  }
+  let _layout = Layout::array::<u8>(length).map_err(|_too_large| HandleError::NoResources)?;
 
   #[cfg_attr(
-    dylint_lib = "explicit096_no_unchecked_memory",
+    dylint_lib = "explicit066_no_heap_after_init",
     expect(
-      explicit096_no_unchecked_memory,
-      reason = "the allocator answered the checked array layout above with a non-null, zero-initialized buffer; this transfers sole ownership into Vec"
+      explicit066_no_heap_after_init,
+      reason = "the byte buffer is allocated by Backing::reserve_at_boot before the kernel starts keeping objects"
     )
   )]
-  // SAFETY: the global allocator returned exactly this layout and initialized
-  // all bytes to zero. The vector takes sole ownership with the original size.
-  let owned = unsafe { Vec::from_raw_parts(storage, length, length) };
+  let mut bytes = Vec::new();
 
-  Ok(owned)
+  #[cfg_attr(
+    dylint_lib = "explicit088_no_arriving_length",
+    expect(
+      explicit088_no_arriving_length,
+      reason = "this is a trusted boot limit and Layout::array checks it against the allocator's representable range"
+    )
+  )]
+  let reservation = bytes.try_reserve_exact(length);
+  reservation.map_err(|_no_reserve| HandleError::NoResources)?;
+
+  Ok(bytes)
 }

@@ -1,6 +1,6 @@
 //! The settings tabs shared by the settings panel and its status bar applets.
 
-use console_core_localization::{Localized, text};
+use console_core_localization::{LocalLocale, Localized, text};
 use console_core_never::Never;
 use console_panel_user_interface::icons::Icon;
 use serde::{Deserialize, Serialize};
@@ -61,7 +61,7 @@ impl SettingsTab {
   }
 
   pub fn title(self) -> Result<String, Never> {
-    text(&self)
+    LocalLocale::run(text(&self))
   }
 
   pub const fn icon(self) -> Result<Icon, Never> {

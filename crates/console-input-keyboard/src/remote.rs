@@ -27,16 +27,22 @@
 //! this session's runtime directory and has a keyboard of its own.
 
 use std::io::ErrorKind;
+#[cfg(test)]
 use std::os::unix::net::UnixDatagram;
 use std::path::PathBuf;
 
 use console_core_never::Never;
+use console_core_state_machine::portable;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
+use console_default_applications::keyboard::{Automatic, LocalDefaults, Store};
 use console_operating_system_linux::program_runtime::{Clock, Interpreter};
 use console_program_contract::{Effect, Event, Exit};
 
-use console_input_alphabets::keyboard_socket::{self, RELOAD_LAYOUTS, TOGGLE};
+use console_input_alphabets::keyboard_socket::{
+  self, Connection, Delivery, LocalKeyboardSocket, RELOAD_LAYOUTS, TOGGLE,
+};
 
+pub use console_default_applications::keyboard::AutomaticAction;
 pub use keyboard_socket::socket;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,33 +96,122 @@ pub enum Answer {
   Failed { at: PathBuf, why: ErrorKind },
 }
 
-pub fn send(asked: Command) -> Result<Answer, Never> {
-  let Ok(at) = socket();
+pub trait Keyboard {
+  type Socket: Connection;
+  type Settings: Store;
 
-  let at_3 = match at {
-    Some(at_2) => at_2,
-    None => return Ok(Answer::Sessionless),
-  };
+  fn socket(&mut self) -> &mut Self::Socket;
 
-  let sending = match UnixDatagram::unbound() {
-    Ok(sending) => sending,
-    Err(fault) => {
-      return Ok(Answer::Failed {
-        at: at_3,
-        why: fault.kind(),
-      });
+  fn settings(&mut self) -> &mut Self::Settings;
+}
+
+pub struct LocalKeyboard {
+  socket: LocalKeyboardSocket,
+  settings: LocalDefaults,
+}
+
+impl Default for LocalKeyboard {
+  fn default() -> Self {
+    Self {
+      socket: LocalKeyboardSocket::default(),
+      settings: LocalDefaults,
     }
-  };
+  }
+}
 
-  let Ok(word) = asked.word();
+impl LocalKeyboard {
+  pub fn run<Value, Failure>(
+    effect: impl portable::Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self::default())
+  }
+}
 
-  Ok(match sending.send_to(word.as_bytes(), &at_3) {
-    Ok(_sent) => Answer::Received,
-    Err(fault) => Answer::Failed {
-      at: at_3,
-      why: fault.kind(),
-    },
+impl Keyboard for LocalKeyboard {
+  type Socket = LocalKeyboardSocket;
+  type Settings = LocalDefaults;
+
+  fn socket(&mut self) -> &mut Self::Socket {
+    &mut self.socket
+  }
+
+  fn settings(&mut self) -> &mut Self::Settings {
+    &mut self.settings
+  }
+}
+
+#[must_use]
+pub fn automatic<KeyboardService: Keyboard>(
+  action: AutomaticAction,
+) -> impl portable::Effect<Option<Answer>, Never, KeyboardService> {
+  move |keyboard: &mut KeyboardService| {
+    let Ok(setting) = portable::Effect::run(action.setting(), keyboard.settings());
+    let Ok(command) = automatic_command(action, setting);
+
+    match command {
+      Some(asked) => portable::Effect::run(send(asked), keyboard.socket()).map(Some),
+      None => Ok(None),
+    }
+  }
+}
+
+#[must_use]
+pub fn apply_automatic<KeyboardService: Keyboard>(
+  action: AutomaticAction,
+) -> impl portable::Effect<(), Never, KeyboardService> {
+  move |keyboard: &mut KeyboardService| {
+    let Ok(answer) = portable::Effect::run(automatic(action), keyboard);
+
+    match answer {
+      Some(Answer::Received | Answer::Sessionless) | None => {}
+      Some(Answer::Failed { at, why }) => {
+        let word = match action {
+          AutomaticAction::Open => "open",
+          AutomaticAction::Close => "close",
+        };
+        console_core_logging::warn!(
+          "could not {word} the on-screen keyboard at {}: {why}",
+          at.display()
+        );
+      }
+    }
+
+    Ok(())
+  }
+}
+
+fn automatic_command(
+  action: AutomaticAction,
+  setting: Automatic,
+) -> Result<Option<Command>, Never> {
+  Ok(match (action, setting) {
+    (AutomaticAction::Open, Automatic::On) => Some(Command::Show),
+    (AutomaticAction::Close, Automatic::On) => Some(Command::Hide),
+    (AutomaticAction::Open | AutomaticAction::Close, Automatic::Off) => None,
   })
+}
+
+#[must_use]
+pub fn send<SocketService: Connection>(
+  asked: Command,
+) -> impl portable::Effect<Answer, Never, SocketService> {
+  move |connection: &mut SocketService| {
+    let Ok(configured) = portable::Effect::run(socket(), connection.locations());
+
+    let at = match configured {
+      Some(path) => path,
+      None => return Ok(Answer::Sessionless),
+    };
+    let Ok(word) = asked.word();
+
+    Ok(match connection.send(&at, word, Delivery::Blocking) {
+      Ok(()) => Answer::Received,
+      Err(fault) => Answer::Failed {
+        at,
+        why: fault.kind(),
+      },
+    })
+  }
 }
 
 pub struct Sending;
@@ -127,7 +222,7 @@ impl Interpreter for Sending {
   type Error = Never;
 
   fn interpret(&mut self, asked: &Command, _clock: &Clock) -> Result<Vec<Event<Answer>>, Never> {
-    let Ok(answer) = send(*asked);
+    let Ok(answer) = LocalKeyboardSocket::run(send(*asked));
 
     Ok(vec![Event::Custom(answer)])
   }
@@ -234,6 +329,17 @@ mod tests {
   type Failure = Box<dyn std::error::Error>;
 
   #[test]
+  fn an_automatic_command_requires_its_preference_to_be_on() {
+    for (action, command) in [
+      (AutomaticAction::Open, Command::Show),
+      (AutomaticAction::Close, Command::Hide),
+    ] {
+      assert_eq!(automatic_command(action, Automatic::Off), Ok(None));
+      assert_eq!(automatic_command(action, Automatic::On), Ok(Some(command)));
+    }
+  }
+
+  #[test]
   fn the_button_asks_the_keyboard_to_change_its_mind_and_says_no_more() {
     let Ok(trace) = run::<Toggle>(&(), &[Event::Opened, Event::Custom(Answer::Received)]);
 
@@ -311,13 +417,14 @@ mod tests {
 
   #[test]
   fn a_word_sent_is_a_word_heard_at_the_socket() -> Result<(), Failure> {
-    let folder = console_core_temporary_directories::fresh("keyboard-remote")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("keyboard-remote"),
+    )?;
     let here = folder.join("keyboard.sock");
     let hearing = UnixDatagram::bind(&here)?;
-    let sending = UnixDatagram::unbound()?;
     let Ok(word) = Command::Show.word();
 
-    sending.send_to(word.as_bytes(), &here)?;
+    LocalKeyboardSocket::default().send(&here, word, Delivery::Blocking)?;
 
     let mut heard = [0_u8; 16];
     let said = hearing.recv(&mut heard).map(|got| heard.get(..got))?;

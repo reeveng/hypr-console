@@ -8,7 +8,10 @@
 //! translate. A number the header has no name for is still a code; it prints
 //! as the number.
 
-use std::fmt;
+use alloc::string::String;
+use alloc::string::ToString;
+
+use core::fmt;
 
 use console_core_never::Never;
 
@@ -36,7 +39,7 @@ impl fmt::Display for NoSuchName {
   }
 }
 
-impl std::error::Error for NoSuchName {}
+impl core::error::Error for NoSuchName {}
 
 pub fn name<C: Code>(code: C) -> Result<Option<&'static str>, Never> {
   Ok(
@@ -101,13 +104,13 @@ macro_rules! codes {
             }
         }
 
-        impl std::fmt::Debug for $kind {
-            fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        impl core::fmt::Debug for $kind {
+            fn fmt(&self, to: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
                 $crate::codes::format_code(*self, to)
             }
         }
 
-        impl std::str::FromStr for $kind {
+        impl core::str::FromStr for $kind {
             type Err = $crate::codes::NoSuchName;
 
             fn from_str(word: &str) -> Result<$kind, $crate::codes::NoSuchName> {
@@ -283,8 +286,10 @@ codes!(
 
 #[cfg(test)]
 mod tests {
+  use alloc::format;
+
   use super::*;
-  use std::str::FromStr;
+  use core::str::FromStr;
 
   #[test]
   fn a_code_prints_as_the_name_the_header_gives_it() {

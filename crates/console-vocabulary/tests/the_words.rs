@@ -14,8 +14,10 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::LocalFiles;
 use console_core_never::Never;
 use console_core_number_conversion::index;
+use console_repository::sources::LocalSources;
 use console_vocabulary::counting::count;
 use console_vocabulary::declared::{Declared, WORDS};
 use console_vocabulary::elsewhere::Elsewhere;
@@ -68,10 +70,10 @@ fn a_word_written_far_out_of_proportion_is_a_word_this_tree_declared()
 -> Result<(), Box<dyn Error>> {
   let root = root()?;
   let Ok(english) = beside();
-  let norm = Norm::read(&english)?;
-  let counted = count(&root)?;
-  let declared = Declared::read(&root.join(WORDS))?;
-  let elsewhere = Elsewhere::read(&root)?;
+  let norm = LocalFiles::run(Norm::read(&english))?;
+  let counted = LocalSources::run(count(&root))?;
+  let declared = LocalFiles::run(Declared::read(&root.join(WORDS)))?;
+  let elsewhere = LocalFiles::run(Elsewhere::read(&root))?;
   let vocabulary = Vocabulary {
     declared: &declared,
     elsewhere: &elsewhere,
@@ -127,8 +129,8 @@ const TOP: u32 = 40;
 #[test]
 fn a_word_a_heading_gave_one_place_is_not_written_in_another() -> Result<(), Box<dyn Error>> {
   let root = root()?;
-  let counted = count(&root)?;
-  let declared = Declared::read(&root.join(WORDS))?;
+  let counted = LocalSources::run(count(&root))?;
+  let declared = LocalFiles::run(Declared::read(&root.join(WORDS)))?;
   let Ok(outside) = outside(&counted, &declared);
   let said: String = outside
     .iter()
@@ -153,8 +155,8 @@ fn a_word_a_heading_gave_one_place_is_not_written_in_another() -> Result<(), Box
 #[test]
 fn nothing_is_declared_that_this_tree_never_writes() -> Result<(), Box<dyn Error>> {
   let root = root()?;
-  let counted = count(&root)?;
-  let declared = Declared::read(&root.join(WORDS))?;
+  let counted = LocalSources::run(count(&root))?;
+  let declared = LocalFiles::run(Declared::read(&root.join(WORDS)))?;
   let Ok(every) = declared.every();
 
   let unwritten: Vec<String> = every

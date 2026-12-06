@@ -21,6 +21,8 @@
 //! upper case, which is what bluez writes and what a reader comparing two
 //! spellings has to agree on.
 
+#![no_std]
+#![forbid(unsafe_code)]
 #![cfg_attr(
   dylint_lib = "explicit065_checked_constructors",
   expect(
@@ -29,8 +31,15 @@
   )
 )]
 
-use std::fmt;
-use std::str::FromStr;
+extern crate alloc;
+
+use alloc::format;
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec::Vec;
+
+use core::fmt;
+use core::str::FromStr;
 
 use console_core_never::Never;
 use console_core_words::Words;
@@ -66,7 +75,7 @@ impl fmt::Display for ParseError {
   }
 }
 
-impl std::error::Error for ParseError {}
+impl core::error::Error for ParseError {}
 
 impl Address {
   pub fn read(written: &str, separator: Separator) -> Result<Address, ParseError> {
@@ -102,9 +111,9 @@ enum HexPair {
 
 impl From<bool> for HexPair {
   fn from(valid: bool) -> Self {
-    match bool::then_some(valid, ()) {
-      Some(()) => Self::TwoDigits,
-      None => Self::Invalid,
+    match valid {
+      true => Self::TwoDigits,
+      false => Self::Invalid,
     }
   }
 }

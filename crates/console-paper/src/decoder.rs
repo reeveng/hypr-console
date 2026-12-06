@@ -1,13 +1,17 @@
 //! One decoder works while the displayed wallpaper continues. A newer request
-//! replaces the queued job or invalidates the in-flight result. The wake socket
-//! carries readiness and the mailbox owns the decoded pixels.
+//! replaces the queued job. The wake socket carries readiness and the playback
+//! machine checks the ticket before installing decoded pixels.
 
+use console_operating_system_linux::{
+  run_shared,
+  unix_datagram::{self, DatagramPair, LocalDatagrams, PairMode},
+};
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixDatagram;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use console_concurrency::{Latest, WorkerStopped};
+use console_concurrency::{LatestValue, WorkerStopped};
 use console_core_never::Never;
 
 use crate::picture::Decode;
@@ -18,55 +22,16 @@ struct Job {
   input: Decode,
 }
 
-enum Mailbox {
-  Idle,
-  Queued(Job),
-  Running(Ticket),
-  Ready(Decoded),
-}
-
-impl Mailbox {
-  fn begin(&mut self) -> Result<Option<Job>, Never> {
-    Ok(match std::mem::replace(self, Self::Idle) {
-      Self::Queued(job) => {
-        *self = Self::Running(job.ticket);
-        Some(job)
-      }
-      before @ (Self::Idle | Self::Running(_) | Self::Ready(_)) => {
-        *self = before;
-        None
-      }
-    })
-  }
-
-  fn receive(&mut self) -> Result<Option<Decoded>, Never> {
-    Ok(match std::mem::replace(self, Self::Idle) {
-      Self::Ready(decoded) => Some(decoded),
-      before @ (Self::Idle | Self::Queued(_) | Self::Running(_)) => {
-        *self = before;
-        None
-      }
-    })
-  }
-
-  fn running(&self) -> Result<Option<Ticket>, Never> {
-    Ok(match self {
-      Self::Running(ticket) => Some(*ticket),
-      Self::Idle | Self::Queued(_) | Self::Ready(_) => None,
-    })
-  }
-}
-
 #[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
   expect(
     explicit081_no_shared_ownership,
-    reason = "the display and its sole decode worker exchange ownership of jobs and completed pixels through this small mailbox"
+    reason = "the display and its sole decode worker exchange completed pixels through one reply slot"
   )
 )]
 pub struct Decoder {
-  worker: Latest,
-  mailbox: Arc<Mutex<Mailbox>>,
+  worker: LatestValue<Job>,
+  reply: Arc<Mutex<Option<Decoded>>>,
   waking: UnixDatagram,
 }
 
@@ -79,46 +44,52 @@ impl Decoder {
     )
   )]
   pub fn start() -> io::Result<Self> {
-    let (wake, waking) = UnixDatagram::pair()?;
-    wake.set_nonblocking(true)?;
-    waking.set_nonblocking(true)?;
-    let mailbox = Arc::new(Mutex::new(Mailbox::Idle));
-    let decoding = Arc::clone(&mailbox);
-    let worker = Latest::start("wallpaper decoder".to_owned(), move || {
-      work(&decoding, &wake)
-    })?;
+    let DatagramPair {
+      receiver: waking,
+      sender: wake,
+    } = LocalDatagrams::run(unix_datagram::pair(PairMode::Nonblocking))?;
+    let reply = Arc::new(Mutex::new(None));
+    let publish = Arc::clone(&reply);
+    let worker = console_concurrency::HostWorkers::run(LatestValue::start(
+      "wallpaper decoder".to_owned(),
+      move |job: Job| {
+        let result = job.input.prepare().map_err(LoadFault::Decode);
+        let displaced = {
+          let Ok(mut held) = hold(&publish);
+          held.replace(Decoded {
+            ticket: job.ticket,
+            result,
+          })
+        };
+        drop(displaced);
+
+        notify(&wake)
+      },
+    ))?;
 
     Ok(Self {
       worker,
-      mailbox,
+      reply,
       waking,
     })
   }
 
-  pub fn schedule(&self, ticket: Ticket, input: Decode) -> Result<(), LoadFault> {
-    let Ok(()) = self.replace(Mailbox::Queued(Job { ticket, input }));
-
-    match self.worker.schedule() {
-      Ok(()) => Ok(()),
-      Err(WorkerStopped) => {
-        let Ok(()) = self.cancel();
-
-        Err(LoadFault::WorkerStopped)
-      }
-    }
+  pub fn schedule(&mut self, ticket: Ticket, input: Decode) -> Result<(), LoadFault> {
+    let Ok(()) = self.discard_reply();
+    self
+      .worker
+      .submit(Job { ticket, input })
+      .map_err(|WorkerStopped| LoadFault::WorkerStopped)
   }
 
-  pub fn cancel(&self) -> Result<(), Never> {
-    self.replace(Mailbox::Idle)
+  pub fn cancel(&mut self) -> Result<(), Never> {
+    let Ok(()) = self.worker.clear_pending();
+    self.discard_reply()
   }
 
-  fn replace(&self, next: Mailbox) -> Result<(), Never> {
-    let removed = {
-      let Ok(mut held) = hold(&self.mailbox);
-
-      std::mem::replace(&mut *held, next)
-    };
-    drop(removed);
+  fn discard_reply(&self) -> Result<(), Never> {
+    let Ok(reply) = self.take_reply();
+    drop(reply);
 
     Ok(())
   }
@@ -128,72 +99,55 @@ impl Decoder {
   }
 
   pub fn receive(&self) -> io::Result<Option<Decoded>> {
-    match self.waking.recv(&mut [0; 1]) {
+    match run_shared(unix_datagram::receive(&mut [0; 1]), &self.waking) {
       Ok(_) => {}
-      Err(fault) => match matches!(
-        fault.kind(),
-        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-      )
-      .then_some(())
-      {
-        Some(()) => {}
-        None => return Err(fault),
+      Err(fault) => match wakeup_fault(fault.kind()) {
+        Ok(WakeupFault::Transient) => {}
+        Ok(WakeupFault::Fatal) => return Err(fault),
       },
     }
 
-    let Ok(mut held) = hold(&self.mailbox);
-    let Ok(decoded) = held.receive();
-
+    let Ok(decoded) = self.take_reply();
     Ok(decoded)
+  }
+
+  fn take_reply(&self) -> Result<Option<Decoded>, Never> {
+    let Ok(mut held) = hold(&self.reply);
+    Ok(held.take())
   }
 }
 
-fn work(mailbox: &Mutex<Mailbox>, wake: &UnixDatagram) -> Result<(), Never> {
-  let next = {
-    let Ok(mut held) = hold(mailbox);
-    let Ok(job) = held.begin();
+enum WakeupFault {
+  Transient,
+  Fatal,
+}
 
-    job
-  };
-  let job = match next {
-    Some(job) => job,
-    None => return Ok(()),
-  };
-  let result = job.input.prepare().map_err(LoadFault::Decode);
+fn wakeup_fault(kind: io::ErrorKind) -> Result<WakeupFault, Never> {
+  use std::cmp::Ordering::{Equal, Greater, Less};
 
-  {
-    let Ok(mut held) = hold(mailbox);
-    let Ok(running) = held.running();
-
-    match (running == Some(job.ticket)).then_some(()) {
-      Some(()) => {
-        *held = Mailbox::Ready(Decoded {
-          ticket: job.ticket,
-          result,
-        })
-      }
-      None => return Ok(()),
-    }
-  }
-
-  notify(wake)
+  Ok(match (kind.cmp(&io::ErrorKind::WouldBlock), kind.cmp(&io::ErrorKind::Interrupted)) {
+    (Equal, _) | (_, Equal) => WakeupFault::Transient,
+    (Less | Greater, Less | Greater) => WakeupFault::Fatal,
+  })
 }
 
 fn notify(wake: &UnixDatagram) -> Result<(), Never> {
-  let sent = wake.send(&[1]).map(|_| ());
+  let sent = run_shared(unix_datagram::send(&[1]), wake);
   let delivered = match sent {
-    Err(fault) => match (fault.kind() == io::ErrorKind::Interrupted).then_some(()) {
-      Some(()) => wake.send(&[1]).map(|_| ()),
-      None => Err(fault),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::Interrupted) {
+      std::cmp::Ordering::Equal => wake.send(&[1]).map(|_| ()),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(fault),
     },
     Ok(()) => Ok(()),
   };
 
   match delivered {
     Ok(()) => {}
-    Err(fault) => match (fault.kind() == io::ErrorKind::WouldBlock).then_some(()) {
-      Some(()) => {}
-      None => console_core_logging::warn!("could not wake the wallpaper display: {fault}"),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+      std::cmp::Ordering::Equal => {}
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+        console_core_logging::warn!("could not wake the wallpaper display: {fault}")
+      }
     },
   }
 
@@ -204,11 +158,11 @@ fn notify(wake: &UnixDatagram) -> Result<(), Never> {
   dylint_lib = "explicit057_no_unbounded_wait",
   expect(
     explicit057_no_unbounded_wait,
-    reason = "the lock only covers moves of the mailbox variants; file reads, decoding and releasing displaced pixel memory happen after unlocking"
+    reason = "the lock only covers moves of a single reply; decoding and dropping displaced pixels happen after unlocking"
   )
 )]
-fn hold(mailbox: &Mutex<Mailbox>) -> Result<MutexGuard<'_, Mailbox>, Never> {
-  Ok(match mailbox.lock() {
+fn hold(reply: &Mutex<Option<Decoded>>) -> Result<MutexGuard<'_, Option<Decoded>>, Never> {
+  Ok(match reply.lock() {
     Ok(held) => held,
     Err(poisoned) => poisoned.into_inner(),
   })

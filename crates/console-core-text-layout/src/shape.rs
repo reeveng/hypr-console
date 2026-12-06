@@ -199,7 +199,6 @@ fn shape_fallback(
   }
 
   buffer.guess_segment_properties();
-  assert_eq!(buffer.direction(), direction);
 
   let Ok(attrs) = attrs_list.get_span(options.start_run);
   let Ok(feature_start) = console_core_number_conversion::index(0);
@@ -1843,9 +1842,6 @@ impl ShapeLine {
     );
 
     for para_info in paragraphs {
-      let Ok(paragraph_direction) = para_info.level.direction();
-      let line_direction = crate::TextDirection::from(paragraph_direction);
-      assert_eq!(line_direction, direction);
       let Ok(paragraph) = unicode_bidi::Paragraph::new(&bidi, para_info);
       let Ok(()) = self.append_paragraph(
         font_system,
@@ -2025,7 +2021,6 @@ impl ShapeLine {
     let line_levels = levels.as_mut_slice();
 
     let mut reset_from: Option<u32> = Some(0);
-    let mut reset_to: Option<u32> = None;
 
     'text_walk_16: for (i, c) in text.char_indices() {
       let class = match line_classes.get(i) {
@@ -2033,20 +2028,22 @@ impl ShapeLine {
         None => continue 'text_walk_16,
       };
       let Ok(position) = console_core_number_conversion::fitted::<_, u32>(i);
-      let Ok(length) = console_core_number_conversion::fitted::<_, u32>(c.len_utf8());
 
       match *class {
         RLE | LRE | RLO | LRO | PDF | BN => {}
 
         B | S => {
-          assert_eq!(reset_to, None);
-          reset_to = Some(position.saturating_add(length));
+          let Ok(length) = console_core_number_conversion::fitted::<_, u32>(c.len_utf8());
+          let from = match reset_from.take() {
+            Some(whitespace) => whitespace,
+            None => position,
+          };
+          let Ok(start) = console_core_number_conversion::index(from);
+          let Ok(end) = console_core_number_conversion::index(position.saturating_add(length));
 
-          match reset_from {
-            ::core::option::Option::None => {
-              reset_from = Some(position);
-            }
-            ::core::option::Option::Some(_) => {}
+          match line_levels.get_mut(start..end) {
+            Some(affected) => affected.fill(paragraph.level),
+            None => {}
           }
         }
 
@@ -2059,22 +2056,6 @@ impl ShapeLine {
         L | R | AL | EN | ES | ET | AN | CS | NSM | ON => {
           reset_from = None;
         }
-      }
-
-      match (reset_from, reset_to) {
-        (Some(from), Some(to)) => {
-          let Ok(start) = console_core_number_conversion::index(from);
-          let Ok(end) = console_core_number_conversion::index(to);
-          let affected = match line_levels.get_mut(start..end) {
-            Some(slice) => slice,
-            None => continue 'text_walk_16,
-          };
-          affected.fill(paragraph.level);
-
-          reset_from = None;
-          reset_to = None;
-        }
-        _ => {}
       }
     }
 

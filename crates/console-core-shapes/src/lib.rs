@@ -171,9 +171,9 @@ pub enum Covers {
 
 impl From<bool> for Covers {
   fn from(inside: bool) -> Self {
-    match bool::then_some(inside, ()) {
-      Some(()) => Self::Yes,
-      None => Self::No,
+    match inside {
+      true => Self::Yes,
+      false => Self::No,
     }
   }
 }

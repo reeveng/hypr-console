@@ -501,6 +501,7 @@ fn dealt(world: &mut World, dice: &mut Dice, by: ProcessId) -> Result<Option<Han
   }))
 }
 
+#[cfg(test)]
 fn new_job(world: &mut World, dice: &mut Dice, hand: &Hand) -> Result<(), HandleError> {
   let picked = dice.one_of(&SHARES)?;
 
@@ -634,6 +635,7 @@ fn seen(world: &mut World, by: ProcessId) -> Result<Seen, HandleError> {
   Ok(Seen { handles, books })
 }
 
+#[cfg(test)]
 fn refused(world: &mut World, refusal: &Refusal) -> Result<(), HandleError> {
   let Ok(excused) = excused(refusal.attack);
 
@@ -688,6 +690,7 @@ fn pressed(world: &mut World, dice: &mut Dice) -> Result<(), HandleError> {
   }
 }
 
+#[cfg(test)]
 fn within(world: &mut World, by: ProcessId) -> Result<u64, HandleError> {
   let held = match world.kernel.handles(by) {
     Ok(held) => held,
@@ -718,6 +721,7 @@ fn within(world: &mut World, by: ProcessId) -> Result<u64, HandleError> {
   Ok(to_something_else)
 }
 
+#[cfg(test)]
 fn audited(world: &mut World) -> Result<(), HandleError> {
   let root = world.kernel.budget(world.root, world.root_job)?;
   let mut shared = 0_u64;
@@ -742,6 +746,7 @@ fn audited(world: &mut World) -> Result<(), HandleError> {
   Ok(())
 }
 
+#[cfg(test)]
 fn settled(world: &mut World) -> Result<(), HandleError> {
   world.kernel.revoke(world.root, world.lent)?;
 
@@ -808,6 +813,7 @@ fn walked(seed: u64, rules: Rules) -> Result<(), HandleError> {
   settled(&mut world)
 }
 
+#[cfg(test)]
 fn every_seed(rules: Rules) -> Result<(), HandleError> {
   for seed in 0..SEEDS {
     assert_eq!(walked(seed, rules), Ok(()), "seed {seed}");
@@ -933,6 +939,7 @@ fn a_frame_is_readable_only_between_receipt_and_revocation_in_every_order()
   Ok(())
 }
 
+#[cfg(test)]
 fn frame_transfer(order: [FrameStep; 3]) -> Result<(), HandleError> {
   let Boot {
     mut kernel,
@@ -1379,6 +1386,7 @@ fn a_job_killed_with_messages_in_flight_both_ways_leaves_what_it_sent_and_nothin
   Ok(())
 }
 
+#[cfg(test)]
 fn assert_shared_charge(
   kernel: &mut Kernel,
   by: ProcessId,

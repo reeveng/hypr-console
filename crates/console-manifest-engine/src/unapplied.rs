@@ -52,6 +52,7 @@ pub enum Unapplied {
   NotAnExecutable(PathBuf),
   CheckoutSwitch(std::io::Error),
   CargoUnrun(std::io::Error),
+  CargoProgress(std::io::Error),
   CargoUnwaited(std::io::Error),
   Making(PathBuf, std::io::Error),
   At(String, std::io::Error),
@@ -167,6 +168,7 @@ impl fmt::Display for Unapplied {
         write!(to, "cargo was asked for with no program to run")
       }
       Unapplied::CargoUnrun(fault) => write!(to, "cargo could not be run: {fault}"),
+      Unapplied::CargoProgress(fault) => write!(to, "cargo progress could not be read: {fault}"),
       Unapplied::CargoUnwaited(fault) => {
         write!(to, "cargo could not be waited for: {fault}")
       }

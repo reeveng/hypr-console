@@ -50,6 +50,9 @@ mod input;
 mod ivrs;
 
 #[cfg(target_os = "uefi")]
+mod pci;
+
+#[cfg(target_os = "uefi")]
 mod serial;
 
 #[cfg(target_os = "uefi")]
@@ -57,6 +60,8 @@ mod timer;
 
 #[cfg(target_os = "uefi")]
 mod userspace;
+#[cfg(all(target_os = "uefi", feature = "virtio-block-smoke"))]
+mod virtio_block;
 #[cfg(target_os = "uefi")]
 mod xhci;
 

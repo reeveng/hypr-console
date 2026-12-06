@@ -4,16 +4,16 @@ use crate::sound;
 use console_application_settings_controls::level::{Muted, Step, apply_step};
 use console_application_settings_controls::rows::{adjustment, computed};
 use console_core_controls::Switch;
-use console_core_external_programs::Program;
+use console_core_external_programs::{Effect, LocalPrograms, Program, Programs};
 use console_core_never::Never;
-use console_panel_user_interface::before::{last, run_and_note};
+use console_panel_user_interface::before::{LocalObservations, last, run_and_note};
 use console_panel_user_interface::page::{Handler, Level, Page};
 use console_panel_user_interface::running::run_output;
 use console_sound_effects::SoundEffects;
 use std::io;
 
 fn pactl(arguments: &[&str]) -> Result<String, Never> {
-  run_output(Program::Pactl, arguments)
+  console_panel_user_interface::running::background(run_output(Program::Pactl, arguments))
 }
 
 fn of_kind(kind: &str) -> Result<Vec<sound::Thing>, Never> {
@@ -47,7 +47,7 @@ fn hush(target: sound::VolumeTarget) -> Result<Handler, Never> {
 
 fn select_sound_output(name: &str) -> core::result::Result<(), console_core_never::Never> {
   {
-    match sound_server(&["set-default-sink", name]) {
+    match crate::rocker::LocalPrograms::run(sound_server(&["set-default-sink", name])) {
       Ok(_) => {}
       Err(fault) => console_core_logging::warn!("could not select the audio output: {fault}"),
     }
@@ -75,7 +75,11 @@ fn set_volume(setting: VolumeSetting<'_>) -> core::result::Result<VolumeChange, 
     volume,
   } = setting;
   Ok(
-    match sound_server(&[&format!("set-{kind}-volume"), &index.to_string(), volume]) {
+    match crate::rocker::LocalPrograms::run(sound_server(&[
+      &format!("set-{kind}-volume"),
+      &index.to_string(),
+      volume,
+    ])) {
       Ok(_) => VolumeChange::Applied,
       Err(fault) => {
         console_core_logging::warn!("could not set the volume: {fault}");
@@ -125,7 +129,11 @@ fn turn_to(target: sound::VolumeTarget) -> Result<Level, Never> {
         )
       } {
         ::core::option::Option::Some(()) => {
-          let Ok(()) = preview(&item.name, Muted::No, Some(i64::from(going)));
+          let Ok(()) = crate::rocker::LocalPreview::run(preview(
+            &item.name,
+            Muted::No,
+            Some(i64::from(going)),
+          ));
         }
         ::core::option::Option::None => {}
       }
@@ -162,14 +170,18 @@ fn reset_app_volumes(
 }
 
 fn set_automatic_leveling(next: Switch) -> Result<(), Never> {
-  set_playback_switch(sound::AUTOMATIC_LEVELING, next)
+  LocalPrograms::run(set_playback_switch(sound::AUTOMATIC_LEVELING, next))
 }
 
 fn set_night_mode(next: Switch) -> Result<(), Never> {
-  set_playback_switch(sound::NIGHT_MODE, next)
+  LocalPrograms::run(set_playback_switch(sound::NIGHT_MODE, next))
 }
 
-pub(super) fn set_playback_switch(setting: &str, next: Switch) -> Result<(), Never> {
+#[must_use]
+pub(super) fn set_playback_switch<Dependency: Programs>(
+  setting: &str,
+  next: Switch,
+) -> impl Effect<(), Never, Dependency> {
   let value = match next {
     Switch::On => "true",
     Switch::Off => "false",
@@ -182,33 +194,41 @@ pub(super) struct PlaybackSetting<'a> {
   pub value: &'a str,
 }
 
-pub(super) fn save_playback_setting(setting: PlaybackSetting<'_>) -> Result<(), Never> {
-  let Ok(mut wpctl) = Program::Wpctl.command();
-  let response = wpctl
-    .args(["settings", "--save", setting.setting, setting.value])
-    .output();
+#[must_use]
+pub(super) fn save_playback_setting<Dependency: Programs>(
+  setting: PlaybackSetting<'_>,
+) -> impl Effect<(), Never, Dependency> {
+  move |programs: &mut Dependency| {
+    let Ok(mut control) = Program::Wpctl.command();
+    let response =
+      programs.capture(control.args(["settings", "--save", setting.setting, setting.value]));
 
-  report_leveling(setting.setting, response)
+    report_leveling(setting.setting, response)
+  }
 }
 
-fn set_app_leveling(key: &str, next: Switch) -> Result<(), Never> {
-  let Ok(mut metadata) = Program::PwMetadata.command();
-  let value = match next {
-    Switch::On => "true",
-    Switch::Off => "false",
-  };
-  let written = metadata
-    .args([
+#[must_use]
+fn set_app_leveling<Dependency: Programs>(
+  key: &str,
+  next: Switch,
+) -> impl Effect<(), Never, Dependency> {
+  move |programs: &mut Dependency| {
+    let Ok(mut metadata) = Program::PwMetadata.command();
+    let value = match next {
+      Switch::On => "true",
+      Switch::Off => "false",
+    };
+    let written = programs.capture(metadata.args([
       "-n",
       sound::APP_LEVELING,
       "0",
       key,
       value,
       "Spa:String:JSON",
-    ])
-    .output();
+    ]));
 
-  report_leveling("app leveling", written)
+    report_leveling("app leveling", written)
+  }
 }
 
 fn report_leveling(
@@ -238,19 +258,23 @@ const LEVELING: &str = "automatic leveling";
 const NIGHT_MODE: &str = "night mode";
 
 fn pactl_kept(note: &str, arguments: &[&str]) -> Result<String, Never> {
-  run_and_note(note, Program::Pactl, arguments)
+  LocalObservations::run(run_and_note(note, Program::Pactl, arguments))
 }
 
 fn sound_tab() -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
   let Ok(sinks) = pactl_kept(SINKS, &["-f", "json", "list", "sinks"]);
   let Ok(playing) = of_kind("sink-input");
   let Ok(speakers) = pactl_kept(SPEAKERS, &["get-default-sink"]);
-  let Ok(leveling) = run_and_note(
+  let Ok(leveling) = LocalObservations::run(run_and_note(
     LEVELING,
     Program::Wpctl,
     &["settings", sound::AUTOMATIC_LEVELING],
-  );
-  let Ok(night) = run_and_note(NIGHT_MODE, Program::Wpctl, &["settings", sound::NIGHT_MODE]);
+  ));
+  let Ok(night) = LocalObservations::run(run_and_note(
+    NIGHT_MODE,
+    Program::Wpctl,
+    &["settings", sound::NIGHT_MODE],
+  ));
   sound_settings(SoundReadings {
     sinks: &sinks,
     playing: &playing,
@@ -262,10 +286,10 @@ fn sound_tab() -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
 }
 
 fn sound_meanwhile() -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
-  let Ok(sinks) = last(SINKS);
-  let Ok(speakers) = last(SPEAKERS);
-  let Ok(leveling) = last(LEVELING);
-  let Ok(night) = last(NIGHT_MODE);
+  let Ok(sinks) = LocalObservations::run(last(SINKS));
+  let Ok(speakers) = LocalObservations::run(last(SPEAKERS));
+  let Ok(leveling) = LocalObservations::run(last(LEVELING));
+  let Ok(night) = LocalObservations::run(last(NIGHT_MODE));
   sound_settings(SoundReadings {
     sinks: &sinks,
     playing: &[],
@@ -310,7 +334,10 @@ fn sound_settings(
   } {
     ::core::option::Option::Some(()) => None,
     ::core::option::Option::None => {
-      let Ok(metadata) = run_output(Program::PwMetadata, &["-n", sound::APP_LEVELING, "0"]);
+      let Ok(metadata) = console_panel_user_interface::running::background(run_output(
+        Program::PwMetadata,
+        &["-n", sound::APP_LEVELING, "0"],
+      ));
 
       {
         let Ok(explicit_value) = sound::bypassed_apps(&metadata);
@@ -330,7 +357,7 @@ fn sound_settings(
       explicit_value
     }),
     bypassed,
-    leveling: set_app_leveling,
+    leveling: |key, next| LocalPrograms::run(set_app_leveling(key, next)),
   };
   let Ok(mut rows) = sound_rows(&sinks_2, playing, speakers, controls);
 
@@ -353,7 +380,7 @@ fn sound_settings(
   let Ok(playback_rows) = crate::playback::rows(playback);
   rows.extend(playback_rows);
 
-  let Ok(effects) = SoundEffects::current();
+  let Ok(effects) = console_sound_effects::LocalDefaults::run(SoundEffects::current());
   let Ok(switch) = sound_effects(effects);
 
   rows.push(switch);

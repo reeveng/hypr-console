@@ -6,6 +6,7 @@
 //! file, because a crate the check did not reach is a crate the map would say
 //! does nothing -- the one answer that looks exactly like a right one.
 
+use console_core_atomic_writes::LocalFiles;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -153,16 +154,18 @@ struct Workspace {
 
 fn expected(root: &Path) -> Result<Workspace, MapError> {
   let Ok(mut cargo) = Program::Cargo.command();
-  let said = cargo
-    .args([
-      "metadata",
-      "--no-deps",
-      "--format-version",
-      "1",
-      "--offline",
-    ])
-    .current_dir(root)
-    .output()
+  let said = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    cargo
+      .args([
+        "metadata",
+        "--no-deps",
+        "--format-version",
+        "1",
+        "--offline",
+      ])
+      .current_dir(root),
+  )
     .map_err(MapError::Cargo)?;
   let metadata: Metadata = serde_json::from_slice(&said.stdout).map_err(MapError::Metadata)?;
   let mut built = BTreeSet::new();
@@ -206,23 +209,25 @@ fn gather<'a>(
     let name = FactFileName::for_target(one)?;
     let at = into.join(name);
 
-    match std::fs::read_to_string(&at) {
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&at),
+    ) {
       Ok(facts) => said.push_str(&facts),
       Err(fault) => {
-        match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ())
+        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
         {
-          ::core::option::Option::Some(()) => {
+          ::core::cmp::Ordering::Equal => {
             missing.push(format!("{} ({})", one.package, one.target))
           }
-          ::core::option::Option::None => return Err(MapError::ReadFile(at, fault)),
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(MapError::ReadFile(at, fault)),
         }
       }
     }
   }
 
-  match ::core::primitive::bool::then_some(missing.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Ok(said),
-    ::core::option::Option::None => Err(MapError::Unvisited(missing)),
+  match missing.len() {
+    0 => Ok(said),
+    1.. => Err(MapError::Unvisited(missing)),
   }
 }
 
@@ -297,9 +302,9 @@ fn checked_facts(
   let collected = portable_facts(into, &workspace)?;
   let Ok(violations) = facts::portable_violations(&collected, &workspace.portable);
 
-  match ::core::primitive::bool::then_some(violations.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Ok(collected),
-    ::core::option::Option::None => Err(MapError::HostAccess(violations)),
+  match violations.len() {
+    0 => Ok(collected),
+    1.. => Err(MapError::HostAccess(violations)),
   }
 }
 
@@ -308,16 +313,26 @@ fn draw_map(root: &Path, collected: Vec<facts::Fact>) -> Result<(), MapError> {
   let Ok(facts_2) = facts::pruned(collected);
   let Ok(written) = facts::serialize(&facts_2);
 
-  console_core_atomic_writes::whole(&root.join(FACTS), written.as_bytes())
-    .map_err(MapError::Writing)?;
+  LocalFiles::run(console_core_atomic_writes::whole(
+    &root.join(FACTS),
+    written.as_bytes(),
+  ))
+  .map_err(MapError::Writing)?;
 
   let architecture = Architecture::read(root).map_err(MapError::Read)?;
   let Ok(map) = architecture.render();
   let page = architecture.page().map_err(MapError::Elements)?;
 
-  console_core_atomic_writes::whole(&root.join(MAP), map.as_bytes())
-    .map_err(MapError::Writing)?;
-  console_core_atomic_writes::whole(&root.join(PAGE), page.as_bytes()).map_err(MapError::Writing)
+  LocalFiles::run(console_core_atomic_writes::whole(
+    &root.join(MAP),
+    map.as_bytes(),
+  ))
+  .map_err(MapError::Writing)?;
+  LocalFiles::run(console_core_atomic_writes::whole(
+    &root.join(PAGE),
+    page.as_bytes(),
+  ))
+  .map_err(MapError::Writing)
 }
 
 #[cfg(not(feature = "map"))]
@@ -349,7 +364,8 @@ fn facts(said: &[String]) -> Result<(PathBuf, Presence), ValidationError> {
 }
 
 fn run((into, check): (PathBuf, Presence)) -> Result<(), MapError> {
-  let root = console_repository::root().map_err(MapError::Rootless)?;
+  let root = console_repository::LocalFiles::run(console_repository::root())
+    .map_err(MapError::Rootless)?;
   let collected = checked_facts(&root, &into, check)?;
 
   match check {

@@ -62,8 +62,8 @@ fn book(entry: Entry) -> Result<Option<Found>, Never> {
   };
 
   Ok(
-    match ::core::primitive::bool::then_some(entry.title.is_empty(), ()) {
-      ::core::option::Option::None => Some(Found {
+    match entry.title.len() {
+      1.. => Some(Found {
         id: number.to_string(),
         title: entry.title,
         url: format!("{BOOK_PAGE}{number}"),
@@ -73,7 +73,7 @@ fn book(entry: Entry) -> Result<Option<Found>, Never> {
         live: LiveStatus::NotLive,
         picture: format!("{COVERS}{number}/pg{number}.cover.medium.jpg"),
       }),
-      ::core::option::Option::Some(()) => None,
+      0 => None,
     },
   )
 }

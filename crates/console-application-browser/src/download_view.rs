@@ -218,8 +218,11 @@ impl View {
       FileAction::Reveal => "Opening file location…",
       FileAction::Trash => "Moving to Trash…",
     };
-    let Ok(()) =
-      console_notifications::notify(console_notifications::Application("Browser"), message, None);
+    let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
+      console_notifications::Application("Browser"),
+      message,
+      None,
+    ));
 
     let Ok(()) = self.invalidate();
 
@@ -231,11 +234,12 @@ impl View {
 
     match message {
       Some(notice) => {
-        let Ok(()) = console_notifications::notify(
-          console_notifications::Application("Browser"),
-          notice,
-          None,
-        );
+        let Ok(()) =
+          console_notifications::LocalNotifications::run(console_notifications::notify(
+            console_notifications::Application("Browser"),
+            notice,
+            None,
+          ));
       }
       None => {}
     }
@@ -248,16 +252,16 @@ impl View {
   pub(crate) fn file(&self, id: &Id) -> io::Result<PathBuf> {
     let Ok(current) = self.catalog.snapshot();
     let root = match current {
-      Some(catalog) => match catalog.file(id) {
+      Some(catalog) => match console_core_atomic_writes::LocalFiles::run(catalog.file(id)) {
         Ok(path) => return Ok(path),
         Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
           Some(()) => catalog.root.clone(),
           None => return Err(fault),
         },
       },
-      None => downloads::folder()?,
+      None => downloads::LocalDownloads::run(downloads::folder())?,
     };
-    downloads::locate(&root, id)
+    downloads::LocalDownloads::run(downloads::locate(&root, id))
   }
 
   #[must_use]

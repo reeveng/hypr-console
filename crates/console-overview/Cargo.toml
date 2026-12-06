@@ -28,6 +28,7 @@ console-core-shapes.workspace = true
 console-core-walking.workspace = true
 console-core-places.workspace = true
 console-onscreen.workspace = true
+console-operating-system-linux.workspace = true
 console-draw-painting.workspace = true
 console-draw-surface.workspace = true
 console-response-times.workspace = true

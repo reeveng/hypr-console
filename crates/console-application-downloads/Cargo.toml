@@ -31,7 +31,7 @@ console-core-effect = { workspace = true, features = ["host"] }
 console-core-geometry.workspace = true
 console-notifications.workspace = true
 console-default-applications.workspace = true
-console-gio.workspace = true
+console-applications.workspace = true
 console-core-file-names.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-directory-listing.workspace = true

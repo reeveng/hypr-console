@@ -1,4 +1,5 @@
 use console_core_electronic_publication_files::{Epub, ReadError};
+use console_core_zip_files::ZipError;
 
 #[test]
 fn an_epub_provides_its_reading_order_and_chapter_bytes() -> Result<(), ReadError> {
@@ -17,6 +18,30 @@ fn an_epub_provides_its_reading_order_and_chapter_bytes() -> Result<(), ReadErro
     .map_err(ReadError::Zip)?;
 
   assert_eq!(missing, None);
+
+  Ok(())
+}
+
+#[test]
+fn a_damaged_package_is_reported_as_corruption() -> Result<(), Box<dyn std::error::Error>> {
+  const HEADER: &[u8] = b"PK\x01\x02";
+  const PACKAGE: &[u8] = b"OEBPS/content.opf";
+
+  let mut bytes = include_bytes!("a-short-book.epub").to_vec();
+  let checksum = match bytes
+    .windows(PACKAGE.len().saturating_add(46))
+    .position(|entry| entry.starts_with(HEADER) && entry.ends_with(PACKAGE))
+  {
+    Some(header) => bytes.get_mut(header.saturating_add(16)),
+    None => None,
+  };
+  let crc = checksum.ok_or("the EPUB fixture has no package checksum")?;
+  *crc ^= 1;
+
+  assert!(matches!(
+    Epub::read(&bytes),
+    Err(ReadError::Zip(ZipError::Corrupt))
+  ));
 
   Ok(())
 }

@@ -104,7 +104,9 @@ mod tests {
   #[test]
   fn every_file_is_a_migration_that_runs() -> Result<(), std::io::Error> {
     let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(DIRECTORY);
-    let history = std::fs::read_dir(&at)?;
+    let history = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_directory(&at),
+    )?;
 
     let written: BTreeSet<String> = history
       .flatten()

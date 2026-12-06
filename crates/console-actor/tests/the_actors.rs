@@ -6,8 +6,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, sync
 use std::time::Duration;
 
 use console_actor::{
-  BootError, Closed, Completion, Completions, KeyValueStore, SendError, SubmitError, boot,
-  boot_buffered, boot_serializable,
+  BootError, Closed, Completion, Completions, HostWorkers, KeyValueStore, SendError, SubmitError,
+  boot, boot_buffered, boot_serializable,
 };
 use console_core_state_machine::{
   Decoder, EffectDependencies, Encoder, Machine, Never, ParseError, Queue, Serializable,
@@ -139,7 +139,7 @@ fn kept(store: &KeyValueStore, wanted: Depth) -> Result<Option<Depth>, Never> {
 
 #[test]
 fn it_holds_a_state_without_a_lock() -> Result<(), Failure> {
-  let walk = boot::<Walk>(Depth(0))?;
+  let walk = HostWorkers::run(boot::<Walk, _>(Depth(0)))?;
 
   walk.actor.send(Request::Down)?;
   walk.actor.send(Request::Down)?;
@@ -147,14 +147,14 @@ fn it_holds_a_state_without_a_lock() -> Result<(), Failure> {
 
   assert_eq!(walk.actor.get(), Ok(Depth(1)));
 
-  let Ok(()) = walk.scope.close();
+  let Ok(()) = HostWorkers::run(walk.scope.close());
 
   Ok(())
 }
 
 #[test]
 fn every_request_from_every_thread_arrives() -> Result<(), Failure> {
-  let walk = boot::<Walk>(Depth(0))?;
+  let walk = HostWorkers::run(boot::<Walk, _>(Depth(0)))?;
 
   std::thread::scope(|senders| {
     for _ in 0..8 {
@@ -177,14 +177,14 @@ fn every_request_from_every_thread_arrives() -> Result<(), Failure> {
 
   assert_eq!(walk.actor.get(), Ok(Depth(8000)));
 
-  let Ok(()) = walk.scope.close();
+  let Ok(()) = HostWorkers::run(walk.scope.close());
 
   Ok(())
 }
 
 #[test]
 fn what_a_request_decided_goes_back_to_whoever_sent_it() -> Result<(), Failure> {
-  let walk = boot::<Walk>(Depth(0))?;
+  let walk = HostWorkers::run(boot::<Walk, _>(Depth(0)))?;
 
   assert_eq!(
     walk.effects,
@@ -217,14 +217,14 @@ fn what_a_request_decided_goes_back_to_whoever_sent_it() -> Result<(), Failure> 
     }
   });
 
-  let Ok(()) = walk.scope.close();
+  let Ok(()) = HostWorkers::run(walk.scope.close());
 
   Ok(())
 }
 
 #[test]
 fn a_request_the_machine_falls_under_is_told_rather_than_left_waiting() -> Result<(), Failure> {
-  let walk = boot::<Walk>(Depth(3))?;
+  let walk = HostWorkers::run(boot::<Walk, _>(Depth(3)))?;
 
   walk.actor.send(Request::Down)?;
   walk.actor.send(Request::Down)?;
@@ -243,14 +243,14 @@ fn a_request_the_machine_falls_under_is_told_rather_than_left_waiting() -> Resul
     "the machine did not start over after the fall"
   );
 
-  let Ok(()) = walk.scope.close();
+  let Ok(()) = HostWorkers::run(walk.scope.close());
 
   Ok(())
 }
 
 #[test]
 fn what_was_sent_behind_a_fall_still_arrives() -> Result<(), Failure> {
-  let walk = boot::<Walk>(Depth(0))?;
+  let walk = HostWorkers::run(boot::<Walk, _>(Depth(0)))?;
 
   walk.actor.send(Request::Down)?;
 
@@ -269,17 +269,17 @@ fn what_was_sent_behind_a_fall_still_arrives() -> Result<(), Failure> {
     "the seven sent after the fall did not all arrive"
   );
 
-  let Ok(()) = walk.scope.close();
+  let Ok(()) = HostWorkers::run(walk.scope.close());
 
   Ok(())
 }
 
 #[test]
 fn an_ended_actor_says_so_to_every_handle() -> Result<(), Failure> {
-  let walk = boot::<Walk>(Depth(0))?;
+  let walk = HostWorkers::run(boot::<Walk, _>(Depth(0)))?;
   let one = walk.actor.clone();
   let other = walk.actor.clone();
-  let Ok(()) = walk.scope.close();
+  let Ok(()) = HostWorkers::run(walk.scope.close());
 
   let sent = within(PATIENCE, move || one.send(Request::Down))?;
   let read = within(PATIENCE, move || other.get())?;
@@ -326,6 +326,7 @@ impl Machine for Gated {
   }
 }
 
+#[cfg(test)]
 fn hold_worker(started: SyncSender<()>, release: Receiver<()>) -> Result<(), Never> {
   assert_eq!(started.try_send(()), Ok(()));
   assert_eq!(release.recv_timeout(PATIENCE), Ok(()));
@@ -335,8 +336,8 @@ fn hold_worker(started: SyncSender<()>, release: Receiver<()>) -> Result<(), Nev
 
 #[test]
 fn event_submission_bounds_each_queue_and_keeps_actors_independent() -> Result<(), Failure> {
-  let busy = boot_buffered::<Gated>((), NonZeroU16::MIN)?;
-  let other = boot_buffered::<Walk>(Depth(0), NonZeroU16::MIN)?;
+  let busy = HostWorkers::run(boot_buffered::<Gated, _>((), NonZeroU16::MIN))?;
+  let other = HostWorkers::run(boot_buffered::<Walk, _>(Depth(0), NonZeroU16::MIN))?;
   let Ok(mut events) = Completions::new(NonZeroU16::MIN.saturating_add(2));
   let (started, began) = sync_channel(1);
   let (release, held) = sync_channel(1);
@@ -393,8 +394,8 @@ fn event_submission_bounds_each_queue_and_keeps_actors_independent() -> Result<(
     }
   );
 
-  let Ok(()) = busy.scope.close();
-  let Ok(()) = other.scope.close();
+  let Ok(()) = HostWorkers::run(busy.scope.close());
+  let Ok(()) = HostWorkers::run(other.scope.close());
   assert_eq!(
     other.actor.try_submit(&mut events, 6, Request::Down),
     Err(SubmitError::Closed(Request::Down))
@@ -406,7 +407,7 @@ fn event_submission_bounds_each_queue_and_keeps_actors_independent() -> Result<(
 
 #[test]
 fn a_machine_restart_returns_its_effects_as_a_completion_event() -> Result<(), Failure> {
-  let walk = boot_buffered::<Walk>(Depth(3), NonZeroU16::MIN)?;
+  let walk = HostWorkers::run(boot_buffered::<Walk, _>(Depth(3), NonZeroU16::MIN))?;
   let Ok(mut events) = Completions::new(NonZeroU16::MIN);
 
   walk.actor.try_submit(&mut events, 1, Request::Fall)?;
@@ -420,7 +421,7 @@ fn a_machine_restart_returns_its_effects_as_a_completion_event() -> Result<(), F
   );
   walk.actor.try_submit(&mut events, 2, Request::Echo(10))?;
 
-  let Ok(()) = walk.scope.close();
+  let Ok(()) = HostWorkers::run(walk.scope.close());
   let echoed = events.try_recv()?;
   assert_eq!(
     echoed,
@@ -435,16 +436,18 @@ fn a_machine_restart_returns_its_effects_as_a_completion_event() -> Result<(), F
 
 #[test]
 fn a_kept_machine_comes_back_where_it_was() -> Result<(), Failure> {
-  let directory = fresh("actor-comes-back")?;
+  let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(fresh(
+    "actor-comes-back",
+  ))?;
   let Ok(store) = KeyValueStore::file_system(directory);
-  let walk = boot_serializable::<Walk>(Depth(0), store.clone(), KEY)?;
+  let walk = HostWorkers::run(boot_serializable::<Walk, _>(Depth(0), store.clone(), KEY))?;
 
   for _ in 0..5 {
     walk.actor.send(Request::Down)?;
   }
 
-  let Ok(()) = walk.scope.close();
-  let again = boot_serializable::<Walk>(Depth(0), store, KEY)?;
+  let Ok(()) = HostWorkers::run(walk.scope.close());
+  let again = HostWorkers::run(boot_serializable::<Walk, _>(Depth(0), store, KEY))?;
 
   assert_eq!(again.actor.get(), Ok(Depth(5)));
   assert_eq!(
@@ -453,23 +456,26 @@ fn a_kept_machine_comes_back_where_it_was() -> Result<(), Failure> {
     "initializing was not handed the state it had"
   );
 
-  let Ok(()) = again.scope.close();
+  let Ok(()) = HostWorkers::run(again.scope.close());
 
   Ok(())
 }
 
 #[test]
 fn a_kept_machine_is_saved_once_nothing_is_waiting_for_it() -> Result<(), Failure> {
-  let directory = fresh("actor-saved-idle")?;
+  let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(fresh(
+    "actor-saved-idle",
+  ))?;
   let Ok(store) = KeyValueStore::file_system(directory);
-  let walk = boot_serializable::<Walk>(Depth(0), store.clone(), KEY)?;
+  let walk = HostWorkers::run(boot_serializable::<Walk, _>(Depth(0), store.clone(), KEY))?;
 
   for _ in 0..3 {
     walk.actor.send(Request::Down)?;
   }
 
   let Ok(patience) = Schedule::of(PATIENCE);
-  let Ok(saved) = until_some(patience, || kept(&store, Depth(3)));
+  let Ok(saved) =
+    console_waiting::clock::LiveClock::run(until_some(patience, || kept(&store, Depth(3))));
 
   assert_eq!(
     saved,
@@ -477,23 +483,26 @@ fn a_kept_machine_is_saved_once_nothing_is_waiting_for_it() -> Result<(), Failur
     "the state was not written while the actor stood idle"
   );
 
-  let Ok(()) = walk.scope.close();
+  let Ok(()) = HostWorkers::run(walk.scope.close());
 
   Ok(())
 }
 
 #[test]
 fn a_kept_machine_that_falls_starts_again_from_where_it_was_kept() -> Result<(), Failure> {
-  let directory = fresh("actor-falls-kept")?;
+  let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(fresh(
+    "actor-falls-kept",
+  ))?;
   let Ok(store) = KeyValueStore::file_system(directory);
-  let walk = boot_serializable::<Walk>(Depth(0), store.clone(), KEY)?;
+  let walk = HostWorkers::run(boot_serializable::<Walk, _>(Depth(0), store.clone(), KEY))?;
 
   for _ in 0..4 {
     walk.actor.send(Request::Down)?;
   }
 
   let Ok(patience) = Schedule::of(PATIENCE);
-  let Ok(saved) = until_some(patience, || kept(&store, Depth(4)));
+  let Ok(saved) =
+    console_waiting::clock::LiveClock::run(until_some(patience, || kept(&store, Depth(4))));
 
   assert_eq!(saved, Some(Depth(4)));
   assert_eq!(
@@ -506,38 +515,43 @@ fn a_kept_machine_that_falls_starts_again_from_where_it_was_kept() -> Result<(),
     "the fall threw away what was kept"
   );
 
-  let Ok(()) = walk.scope.close();
+  let Ok(()) = HostWorkers::run(walk.scope.close());
 
   Ok(())
 }
 
 #[test]
 fn a_saved_state_that_will_not_be_read_starts_fresh() -> Result<(), Failure> {
-  let directory = fresh("actor-garbage")?;
+  let directory =
+    console_core_temporary_directories::LocalTemporaryDirectories::run(fresh("actor-garbage"))?;
   let Ok(store) = KeyValueStore::file_system(directory);
 
   store.set(KEY, b"not a snapshot")?;
 
-  let walk = boot_serializable::<Walk>(Depth(2), store, KEY)?;
+  let walk = HostWorkers::run(boot_serializable::<Walk, _>(Depth(2), store, KEY))?;
 
   assert_eq!(walk.actor.get(), Ok(Depth(2)));
 
-  let Ok(()) = walk.scope.close();
+  let Ok(()) = HostWorkers::run(walk.scope.close());
 
   Ok(())
 }
 
 #[test]
 fn a_key_that_will_not_be_read_is_not_started_over() -> Result<(), Failure> {
-  let directory = fresh("actor-unreadable")?;
+  let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(fresh(
+    "actor-unreadable",
+  ))?;
 
-  std::fs::create_dir_all(directory.join(KEY))?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_folders(directory.join(KEY)),
+  )?;
 
   let Ok(store) = KeyValueStore::file_system(directory);
 
   assert!(
     matches!(
-      boot_serializable::<Walk>(Depth(0), store, KEY),
+      HostWorkers::run(boot_serializable::<Walk, _>(Depth(0), store, KEY)),
       Err(BootError::Store(_))
     ),
     "an unreadable save was booted over"

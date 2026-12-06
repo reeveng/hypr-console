@@ -67,10 +67,10 @@ pub struct EngineInputs<'a, 'f, 'p> {
 
 impl<'a> Engine<'a> {
   pub fn new(inputs: EngineInputs<'a, '_, '_>) -> Result<Self, Never> {
-    let point_count = match ::core::primitive::bool::then_some(inputs.glyph.points.is_empty(), ())
+    let point_count = match inputs.glyph.points.len()
     {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => {
+      0 => None,
+      1.. => {
         let Ok(count) =
           console_core_number_conversion::fitted::<_, u32>(inputs.glyph.points.len());
         Some(count)

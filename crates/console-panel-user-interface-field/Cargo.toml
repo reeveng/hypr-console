@@ -19,6 +19,7 @@ console-core-state-machine.workspace = true
 console-draw-painting.workspace = true
 console-draw-surface.workspace = true
 console-input-text.workspace = true
+console-operating-system-linux.workspace = true
 console-panel-user-interface-canvas = { path = "../console-panel-user-interface-canvas" }
 console-panel-user-interface-strip = { path = "../console-panel-user-interface-strip" }
 console-program-lifetime.workspace = true

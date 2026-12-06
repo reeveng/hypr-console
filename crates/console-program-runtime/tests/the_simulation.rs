@@ -11,14 +11,15 @@ use console_core_bytes::Bytes;
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
 use console_program_contract::{
-  Answer, Command, Effect, EffectKind, Event, Exit, ExitStatus, FileWrite, Fork, JobId, JobOwner,
-  Subscription, Task, Timer, WriteAnswer, WriteFailure, WriteStage,
+  Answer, Command, Effect, EffectKind, Event, Exit, ExitStatus, Fork, JobId, JobOwner,
+  Subscription, Task, Timer, WriteAnswer,
 };
+use console_program_contract::{FilePath, FileWrite, WriteFailure, WriteStage};
 use console_program_lifetime::threads;
 use console_program_runtime::simulation::{After, Expected, Simulation, SimulationError};
 use console_program_runtime::{
-  Clock, ExecutionError, Inline, Invocation, Limit, PlacementError, Platform, Seeded, Subscribed,
-  TransitionExecutor, Wake, execute, execute_with, provide,
+  Clock, ExecutionError, Inline, Invocation, Limit, PlacementError, Platform, Seeded, Services,
+  Subscribed, TransitionExecutor, Wake, execute, execute_with,
 };
 
 const EARLY: Timer = Timer {
@@ -154,8 +155,8 @@ fn timers_run_in_deadline_order_and_thirty_seconds_cost_no_wall_clock_wait()
     ..Rules::default()
   };
   let Ok(mut world) = Simulation::<Request, Work>::new(Vec::new(), Subscribed::No);
-  let Ok(program) = provide::<Program, _>(&rules, &mut world, Limit::Turns(20));
-  let result = program.run()?;
+  let program = execute::<Program, _>(&rules, Limit::Turns(20));
+  let result = console_program_runtime::Effect::run(program, &mut world)?;
 
   world.finish()?;
 
@@ -184,7 +185,10 @@ fn subscribing_twice_does_not_create_two_ticks() -> Result<(), Box<dyn Error>> {
     ..Rules::default()
   };
   let Ok(mut world) = Simulation::<Request, Work>::new(Vec::new(), Subscribed::No);
-  let _completed = execute::<Program, _>(&rules, &mut world, Limit::Turns(20))?;
+  let _completed = console_program_runtime::Effect::run(
+    execute::<Program, _>(&rules, Limit::Turns(20)),
+    &mut world,
+  )?;
 
   assert_eq!(
     world.events,
@@ -212,7 +216,10 @@ fn a_one_shot_can_be_scheduled_again_from_its_tick_and_expires_after_the_last_ti
     ..Rules::default()
   };
   let Ok(mut world) = Simulation::<Request, Work>::new(Vec::new(), Subscribed::No);
-  let completed = execute::<Program, _>(&rules, &mut world, Limit::Turns(20))?;
+  let completed = console_program_runtime::Effect::run(
+    execute::<Program, _>(&rules, Limit::Turns(20)),
+    &mut world,
+  )?;
 
   assert_eq!(
     world.events,
@@ -244,7 +251,10 @@ fn an_unsubscribed_timer_never_fires() -> Result<(), Box<dyn Error>> {
   )?;
   world.schedule(Duration::from_secs(2), Wake::Disconnected)?;
 
-  let _completed = execute::<Program, _>(&rules, &mut world, Limit::Turns(20))?;
+  let _completed = console_program_runtime::Effect::run(
+    execute::<Program, _>(&rules, Limit::Turns(20)),
+    &mut world,
+  )?;
 
   world.finish()?;
 
@@ -285,7 +295,10 @@ fn a_failed_effect_delivers_its_reply_at_the_scripted_time() -> Result<(), Box<d
 
   world.schedule(Duration::from_secs(6), Wake::Disconnected)?;
 
-  let completed = execute::<Program, _>(&rules, &mut world, Limit::Turns(20))?;
+  let completed = console_program_runtime::Effect::run(
+    execute::<Program, _>(&rules, Limit::Turns(20)),
+    &mut world,
+  )?;
 
   world.finish()?;
 
@@ -299,9 +312,7 @@ fn a_failed_effect_delivers_its_reply_at_the_scripted_time() -> Result<(), Box<d
 #[test]
 fn a_write_failure_is_delivered_to_the_machine() -> Result<(), Box<dyn Error>> {
   let write = FileWrite {
-    path: <::std::path::PathBuf as ::core::convert::From<&::core::primitive::str>>::from(
-      "report",
-    ),
+    path: FilePath::from("report"),
     contents: Bytes::from("ready".to_string()),
   };
   let failed = WriteAnswer {
@@ -324,7 +335,10 @@ fn a_write_failure_is_delivered_to_the_machine() -> Result<(), Box<dyn Error>> {
     }],
   };
   let mut world = Simulation::<Request, Work>::new(vec![expected], Subscribed::No)?;
-  let completed = execute::<Program, _>(&rules, &mut world, Limit::Turns(20))?;
+  let completed = console_program_runtime::Effect::run(
+    execute::<Program, _>(&rules, Limit::Turns(20)),
+    &mut world,
+  )?;
 
   assert_eq!(completed.state.writes, [failed]);
   assert_eq!(completed.state.stopping, 1);
@@ -347,7 +361,10 @@ fn a_stop_is_a_terminal_effect_and_nothing_after_it_runs() -> Result<(), Box<dyn
     replies: Vec::new(),
   };
   let Ok(mut world) = Simulation::<Request, Work>::new(vec![expected], Subscribed::No);
-  let completed = execute::<Program, _>(&rules, &mut world, Limit::Turns(10))?;
+  let completed = console_program_runtime::Effect::run(
+    execute::<Program, _>(&rules, Limit::Turns(10)),
+    &mut world,
+  )?;
 
   world.finish()?;
 
@@ -372,7 +389,10 @@ fn a_source_stopping_runs_cleanup_and_preserves_its_failure() -> Result<(), Box<
 
   world.schedule(Duration::ZERO, Wake::Stop(failure.clone()))?;
 
-  let completed = execute::<Program, _>(&rules, &mut world, Limit::Turns(10))?;
+  let completed = console_program_runtime::Effect::run(
+    execute::<Program, _>(&rules, Limit::Turns(10)),
+    &mut world,
+  )?;
 
   world.finish()?;
 
@@ -408,7 +428,10 @@ fn arrivals_at_the_same_time_keep_their_producers_order() -> Result<(), Box<dyn 
 
   world.schedule(Duration::from_secs(1), Wake::Disconnected)?;
 
-  let completed = execute::<Program, _>(&Rules::default(), &mut world, Limit::Turns(10))?;
+  let completed = console_program_runtime::Effect::run(
+    execute::<Program, _>(&Rules::default(), Limit::Turns(10)),
+    &mut world,
+  )?;
 
   world.finish()?;
 
@@ -420,7 +443,10 @@ fn arrivals_at_the_same_time_keep_their_producers_order() -> Result<(), Box<dyn 
 #[test]
 fn missing_arrivals_fail_instead_of_hanging() {
   let Ok(mut world) = Simulation::<Request, Work>::new(Vec::new(), Subscribed::Yes);
-  let result = execute::<Program, _>(&Rules::default(), &mut world, Limit::Turns(10));
+  let result = console_program_runtime::Effect::run(
+    execute::<Program, _>(&Rules::default(), Limit::Turns(10)),
+    &mut world,
+  );
 
   assert!(matches!(
     result,
@@ -435,7 +461,10 @@ fn unexpected_effects_fail_instead_of_being_stubbed_as_success() {
     ..Rules::default()
   };
   let Ok(mut world) = Simulation::<Request, Work>::new(Vec::new(), Subscribed::No);
-  let result = execute::<Program, _>(&rules, &mut world, Limit::Turns(10));
+  let result = console_program_runtime::Effect::run(
+    execute::<Program, _>(&rules, Limit::Turns(10)),
+    &mut world,
+  );
 
   assert!(matches!(
     result,
@@ -453,7 +482,10 @@ fn unfinished_scripts_cannot_be_reported_as_complete() {
     replies: Vec::new(),
   };
   let Ok(mut world) = Simulation::<Request, Work>::new(vec![expected], Subscribed::No);
-  let result = execute::<Program, _>(&Rules::default(), &mut world, Limit::Turns(10));
+  let result = console_program_runtime::Effect::run(
+    execute::<Program, _>(&Rules::default(), Limit::Turns(10)),
+    &mut world,
+  );
 
   assert_eq!(
     result.map(|_completed| ()),
@@ -476,7 +508,11 @@ fn cleanup_preserves_a_runtime_failure_and_a_program_exit() {
   let Ok(mut world) = Simulation::<Request, Work>::new(vec![remaining.clone()], Subscribed::No);
 
   assert_eq!(
-    execute::<Program, _>(&Rules::default(), &mut world, Limit::Turns(0)).map(|_| ()),
+    console_program_runtime::Effect::run(
+      execute::<Program, _>(&Rules::default(), Limit::Turns(0)),
+      &mut world
+    )
+    .map(|_| ()),
     Err(ExecutionError::Cleanup {
       error: SimulationError::Unfinished {
         effects: 1,
@@ -494,7 +530,11 @@ fn cleanup_preserves_a_runtime_failure_and_a_program_exit() {
   let Ok(mut world_2) = Simulation::<Request, Work>::new(vec![remaining], Subscribed::No);
 
   assert_eq!(
-    execute::<Program, _>(&rules, &mut world_2, Limit::Turns(10)).map(|_| ()),
+    console_program_runtime::Effect::run(
+      execute::<Program, _>(&rules, Limit::Turns(10)),
+      &mut world_2
+    )
+    .map(|_| ()),
     Err(ExecutionError::Cleanup {
       error: SimulationError::Unfinished {
         effects: 1,
@@ -513,7 +553,10 @@ fn a_program_that_never_stops_exhausts_its_turn_limit() {
     ..Rules::default()
   };
   let Ok(mut world) = Simulation::<Request, Work>::new(Vec::new(), Subscribed::No);
-  let result = execute::<Program, _>(&rules, &mut world, Limit::Turns(12));
+  let result = console_program_runtime::Effect::run(
+    execute::<Program, _>(&rules, Limit::Turns(12)),
+    &mut world,
+  );
 
   assert!(matches!(result, Err(ExecutionError::TurnLimit(12))));
 }
@@ -529,7 +572,10 @@ fn a_zero_interval_timer_fails_instead_of_spinning() {
     ..Rules::default()
   };
   let Ok(mut world) = Simulation::<Request, Work>::new(Vec::new(), Subscribed::No);
-  let result = execute::<Program, _>(&rules, &mut world, Limit::Turns(12));
+  let result = console_program_runtime::Effect::run(
+    execute::<Program, _>(&rules, Limit::Turns(12)),
+    &mut world,
+  );
 
   assert_eq!(
     result.map(|_completed| ()),
@@ -561,7 +607,10 @@ fn initialization_replies_are_delivered_before_opening() -> Result<(), Box<dyn E
     }],
   };
   let Ok(mut world) = Simulation::<Request, Work>::new(vec![expected], Subscribed::No);
-  let completed = execute::<Program, _>(&rules, &mut world, Limit::Turns(10))?;
+  let completed = console_program_runtime::Effect::run(
+    execute::<Program, _>(&rules, Limit::Turns(10)),
+    &mut world,
+  )?;
 
   assert_eq!(completed.state.answers, vec![answer.clone()]);
   assert_eq!(world.events, vec![Event::Replied(answer), Event::Opened]);
@@ -608,17 +657,15 @@ impl TransitionExecutor<Program> for Worker<'_> {
 
 #[test]
 fn seeded_placement_preserves_state_and_the_ordered_effect_loop() -> Result<(), Box<dyn Error>> {
-  let write = FileWrite {
-    path: <::std::path::PathBuf as ::core::convert::From<&::core::primitive::str>>::from(
-      "report",
-    ),
-    contents: Bytes::from("ready".to_string()),
+  let Ok(command) = Command::external(console_core_external_programs::Program::True, &[]);
+  let answer = Answer {
+    job: None,
+    command: command.clone(),
+    output: String::new(),
+    error_output: String::new(),
+    status: ExitStatus::Success,
   };
-  let written = WriteAnswer {
-    path: write.path.clone(),
-    result: Ok(()),
-  };
-  let record = Effect::Write(write);
+  let record = Effect::Run(command);
   let rules = Rules {
     opened: vec![record.clone(), Effect::Subscribe(Subscription::Once(EARLY))],
     repeat: Repeat::Until(Duration::from_secs(2)),
@@ -628,7 +675,7 @@ fn seeded_placement_preserves_state_and_the_ordered_effect_loop() -> Result<(), 
     effect: record,
     replies: vec![After {
       delay: Duration::ZERO,
-      event: Event::Written(written.clone()),
+      event: Event::Replied(answer.clone()),
     }],
   }];
   let Ok(mut inline) = Simulation::new(script.clone(), Subscribed::No);
@@ -638,21 +685,34 @@ fn seeded_placement_preserves_state_and_the_ordered_effect_loop() -> Result<(), 
   let mut replay_worker = Vec::new();
   let Ok(mut schedule) = Seeded::new(0, Inline, Worker(&mut on_worker));
   let Ok(mut repeated) = Seeded::new(0, Inline, Worker(&mut replay_worker));
-  let original = execute::<Program, _>(&rules, &mut inline, Limit::Turns(20))?;
-  let moved =
-    execute_with::<Program, _, _>(&rules, &mut switching, Limit::Turns(20), &mut schedule)?;
-  let replayed =
-    execute_with::<Program, _, _>(&rules, &mut replay, Limit::Turns(20), &mut repeated)?;
+  let original = console_program_runtime::Effect::run(
+    execute::<Program, _>(&rules, Limit::Turns(20)),
+    &mut inline,
+  )?;
+  let moved = console_program_runtime::Effect::run(
+    execute_with::<Program, _, _>(&rules, Limit::Turns(20)),
+    &mut Services {
+      platform: &mut switching,
+      transitions: &mut schedule,
+    },
+  )?;
+  let replayed = console_program_runtime::Effect::run(
+    execute_with::<Program, _, _>(&rules, Limit::Turns(20)),
+    &mut Services {
+      platform: &mut replay,
+      transitions: &mut repeated,
+    },
+  )?;
 
   assert_eq!(
     on_worker,
     [
-      Event::Written(written.clone()),
+      Event::Replied(answer.clone()),
       Event::Tick(EARLY, Duration::from_secs(2))
     ],
   );
   assert_eq!(original, moved);
-  assert_eq!(moved.state.writes, [written]);
+  assert_eq!(moved.state.answers, [answer]);
   assert_eq!(inline.events, switching.events);
   assert_eq!(inline.effects, switching.effects);
   assert_eq!(moved, replayed);
@@ -711,7 +771,13 @@ fn a_transition_failure_still_cleans_up_outstanding_jobs() -> Result<(), Box<dyn
   }];
   let Ok(mut world) = Simulation::<Request, Work>::new(script, Subscribed::No);
   let Ok(mut schedule) = Seeded::new(0, Failing, Inline);
-  let failed = execute_with::<Program, _, _>(&rules, &mut world, Limit::Turns(5), &mut schedule);
+  let failed = console_program_runtime::Effect::run(
+    execute_with::<Program, _, _>(&rules, Limit::Turns(5)),
+    &mut Services {
+      platform: &mut world,
+      transitions: &mut schedule,
+    },
+  );
 
   assert!(matches!(
     failed,
@@ -785,7 +851,10 @@ fn a_late_reply_from_an_interrupted_fork_cannot_settle_its_replacement()
   let Ok(mut world) = Simulation::<Request, Work>::new(script, Subscribed::Yes);
   schedule_fork_replacement(&mut world, stop, effect, current.clone())?;
 
-  let completed = execute::<Program, _>(&rules, &mut world, Limit::Turns(12))?;
+  let completed = console_program_runtime::Effect::run(
+    execute::<Program, _>(&rules, Limit::Turns(12)),
+    &mut world,
+  )?;
   assert_eq!(completed.state.answers, [interrupted, current]);
   world.finish()?;
 
@@ -857,7 +926,10 @@ fn a_clock_moving_backwards_cannot_silently_reschedule_a_timer() {
     ..Rules::default()
   };
   let mut world = Backwards(Cell::new(0));
-  let result = execute::<Program, _>(&rules, &mut world, Limit::Turns(10));
+  let result = console_program_runtime::Effect::run(
+    execute::<Program, _>(&rules, Limit::Turns(10)),
+    &mut world,
+  );
 
   assert_eq!(
     result.map(|_completed| ()),

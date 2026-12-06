@@ -37,14 +37,11 @@ fn guarded_arm(x: Option<u8>) -> u8 {
     }
 }
 
-// GOOD — the question is asked where its answer has two names.
+// GOOD — the pattern checks the payload.
 fn asked(x: Option<u8>) -> u8 {
     match x {
-        Some(n) => match (n > 2).then_some(()) {
-            Some(()) => n,
-            None => 0,
-        },
-        None => 0,
+        Some(n @ 3..) => n,
+        Some(_) | None => 0,
     }
 }
 

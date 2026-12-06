@@ -9,15 +9,18 @@
 //! A cmap that names another with `usecmap` is read as its own file and the
 //! name is handed back, so no file reads another from inside itself.
 
+use alloc::vec::Vec;
+
 mod embedded;
 mod huffman;
 mod reader;
 
+#[cfg(feature = "embed-cmaps")]
 pub use embedded::load_embedded;
 
 use crate::layer::{Layer, Span};
 use crate::{CharacterCollection, CidFamily, Layered, Metadata, ParseError, WritingMode};
-use embedded::{Bundle, bundle};
+use embedded::{Tables, with_tables};
 use huffman::Huffman;
 use reader::{Bits, Reader, Remaining};
 
@@ -155,7 +158,7 @@ fn columns(
   reader: &mut Reader<'_>,
   entries: u16,
   shape: Shape,
-  tables: &Bundle,
+  tables: &Tables,
 ) -> Result<Vec<Column>, ParseError> {
   let deltas = decoded(reader, entries, &tables.delta)?;
 
@@ -262,7 +265,7 @@ impl Reading {
     payload: &[u8],
     width: u8,
     shape: Shape,
-    tables: &Bundle,
+    tables: &Tables,
   ) -> Result<(), ParseError> {
     let Ok(mut reader) = Reader::new(payload);
     let entries = reader.u16()?;
@@ -306,7 +309,7 @@ impl Reading {
     payload: &[u8],
     shape: Shape,
     units: Units,
-    tables: &Bundle,
+    tables: &Tables,
   ) -> Result<(), ParseError> {
     let Ok(mut reader) = Reader::new(payload);
     let entries = reader.u16()?;
@@ -341,7 +344,7 @@ impl Reading {
     Ok(())
   }
 
-  fn segment(&mut self, kind: u8, payload: &[u8], tables: &Bundle) -> Result<(), ParseError> {
+  fn segment(&mut self, kind: u8, payload: &[u8], tables: &Tables) -> Result<(), ParseError> {
     match kind {
       SEGMENT_NAME => Ok(()),
       SEGMENT_CID_SYSTEM_INFO => self.system_info(payload),
@@ -377,7 +380,10 @@ impl Reading {
 }
 
 pub(crate) fn read(data: &[u8]) -> Result<Layered, ParseError> {
-  let tables = bundle()?;
+  with_tables(|tables| read_with(data, tables))
+}
+
+fn read_with(data: &[u8], tables: &Tables) -> Result<Layered, ParseError> {
   let body = frame(data)?;
   let Ok(mut segments) = Reader::new(body);
   let mut reading = Reading::default();

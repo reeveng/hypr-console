@@ -31,12 +31,12 @@ impl Engine<'_> {
       ::core::option::Option::None => {}
     }
 
-    match ::core::primitive::bool::then_some(opcode_2 & 2 == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match opcode_2 & 2 {
+      0 => {
         self.graphics.freedom_vector.x = x;
         self.graphics.freedom_vector.y = y;
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     {

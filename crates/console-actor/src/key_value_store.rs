@@ -18,6 +18,7 @@ use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::{Ungone, Unwritten, gone, whole_with_folders};
 use console_core_bytes::Bytes;
 use console_core_never::Never;
@@ -78,12 +79,14 @@ impl KeyValueStore {
   pub fn get(&self, key: &str) -> Result<Option<Bytes>, PlatformError> {
     let at = self.at(key)?;
 
-    match std::fs::read(&at) {
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(&at),
+    ) {
       Ok(bytes) => Ok(Some(Bytes::from(bytes))),
       Err(fault) => {
-        match ::core::primitive::bool::then_some(fault.kind() == ErrorKind::NotFound, ()) {
-          ::core::option::Option::Some(()) => Ok(None),
-          ::core::option::Option::None => Err(PlatformError::Get(at, fault.kind())),
+        match fault.kind().cmp(&ErrorKind::NotFound) {
+          ::core::cmp::Ordering::Equal => Ok(None),
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(PlatformError::Get(at, fault.kind())),
         }
       }
     }
@@ -92,13 +95,13 @@ impl KeyValueStore {
   pub fn set(&self, key: &str, bytes: &[u8]) -> Result<(), PlatformError> {
     let at = self.at(key)?;
 
-    whole_with_folders(&at, bytes).map_err(PlatformError::Set)
+    LocalFiles::run(whole_with_folders(&at, bytes)).map_err(PlatformError::Set)
   }
 
   pub fn remove(&self, key: &str) -> Result<(), PlatformError> {
     let at = self.at(key)?;
 
-    gone(&at).map_err(PlatformError::Remove)
+    LocalFiles::run(gone(&at)).map_err(PlatformError::Remove)
   }
 
   fn at(&self, key: &str) -> Result<PathBuf, PlatformError> {

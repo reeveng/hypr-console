@@ -1,5 +1,6 @@
 //! Window border colors from Console's selected palette.
 
+use console_core_color::palette::LocalPalette;
 use console_core_color::palette::{self, PaletteError, WearingError};
 use console_core_never::Never;
 
@@ -12,7 +13,7 @@ pub struct Colors {
 
 impl Colors {
   pub fn current() -> Result<Self, WearingError> {
-    let colors = palette::spent()?;
+    let colors = LocalPalette::run(palette::spent())?;
     let color = |role: &'static str| colors.get(role).cloned().ok_or(PaletteError::Absent(role));
     let active = color("pink")?;
     let inactive = color("edge")?;
@@ -30,11 +31,11 @@ impl Colors {
   pub fn apply(&self) -> Result<DispatchResult, Never> {
     let Self { active, inactive } = self;
 
-    crate::request(
+    crate::LocalCompositor::run(crate::request(
       Request::Script,
       &format!(
         r#"hl.config({{ general = {{ ["col.active_border"] = "rgba({active}ff)", ["col.inactive_border"] = "rgba({inactive}ff)" }} }})"#
       ),
-    )
+    ))
   }
 }

@@ -3,19 +3,22 @@
 //! The worker releases its player lock under the mailbox lock so a sender
 //! cannot leave a request between the last read and the worker's exit.
 
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use console_audio_streams::{VolumePreview, play_cue};
+use console_audio_streams::{CuePlayback, LocalAudio, VolumePreview, play_cue};
 use console_core_arguments::{Flag, Takes};
-use console_core_atomic_writes::{publish, read_text};
+use console_core_atomic_writes::{LocalFiles, Reader, Writer, filesystem, publish, read_text};
 use console_core_internal_programs::InternalProgram;
+use console_core_internal_programs::LocalInternalPrograms;
 use console_core_iteration::{Step, iterate};
-use console_program_lifetime::{let_go, threads};
+use console_core_places::{LocalPlaces, Locations};
+use console_defaults::{LocalDefaults, Store};
+use console_program_lifetime::let_go;
 
-use crate::{CUE_PCM, PlaybackError, SoundEffects, volume_samples};
+use crate::{CUE_PCM, Effect, PlaybackError, SoundEffects, volume_samples};
 
 pub const DRAIN: Flag = Flag {
   spelling: "--drain-volume-previews",
@@ -23,27 +26,120 @@ pub const DRAIN: Flag = Flag {
   about: "play pending volume previews for this session",
 };
 
+pub trait PreviewServices {
+  type Places: Locations;
+  type Files: filesystem::FileSystem + Reader + Writer;
+  type Settings: Store;
+  type Audio: CuePlayback;
+
+  fn places(&mut self) -> &mut Self::Places;
+
+  fn files(&mut self) -> &mut Self::Files;
+
+  fn settings(&mut self) -> &mut Self::Settings;
+
+  fn audio(&mut self) -> &mut Self::Audio;
+
+  fn lock(&mut self, file: &File) -> io::Result<()>;
+
+  fn try_lock(&mut self, file: &File) -> Result<(), TryLockError>;
+
+  fn duplicate_lock(&mut self, file: &File) -> io::Result<File>;
+
+  fn start_worker(&mut self) -> io::Result<()>;
+}
+
+pub struct LocalPreview {
+  places: LocalPlaces,
+  files: LocalFiles,
+  settings: LocalDefaults,
+  audio: LocalAudio,
+}
+
+impl Default for LocalPreview {
+  fn default() -> Self {
+    Self {
+      places: LocalPlaces,
+      files: LocalFiles,
+      settings: LocalDefaults,
+      audio: LocalAudio,
+    }
+  }
+}
+
+impl LocalPreview {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self::default())
+  }
+}
+
+impl PreviewServices for LocalPreview {
+  type Places = LocalPlaces;
+  type Files = LocalFiles;
+  type Settings = LocalDefaults;
+  type Audio = LocalAudio;
+
+  fn places(&mut self) -> &mut Self::Places {
+    &mut self.places
+  }
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.files
+  }
+
+  fn settings(&mut self) -> &mut Self::Settings {
+    &mut self.settings
+  }
+
+  fn audio(&mut self) -> &mut Self::Audio {
+    &mut self.audio
+  }
+
+  fn lock(&mut self, file: &File) -> io::Result<()> {
+    file.lock()
+  }
+
+  fn try_lock(&mut self, file: &File) -> Result<(), TryLockError> {
+    file.try_lock()
+  }
+
+  fn duplicate_lock(&mut self, file: &File) -> io::Result<File> {
+    file.try_clone()
+  }
+
+  fn start_worker(&mut self) -> io::Result<()> {
+    let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::SoundEffect.command());
+    command
+      .arg(DRAIN.spelling)
+      .stdin(Stdio::null())
+      .stdout(Stdio::null());
+    let worker = Effect::run(let_go(), &mut command)?;
+    let Ok(()) =
+      console_operating_system_linux::program_runtime::commands::reap_in_background(worker);
+
+    Ok(())
+  }
+}
+
 struct Mailbox<'a> {
   pending: PathBuf,
   runtime: &'a Path,
   _guard: File,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit040_no_torn_write",
-  expect(
-    explicit040_no_torn_write,
-    reason = "these files are used for advisory locks and never written"
-  )
-)]
-fn lock_file(path: &Path) -> io::Result<File> {
-  OpenOptions::new().create(true).append(true).open(path)
+fn lock_file(path: &Path, files: &mut impl Writer) -> io::Result<File> {
+  console_core_atomic_writes::open_lock_file(path).run(files)
 }
 
 impl<'a> Mailbox<'a> {
-  fn lock(runtime: &'a Path) -> io::Result<Self> {
-    let guard = lock_file(&runtime.join("console-volume-preview-mailbox.lock"))?;
-    guard.lock()?;
+  fn lock(runtime: &'a Path, services: &mut impl PreviewServices) -> io::Result<Self> {
+    let guard = lock_file(
+      &runtime.join("console-volume-preview-mailbox.lock"),
+      services.files(),
+    )?;
+    services.lock(&guard)?;
 
     Ok(Self {
       pending: runtime.join("console-volume-preview.pending"),
@@ -52,24 +148,29 @@ impl<'a> Mailbox<'a> {
     })
   }
 
-  fn reserve_player(&self) -> io::Result<Option<File>> {
-    let player = lock_file(&self.runtime.join("console-volume-preview.lock"))?;
+  fn reserve_player(&self, services: &mut impl PreviewServices) -> io::Result<Option<File>> {
+    let player = lock_file(
+      &self.runtime.join("console-volume-preview.lock"),
+      services.files(),
+    )?;
 
-    match player.try_lock() {
+    match services.try_lock(&player) {
       Ok(()) => Ok(Some(player)),
       Err(TryLockError::WouldBlock) => Ok(None),
       Err(TryLockError::Error(fault)) => Err(fault),
     }
   }
 
-  fn replace(&self, sink: &str) -> io::Result<()> {
-    publish(&self.pending, sink.as_bytes()).map_err(io::Error::other)
+  fn replace(&self, sink: &str, services: &mut impl PreviewServices) -> io::Result<()> {
+    publish(&self.pending, sink.as_bytes())
+      .run(services.files())
+      .map_err(io::Error::other)
   }
 
-  fn take(&self) -> io::Result<Option<String>> {
-    match read_text(&self.pending) {
+  fn take(&self, services: &mut impl PreviewServices) -> io::Result<Option<String>> {
+    match read_text(&self.pending).run(services.files()) {
       Ok(sink) => {
-        fs::remove_file(&self.pending)?;
+        filesystem::remove_file(&self.pending).run(services.files())?;
 
         Ok(Some(sink))
       }
@@ -81,80 +182,78 @@ impl<'a> Mailbox<'a> {
   }
 }
 
-pub fn play_volume(sink: &str) -> Result<(), PlaybackError> {
-  submit(sink).map_err(PlaybackError::Preview)
+#[must_use]
+pub fn play_volume<Dependency: PreviewServices>(
+  sink: &str,
+) -> impl Effect<(), PlaybackError, Dependency> {
+  move |services: &mut Dependency| submit(sink, services).map_err(PlaybackError::Preview)
 }
 
-fn submit(sink: &str) -> io::Result<()> {
-  let Ok(runtime) = console_core_places::runtime_or_user();
-  let mailbox = Mailbox::lock(&runtime)?;
-  mailbox.replace(sink)?;
-  let player = mailbox.reserve_player()?;
+fn submit(sink: &str, services: &mut impl PreviewServices) -> io::Result<()> {
+  let Ok(runtime) = console_core_places::runtime_or_user().run(services.places());
+  let mailbox = Mailbox::lock(&runtime, services)?;
+  mailbox.replace(sink, services)?;
+  let player = mailbox.reserve_player(services)?;
 
   match player {
-    Some(_reserved_until_launch) => {
-      let Ok(mut command) = InternalProgram::SoundEffect.command();
-      command
-        .arg(DRAIN.spelling)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null());
-      let mut worker = let_go(&mut command)?;
-      let Ok(()) = threads::let_go(std::thread::spawn(move || match worker.wait() {
-        Ok(_) => {}
-        Err(fault) => console_core_logging::warn!("could not reap the volume preview: {fault}"),
-      }));
-    }
-    None => {}
+    Some(_reserved_until_launch) => services.start_worker(),
+    None => Ok(()),
   }
-
-  Ok(())
 }
 
-pub fn drain() -> Result<(), PlaybackError> {
-  run_player().map_err(PlaybackError::Preview)
+#[must_use]
+pub fn drain<Dependency: PreviewServices>() -> impl Effect<(), PlaybackError, Dependency> {
+  |services: &mut Dependency| run_player(services).map_err(PlaybackError::Preview)
 }
 
-fn run_player() -> io::Result<()> {
-  let Ok(runtime) = console_core_places::runtime_or_user();
-  let mailbox = Mailbox::lock(&runtime)?;
-  let reservation = mailbox.reserve_player()?;
+fn run_player(services: &mut impl PreviewServices) -> io::Result<()> {
+  let Ok(runtime) = console_core_places::runtime_or_user().run(services.places());
+  let mailbox = Mailbox::lock(&runtime, services)?;
+  let reservation = mailbox.reserve_player(services)?;
   let player = match reservation {
     Some(reserved) => reserved,
     None => return Ok(()),
   };
-  let drained = iterate((mailbox, player), |(locked, playing)| {
-    let sink = match locked.take() {
-      Ok(Some(sink)) => sink,
-      Ok(None) => {
-        drop(playing);
+  let drained = iterate(
+    (mailbox, player, services),
+    |(locked, playing, services_2)| {
+      let sink = match locked.take(services_2) {
+        Ok(Some(sink)) => sink,
+        Ok(None) => {
+          drop(playing);
 
-        return Ok(Step::Halt(Ok(())));
+          return Ok(Step::Halt(Ok(())));
+        }
+        Err(fault) => {
+          drop(playing);
+
+          return Ok(Step::Halt(Err(fault)));
+        }
+      };
+      drop(locked);
+
+      match play(&sink, &playing, services_2) {
+        Ok(()) => {}
+        Err(fault) => console_core_logging::warn!("could not play the volume preview: {fault}"),
       }
-      Err(fault) => {
-        drop(playing);
 
-        return Ok(Step::Halt(Err(fault)));
-      }
-    };
-    drop(locked);
-
-    match play(&sink, &playing) {
-      Ok(()) => {}
-      Err(fault) => console_core_logging::warn!("could not play the volume preview: {fault}"),
-    }
-
-    Ok(match Mailbox::lock(&runtime) {
-      Ok(next) => Step::Again((next, playing)),
-      Err(fault) => Step::Halt(Err(fault)),
-    })
-  })
+      Ok(match Mailbox::lock(&runtime, services_2) {
+        Ok(next) => Step::Again((next, playing, services_2)),
+        Err(fault) => Step::Halt(Err(fault)),
+      })
+    },
+  )
   .map_err(io::Error::other)?;
 
   drained
 }
 
-fn play(sink: &str, player: &File) -> Result<(), PlaybackError> {
-  let Ok(effects) = SoundEffects::current();
+fn play(
+  sink: &str,
+  player: &File,
+  services: &mut impl PreviewServices,
+) -> Result<(), PlaybackError> {
+  let Ok(effects) = SoundEffects::current().run(services.settings());
 
   match effects {
     SoundEffects::Off => return Ok(()),
@@ -162,40 +261,47 @@ fn play(sink: &str, player: &File) -> Result<(), PlaybackError> {
   }
 
   let sound = volume_samples().map_err(PlaybackError::Cue)?;
-  let lock = player.try_clone().map_err(PlaybackError::Preview)?;
+  let lock = services
+    .duplicate_lock(player)
+    .map_err(PlaybackError::Preview)?;
 
   play_cue(CUE_PCM, &sound, Some(VolumePreview { target: sink, lock }))
+    .run(services.audio())
     .map_err(PlaybackError::Output)
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::fs;
 
   #[test]
   fn rapid_requests_keep_only_the_latest_target_during_playback() -> io::Result<()> {
-    let runtime =
-      console_core_temporary_directories::private("volume-preview").map_err(io::Error::other)?;
-    let mailbox = Mailbox::lock(&runtime)?;
-    let reserved = mailbox.reserve_player()?;
+    let runtime = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("volume-preview"),
+    )
+    .map_err(io::Error::other)?;
+    let mut services = LocalPreview::default();
+    let mailbox = Mailbox::lock(&runtime, &mut services)?;
+    let reserved = mailbox.reserve_player(&mut services)?;
     let player = reserved.ok_or_else(|| io::Error::other("player busy"))?;
-    mailbox.replace("speakers")?;
-    let first = mailbox.take()?;
+    mailbox.replace("speakers", &mut services)?;
+    let first = mailbox.take(&mut services)?;
     assert_eq!(first.as_deref(), Some("speakers"));
     drop(mailbox);
 
-    let while_playing = Mailbox::lock(&runtime)?;
-    while_playing.replace("speakers")?;
-    while_playing.replace("headphones")?;
-    let busy = while_playing.reserve_player()?;
+    let while_playing = Mailbox::lock(&runtime, &mut services)?;
+    while_playing.replace("speakers", &mut services)?;
+    while_playing.replace("headphones", &mut services)?;
+    let busy = while_playing.reserve_player(&mut services)?;
     assert!(busy.is_none());
-    let latest = while_playing.take()?;
+    let latest = while_playing.take(&mut services)?;
     assert_eq!(latest.as_deref(), Some("headphones"));
-    let empty = while_playing.take()?;
+    let empty = while_playing.take(&mut services)?;
     assert_eq!(empty, None);
 
     drop(player);
-    let finished = while_playing.reserve_player()?;
+    let finished = while_playing.reserve_player(&mut services)?;
     assert!(finished.is_some());
     drop(finished);
     drop(while_playing);

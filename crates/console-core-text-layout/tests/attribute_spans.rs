@@ -8,6 +8,7 @@ fn attrs(metadata: u32) -> Result<Attrs<'static>, console_core_never::Never> {
   }
 }
 
+#[cfg(test)]
 fn assert_spans(list: &AttrsList, expected: &[u32]) -> Result<(), console_core_never::Never> {
   {
     for (position, metadata) in expected.iter().enumerate() {
@@ -51,6 +52,7 @@ fn overlapping_spans_match_per_character_attributes() -> Result<(), Box<dyn std:
   Ok(())
 }
 
+#[cfg(test)]
 fn check_overlap(
   ranges: [(core::ops::Range<u32>, u32); 2],
 ) -> Result<(), Box<dyn std::error::Error>> {

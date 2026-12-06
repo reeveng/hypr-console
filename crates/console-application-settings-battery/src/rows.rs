@@ -5,10 +5,11 @@ use console_application_settings_controls::words::Word;
 use console_application_settings_security::rows::{apply_lock_timing, lock_switch};
 use console_core_external_programs::Program;
 use console_core_internal_programs::InternalProgram;
-use console_core_localization::text;
+use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
 use console_lock_screen::LockScreen;
 use console_lock_screen::idle::{self, Delay};
+use console_operating_system_linux::battery::{self, LocalBattery};
 use console_panel_user_interface::page::{Aside, Handler, Initial, Level, Row, Showing};
 use console_panel_user_interface::tasks::Task;
 use console_program_contract::Command;
@@ -16,7 +17,7 @@ use console_program_contract::Command;
 pub fn threshold(level: i32) -> Result<String, Never> {
   Ok(match level {
     console_battery::NEVER => {
-      let Ok(never) = text(&Word::Never);
+      let Ok(never) = LocalLocale::run(text(&Word::Never));
 
       never
     }
@@ -28,7 +29,7 @@ pub fn dwindling(
   levels: console_battery::Levels,
   guard: impl Fn(console_battery::Step) -> Result<Level, Never>,
 ) -> Result<Vec<Row>, Never> {
-  let Ok(when_the_battery_gets_low) = text(&Word::LowBattery);
+  let Ok(when_the_battery_gets_low) = LocalLocale::run(text(&Word::LowBattery));
   let Ok(naming) = Row::naming(&when_the_battery_gets_low, Aside(""));
   let mut rows = vec![naming];
 
@@ -36,7 +37,7 @@ pub fn dwindling(
     let Ok(word) = word_of(step);
     let Ok(level) = levels.at(step);
     let Ok(at) = threshold(level);
-    let Ok(words) = text(&word);
+    let Ok(words) = LocalLocale::run(text(&word));
     let Ok(row) = Row::text(&words, Aside(&at));
     let Ok(guarding) = guard(step);
     let Ok(leveled) = row.with_level(guarding);
@@ -44,7 +45,7 @@ pub fn dwindling(
     leveled
   }));
 
-  let Ok(emergency) = text(&Word::EmergencyProtectionAt);
+  let Ok(emergency) = LocalLocale::run(text(&Word::EmergencyProtectionAt));
   let Ok(cutoff) = threshold(console_battery::EMERGENCY_PERCENT);
   let Ok(row) = Row::text(&emergency, Aside(&cutoff));
 
@@ -66,7 +67,7 @@ pub fn battery_rows(
   levels: console_battery::Levels,
   guard: impl Fn(console_battery::Step) -> Result<Level, Never>,
 ) -> Result<Vec<Row>, Never> {
-  let Ok(how_fast_the_machine_runs) = text(&Word::PowerMode);
+  let Ok(how_fast_the_machine_runs) = LocalLocale::run(text(&Word::PowerMode));
   let running_3 = running.and_then(|running_2| {
     Profile::ALL
       .iter()
@@ -96,7 +97,7 @@ pub fn battery_rows(
 }
 
 pub(crate) fn charge_limit_rows() -> Result<Vec<Row>, Never> {
-  let Ok(limits) = console_operating_system_linux::battery::charge_limit::available();
+  let Ok(limits) = LocalBattery::run(battery::charge_limit::available());
   let multiple = limits.len() > 1;
   Ok(
     limits
@@ -126,11 +127,12 @@ fn charge_limit_row(
       let percent = match parsed {
         Some(percent) => percent,
         None => {
-          let Ok(()) = console_notifications::notify(
-            console_notifications::Application("Settings"),
-            "Enter a charge limit from 1 to 100 percent",
-            None,
-          );
+          let Ok(()) =
+            console_notifications::LocalNotifications::run(console_notifications::notify(
+              console_notifications::Application("Settings"),
+              "Enter a charge limit from 1 to 100 percent",
+              None,
+            ));
           return;
         }
       };
@@ -261,11 +263,12 @@ fn ask_idle_delay(
         explicit_value
       }
       Err(idle::InvalidDelay) => {
-        let Ok(()) = console_notifications::notify(
-          console_notifications::Application("Settings"),
-          &format!("Enter a delay from 1 to {} seconds", Delay::MAX_SECONDS),
-          None,
-        );
+        let Ok(()) =
+          console_notifications::LocalNotifications::run(console_notifications::notify(
+            console_notifications::Application("Settings"),
+            &format!("Enter a delay from 1 to {} seconds", Delay::MAX_SECONDS),
+            None,
+          ));
       }
     });
     let prompt = match target.action {

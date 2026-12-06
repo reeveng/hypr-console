@@ -1,3 +1,4 @@
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_font_configuration::{Bases, Error, FontConfig};
 use console_core_never::Never;
 use std::path::PathBuf;
@@ -16,7 +17,7 @@ fn fonts_under(dirs: Vec<PathBuf>) -> Result<Vec<PathBuf>, Never> {
       Some(dir) => dir,
       None => break 'over_directories,
     };
-    let entries = match std::fs::read_dir(&dir) {
+    let entries = match LocalFiles::run(filesystem::read_directory(&dir)) {
       Ok(entries) => entries,
       Err(_unreadable) => continue 'over_directories,
     };
@@ -45,7 +46,7 @@ fn fonts_under(dirs: Vec<PathBuf>) -> Result<Vec<PathBuf>, Never> {
 
 fn main() -> Result<(), Error> {
   let mut config = FontConfig::default();
-  config.merge_config("/etc/fonts/fonts.conf", &Bases::default())?;
+  LocalFiles::run(config.merge_config("/etc/fonts/fonts.conf", &Bases::default()))?;
 
   println!("dirs: {:#?}", config.dirs);
 

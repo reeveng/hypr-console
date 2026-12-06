@@ -29,12 +29,10 @@ pub struct Runtime {
 }
 
 impl Runtime {
-  pub fn new() -> Result<Self, Failure> {
-    Self::named("ipc")
-  }
-
   pub fn named(name: &str) -> Result<Self, Failure> {
-    let directory = console_core_temporary_directories::fresh(name)?;
+    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(name),
+    )?;
 
     Ok(Self { directory })
   }
@@ -59,7 +57,7 @@ impl Process {
     let child = command.spawn()?;
     let started = Self { child };
     let Ok(schedule) = Schedule::asking_every(TIMEOUT, Duration::from_millis(5));
-    let Ok(ready) = until(schedule, || {
+    let Ok(ready) = console_waiting::clock::LiveClock::run(until(schedule, || {
       Ok(match fs::metadata(socket) {
         Ok(info) => match info.file_type().is_socket().then_some(()) {
           Some(()) => Ready::Yes,
@@ -67,7 +65,7 @@ impl Process {
         },
         Err(_not_yet_created) => Ready::NotYet,
       })
-    });
+    }));
 
     match ready {
       Outcome::Happened => Ok(started),
@@ -95,7 +93,10 @@ impl Drop for Process {
       Some(()) => {}
       None => {
         let _already_ended_or_killed = self.child.kill();
-        let _reaped = self.child.wait();
+        let _reaped = console_program_lifetime::Children::wait(
+      &mut console_program_lifetime::LocalChildren,
+      &mut self.child,
+    );
       }
     }
   }
@@ -126,8 +127,8 @@ impl Fixture {
       reason = "the fixture and fake compositor share one atomic workspace ID"
     )
   )]
-  pub fn start(binary: &Path) -> Result<Self, Failure> {
-    let runtime = Runtime::new()?;
+  pub fn start(binary: &Path, name: &str) -> Result<Self, Failure> {
+    let runtime = Runtime::named(name)?;
     let Ok(directory) = runtime.directory();
     let at = directory.join("hypr").join(SIGNATURE);
     fs::create_dir_all(&at)?;
@@ -143,7 +144,7 @@ impl Fixture {
         .env("HYPRLAND_INSTANCE_SIGNATURE", SIGNATURE),
       &socket,
     )?;
-    let stop = latch::pipe()?;
+    let stop = latch::LocalWakeups::run(latch::pipe())?;
     let front = Arc::new(AtomicI64::new(1));
     let shared = Arc::clone(&front);
     let thread = std::thread::Builder::new().spawn(move || {
@@ -194,8 +195,12 @@ impl Fixture {
   }
 
   pub fn watch(&self) -> Result<(Client, UnixStream, u64), Failure> {
-    let mut watch = Client::at(&self.socket, Trace::Quiet)?;
-    let initial = watch.call(Request::WatchWorkspace, TIMEOUT)?;
+    let mut watch =
+      console_events::ipc::LocalEvents::run(Client::at(&self.socket, Trace::Quiet))?;
+    let initial = console_events::ipc::Effect::run(
+      console_events::ipc::Client::call(Request::WatchWorkspace, TIMEOUT),
+      &mut watch,
+    )?;
     let upstream = self.source()?;
 
     match initial {
@@ -215,7 +220,10 @@ pub fn fresh(client: &mut Client, workspace: i64, previous: u64) -> Result<u64, 
   let deadline = Instant::now()
     .checked_add(TIMEOUT)
     .ok_or("clock overflow")?;
-  let update = client.next_workspace(Some(deadline))?;
+  let update = console_events::ipc::Effect::run(
+    console_events::ipc::Client::next_workspace(Some(deadline)),
+    client,
+  )?;
 
   match update {
     Workspace::Fresh {

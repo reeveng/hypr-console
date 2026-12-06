@@ -195,23 +195,23 @@ pub fn summarize(handed: &Provided) -> Result<String, Never> {
 
   let mut lines: Vec<String> = Vec::new();
 
-  match ::core::primitive::bool::then_some(handed.back.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match handed.back.len() {
+    0 => {}
+    1.. => {
       lines.push(format!("handed back: {}", sentence(&handed.back)))
     }
   }
 
-  match ::core::primitive::bool::then_some(handed.stuck.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match handed.stuck.len() {
+    0 => {}
+    1.. => {
       lines.push(format!("could not put back: {}", sentence(&handed.stuck)))
     }
   }
 
-  match ::core::primitive::bool::then_some(lines.is_empty(), ()) {
-    ::core::option::Option::Some(()) => lines.push("the device is as it was found".to_string()),
-    ::core::option::Option::None => {}
+  match lines.len() {
+    0 => lines.push("the device is as it was found".to_string()),
+    1.. => {}
   }
 
   Ok(lines.join("\n"))

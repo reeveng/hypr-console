@@ -218,9 +218,9 @@ enum TagEncoding {
 #[cfg(feature = "serde")]
 impl From<bool> for TagEncoding {
   fn from(human_readable: bool) -> Self {
-    match human_readable.then_some(()) {
-      Some(()) => Self::Text,
-      None => Self::Bytes,
+    match human_readable {
+      true => Self::Text,
+      false => Self::Bytes,
     }
   }
 }

@@ -9,6 +9,7 @@
 //! finger as the touches every panel already hears, and the picture is the
 //! greeter's own, so the dots are where they will be at login.
 
+use console_core_places::LocalPlaces;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -16,6 +17,7 @@ use console_application_settings::login::{
   Drawing, LoginPattern, LoginPatternEffect, LoginPatternEvent,
 };
 use console_core_arguments::{Operands, Subcommand, read_with};
+use console_core_color::palette::LocalPalette;
 use console_core_color::palette::{Wearing, WearingError};
 use console_core_external_programs::Program;
 use console_core_geometry::Size;
@@ -117,7 +119,7 @@ fn main() -> ExitCode {
 }
 
 fn ran(asked: Option<Pattern>) -> Result<Result<(), LoginPatternError>, Never> {
-  let Ok(home) = console_core_places::home();
+  let Ok(home) = LocalPlaces::run(console_core_places::home());
   let home_3 = match home {
     Some(home_2) => home_2,
     None => return Ok(Err(LoginPatternError::Homeless)),
@@ -135,9 +137,9 @@ fn ran(asked: Option<Pattern>) -> Result<Result<(), LoginPatternError>, Never> {
 }
 
 fn run(home: &Path) -> Result<(), LoginPatternError> {
-  let worn = Wearing::worn().map_err(LoginPatternError::Palette);
+  let worn = LocalPalette::run(Wearing::worn()).map_err(LoginPatternError::Palette);
   let wearing = worn?;
-  let connected = Surface::connect();
+  let connected = Surface::run(Surface::connect());
   let mut surface = connected.map_err(LoginPatternError::Surface)?;
   let wanted = Wanted {
     namespace: WHO.to_string(),
@@ -151,7 +153,7 @@ fn run(home: &Path) -> Result<(), LoginPatternError> {
     room: Room::Over,
     under: Under::None,
   };
-  let shown = surface.show(&wanted);
+  let shown = surface.perform(Surface::show(&wanted));
 
   shown.map_err(LoginPatternError::Surface)?;
 
@@ -187,7 +189,7 @@ fn turn(
   (wearing, home): (&Wearing, &Path),
 ) -> Result<Flow, LoginPatternError> {
   let Ok(()) = draw(surface, drawing, wearing, rendered);
-  let waited = surface.wait(&[], None);
+  let waited = surface.perform(Surface::wait(&[], None));
 
   waited.map_err(LoginPatternError::Surface)?;
 
@@ -267,10 +269,10 @@ fn reload_idle() -> core::result::Result<(), console_core_never::Never> {
     let Ok(mut systemctl) = Program::Systemctl.command();
     let unit = console_lock_screen::idle::SERVICE;
 
-    match systemctl
-      .args(["--user", "--no-block", "try-restart", unit])
-      .status()
-    {
+    match console_program_lifetime::Effect::run(
+      console_program_lifetime::wait_for_exit(),
+      systemctl.args(["--user", "--no-block", "try-restart", unit]),
+    ) {
       Ok(status) => match status.success().then_some(()) {
         Some(()) => {}
         None => eprintln!("{WHO}: reloading {unit}: {status}"),
@@ -303,7 +305,7 @@ fn draw(
       let Ok(()) = surface.resize(logical_3);
       let Ok(painting) = painter(logical_3, shapes_2, "settings-login-pattern");
 
-      match surface.redraw(painting) {
+      match surface.perform(Surface::redraw(painting)) {
         Ok(()) => {}
         Err(fault) => eprintln!("settings-login-pattern: drawing the pattern failed: {fault}"),
       }

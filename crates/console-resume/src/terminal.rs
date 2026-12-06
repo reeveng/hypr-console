@@ -32,6 +32,7 @@
 //! rather than adding to it -- so an empty file means everything comes back, and
 //! someone who disagrees with the list does not have to agree with half of it.
 
+use console_core_places::LocalPlaces;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
@@ -259,7 +260,9 @@ pub fn shell_directory(window: &Window, terminal: &Terminal) -> Result<Option<Pa
     Ok(pid) => pid,
     Err(_outside_linux_pid_range) => return Ok(None),
   };
-  let executable = match std::fs::read_link(format!("/proc/{pid}/exe")) {
+  let executable = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_link(format!("/proc/{pid}/exe")),
+  ) {
     Ok(executable) => executable,
     Err(_unavailable_process) => return Ok(None),
   };
@@ -409,9 +412,9 @@ fn inside(occupant: &Occupant, told: Directory) -> Result<Option<Vec<String>>, N
       Some(call)
     }
     (Some(program), None) => Some(program.clone()),
-    (None, Some(shell)) => match ::core::primitive::bool::then_some(step_in.is_empty(), ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => {
+    (None, Some(shell)) => match step_in.len() {
+      0 => None,
+      1.. => {
         let Ok(call) = shell_call(Shell(shell), &format!("{step_in}exec {shell} -i"));
 
         Some(call)
@@ -506,7 +509,9 @@ fn never_resumed() -> Result<Vec<String>, Never> {
   let Ok(at) = never_resume_path();
 
   let said = match at {
-    Some(at_2) => std::fs::read_to_string(at_2),
+    Some(at_2) => console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(at_2),
+    ),
     None => {
       return Ok(
         NEVER_RESUMED
@@ -532,7 +537,7 @@ fn never_resumed() -> Result<Vec<String>, Never> {
 }
 
 fn never_resume_path() -> Result<Option<PathBuf>, Never> {
-  let ours = console_core_places::Base::Configuration.ours()?;
+  let ours = LocalPlaces::run(console_core_places::Base::Configuration.ours())?;
 
   Ok(ours.map(|at| at.join(crate::APPLICATION).join(NEVER_RESUME_NAME)))
 }
@@ -607,13 +612,17 @@ fn parse_pid(word: &str) -> Result<Option<i32>, Never> {
 fn children(pid: i32) -> Result<Vec<i32>, Never> {
   let mut found = Vec::new();
 
-  let tasks = match std::fs::read_dir(format!("/proc/{pid}/task")) {
+  let tasks = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(format!("/proc/{pid}/task")),
+  ) {
     Ok(tasks) => tasks,
     Err(_it_is_gone) => return Ok(found),
   };
 
   for task in tasks.flatten() {
-    match std::fs::read_to_string(task.path().join("children")) {
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(task.path().join("children")),
+    ) {
       Ok(listed) => {
         found.extend(listed.split_whitespace().filter_map(|word| {
           let Ok(numbered) = parse_pid(word);
@@ -634,7 +643,9 @@ struct FileStatus {
 }
 
 fn stat(pid: i32) -> Result<Option<FileStatus>, Never> {
-  let raw = match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+  let raw = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(format!("/proc/{pid}/stat")),
+  ) {
     Ok(raw) => raw,
     Err(_it_is_gone) => return Ok(None),
   };
@@ -666,7 +677,9 @@ fn stat(pid: i32) -> Result<Option<FileStatus>, Never> {
 }
 
 fn argv_of(pid: i32) -> Result<Option<Vec<String>>, Never> {
-  let raw = match std::fs::read_to_string(format!("/proc/{pid}/cmdline")) {
+  let raw = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(format!("/proc/{pid}/cmdline")),
+  ) {
     Ok(raw) => raw,
     Err(_it_is_gone) => return Ok(None),
   };
@@ -678,9 +691,9 @@ fn argv_of(pid: i32) -> Result<Option<Vec<String>>, Never> {
     .collect();
 
   Ok(
-    match ::core::primitive::bool::then_some(words.is_empty(), ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(words),
+    match words.len() {
+      0 => None,
+      1.. => Some(words),
     },
   )
 }
@@ -692,10 +705,14 @@ fn directory(pid: i32) -> Result<Option<String>, Never> {
 }
 
 fn directory_path(pid: i32) -> Result<Option<PathBuf>, Never> {
-  Ok(match std::fs::read_link(format!("/proc/{pid}/cwd")) {
-    Ok(at) => Some(at),
-    Err(_it_is_gone) => None,
-  })
+  Ok(
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_link(format!("/proc/{pid}/cwd")),
+    ) {
+      Ok(at) => Some(at),
+      Err(_it_is_gone) => None,
+    },
+  )
 }
 
 fn binary_path(word: &str) -> Result<&str, Never> {
@@ -727,9 +744,9 @@ mod tests {
 
     Ok(Occupant {
       directory: Some(directory.to_string()),
-      program: match ::core::primitive::bool::then_some(program.is_empty(), ()) {
-        ::core::option::Option::Some(()) => None,
-        ::core::option::Option::None => Some(program_words),
+      program: match program.len() {
+        0 => None,
+        1.. => Some(program_words),
       },
       shell: Some("/usr/bin/zsh".to_string()),
     })

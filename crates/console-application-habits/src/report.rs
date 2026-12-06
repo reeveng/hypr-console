@@ -4,11 +4,15 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::ops::Range;
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_atomic_writes::whole;
+use console_operating_system_linux::calendar::LinuxClock;
+use console_operating_system_linux::{Effect, run_shared};
 use serde::{Deserialize, Serialize};
 
 use crate::activity::{Span, read_history};
-use crate::{Paths, Result, now, stored};
+use crate::{Failure, Paths, Result, now, stored};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Recorder {
@@ -26,19 +30,25 @@ struct StatusRecord {
 }
 
 impl Recorder {
-  pub fn read(paths: &Paths) -> Result<Option<Self>> {
-    let record = stored::read::<StatusRecord>(&paths.runtime.join("status.json"), 4096)?;
-    Ok(record.map(|stored| Self {
-      updated: stored.updated,
-      interval: stored.interval,
-      status: stored.status.0,
-    }))
+  #[must_use]
+  pub fn read<Dependency: FileSystem>(
+    paths: &Paths,
+  ) -> impl Effect<Option<Self>, Failure, Dependency> {
+    move |files: &mut Dependency| {
+      let record =
+        stored::read::<StatusRecord, _>(&paths.runtime.join("status.json"), 4096).run(files)?;
+      Ok(record.map(|stored| Self {
+        updated: stored.updated,
+        interval: stored.interval,
+        status: stored.status.0,
+      }))
+    }
   }
 }
 
 pub fn publish(paths: &Paths, recorder: &Recorder) -> Result<()> {
   let bytes = serde_json::to_vec(recorder)?;
-  whole(&paths.runtime.join("status.json"), &bytes)?;
+  LocalFiles::run(whole(&paths.runtime.join("status.json"), &bytes))?;
   Ok(())
 }
 
@@ -146,9 +156,9 @@ pub fn export(paths: &Paths, hours: u64) -> Result<()> {
     None => {}
   }
 
-  let Ok(to) = now();
+  let Ok(to) = run_shared(now(), &LinuxClock);
   let from = to.saturating_sub(u64::wrapping_mul(hours, 3600));
-  let history = read_history(paths, to)?;
+  let history = LocalFiles::run(read_history(paths, to))?;
   let document = mermaid(&history, from..to)?;
   print!("{document}");
   Ok(())

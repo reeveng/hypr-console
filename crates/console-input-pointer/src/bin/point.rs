@@ -33,7 +33,7 @@
 //! this stood it on.
 
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
@@ -42,7 +42,8 @@ use console_input_pointer::{
   COMMAND, Measured, PointerAction, Request, Unsaid, Where, approach, from_the_corner,
   on_the_screen, request,
 };
-use console_waiting::{Schedule, until_some};
+use console_waiting::clock::{Clock, LiveClock};
+use console_waiting::{Effect, Schedule, until_some};
 use console_wayland::pointer::{self, Button};
 
 const LOGICAL_PIXELS_PER_NOTCH: u32 = 15;
@@ -67,7 +68,7 @@ fn main() -> ExitCode {
     }
   };
 
-  match run(asked) {
+  match LiveClock::run(run(asked)) {
     Ok(()) => ExitCode::SUCCESS,
     Err(fault) => {
       eprintln!("console-point: {fault}");
@@ -139,10 +140,15 @@ impl From<pointer::Error> for Unpointed {
   }
 }
 
-fn run(asked: Request) -> Result<(), Unpointed> {
+#[must_use]
+fn run<Dependency: Clock>(asked: Request) -> impl Effect<(), Unpointed, Dependency> {
+  move |clock: &mut Dependency| point(asked, clock)
+}
+
+fn point(asked: Request, clock: &mut impl Clock) -> Result<(), Unpointed> {
   let at = to_screen_point(asked.at, &asked.measured)?;
 
-  let pointer = Pointer::new()?;
+  let pointer = Pointer::new(clock)?;
   let room = pointer.room;
   let Ok(standing) = on_the_screen(at, room);
 
@@ -155,21 +161,14 @@ fn run(asked: Request) -> Result<(), Unpointed> {
 
   let Ok(from) = approach(at, room);
 
-  pointer.to(from)?;
-  #[cfg_attr(
-    dylint_lib = "explicit021_no_sleeping",
-    allow(
-      explicit021_no_sleeping,
-      reason = "a warp sends no motion: the pointer is put down beside the target and moved onto it a frame later, and the gap between the two is what makes it a movement the compositor reports"
-    )
-  )]
-  std::thread::sleep(STEP);
-  pointer.to(at)?;
+  pointer.to(from, clock)?;
+  let Ok(()) = clock.pause(STEP);
+  pointer.to(at, clock)?;
 
   match asked.does {
     PointerAction::None => {}
-    PointerAction::Click => pointer.click()?,
-    PointerAction::Scroll(notches) => pointer.scroll(notches)?,
+    PointerAction::Click => pointer.click(clock)?,
+    PointerAction::Scroll(notches) => pointer.scroll(notches, clock)?,
     PointerAction::Drag(through) => {
       let mut places = Vec::new();
 
@@ -179,18 +178,11 @@ fn run(asked: Request) -> Result<(), Unpointed> {
         places.push(screen_point);
       }
 
-      pointer.drag(&places)?;
+      pointer.drag(&places, clock)?;
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit021_no_sleeping",
-    allow(
-      explicit021_no_sleeping,
-      reason = "the virtual device is destroyed when this process ends, and an event written into a device that is gone before the compositor read it never happened"
-    )
-  )]
-  std::thread::sleep(HELD);
+  let Ok(()) = clock.pause(HELD);
 
   Ok(())
 }
@@ -204,7 +196,7 @@ fn to_screen_point(at: Point<u32>, measured: &Measured) -> Result<Point<u32>, Un
 
 fn in_the_surface(at: Point<u32>, namespace: &str) -> Result<Point<u32>, Unpointed> {
   let Ok(patience) = Schedule::of(APPEARING);
-  let Ok(_up) = until_some(patience, || {
+  let Ok(_up) = console_waiting::clock::LiveClock::run(until_some(patience, || {
     Ok(match console_onscreen::screens() {
       Ok(screens) => {
         let Ok(drawn) = console_onscreen::layer_state(&screens, namespace);
@@ -213,7 +205,7 @@ fn in_the_surface(at: Point<u32>, namespace: &str) -> Result<Point<u32>, Unpoint
       }
       Err(_not_answering_yet) => None,
     })
-  });
+  }));
 
   let screens = console_onscreen::screens()?;
   let Ok(drawn) = console_onscreen::layer_state(&screens, namespace);
@@ -257,12 +249,12 @@ fn in_the_surface(at: Point<u32>, namespace: &str) -> Result<Point<u32>, Unpoint
 struct Pointer {
   device: pointer::Pointer,
   room: Size<u32>,
-  since: Instant,
+  since: Duration,
 }
 
 impl Pointer {
-  fn new() -> Result<Pointer, Unpointed> {
-    let device = pointer::Pointer::connect()?;
+  fn new(clock: &impl Clock) -> Result<Pointer, Unpointed> {
+    let device = console_wayland::LocalWayland::run(pointer::Pointer::connect())?;
     let Ok(logical_size) = device.logical_size();
     let room = match logical_size {
       Some(room) => room,
@@ -274,76 +266,56 @@ impl Pointer {
       }
     };
 
+    let Ok(since) = clock.elapsed();
     Ok(Pointer {
       device,
       room,
-      since: Instant::now(),
+      since,
     })
   }
 
-  fn now(&self) -> Result<u32, Never> {
-    fitted(self.since.elapsed().as_millis())
+  fn now(&self, clock: &impl Clock) -> Result<u32, Never> {
+    let Ok(elapsed) = clock.elapsed();
+    fitted(elapsed.saturating_sub(self.since).as_millis())
   }
 
-  fn to(&self, at: Point<u32>) -> Result<(), Unpointed> {
-    let Ok(now) = self.now();
+  fn to(&self, at: Point<u32>, clock: &impl Clock) -> Result<(), Unpointed> {
+    let Ok(now) = self.now(clock);
 
     self.device.move_to(now, at, self.room)?;
     Ok(())
   }
 
-  fn click(&self) -> Result<(), Unpointed> {
-    self.button(Button::Pressed)?;
+  fn click(&self, clock: &mut impl Clock) -> Result<(), Unpointed> {
+    self.button(Button::Pressed, clock)?;
+    let Ok(()) = clock.pause(PRESSED);
 
-    #[cfg_attr(
-      dylint_lib = "explicit021_no_sleeping",
-      allow(
-        explicit021_no_sleeping,
-        reason = "a click is a press and a release with a person-shaped gap between them; released in the same frame it is a press nothing downstream counts"
-      )
-    )]
-    std::thread::sleep(PRESSED);
-
-    self.button(Button::Released)
+    self.button(Button::Released, clock)
   }
 
-  fn button(&self, state: Button) -> Result<(), Unpointed> {
-    let Ok(now) = self.now();
+  fn button(&self, state: Button, clock: &impl Clock) -> Result<(), Unpointed> {
+    let Ok(now) = self.now(clock);
 
     self.device.button(now, state)?;
     Ok(())
   }
 
-  fn drag(&self, through: &[Point<u32>]) -> Result<(), Unpointed> {
-    self.button(Button::Pressed)?;
+  fn drag(&self, through: &[Point<u32>], clock: &mut impl Clock) -> Result<(), Unpointed> {
+    self.button(Button::Pressed, clock)?;
 
     for place in through {
-      #[cfg_attr(
-        dylint_lib = "explicit021_no_sleeping",
-        allow(
-          explicit021_no_sleeping,
-          reason = "a line is drawn at a hand's pace: every place is a motion of its own, in a frame of its own, and motions written in one frame arrive as one jump"
-        )
-      )]
-      std::thread::sleep(STEP);
+      let Ok(()) = clock.pause(STEP);
 
-      self.to(*place)?;
+      self.to(*place, clock)?;
     }
 
-    #[cfg_attr(
-      dylint_lib = "explicit021_no_sleeping",
-      allow(
-        explicit021_no_sleeping,
-        reason = "the last place is reached before the button lets go, and released in the same frame as the motion the lift would land before the place did"
-      )
-    )]
-    std::thread::sleep(PRESSED);
+    let Ok(()) = clock.pause(PRESSED);
 
-    self.button(Button::Released)
+    self.button(Button::Released, clock)
   }
 
-  fn scroll(&self, notches: i32) -> Result<(), Unpointed> {
-    let Ok(now) = self.now();
+  fn scroll(&self, notches: i32, clock: &impl Clock) -> Result<(), Unpointed> {
+    let Ok(now) = self.now(clock);
     self.device.scroll(
       now,
       pointer::ScrollMotion {

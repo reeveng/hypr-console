@@ -95,3 +95,20 @@ fn counted(held: &[u8]) -> Vec<u8> {
 fn measured_box(held: &Box<[u8]>) -> Vec<u8> {
     vec![0; held.len()]
 }
+
+#[allow(dead_code)]
+fn stream_limits(read: impl std::io::Read, declared: u64, count: usize) {
+    const MAX_REPLY_BYTES: u64 = 65_536;
+
+    let _ = [1, 2, 3].into_iter().take(count);
+
+    //~v WARN EXPLICIT088_NO_ARRIVING_LENGTH
+    let _ = read.take(declared);
+    //~v WARN EXPLICIT088_NO_ARRIVING_LENGTH
+    let _ = std::io::Read::take(std::io::empty(), declared);
+
+    let mut bounded = std::io::Read::take(std::io::empty(), declared.min(MAX_REPLY_BYTES));
+    //~v WARN EXPLICIT088_NO_ARRIVING_LENGTH
+    bounded.set_limit(declared);
+    bounded.set_limit(MAX_REPLY_BYTES);
+}

@@ -3,10 +3,14 @@
 use std::ffi::OsString;
 use std::io;
 use std::path::Path;
-use std::process::{ExitCode, Stdio};
+use std::process::{Command, ExitCode, ExitStatus, Output, Stdio};
 
+use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::{Installed, Program, installed};
+use console_core_never::Never;
 use console_notifications::delivery::{Action, Options};
+use console_operating_system_linux::{Effect, screen_capture};
+use console_program_lifetime::{capture_output, wait_for_exit};
 
 const SEND_KEY: &str = "send";
 const SEND: Action<'static> = Action {
@@ -14,10 +18,35 @@ const SEND: Action<'static> = Action {
   label: "Send to device",
 };
 
+trait ScreenshotSharing {
+  fn available(&mut self, device: Program) -> Result<Installed, Never>;
+
+  fn capture(&mut self, command: &mut Command) -> io::Result<Output>;
+
+  fn wait(&mut self, command: &mut Command) -> io::Result<ExitStatus>;
+}
+
+struct LocalSharing;
+
+impl ScreenshotSharing for LocalSharing {
+  fn available(&mut self, device: Program) -> Result<Installed, Never> {
+    let Ok(named) = device.name();
+    LocalPrograms::run(installed(named))
+  }
+
+  fn capture(&mut self, command: &mut Command) -> io::Result<Output> {
+    capture_output().run(command)
+  }
+
+  fn wait(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
+    wait_for_exit().run(command)
+  }
+}
+
 fn main() -> ExitCode {
   let arguments: Vec<_> = std::env::args_os().skip(1).collect();
 
-  match run(&arguments) {
+  match run(&arguments).run(&mut (screen_capture::Local, LocalSharing)) {
     Ok(()) => ExitCode::SUCCESS,
     Err(fault) => {
       console_core_logging::error!("console-screenshot: {fault}");
@@ -26,16 +55,22 @@ fn main() -> ExitCode {
   }
 }
 
-fn run(arguments: &[OsString]) -> io::Result<()> {
-  match arguments {
-    [] => capture(),
+#[must_use]
+fn run<Capture: screen_capture::Service, Sharing: ScreenshotSharing>(
+  arguments: &[OsString],
+) -> impl Effect<(), io::Error, (Capture, Sharing)> {
+  move |(capture_service, sharing): &mut (Capture, Sharing)| match arguments {
+    [] => capture(capture_service),
     [notice, path] => match notice.to_str() {
-      Some("--notice-copied") => {
-        announce(Path::new(path), "Screenshot saved and copied to clipboard")
-      }
+      Some("--notice-copied") => announce(
+        Path::new(path),
+        "Screenshot saved and copied to clipboard",
+        sharing,
+      ),
       Some("--notice-saved") => announce(
         Path::new(path),
         "Screenshot saved to Pictures. Clipboard unavailable.",
+        sharing,
       ),
       Some(_) | None => Err(io::Error::other("invalid screenshot notice")),
     },
@@ -43,11 +78,11 @@ fn run(arguments: &[OsString]) -> io::Result<()> {
   }
 }
 
-fn capture() -> io::Result<()> {
-  let shot = console_application_camera::screenshot(None)?;
+fn capture(service: &mut impl screen_capture::Service) -> io::Result<()> {
+  let shot = screen_capture::screenshot(None).run(service)?;
   println!("{}", shot.path.display());
 
-  match shot.announce() {
+  match shot.announce().run(service) {
     Ok(()) => {}
     Err(fault) => console_core_logging::warn!("couldn’t announce screenshot: {fault}"),
   }
@@ -55,9 +90,8 @@ fn capture() -> io::Result<()> {
   Ok(())
 }
 
-fn announce(path: &Path, message: &str) -> io::Result<()> {
-  let Ok(program) = Program::LocalSend.name();
-  let Ok(installed) = installed(program);
+fn announce(path: &Path, message: &str, sharing: &mut impl ScreenshotSharing) -> io::Result<()> {
+  let Ok(installed) = sharing.available(Program::LocalSend);
   let action = match (path.is_absolute(), path.to_str(), installed) {
     (true, Some(_), Installed::Yes) => Some(SEND),
     _ => None,
@@ -71,7 +105,7 @@ fn announce(path: &Path, message: &str) -> io::Result<()> {
     Some(offered) => options.action_command(message, offered),
     None => options.command(message, None),
   };
-  let answer = notice.stdin(Stdio::null()).output()?;
+  let answer = sharing.capture(notice.stdin(Stdio::null()))?;
 
   match answer.status.success().then_some(()) {
     Some(()) => {}
@@ -86,15 +120,15 @@ fn announce(path: &Path, message: &str) -> io::Result<()> {
   let selected = std::str::from_utf8(&answer.stdout).map_err(io::Error::other)?;
 
   match (action, selected.trim()) {
-    (Some(_), SEND_KEY) => share(path),
+    (Some(_), SEND_KEY) => share(path, sharing),
     (Some(_) | None, _) => Ok(()),
   }
 }
 
-fn share(path: &Path) -> io::Result<()> {
+fn share(path: &Path, sharing: &mut impl ScreenshotSharing) -> io::Result<()> {
   let Ok(program) = Program::LocalSend.name();
   let Ok(mut service) = Program::SystemdRun.command();
-  let status = service
+  service
     .args([
       "--user",
       "--quiet",
@@ -103,14 +137,14 @@ fn share(path: &Path) -> io::Result<()> {
       "--",
       program,
     ])
-    .arg(path)
-    .status()?;
+    .arg(path);
+  let status = sharing.wait(&mut service)?;
 
   match status.success().then_some(()) {
     Some(()) => Ok(()),
     None => {
       let Ok(mut failed) = Options::default().command("Could not open LocalSend", None);
-      let _posted = failed.status();
+      let _posted = sharing.wait(&mut failed);
       Err(io::Error::other(format!(
         "LocalSend launch exited with {status}"
       )))

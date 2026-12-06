@@ -24,9 +24,9 @@ pub enum CornerOrder {
 
 impl From<bool> for CornerOrder {
   fn from(in_order: bool) -> Self {
-    match in_order.then_some(()) {
-      Some(()) => Self::InOrder,
-      None => Self::OutOfOrder,
+    match in_order {
+      true => Self::InOrder,
+      false => Self::OutOfOrder,
     }
   }
 }

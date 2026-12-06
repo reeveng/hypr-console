@@ -2,12 +2,15 @@
 
 use std::ffi::OsStr;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{ScopedFile, Unwritten};
+use console_core_atomic_writes::{LocalFiles, ScopedFile, Unwritten};
 use console_core_never::Never;
 use console_core_places::Base;
+use console_core_places::LocalPlaces;
 use console_program_runtime::configuration::{Error, File};
+
+use crate::Effect;
 
 pub struct ConfigurationFile(ScopedFile);
 
@@ -16,37 +19,62 @@ pub struct RecordLocation<'a> {
   pub record: &'a str,
 }
 
-pub fn for_user(location: RecordLocation<'_>) -> Result<ConfigurationFile, Error> {
-  let Ok(root) = Base::Configuration.ours();
-  let directory = root.ok_or(Error::Unavailable)?;
-  let application = Leaf::new(location.application)?;
-  let record = Leaf::new(location.record)?;
+pub trait Store {
+  type Record: File;
 
-  ConfigurationFile::open(&directory.join(application).join(record))
+  fn user_root(&mut self) -> Result<Option<PathBuf>, Never>;
+
+  fn open(&mut self, at: &Path) -> Result<Self::Record, Error>;
 }
 
-impl ConfigurationFile {
-  pub fn open(at: &Path) -> Result<Self, Error> {
-    ScopedFile::open(at).map(Self).map_err(|fault| {
-      let Ok(mapped) = map_io(fault.kind());
-      mapped
-    })
+pub struct UserStore;
+
+#[must_use]
+pub fn for_user<SettingsStore: Store>(
+  location: RecordLocation<'_>,
+) -> impl Effect<SettingsStore::Record, Error, SettingsStore> {
+  move |store: &mut SettingsStore| {
+    let Ok(root) = store.user_root();
+    let directory = root.ok_or(Error::Unavailable)?;
+    let application = Leaf::new(location.application)?;
+    let record = Leaf::new(location.record)?;
+
+    store.open(&directory.join(application).join(record))
+  }
+}
+
+impl Store for UserStore {
+  type Record = ConfigurationFile;
+
+  fn user_root(&mut self) -> Result<Option<PathBuf>, Never> {
+    LocalPlaces::run(Base::Configuration.ours())
+  }
+
+  fn open(&mut self, at: &Path) -> Result<Self::Record, Error> {
+    LocalFiles::run(ScopedFile::open(at))
+      .map(ConfigurationFile)
+      .map_err(|fault| {
+        let Ok(mapped) = map_io(fault.kind());
+        mapped
+      })
   }
 }
 
 impl File for ConfigurationFile {
   fn read<const N: usize>(&mut self) -> Result<Option<[u8; N]>, Error> {
-    self.0.read().map_err(|fault| {
+    ScopedFile::read().run(&mut self.0).map_err(|fault| {
       let Ok(mapped) = map_io(fault.kind());
       mapped
     })
   }
 
   fn replace(&mut self, bytes: &[u8]) -> Result<(), Error> {
-    self.0.replace(bytes).map_err(|fault| {
-      let Ok(mapped) = map_write(&fault);
-      mapped
-    })
+    ScopedFile::replace(bytes)
+      .run(&mut self.0)
+      .map_err(|fault| {
+        let Ok(mapped) = map_write(&fault);
+        mapped
+      })
   }
 }
 

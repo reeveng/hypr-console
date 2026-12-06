@@ -1,5 +1,6 @@
 //! Provision the package's system Nix daemon during Console installation.
 
+use console_core_atomic_writes::LocalFiles;
 use std::fs::{self, Metadata};
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
@@ -48,7 +49,8 @@ pub fn run() -> Result<(), Unapplied> {
   checked(Program::SystemdSysusers, &[DAEMON_SETUP])?;
   checked(Program::SystemdTmpfiles, &["--create", DAEMON_SETUP])?;
   checked(Program::Systemctl, &["--system", "enable", "--now", SOCKET])?;
-  console_package_manager_nix::check_daemon_store().map_err(|fault| Unapplied::NixSetup {
+  console_package_manager_nix::LocalNix::run(console_package_manager_nix::check_daemon_store())
+    .map_err(|fault| Unapplied::NixSetup {
     command: String::from("nix --store daemon store info"),
     diagnostic: fault.to_string(),
   })?;
@@ -110,12 +112,12 @@ fn protection(metadata: &Metadata, kind: StatePath) -> Result<Protection, Never>
 }
 
 fn configure_features(at: &Path) -> Result<(), Unapplied> {
-  let existing = console_core_atomic_writes::read_text(at);
+  let existing = LocalFiles::run(console_core_atomic_writes::read_text(at));
   let text = existing.map_err(|fault| Unapplied::Read(at.to_path_buf(), fault))?;
   let Ok(replacement) = with_features(&text);
 
   match replacement {
-    Some(updated) => console_core_atomic_writes::whole(at, updated.as_bytes())
+    Some(updated) => LocalFiles::run(console_core_atomic_writes::whole(at, updated.as_bytes()))
       .map_err(|fault| Unapplied::Saving(at.display().to_string(), fault)),
     None => Ok(()),
   }
@@ -139,7 +141,7 @@ fn with_features(text: &str) -> Result<Option<String>, Never> {
 
 fn checked(program: Program, arguments: &[&str]) -> Result<(), Unapplied> {
   let Ok(mut command) = program.command();
-  let Ok(output) = machine::capture(command.args(arguments));
+  let Ok(output) = machine::LocalCommands::run(machine::capture(command.args(arguments)));
 
   match output.ran {
     Ran::Fine => Ok(()),

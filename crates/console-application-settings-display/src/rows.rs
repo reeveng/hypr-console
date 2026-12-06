@@ -3,12 +3,12 @@ use crate::size::{EVERY, Size};
 use crate::turning::{self, Turn};
 use console_application_settings_controls::level::{Muted, slider};
 use console_application_settings_controls::rows::{
-  OFF, ON, Offered, choices, one_of_with, picking_among, turned_by,
+  OFF, ON, Offered, one_of_with, picking_among, turned_by,
 };
 use console_application_settings_controls::words::Word;
 use console_core_controls::Switch;
 use console_core_internal_programs::InternalProgram;
-use console_core_localization::text;
+use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
 use console_home_screen::shape::Shape;
 use console_night_light::NightShift;
@@ -16,7 +16,7 @@ use console_panel_user_interface::page::{Aside, Level, Row, YET};
 use console_program_contract::Command;
 
 pub fn following(following: Following) -> Result<Row, Never> {
-  let Ok(follow_the_room) = text(&Word::AutoBrightness);
+  let Ok(follow_the_room) = LocalLocale::run(text(&Word::AutoBrightness));
 
   let state = match following {
     Following::Yes => Switch::On,
@@ -29,14 +29,14 @@ pub fn following(following: Following) -> Result<Row, Never> {
 }
 
 pub fn warmth(warm: NightShift) -> Result<Row, Never> {
-  let Ok(night_colors) = text(&Word::NightShift);
+  let Ok(night_colors) = LocalLocale::run(text(&Word::NightShift));
 
   let chosen = match warm {
     NightShift::Off => 0,
     NightShift::Scheduled => 1,
     NightShift::On => 2,
   };
-  let Ok(scheduled) = text(&Word::Scheduled);
+  let Ok(scheduled) = LocalLocale::run(text(&Word::Scheduled));
   let offered = [(OFF, "off"), (&scheduled, "scheduled"), (ON, "on")]
     .into_iter()
     .map(|(said, word)| {
@@ -56,72 +56,17 @@ pub fn warmth(warm: NightShift) -> Result<Row, Never> {
   )
 }
 
-pub fn home_rows(
-  shape: Shape,
-  across: Level,
-  down: Level,
-  sized: Level,
-) -> Result<Vec<Row>, Never> {
-  let Ok(the_home_screen) = text(&Word::HomeScreen);
+pub fn home_rows(shape: Shape, across: Level, down: Level) -> Result<Vec<Row>, Never> {
+  let Ok(the_home_screen) = LocalLocale::run(text(&Word::HomeScreen));
   let Ok(naming) = Row::naming(&the_home_screen, Aside(""));
-  let Ok(applications_across) = text(&Word::Columns);
+  let Ok(applications_across) = LocalLocale::run(text(&Word::Columns));
   let Ok(columns) = Row::text(&applications_across, Aside(&shape.columns.to_string()));
   let Ok(columns_2) = columns.with_level(across);
-  let Ok(applications_down) = text(&Word::Rows);
+  let Ok(applications_down) = LocalLocale::run(text(&Word::Rows));
   let Ok(down_row) = Row::text(&applications_down, Aside(&shape.rows.to_string()));
   let Ok(down_row_2) = down_row.with_level(down);
-  let Ok(how_big_they_are) = text(&Word::IconSize);
-  let Ok(big) = icon_sizes(&how_big_they_are, shape.size, sized);
 
-  Ok(vec![naming, columns_2, down_row_2, big])
-}
-
-fn icon_sizes(
-  says: &str,
-  now: console_home_screen::shape::Size,
-  sized: Level,
-) -> Result<Row, Never> {
-  let every = console_home_screen::shape::EVERY;
-  let said: Vec<String> = every
-    .iter()
-    .map(|size| {
-      let Ok(word) = word_of_home_size(*size);
-      let Ok(said) = text(&word);
-
-      said
-    })
-    .collect();
-
-  match every.iter().position(|size| *size == now) {
-    Some(at) => {
-      let Ok(chosen) = console_core_number_conversion::fitted::<_, u32>(at);
-      let Ok(from) = console_core_number_conversion::fitted::<u32, i32>(chosen);
-      let Ok(control) = choices(said, chosen, move |_showing, which| {
-        let Ok(to) = console_core_number_conversion::fitted::<u32, i32>(which);
-
-        sized(to.saturating_sub(from));
-      });
-
-      Row::picking(says, control)
-    }
-    None => {
-      let Ok(word) = word_of_home_size(now);
-      let Ok(words) = text(&word);
-      let Ok(row) = Row::text(says, Aside(&words));
-
-      row.with_level(sized)
-    }
-  }
-}
-
-fn word_of_home_size(size: console_home_screen::shape::Size) -> Result<Word, Never> {
-  Ok(match size {
-    console_home_screen::shape::Size::Tiny => Word::SizeSmallest,
-    console_home_screen::shape::Size::Smaller => Word::SizeSmaller,
-    console_home_screen::shape::Size::Normal => Word::SizeDefault,
-    console_home_screen::shape::Size::Bigger => Word::SizeLarger,
-    console_home_screen::shape::Size::Huge => Word::SizeLargest,
-  })
+  Ok(vec![naming, columns_2, down_row_2])
 }
 
 pub fn screen_rows(
@@ -136,7 +81,7 @@ pub fn screen_rows(
     Some(level) => console_application_settings_controls::level::said(level, Muted::No)?,
     None => YET.to_string(),
   };
-  let Ok(screen_brightness) = text(&Word::Brightness);
+  let Ok(screen_brightness) = LocalLocale::run(text(&Word::Brightness));
   let Ok(bright) = Row::text(&screen_brightness, Aside(&level));
   let Ok(bright_2) = bright.with_level(dim);
 
@@ -186,14 +131,14 @@ fn screen_scale_rows(scale: ScreenScale<'_>) -> Result<Vec<Row>, Never> {
     Some(output) => Command::internal(InternalProgram::Scale, &["--output", output, written]),
     None => Command::internal(InternalProgram::Scale, &[written]),
   };
-  let Ok(zoom) = text(&Word::DisplayZoom);
+  let Ok(zoom) = LocalLocale::run(text(&Word::DisplayZoom));
   let task = crate::display::rows::display_task;
   let Ok(mut rows) = one_of_with(
     &zoom,
     (&EVERY, scale.zoom),
     |size| {
       let Ok(word) = word_of_size(size);
-      let Ok(said) = text(&word);
+      let Ok(said) = LocalLocale::run(text(&word));
       let Ok(written) = size.written();
       let Ok(runs) = command(written);
 
@@ -202,13 +147,13 @@ fn screen_scale_rows(scale: ScreenScale<'_>) -> Result<Vec<Row>, Never> {
     task,
   );
 
-  let Ok(which_way_up) = text(&Word::Rotation);
+  let Ok(which_way_up) = LocalLocale::run(text(&Word::Rotation));
   let Ok(ways) = one_of_with(
     &which_way_up,
     (&turning::EVERY, scale.turn),
     |turn| {
       let Ok(word) = word_of_turn(turn);
-      let Ok(said) = text(&word);
+      let Ok(said) = LocalLocale::run(text(&word));
       let Ok(written) = turn.written();
       let Ok(runs) = command(written);
 

@@ -13,7 +13,7 @@
 //! Both forms identify a timer by its name and interval. A duplicate preserves
 //! the active registration. Unsubscribing either form removes it.
 
-use std::time::Duration;
+use core::time::Duration;
 
 use console_core_never::Never;
 

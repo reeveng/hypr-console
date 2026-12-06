@@ -160,9 +160,9 @@ enum UserTypeField {
 
 impl From<bool> for UserTypeField {
   fn from(present: bool) -> Self {
-    match bool::then_some(present, ()) {
-      Some(()) => Self::Present,
-      None => Self::Absent,
+    match present {
+      true => Self::Present,
+      false => Self::Absent,
     }
   }
 }
@@ -257,9 +257,9 @@ enum TrailingData {
 
 impl From<bool> for TrailingData {
   fn from(padding: bool) -> Self {
-    match bool::then_some(padding, ()) {
-      Some(()) => Self::Padding,
-      None => Self::Malformed,
+    match padding {
+      true => Self::Padding,
+      false => Self::Malformed,
     }
   }
 }

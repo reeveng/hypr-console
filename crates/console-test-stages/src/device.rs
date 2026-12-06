@@ -56,6 +56,7 @@ use console_compositor::{Query, Request};
 use console_core_external_programs::{Program, shell};
 use console_core_internal_programs::InternalProgram;
 use console_core_number_conversion::fitted;
+use console_core_time::monotonic_time;
 
 pub fn shell_quote(word: &str) -> Result<String, console_core_never::Never> {
   shell::quote(word)
@@ -73,6 +74,7 @@ use console_input_gamepad::profile::{Kind, Profile};
 use console_input_gamepad::router::every_profile;
 use console_input_gamepad::vocabulary;
 use console_session::reaching::{self, Whom};
+use console_waiting::clock::SystemMonotonicClock;
 
 use crate::Error;
 use crate::checking::{CheckResult, cannot, failed, less_than, more_than};
@@ -94,11 +96,11 @@ pub fn comm(named: &str) -> Result<&str, Never> {
 }
 
 pub fn host() -> Result<String, Error> {
-  let said = console_device_name::device()?;
+  let said = console_device_name::LocalDeviceName::run(console_device_name::device())?;
 
-  match ::core::primitive::bool::then_some(said.trim().is_empty(), ()) {
-    ::core::option::Option::Some(()) => Err(Error::Hostless),
-    ::core::option::Option::None => Ok(said),
+  match said.trim().as_bytes() {
+    [] => Err(Error::Hostless),
+    [_, ..] => Ok(said),
   }
 }
 
@@ -268,9 +270,9 @@ fn menus_up(seen: &mut Device) -> Result<Ready, Never> {
   let Ok(menus) = seen.menus();
 
   Ok(
-    match ::core::primitive::bool::then_some(menus.is_empty(), ()) {
-      ::core::option::Option::Some(()) => Ready::NotYet,
-      ::core::option::Option::None => Ready::Yes,
+    match menus.len() {
+      0 => Ready::NotYet,
+      1.. => Ready::Yes,
     },
   )
 }
@@ -347,7 +349,7 @@ fn volume_in(said: &str) -> Result<Level, Never> {
 impl<'watch> Device<'watch> {
   pub fn new(host: &str, dry_run: DryRun) -> Result<Self, Error> {
     let Ok(root) = crate::root();
-    let profiles = every_profile(&root)?;
+    let profiles = console_input_gamepad::profile::LocalFiles::run(every_profile(&root))?;
 
     Ok(Device {
       host: host.to_string(),
@@ -386,9 +388,9 @@ impl<'watch> Device<'watch> {
       )
     )]
     let told = match std::env::var("CONSOLE_USER") {
-      Ok(said) => match ::core::primitive::bool::then_some(said.trim().is_empty(), ()) {
-        ::core::option::Option::Some(()) => None,
-        ::core::option::Option::None => Some(said.trim().to_string()),
+      Ok(said) => match said.trim().as_bytes() {
+        [] => None,
+        [_, ..] => Some(said.trim().to_string()),
       },
       Err(_unset) => None,
     };
@@ -419,9 +421,9 @@ impl<'watch> Device<'watch> {
       }
     };
 
-    let said = match ::core::primitive::bool::then_some(discovered.trim().is_empty(), ()) {
-      ::core::option::Option::Some(()) => console_manifest_migrations::USER.to_string(),
-      ::core::option::Option::None => discovered.trim().to_string(),
+    let said = match discovered.trim().as_bytes() {
+      [] => console_manifest_migrations::USER.to_string(),
+      [_, ..] => discovered.trim().to_string(),
     };
 
     self.whom = Some(said.clone());
@@ -453,7 +455,11 @@ impl<'watch> Device<'watch> {
     let Ok(held) = crate::watching::lock(watching);
 
     match held {
-      Some(mut acquired) => acquired.tick(),
+      Some(mut acquired) => {
+        let Ok(now) = SystemMonotonicClock::run(monotonic_time());
+
+        acquired.tick(now)
+      }
       None => Ok(None),
     }
   }
@@ -499,9 +505,11 @@ impl<'watch> Device<'watch> {
     }
 
     let Ok(mut asking) = Program::Ssh.command();
-    let output = asking
-      .args(["-o", "BatchMode=yes", "--", &self.host, recorded.script])
-      .output()?;
+    let output = console_program_lifetime::Effect::run(
+      console_program_lifetime::capture_output(),
+      asking
+        .args(["-o", "BatchMode=yes", "--", &self.host, recorded.script]),
+    )?;
     let Ok(complained) = self.ssh_text(&output.stderr, "stderr");
     let Ok(links) = logins(complained);
 
@@ -546,9 +554,9 @@ impl<'watch> Device<'watch> {
     let Ok(stdout) = self.ssh_text(&output.stdout, "stdout");
     let Ok(stderr) = self.ssh_text(&output.stderr, "stderr");
 
-    match ::core::primitive::bool::then_some(output.status.success(), ()) {
-      ::core::option::Option::Some(()) => Ok(stdout.trim().to_owned()),
-      ::core::option::Option::None => Err(Error::RemoteCommand {
+    match output.status.code() {
+      Some(0) => Ok(stdout.trim().to_owned()),
+      Some(_) | None => Err(Error::RemoteCommand {
         host: self.host.clone(),
         command: match arguments.first().copied() {
           ::core::option::Option::Some(present) => present,
@@ -1601,10 +1609,12 @@ impl<'watch> Device<'watch> {
 
   fn fetch_picture(&mut self, shot: &std::path::Path) -> Result<(), Never> {
     let Ok(mut fetching) = Program::Scp.command();
-    let fetched = fetching
-      .args(["-q", &format!("{}:/tmp/console-check.png", self.host)])
-      .arg(shot)
-      .status();
+    let fetched = console_program_lifetime::Effect::run(
+      console_program_lifetime::wait_for_exit(),
+      fetching
+        .args(["-q", &format!("{}:/tmp/console-check.png", self.host)])
+        .arg(shot),
+    );
     let Ok(_) = self.ssh("rm -f /tmp/console-check.png");
 
     match fetched {
@@ -1646,7 +1656,10 @@ impl<'watch> Device<'watch> {
           Outcome::RanOut => return Err(Error::DeviceWroteNoPicture),
         }
 
-        let here = console_core_temporary_directories::fresh("shot").map_err(Error::Scratch)?;
+        let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
+          console_core_temporary_directories::fresh("shot"),
+        )
+        .map_err(Error::Scratch)?;
         let shot = here.join("screen.png");
         let Ok(()) = self.fetch_picture(&shot);
 
@@ -1763,9 +1776,9 @@ impl<'watch> Device<'watch> {
     for _ in 0..3 {
       let Ok(menus) = self.menus();
 
-      match ::core::primitive::bool::then_some(menus.is_empty(), ()) {
-        ::core::option::Option::Some(()) => break,
-        ::core::option::Option::None => {}
+      match menus.len() {
+        0 => break,
+        1.. => {}
       }
 
       let Ok(()) = self.press("b");
@@ -1909,7 +1922,9 @@ mod tests {
   fn the_pieces_asked_about_are_the_ones_the_manifest_enables()
   -> Result<(), Box<dyn std::error::Error>> {
     let Ok(root) = root();
-    let held = std::fs::read_to_string(root.join("desktop.conf"))?;
+    let held = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(root.join("desktop.conf")),
+    )?;
 
     let Ok(services) = console_core_initialization_files::lines(
       &held,
@@ -2057,7 +2072,7 @@ mod tests {
   #[test]
   fn a_button_is_sent_as_what_the_loaded_profile_makes_of_it() -> Result<(), Box<dyn Error>> {
     let Ok(root) = root();
-    let profiles = every_profile(&root)?;
+    let profiles = console_input_gamepad::profile::LocalFiles::run(every_profile(&root))?;
     assert_eq!(
       capability_under(profiles.get("router"), "right-paddle-top"),
       Ok(Some("Keyboard:KeyF15".to_string()))
@@ -2069,7 +2084,7 @@ mod tests {
   #[test]
   fn a_button_that_means_nothing_in_a_picker_is_still_sent() -> Result<(), Box<dyn Error>> {
     let Ok(root) = root();
-    let profiles = every_profile(&root)?;
+    let profiles = console_input_gamepad::profile::LocalFiles::run(every_profile(&root))?;
     assert_eq!(
       capability_under(profiles.get("router"), "view"),
       Ok(Some("Gamepad:Button:Select".to_string()))
@@ -2081,7 +2096,7 @@ mod tests {
   #[test]
   fn a_button_a_profile_says_nothing_about_is_sent_as_itself() -> Result<(), Box<dyn Error>> {
     let Ok(root) = root();
-    let profiles = every_profile(&root)?;
+    let profiles = console_input_gamepad::profile::LocalFiles::run(every_profile(&root))?;
     assert_eq!(
       capability_under(profiles.get("game"), "a"),
       Ok(Some("Gamepad:Button:South".to_string()))

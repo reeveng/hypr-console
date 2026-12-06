@@ -115,9 +115,9 @@ fn close(out: &mut String, run: &str, color: Option<(u8, u8, u8)>) -> Result<(),
     None => return Ok(()),
   };
 
-  match ::core::primitive::bool::then_some(run.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match run.len() {
+    0 => {}
+    1.. => {
       out.push_str(&format!(
         "<span foreground=\"#{red:02x}{green:02x}{blue:02x}\">{run}</span>"
       ));
@@ -158,15 +158,18 @@ pub fn luminance((red, green, blue): (u8, u8, u8)) -> Result<u8, Never> {
 pub fn read(path: &Path, rows: u32) -> Result<Option<Cover>, Never> {
   let grid = Grid::of(rows)?;
 
-  let Ok(cores) = console_operating_system_linux::cpu::cores();
-  let read = console_pictures::square(
+  let Ok(cores) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::cpu::cores(),
+    &mut console_operating_system_linux::cpu::LocalTopology,
+  );
+  let read = console_pictures::LocalPictureSources::run(console_pictures::square(
     cores,
     path,
     Size {
       width: grid.columns,
       height: grid.rows,
     },
-  );
+  ));
 
   let picture = match read {
     Ok(Some(picture)) => picture,

@@ -6,11 +6,13 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-concurrency.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-atomic-writes.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
+console-core-parallel-execution.workspace = true
 console-core-state-machine.workspace = true
 
 [dev-dependencies]

@@ -1,6 +1,6 @@
 //! The [gasp](https://learn.microsoft.com/en-us/typography/opentype/spec/gasp) table
 
-include!("../../generated/generated_gasp.rs");
+include!("../../../../generated/console-core-font-reading/generated_gasp.rs");
 
 #[cfg(test)]
 mod tests {

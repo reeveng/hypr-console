@@ -50,9 +50,9 @@ enum Transparency {
 
 impl From<bool> for Transparency {
   fn from(possible: bool) -> Self {
-    match bool::then_some(possible, ()) {
-      Some(()) => Self::Possible,
-      None => Self::Opaque,
+    match possible {
+      true => Self::Possible,
+      false => Self::Opaque,
     }
   }
 }
@@ -73,9 +73,9 @@ enum AlphaLayout {
 
 impl From<bool> for AlphaLayout {
   fn from(separate: bool) -> Self {
-    match bool::then_some(separate, ()) {
-      Some(()) => Self::SeparateMask,
-      None => Self::Inline,
+    match separate {
+      true => Self::SeparateMask,
+      false => Self::Inline,
     }
   }
 }
@@ -94,9 +94,9 @@ enum Resampling {
 
 impl From<bool> for Resampling {
   fn from(downsample: bool) -> Self {
-    match bool::then_some(downsample, ()) {
-      Some(()) => Self::Downsample,
-      None => Self::Original,
+    match downsample {
+      true => Self::Downsample,
+      false => Self::Original,
     }
   }
 }
@@ -108,9 +108,9 @@ enum Compositing {
 
 impl From<bool> for Compositing {
   fn from(layered: bool) -> Self {
-    match bool::then_some(layered, ()) {
-      Some(()) => Self::Layered,
-      None => Self::Direct,
+    match layered {
+      true => Self::Layered,
+      false => Self::Direct,
     }
   }
 }

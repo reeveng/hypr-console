@@ -24,6 +24,7 @@
 //! On a machine that has never applied, historical sweeps are remembered and
 //! setup migrations wait for the first installation to finish.
 
+use console_core_atomic_writes::LocalFiles;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -43,14 +44,16 @@ use crate::unapplied::Unapplied;
 pub fn attic() -> Result<PathBuf, Unapplied> {
   let Ok(date) = Program::Date.name();
 
-  let said = Command::new(date)
-    .args(["+%Y%m%d-%H%M%S"])
-    .output()
+  let said = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    Command::new(date)
+      .args(["+%Y%m%d-%H%M%S"]),
+  )
     .map_err(Unapplied::WhatTimeItIs)?;
 
-  match ::core::primitive::bool::then_some(said.status.success(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match said.status.code() {
+    Some(0) => {}
+    Some(_) | None => {
       return Err(Unapplied::WhatTimeItIs(std::io::Error::other(format!(
         "date exited with {}",
         said.status
@@ -88,9 +91,9 @@ pub fn run(user: User<'_>, timing: Timing) -> Result<(), Unapplied> {
     Outstanding::Remember(migrations) => return remember_sweeps(Path::new(KEPT), &migrations),
   };
 
-  match ::core::primitive::bool::then_some(outstanding.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Ok(()),
-    ::core::option::Option::None => {}
+  match outstanding.len() {
+    0 => return Ok(()),
+    1.. => {}
   }
 
   let attic = attic()?;
@@ -146,7 +149,9 @@ fn carried_out(step: &Step, attic: &Path, user: User<'_>) -> Result<(), Unapplie
     }
     Step::DisableGlobally(unit) => {
       let Ok(systemctl) = Program::Systemctl.name();
-      let Ok(said) = machine::run_captured(&[systemctl, "--user", "--global", "disable", unit]);
+      let Ok(said) = machine::LocalCommands::run(machine::run_captured(&[
+        systemctl, "--user", "--global", "disable", unit,
+      ]));
 
       match said.ran {
         Ran::Fine => println!("  disabled {unit}"),
@@ -157,7 +162,7 @@ fn carried_out(step: &Step, attic: &Path, user: User<'_>) -> Result<(), Unapplie
     }
     Step::Terminate(program) => {
       let Ok(pkill) = Program::Pkill.name();
-      let Ok(said) = machine::run_captured(&[pkill, "-x", program]);
+      let Ok(said) = machine::LocalCommands::run(machine::run_captured(&[pkill, "-x", program]));
 
       match said.ran {
         Ran::Fine => println!("  ended {program}"),
@@ -167,8 +172,8 @@ fn carried_out(step: &Step, attic: &Path, user: User<'_>) -> Result<(), Unapplie
       Ok(())
     }
     Step::RemovePackage(package) => {
-      let outcome =
-        system::remove(package).map_err(|fault| Unapplied::PackageRemoval(package, fault))?;
+      let outcome = system::LocalPacman::run(system::remove(package))
+        .map_err(|fault| Unapplied::PackageRemoval(package, fault))?;
 
       match outcome {
         Removal::Removed => println!("  removed {package}"),
@@ -189,7 +194,9 @@ fn carried_out(step: &Step, attic: &Path, user: User<'_>) -> Result<(), Unapplie
 }
 
 fn remove_if_empty(on: String) -> Result<(), Unapplied> {
-  match std::fs::remove_dir(&on) {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_directory(&on),
+  ) {
     Ok(()) => {
       println!("  {on} was left empty");
 
@@ -231,12 +238,14 @@ enum Found {
 }
 
 fn probe(at: &Path) -> Result<Found, Unapplied> {
-  match std::fs::symlink_metadata(at) {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::link_metadata(at),
+  ) {
     Ok(_metadata) => Ok(Found::There),
     Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => Ok(Found::Absent),
-        ::core::option::Option::None => Err(Unapplied::Read(at.to_path_buf(), fault)),
+      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => Ok(Found::Absent),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Unapplied::Read(at.to_path_buf(), fault)),
       }
     }
   }
@@ -244,12 +253,14 @@ fn probe(at: &Path) -> Result<Found, Unapplied> {
 
 fn every_one(under: &Path, named: &str, attic: &Path) -> Result<(), Unapplied> {
   let named_file = pruning::AtticEntry::from_live(Path::new(named))?;
-  let entries = match std::fs::read_dir(under) {
+  let entries = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(under),
+  ) {
     Ok(entries) => entries,
     Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => return Ok(()),
-        ::core::option::Option::None => return Err(Unapplied::Read(under.to_path_buf(), fault)),
+      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => return Ok(()),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Unapplied::Read(under.to_path_buf(), fault)),
       }
     }
   };
@@ -262,12 +273,14 @@ fn every_one(under: &Path, named: &str, attic: &Path) -> Result<(), Unapplied> {
 }
 
 fn read(at: &Path) -> Result<Option<String>, Unapplied> {
-  match std::fs::read_to_string(at) {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(at),
+  ) {
     Ok(said) => Ok(Some(said)),
     Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => Ok(None),
-        ::core::option::Option::None => Err(Unapplied::Read(at.to_path_buf(), fault)),
+      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => Ok(None),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Unapplied::Read(at.to_path_buf(), fault)),
       }
     }
   }
@@ -287,7 +300,7 @@ fn rewritten(rewrite: &Rewrite) -> Result<(), Unapplied> {
 
   match becomes {
     Some(updated) => {
-      console_core_atomic_writes::whole(at, updated.as_bytes())?;
+      LocalFiles::run(console_core_atomic_writes::whole(at, updated.as_bytes()))?;
 
       println!("  {} now says {}", at.display(), rewrite.becomes);
 
@@ -319,15 +332,17 @@ fn copied(copy: &CopySetting, user: User<'_>) -> Result<(), Unapplied> {
   };
 
   match into_2.parent() {
-    Some(holding) => std::fs::create_dir_all(holding)
-      .map_err(|fault| Unapplied::Making(holding.to_path_buf(), fault))?,
+    Some(holding) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      holding,
+    ))
+    .map_err(|fault| Unapplied::Making(holding.to_path_buf(), fault))?,
     None => {}
   }
 
-  console_core_atomic_writes::whole(
+  LocalFiles::run(console_core_atomic_writes::whole(
     into_2,
     format!("{setting}\n", setting = setting_3).as_bytes(),
-  )?;
+  ))?;
   machine::handed_over(into_2)?;
 
   println!(
@@ -340,8 +355,10 @@ fn copied(copy: &CopySetting, user: User<'_>) -> Result<(), Unapplied> {
 }
 
 fn remember_sweeps(directory: &Path, migrations: &[Migration]) -> Result<(), Unapplied> {
-  std::fs::create_dir_all(directory)
-    .map_err(|fault| Unapplied::Directory(directory.to_path_buf(), fault))?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    directory,
+  ))
+  .map_err(|fault| Unapplied::Directory(directory.to_path_buf(), fault))?;
 
   for migration in migrations {
     let Ok(first) = migration.first_apply();
@@ -373,7 +390,9 @@ mod tests {
       .collect();
 
     assert_eq!(pending, Outstanding::Run(setup));
-    std::fs::remove_dir_all(&machine)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &machine,
+    ))?;
 
     Ok(())
   }
@@ -400,11 +419,15 @@ mod tests {
       "{} is still where it was",
       on.display()
     );
-    let archived = std::fs::metadata(attic.join(inside))?;
+    let archived = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(attic.join(inside)),
+    )?;
 
     assert!(archived.is_file(), "nothing reached the attic");
 
-    std::fs::remove_dir_all(&machine)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &machine,
+    ))?;
 
     Ok(())
   }
@@ -425,11 +448,17 @@ mod tests {
     let second = probe(&run.join("1001/console/notices.json"))?;
 
     assert_eq!((first, second), (Found::Absent, Found::Absent));
-    let notifications = std::fs::metadata(run.join("1001/console/notifications.json"))?;
+    let notifications = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(
+        run.join("1001/console/notifications.json"),
+      ),
+    )?;
 
     assert!(notifications.is_file(), "the live store went too");
 
-    std::fs::remove_dir_all(&machine)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &machine,
+    ))?;
 
     Ok(())
   }
@@ -444,7 +473,9 @@ mod tests {
       &machine.join("attic"),
     )?;
 
-    std::fs::remove_dir_all(&machine)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &machine,
+    ))?;
 
     Ok(())
   }

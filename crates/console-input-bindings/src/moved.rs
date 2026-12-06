@@ -108,9 +108,9 @@ impl Tasks {
 
   pub fn rebound(&self) -> Result<Rebound, Never> {
     Ok(
-      match ::core::primitive::bool::then_some(self.moved.is_empty(), ()) {
-        ::core::option::Option::Some(()) => Rebound::None,
-        ::core::option::Option::None => Rebound::Some,
+      match self.moved.len() {
+        0 => Rebound::None,
+        1.. => Rebound::Some,
       },
     )
   }
@@ -289,13 +289,13 @@ fn without(bound: Option<&Vec<Binding>>, off: &Binding) -> Result<Vec<Binding>, 
     None => Vec::new(),
   };
 
-  match ::core::primitive::bool::then_some(left.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match left.len() {
+    0 => {
       let nothing = Binding::unbound()?;
 
       Ok(vec![nothing])
     }
-    ::core::option::Option::None => Ok(left),
+    1.. => Ok(left),
   }
 }
 

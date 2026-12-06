@@ -11,12 +11,14 @@
 //! it was written, and tapping a row in it ran the row's job with the guide
 //! still up -- the right paddle's row put away the guide instead of the window.
 
+use console_core_places::LocalPlaces;
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
 use console_button_guide::guide::{Section, compositor_shortcuts, keyboard_sections, sections};
 use console_button_guide::printed::{COLORED, COMMAND, IDENTIFY, KEYBOARD, PLAIN, guide};
 use console_core_arguments::Presence;
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
@@ -41,7 +43,7 @@ fn read(keyboard: Presence) -> Result<Vec<Section>, Never> {
 }
 
 fn table() -> Result<Table, Never> {
-  let Ok(home) = console_core_places::home();
+  let Ok(home) = LocalPlaces::run(console_core_places::home());
 
   let at = match home {
     Some(home_2) => {
@@ -52,7 +54,7 @@ fn table() -> Result<Table, Never> {
     None => return Table::of(&Tasks::default()),
   };
 
-  let Ok(held) = console_core_atomic_writes::read(&at);
+  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at));
 
   let said = match held {
     Stored::Text(said) => said,
@@ -158,9 +160,9 @@ fn identify() -> Result<(), Unidentified> {
       println!("  {}{said}{}", ink.bold, ink.off);
     }
 
-    match ::core::primitive::bool::then_some(heard.unplugged.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match heard.unplugged.len() {
+      0 => {}
+      1.. => {
         eprintln!("console-buttons: the controller was unplugged");
 
         return Ok(Step::Halt(()));

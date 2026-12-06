@@ -23,6 +23,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
 use console_core_geometry::Point;
 
@@ -52,14 +53,14 @@ pub fn file(home: &Path, standing: console_screen::Shape) -> Result<PathBuf, Nev
 
 pub fn kept(home: &Path, standing: console_screen::Shape) -> Result<Stored, Never> {
   let Ok(at) = file(home, standing);
-  let Ok(held) = console_core_atomic_writes::read(&at);
+  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at));
 
   match held {
     Stored::Absent => {
       let Ok(other) = standing.other();
       let Ok(there) = file(home, other);
 
-      console_core_atomic_writes::read(&there)
+      LocalFiles::run(console_core_atomic_writes::read(&there))
     }
     Stored::Text(_) | Stored::Failed(_) => Ok(held),
   }
@@ -93,7 +94,7 @@ pub fn keep(
 
   let Ok(other) = standing.other();
   let Ok(there) = file(home, other);
-  let Ok(held) = console_core_atomic_writes::read(&there);
+  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&there));
 
   let theirs = match held {
     Stored::Text(said) => {
@@ -124,16 +125,16 @@ enum LayoutChange {
 
 impl From<bool> for LayoutChange {
   fn from(unchanged: bool) -> Self {
-    match bool::then_some(unchanged, ()) {
-      Some(()) => Self::Unchanged,
-      None => Self::Different,
+    match unchanged {
+      true => Self::Unchanged,
+      false => Self::Different,
     }
   }
 }
 
 fn written(at: &Path, layout: &HomeScreen) -> Result<(), Unkept> {
   let Ok(said) = layout.serialize();
-  let Ok(before) = console_core_atomic_writes::read(at);
+  let Ok(before) = LocalFiles::run(console_core_atomic_writes::read(at));
 
   match before {
     Stored::Text(text) => match LayoutChange::from(text == said) {
@@ -143,13 +144,16 @@ fn written(at: &Path, layout: &HomeScreen) -> Result<(), Unkept> {
     Stored::Absent | Stored::Failed(_) => {}
   }
 
-  console_core_atomic_writes::whole_with_folders(at, said.as_bytes())
-    .map_err(|fault| Unkept::Unwritten(at.to_path_buf(), fault))
+  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+    at,
+    said.as_bytes(),
+  ))
+  .map_err(|fault| Unkept::Unwritten(at.to_path_buf(), fault))
 }
 
 pub fn grid(home: &Path, standing: console_screen::Shape) -> Result<Shape, Unkept> {
   let Ok(at) = shape::at(home, standing);
-  let Ok(held) = console_core_atomic_writes::read(&at);
+  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at));
 
   match held {
     Stored::Text(said) => {
@@ -167,7 +171,7 @@ pub fn grid(home: &Path, standing: console_screen::Shape) -> Result<Shape, Unkep
 }
 
 pub fn standing() -> Result<console_screen::Shape, console_compositor::HyprctlError> {
-  let found = console_screen::here()?;
+  let found = console_screen::LocalCompositor::run(console_screen::here())?;
 
   Ok(match found {
     Some(screen) => {
@@ -458,9 +462,9 @@ impl HomeScreen {
 
       let name_2 = name.trim();
 
-      match ::core::primitive::bool::then_some(name_2.is_empty(), ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => {
+      match name_2.len() {
+        0 => {}
+        1.. => {
           placed.insert(spot, name_2.to_string());
         }
       }
@@ -525,13 +529,13 @@ impl HomeScreen {
       }
     }
 
-    match ::core::primitive::bool::then_some(adrift.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match adrift.len() {
+      0 => {
         return Ok(HomeScreen {
           placed: self.placed.clone(),
         });
       }
-      ::core::option::Option::None => {}
+      1.. => {}
     }
 
     let mut home = HomeScreen {
@@ -688,9 +692,9 @@ impl HomeScreen {
 
   pub fn occupancy(&self) -> Result<Holding, Never> {
     Ok(
-      match ::core::primitive::bool::then_some(self.placed.is_empty(), ()) {
-        ::core::option::Option::Some(()) => Holding::None,
-        ::core::option::Option::None => Holding::Some,
+      match self.placed.len() {
+        0 => Holding::None,
+        1.. => Holding::Some,
       },
     )
   }

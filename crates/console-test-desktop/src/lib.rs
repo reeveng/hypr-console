@@ -23,6 +23,7 @@ pub mod nested;
 pub mod session;
 pub mod staging;
 
+use console_core_places::LocalPlaces;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -105,7 +106,7 @@ pub(crate) fn env_var(name: &str) -> Result<Option<String>, Never> {
 
 pub fn root() -> Result<PathBuf, Never> {
   let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-  let Ok(repository) = console_repository::above(manifest);
+  let Ok(repository) = console_repository::LocalFiles::run(console_repository::above(manifest));
 
   Ok(
     match repository
@@ -122,7 +123,10 @@ pub fn screen() -> Result<console_screen::Screen, Unnested> {
   let Ok(root) = root();
 
   let at = root.join(console_screen::CONFIGURATION);
-  let said = std::fs::read_to_string(&at).map_err(|why| Unnested::Read(at.clone(), why))?;
+  let said = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(&at),
+  )
+  .map_err(|why| Unnested::Read(at.clone(), why))?;
 
   console_screen::Screen::read(&said).map_err(Unnested::Undeclared)
 }
@@ -212,7 +216,7 @@ pub fn scope_of(stage: &Path) -> Result<Option<String>, Never> {
 }
 
 pub fn runtime() -> Result<PathBuf, Never> {
-  let told = console_core_places::runtime()?;
+  let told = LocalPlaces::run(console_core_places::runtime())?;
 
   Ok(match told {
     Some(told_2) => told_2,

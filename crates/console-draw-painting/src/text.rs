@@ -29,6 +29,7 @@ use console_core_text_layout::{
   Attrs, Buffer, CacheKey, Family, FontSystem, GlyphCache, GlyphContent, GlyphStretch, Hinting,
   LayoutGlyph, LayoutRun, Metrics, PhysicalGlyph, ScaleFactor, Shaping, Wrap,
 };
+pub use console_core_text_layout::{Effect, FontEnvironment, LocalFontEnvironment};
 
 use crate::{Cannot, Run};
 
@@ -156,22 +157,36 @@ fn paint_slot(words: &Text) -> Result<u16, Never> {
 pub struct FontCatalog(FontSystem);
 
 impl FontCatalog {
-  pub fn discover(prepare: impl FnOnce()) -> Result<Self, Never> {
-    let Ok((catalog, ())) = Self::discover_with(prepare);
+  #[must_use]
+  pub fn discover<Dependency: FontEnvironment>(
+    prepare: impl FnOnce(),
+  ) -> impl Effect<Self, Never, Dependency> {
+    move |environment: &mut Dependency| {
+      let Ok((catalog, ())) = Self::discover_with(prepare).run(environment);
 
-    Ok(catalog)
+      Ok(catalog)
+    }
   }
 
-  pub fn discover_with<Prepared>(
+  #[must_use]
+  pub fn discover_with<Prepared, Dependency: FontEnvironment>(
     prepare: impl FnOnce() -> Prepared,
+  ) -> impl Effect<(Self, Prepared), Never, Dependency> {
+    move |environment: &mut Dependency| Self::discover_using(prepare, environment)
+  }
+
+  fn discover_using<Prepared>(
+    prepare: impl FnOnce() -> Prepared,
+    environment: &mut impl FontEnvironment,
   ) -> Result<(Self, Prepared), Never> {
-    let former = TEXT.take();
+    let Ok(system) = TextSystem::new_with(environment);
+    let former = TEXT.replace(Some(system));
     let value = prepare();
     let prepared = TEXT.replace(former);
     let catalog = match prepared {
-      Some(system) => Self(system.fonts),
+      Some(system_2) => Self(system_2.fonts),
       None => {
-        let Ok(fonts) = FontSystem::new();
+        let Ok(fonts) = FontSystem::new().run(environment);
 
         Self(fonts)
       }
@@ -194,18 +209,22 @@ impl FontCatalog {
       reason = "drawing threads hand off their fonts between text operations, outside the current thread's cache borrow"
     )
   )]
-  pub fn for_another_draw_thread() -> Result<Self, Never> {
-    TEXT.with(|held| {
-      let mut cached = held.borrow_mut();
-      let system = cached.get_or_insert_with(|| {
-        let Ok(system) = TextSystem::new();
+  #[must_use]
+  pub fn for_another_draw_thread<Dependency: FontEnvironment>()
+  -> impl Effect<Self, Never, Dependency> {
+    |environment: &mut Dependency| {
+      TEXT.with(move |held| {
+        let mut cached = held.borrow_mut();
+        let system = cached.get_or_insert_with(move || {
+          let Ok(system) = TextSystem::new_with(environment);
 
-        system
-      });
-      let Ok(fonts) = system.fonts.with_prepared_platform_fonts();
+          system
+        });
+        let Ok(fonts) = system.fonts.with_prepared_platform_fonts();
 
-      Ok(Self(fonts))
-    })
+        Ok(Self(fonts))
+      })
+    }
   }
 
   pub fn use_on_draw_thread(self) -> Result<(), Never> {
@@ -739,7 +758,13 @@ fn icon_family(db: &Database) -> Result<String, Never> {
 
 impl TextSystem {
   fn new() -> Result<Self, Never> {
-    let Ok(fonts) = FontSystem::new();
+    LocalFontEnvironment::run(|environment: &mut LocalFontEnvironment| {
+      Self::new_with(environment)
+    })
+  }
+
+  fn new_with(environment: &mut impl FontEnvironment) -> Result<Self, Never> {
+    let Ok(fonts) = FontSystem::new().run(environment);
 
     Self::with_fonts(fonts)
   }

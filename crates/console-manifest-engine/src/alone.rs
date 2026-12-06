@@ -48,6 +48,10 @@
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixListener};
 
+use console_operating_system_linux::Effect;
+pub use console_operating_system_linux::unix_stream::LocalSocket;
+use console_operating_system_linux::unix_stream::{Listeners, bind_address};
+
 use crate::unapplied::Unapplied;
 
 pub const NAME: &str = "console/apply";
@@ -57,17 +61,21 @@ pub struct Alone {
   _holding: UnixListener,
 }
 
-pub fn taking() -> Result<Alone, Unapplied> {
+#[must_use]
+pub fn taking<Dependency: Listeners>() -> impl Effect<Alone, Unapplied, Dependency> {
   claim(NAME)
 }
 
-pub fn claim(name: &str) -> Result<Alone, Unapplied> {
-  let who = SocketAddr::from_abstract_name(name.as_bytes())
-    .map_err(|fault| Unapplied::NoKernelName(name.to_string(), fault))?;
+#[must_use]
+pub fn claim<Dependency: Listeners>(name: &str) -> impl Effect<Alone, Unapplied, Dependency> {
+  move |sockets: &mut Dependency| {
+    let who = SocketAddr::from_abstract_name(name.as_bytes())
+      .map_err(|fault| Unapplied::NoKernelName(name.to_string(), fault))?;
 
-  match UnixListener::bind_addr(&who) {
-    Ok(holding) => Ok(Alone { _holding: holding }),
-    Err(_) => Err(Unapplied::AlreadyRunning),
+    match bind_address(&who).run(sockets) {
+      Ok(holding) => Ok(Alone { _holding: holding }),
+      Err(_) => Err(Unapplied::AlreadyRunning),
+    }
   }
 }
 
@@ -85,9 +93,12 @@ mod tests {
   #[test]
   fn a_second_writer_is_refused() -> Result<(), Failure> {
     let Ok(name) = a_name_of_our_own("refused");
-    let _first = claim(&name)?;
+    let _first = LocalSocket::run(claim(&name))?;
 
-    assert!(matches!(claim(&name), Err(Unapplied::AlreadyRunning)));
+    assert!(matches!(
+      LocalSocket::run(claim(&name)),
+      Err(Unapplied::AlreadyRunning)
+    ));
 
     Ok(())
   }
@@ -95,11 +106,11 @@ mod tests {
   #[test]
   fn giving_it_back_lets_the_next_one_in() -> Result<(), Failure> {
     let Ok(name) = a_name_of_our_own("again");
-    let first = claim(&name)?;
+    let first = LocalSocket::run(claim(&name))?;
 
     drop(first);
 
-    let _again = claim(&name)?;
+    let _again = LocalSocket::run(claim(&name))?;
 
     Ok(())
   }
@@ -108,9 +119,9 @@ mod tests {
   fn two_different_names_are_two_different_locks() -> Result<(), Failure> {
     let Ok(one) = a_name_of_our_own("one");
     let Ok(other) = a_name_of_our_own("other");
-    let _one = claim(&one)?;
-    let _other =
-      claim(&other).map_err(|fault| format!("an unrelated name was refused: {fault}"))?;
+    let _one = LocalSocket::run(claim(&one))?;
+    let _other = LocalSocket::run(claim(&other))
+      .map_err(|fault| format!("an unrelated name was refused: {fault}"))?;
 
     Ok(())
   }
@@ -118,8 +129,8 @@ mod tests {
   #[test]
   fn the_refusal_says_what_is_actually_happening() -> Result<(), Failure> {
     let Ok(name) = a_name_of_our_own("said");
-    let _first = claim(&name)?;
-    let said = match claim(&name) {
+    let _first = LocalSocket::run(claim(&name))?;
+    let said = match LocalSocket::run(claim(&name)) {
       Ok(_) => return Err(Failure::from("the second one was let in")),
       Err(said) => said,
     };
@@ -141,18 +152,20 @@ mod tests {
   #[test]
   fn the_lock_is_not_a_file_anyone_can_remove() -> Result<(), Failure> {
     let Ok(name) = a_name_of_our_own("nofile");
-    let _held = claim(&name)?;
+    let held = LocalSocket::run(claim(&name))?;
+    let address = held._holding.local_addr()?;
 
-    for was in ["/run/console/apply.lock", "/run/console"] {
-      assert!(
-        matches!(std::fs::symlink_metadata(was), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound),
-        "{was} is on the filesystem again, and a lock someone can rm is a lock two \
-                 applies can hold at once"
-      );
-    }
+    assert_eq!(
+      address.as_abstract_name(),
+      Some(name.as_bytes()),
+      "an apply lock must have an abstract socket address"
+    );
 
     assert!(
-      matches!(claim(&name), Err(Unapplied::AlreadyRunning)),
+      matches!(
+        LocalSocket::run(claim(&name)),
+        Err(Unapplied::AlreadyRunning)
+      ),
       "the name stopped excluding once nothing named it"
     );
 

@@ -28,12 +28,14 @@ use std::path::{Path, PathBuf};
 use serde::de::IgnoredAny;
 use serde_json::Number;
 
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, whole_i32, whole_u8, whole_u32};
 use console_location::Coordinates;
 
-use crate::conditions::{self, FetchError, SERVICE};
+use crate::conditions::{self, FetchError, SERVICE, Service};
+use crate::{Effect, Local};
 
 const ASKED: &str = "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code\
 &hourly=temperature_2m,precipitation_probability,weather_code\
@@ -204,18 +206,38 @@ pub fn kept_at(cache: &Path) -> Result<PathBuf, Never> {
   Ok(cache.join(KEPT))
 }
 
-pub fn read_cache(at: &Path) -> Result<Option<Forecast>, Never> {
-  let Ok(held) = console_core_atomic_writes::read(at);
+pub trait Cache {
+  fn load(&mut self, at: &Path) -> Result<Stored, Never>;
 
-  match held {
-    Stored::Text(said) => read(&said),
-    Stored::Absent => Ok(None),
-    Stored::Failed(fault) => {
-      eprintln!("console-weather: {}: {fault}", at.display());
+  fn store(&mut self, at: &Path, reply: &str) -> Result<(), Never>;
 
-      Ok(None)
+  fn forget(&mut self, at: &Path) -> std::io::Result<()>;
+}
+
+#[must_use]
+pub fn read_cache<ForecastCache: Cache>(
+  at: &Path,
+) -> impl Effect<Option<Forecast>, Never, ForecastCache> {
+  move |cache: &mut ForecastCache| {
+    let Ok(held) = cache.load(at);
+
+    match held {
+      Stored::Text(said) => read(&said),
+      Stored::Absent => Ok(None),
+      Stored::Failed(fault) => {
+        console_core_logging::warn!("console-weather: {}: {fault}", at.display());
+
+        Ok(None)
+      }
     }
   }
+}
+
+#[must_use]
+pub fn forget_cache<ForecastCache: Cache>(
+  at: &Path,
+) -> impl Effect<(), std::io::Error, ForecastCache> {
+  move |cache: &mut ForecastCache| cache.forget(at)
 }
 
 pub fn request_url(at: &Coordinates) -> Result<String, Never> {
@@ -225,46 +247,62 @@ pub fn request_url(at: &Coordinates) -> Result<String, Never> {
   ))
 }
 
-pub fn fetch(at: &Coordinates, keep: Option<&Path>) -> Result<Forecast, Unforecast> {
-  let Ok(asked) = request_url(at);
+#[must_use]
+pub fn fetch<ServiceProvider: Service + Cache>(
+  at: &Coordinates,
+  keep: Option<&Path>,
+) -> impl Effect<Forecast, Unforecast, ServiceProvider> {
+  move |service: &mut ServiceProvider| {
+    let Ok(asked) = request_url(at);
+    let said = conditions::answer(&asked).run(service)?;
+    let Ok(parsed) = read(&said);
+    let forecast = parsed.ok_or(Unforecast::Parse)?;
 
-  let said = conditions::answer(&asked)?;
-
-  let Ok(read) = read(&said);
-
-  match read {
-    Some(forecast) => {
-      let Ok(()) = store_cache(keep, &said);
-
-      Ok(forecast)
+    match keep {
+      Some(path) => {
+        let Ok(()) = service.store(path, &said);
+      }
+      None => {}
     }
-    None => Err(Unforecast::Parse),
+
+    Ok(forecast)
   }
 }
 
-fn store_cache(keep: Option<&Path>, said: &str) -> Result<(), Never> {
-  let keep_3 = match keep {
-    Some(keep_2) => keep_2,
-    None => return Ok(()),
-  };
-
-  let made = match keep_3.parent() {
-    Some(folder) => std::fs::create_dir_all(folder),
-    None => Ok(()),
-  };
-
-  let written = match made {
-    Ok(()) => console_core_atomic_writes::whole(keep_3, said.as_bytes())
-      .map_err(|fault| fault.to_string()),
-    Err(fault) => Err(fault.to_string()),
-  };
-
-  match written {
-    Ok(()) => {}
-    Err(fault) => eprintln!("console-weather: the forecast could not be kept: {fault}"),
+impl Cache for Local {
+  fn load(&mut self, at: &Path) -> Result<Stored, Never> {
+    LocalFiles::run(console_core_atomic_writes::read(at))
   }
 
-  Ok(())
+  fn store(&mut self, at: &Path, reply: &str) -> Result<(), Never> {
+    let made = match at.parent() {
+      Some(folder) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+        folder,
+      )),
+      None => Ok(()),
+    };
+
+    let written = match made {
+      Ok(()) => LocalFiles::run(console_core_atomic_writes::whole(at, reply.as_bytes()))
+        .map_err(|fault| fault.to_string()),
+      Err(fault) => Err(fault.to_string()),
+    };
+
+    match written {
+      Ok(()) => {}
+      Err(fault) => {
+        console_core_logging::warn!("console-weather: the forecast could not be kept: {fault}")
+      }
+    }
+
+    Ok(())
+  }
+
+  fn forget(&mut self, at: &Path) -> std::io::Result<()> {
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(at),
+    )
+  }
 }
 
 #[derive(serde::Deserialize)]
@@ -566,15 +604,19 @@ mod tests {
 
   #[test]
   fn a_kept_answer_is_read_back_as_the_same_forecast() -> Result<(), Box<dyn Error>> {
-    let folder = console_core_temporary_directories::fresh("weather")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("weather"),
+    )?;
     let Ok(at) = kept_at(&folder);
     let expected = forecast()?;
 
-    let Ok(()) = store_cache(Some(&at), ANSWER);
+    let Ok(()) = Local.store(&at, ANSWER);
 
-    assert_eq!(read_cache(&at), Ok(Some(expected)));
-    std::fs::remove_dir_all(&folder)?;
-    assert_eq!(read_cache(&at), Ok(None));
+    assert_eq!(read_cache(&at).run(&mut Local), Ok(Some(expected)));
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &folder,
+    ))?;
+    assert_eq!(read_cache(&at).run(&mut Local), Ok(None));
 
     Ok(())
   }

@@ -64,7 +64,9 @@ fn still(stage: &mut Desktop) -> CheckResult {
   stage.not_before(&spent)?;
   stage.windows()?;
 
-  let checked = match std::fs::read_to_string(&spent) {
+  let checked = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(&spent),
+  ) {
     Ok(said) => {
       let Ok(reading) = ticks(&said);
 
@@ -83,7 +85,13 @@ fn still(stage: &mut Desktop) -> CheckResult {
     Err(fault) => failed(format!("the screen never said what it spent: {fault}")),
   };
 
-  after_removal(checked, &at, std::fs::remove_dir_all(&at))
+  after_removal(
+    checked,
+    &at,
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&at),
+    ),
+  )
 }
 
 fn by_hand(stage: &mut Desktop) -> CheckResult {
@@ -110,7 +118,13 @@ fn by_hand(stage: &mut Desktop) -> CheckResult {
     Err(fault) => failed(format!("what the screen kept could not be read: {fault}")),
   };
 
-  after_removal(checked, &home, std::fs::remove_dir_all(&home))
+  after_removal(
+    checked,
+    &home,
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&home),
+    ),
+  )
 }
 
 fn stroke(canvas: Size<u32>) -> Result<Vec<(u32, u32)>, Never> {
@@ -134,7 +148,10 @@ fn stroke(canvas: Size<u32>) -> Result<Vec<(u32, u32)>, Never> {
 }
 
 fn ours() -> Result<PathBuf, Unchecked> {
-  console_core_temporary_directories::fresh("login-pattern").map_err(Unchecked::Temporary)
+  console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh("login-pattern"),
+  )
+  .map_err(Unchecked::Temporary)
 }
 
 fn script(spent: &Path) -> Result<String, Never> {

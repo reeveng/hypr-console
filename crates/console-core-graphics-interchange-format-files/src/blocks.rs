@@ -11,7 +11,9 @@
 //! the first frame looks, which index in it is transparent, and it is the one
 //! read; the rest are walked past.
 
-use std::ops::Range;
+use alloc::vec::Vec;
+
+use core::ops::Range;
 
 use console_core_geometry::{Point, Size};
 use console_core_iteration::{Endless, Step, iterate};

@@ -192,9 +192,9 @@ impl Turning {
         }
       };
 
-      match ::core::primitive::bool::then_some(arrived.is_empty(), ()) {
-        ::core::option::Option::Some(()) => break,
-        ::core::option::Option::None => {}
+      match arrived.len() {
+        0 => break,
+        1.. => {}
       }
 
       for event in arrived {

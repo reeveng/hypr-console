@@ -22,9 +22,9 @@ use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
 
-use crate::EMPTY_BATCH;
 use crate::directory::{InputDirectory, ReadMode};
 use crate::kernel::{self, AbsInfo, Capability, Description, Grab, InputId};
+use crate::{EMPTY_BATCH, Effect, Service};
 use console_input_event_devices::codes::{
   AbsoluteAxisCode, ForceFeedbackCode, MiscCode, PropType, RelativeAxisCode,
 };
@@ -53,7 +53,14 @@ pub struct Device {
 }
 
 impl Device {
-  pub fn open(path: &Path) -> io::Result<Device> {
+  #[must_use]
+  pub fn open<ServiceProvider: Service>(
+    path: &Path,
+  ) -> impl Effect<Device, io::Error, ServiceProvider> {
+    move |service: &mut ServiceProvider| service.open(path)
+  }
+
+  pub(super) fn open_native(path: &Path) -> io::Result<Device> {
     let name = match (path.parent(), path.file_name()) {
       (Some(parent), Some(name)) => {
         match (parent == Path::new(INPUT) && name.as_encoded_bytes().starts_with(NODE))
@@ -97,7 +104,12 @@ impl Device {
     })
   }
 
-  pub fn every() -> Result<Vec<Device>, Never> {
+  #[must_use]
+  pub fn every<ServiceProvider: Service>() -> impl Effect<Vec<Device>, Never, ServiceProvider> {
+    ServiceProvider::devices
+  }
+
+  pub(super) fn enumerate() -> Result<Vec<Device>, Never> {
     let directory = match InputDirectory::grant() {
       Ok(granted) => granted,
       Err(_no_input_devices) => return Ok(Vec::new()),
@@ -125,7 +137,13 @@ impl Device {
     )
   }
 
-  pub fn absolute(&self) -> io::Result<Vec<(AbsoluteAxisCode, AbsInfo)>> {
+  #[must_use]
+  pub fn absolute<'dependency>()
+  -> impl Effect<Vec<(AbsoluteAxisCode, AbsInfo)>, io::Error, &'dependency Self> {
+    |device: &mut &'dependency Self| device.read_axes()
+  }
+
+  fn read_axes(&self) -> io::Result<Vec<(AbsoluteAxisCode, AbsInfo)>> {
     let mut every = Vec::new();
 
     for axis in &self.absolute_axes {
@@ -136,19 +154,31 @@ impl Device {
     Ok(every)
   }
 
-  pub fn grab(&self) -> io::Result<()> {
-    kernel::grab(self.file.as_fd(), Grab::Take)
+  #[must_use]
+  pub fn grab<'dependency>() -> impl Effect<(), io::Error, &'dependency Self> {
+    |device: &mut &'dependency Self| kernel::grab(device.file.as_fd(), Grab::Take)
   }
 
-  pub fn ungrab(&self) -> io::Result<()> {
-    kernel::grab(self.file.as_fd(), Grab::Release)
+  #[must_use]
+  pub fn ungrab<'dependency>() -> impl Effect<(), io::Error, &'dependency Self> {
+    |device: &mut &'dependency Self| kernel::grab(device.file.as_fd(), Grab::Release)
   }
 
-  pub fn nonblocking(&self) -> io::Result<()> {
+  #[must_use]
+  pub fn nonblocking<'dependency>() -> impl Effect<(), io::Error, &'dependency Self> {
+    |device: &mut &'dependency Self| device.enable_nonblocking()
+  }
+
+  fn enable_nonblocking(&self) -> io::Result<()> {
     let flags = rustix::fs::fcntl_getfl(&self.file)?;
     rustix::fs::fcntl_setfl(&self.file, flags | rustix::fs::OFlags::NONBLOCK)?;
 
     Ok(())
+  }
+
+  #[must_use]
+  pub fn read_events() -> impl Effect<Vec<InputEvent>, io::Error, Self> {
+    Self::read_batch
   }
 
   #[cfg_attr(
@@ -158,7 +188,7 @@ impl Device {
       reason = "this public reader follows its descriptor's mode, and polling callers set O_NONBLOCK through Device::nonblocking before reading"
     )
   )]
-  pub fn read_events(&mut self) -> io::Result<Vec<InputEvent>> {
+  fn read_batch(&mut self) -> io::Result<Vec<InputEvent>> {
     let mut buffer = EMPTY_BATCH;
     let reading = self
       .file

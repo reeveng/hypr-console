@@ -19,9 +19,9 @@ impl<'a> FileRef<'a> {
     let Ok(data) = FontData::new(bytes);
     let tag = data.read_at::<Tag>(0)?;
 
-    match ::core::primitive::bool::then_some(tag == TTC_HEADER_TAG, ()) {
-      ::core::option::Option::Some(()) => CollectionRef::new(bytes).map(Self::Collection),
-      ::core::option::Option::None => FontRef::new(bytes).map(Self::Font),
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(tag), &::core::convert::identity(TTC_HEADER_TAG)) {
+      ::core::cmp::Ordering::Equal => CollectionRef::new(bytes).map(Self::Collection),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => FontRef::new(bytes).map(Self::Font),
     }
   }
 
@@ -54,9 +54,9 @@ impl<'a> CollectionRef<'a> {
     let header = TTCHeader::read(data)?;
     let Ok(tag) = header.ttc_tag();
 
-    match ::core::primitive::bool::then_some(tag == TTC_HEADER_TAG, ()) {
-      ::core::option::Option::Some(()) => Ok(Self { data, header }),
-      ::core::option::Option::None => Err(ReadError::InvalidTtc(tag)),
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(tag), &::core::convert::identity(TTC_HEADER_TAG)) {
+      ::core::cmp::Ordering::Equal => Ok(Self { data, header }),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(ReadError::InvalidTtc(tag)),
     }
   }
 

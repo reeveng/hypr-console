@@ -20,19 +20,27 @@ mod unix;
 
 pub(crate) use forks::ForkCancellation;
 pub use forks::{Forked, ProcessIdentity, forked};
-pub use pipe::{PipeReady, TimedPipe, TimedReadPipe, read_line_until};
-pub use stop::{StopSocket, stop_and_wait};
-pub use unix::{interrupt_and_wait, signal};
+pub use console_core_processes::pipe::{
+  LocalPipes, PipeReady, PipeService, TimedPipe, TimedReadPipe, TimedReader,
+};
+pub use pipe::read_line_until;
+pub use stop::{LocalStopControls, StopControls, StopSocket, stop_and_wait};
+pub use unix::{LocalSignals, ProcessSignals, interrupt_and_wait, signal};
 
 use console_core_never::Never;
 use console_program_lifetime::Still;
-use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open};
+pub use console_program_lifetime::{Children, LocalChildren};
+use rustix::process::{Pid, Signal};
 use std::io;
 use std::os::fd::AsFd;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus};
 use std::time::Duration;
 
-use console_waiting::{Schedule, clock::LiveClock, until_some_handed_on_result};
+pub use console_waiting::clock::{LiveClock, SystemMonotonicClock};
+use console_waiting::clock::Clock;
+
+pub(crate) use console_core_processes::commands::{COMMAND_TIMEOUT, kill_and_reap};
+pub(crate) use console_program_lifetime::wait::wait_for_exit;
 
 #[derive(Debug)]
 pub struct BoundToParent {
@@ -46,13 +54,17 @@ enum Cleanup {
   ReapIfExited,
 }
 
-pub fn alongside(command: &mut Command) -> io::Result<BoundToParent> {
-  let Ok(()) = hooks::bind(command);
-  let child = command.spawn()?;
-  Ok(BoundToParent {
-    child,
-    cleanup: Cleanup::KillAndReap,
-  })
+#[must_use]
+pub fn alongside() -> impl crate::Effect<BoundToParent, io::Error, Command> {
+  |command: &mut Command| {
+    let Ok(()) = hooks::bind(command);
+    let child = command.spawn()?;
+
+    Ok(BoundToParent {
+      child,
+      cleanup: Cleanup::KillAndReap,
+    })
+  }
 }
 
 impl BoundToParent {
@@ -72,44 +84,68 @@ impl BoundToParent {
     Ok(self.child.id())
   }
 
-  pub fn wait(&mut self) -> io::Result<ExitStatus> {
-    self.child.wait()
-  }
+  #[must_use]
+  pub fn wait<TimeSource: Clock>(
+    &mut self,
+  ) -> impl crate::Effect<ExitStatus, io::Error, TimeSource> {
+    move |clock: &mut TimeSource| {
+      drop(self.child.stdin.take());
 
-  pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-    self.child.try_wait()
-  }
-
-  pub fn terminate_within(&mut self, patience: Duration) -> io::Result<ExitStatus> {
-    self.child.kill()?;
-    self.cleanup = Cleanup::ReapIfExited;
-
-    let Ok(mut clock) = LiveClock::started();
-    let Ok(schedule) = Schedule::asking_every(patience, Duration::from_millis(10));
-    let exited = until_some_handed_on_result(&mut clock, schedule, self, Self::try_wait)?;
-
-    exited.ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "killed child did not exit"))
-  }
-
-  pub fn interrupt_and_wait(&mut self, signal: Signal, wait: Duration) -> io::Result<ExitStatus> {
-    let checked_value = self.try_wait()?;
-
-    match checked_value {
-      Some(status) => return Ok(status),
-      None => {}
+      wait_for_exit(&mut self.child, COMMAND_TIMEOUT, Child::try_wait, clock)
     }
-
-    let process = pidfd_open(Pid::from_child(&self.child), PidfdFlags::empty())?;
-    interrupt_and_wait(process.as_fd(), signal, wait)?;
-    self.wait()
   }
 
-  pub fn still(&mut self) -> Result<Still, Never> {
-    Ok(match self.try_wait() {
-      Ok(None) => Still::Running,
-      Ok(Some(_ended)) => Still::Ended,
-      Err(_unasked) => Still::Ended,
-    })
+  #[must_use]
+  pub fn try_wait<Dependency: Children>(
+    &mut self,
+  ) -> impl crate::Effect<Option<ExitStatus>, io::Error, Dependency> {
+    move |children: &mut Dependency| children.try_wait(&mut self.child)
+  }
+
+  #[must_use]
+  pub fn terminate_within<TimeSource: Clock>(
+    &mut self,
+    patience: Duration,
+  ) -> impl crate::Effect<ExitStatus, io::Error, TimeSource> {
+    move |clock: &mut TimeSource| {
+      self.child.kill()?;
+      self.cleanup = Cleanup::ReapIfExited;
+
+      wait_for_exit(&mut self.child, patience, Child::try_wait, clock)
+    }
+  }
+
+  #[must_use]
+  pub fn interrupt_and_wait<Dependency: ProcessSignals>(
+    &mut self,
+    signal: Signal,
+    wait: Duration,
+  ) -> impl crate::Effect<ExitStatus, io::Error, Dependency> {
+    move |signals: &mut Dependency| {
+      let checked_value = LocalChildren::run(self.try_wait())?;
+
+      match checked_value {
+        Some(status) => return Ok(status),
+        None => {}
+      }
+
+      let process = signals.descriptor(Pid::from_child(&self.child))?;
+      crate::Effect::run(interrupt_and_wait(process.as_fd(), signal, wait), signals)?;
+      let status = LocalChildren::run(self.try_wait())?;
+
+      status.ok_or_else(|| io::Error::other("the signaled child was not ready to reap"))
+    }
+  }
+
+  #[must_use]
+  pub fn still<Dependency: Children>(&mut self) -> impl crate::Effect<Still, Never, Dependency> {
+    move |children: &mut Dependency| {
+      Ok(match crate::Effect::run(self.try_wait(), children) {
+        Ok(None) => Still::Running,
+        Ok(Some(_ended)) => Still::Ended,
+        Err(_unasked) => Still::Ended,
+      })
+    }
   }
 }
 
@@ -127,25 +163,6 @@ impl Drop for BoundToParent {
       },
     }
   }
-}
-
-fn kill_and_reap(child: &mut Child) -> Result<(), Never> {
-  match child.kill() {
-    Ok(()) => match child.wait() {
-      Ok(_) => {}
-      Err(fault) => console_core_logging::warn!("could not reap child {}: {fault}", child.id()),
-    },
-    Err(fault) => match child.try_wait() {
-      Ok(Some(_ended)) => return Ok(()),
-      Ok(None) => console_core_logging::warn!("could not stop child {}: {fault}", child.id()),
-      Err(check) => console_core_logging::warn!(
-        "could not stop child {}: {fault}; checking: {check}",
-        child.id()
-      ),
-    },
-  }
-
-  Ok(())
 }
 
 #[cfg(test)]

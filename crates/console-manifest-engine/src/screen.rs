@@ -15,6 +15,7 @@
 //! cannot edit and a directory the next thing cannot write into, which is the
 //! same fault `install` already answers for everything the manifest names.
 
+use console_core_atomic_writes::LocalFiles;
 use std::path::Path;
 
 use console_core_external_programs::Program;
@@ -63,11 +64,11 @@ pub fn refresh_backlight() -> Result<(), Never> {
 fn udevadm(arguments: &[&str]) -> Result<machine::CommandOutput, Never> {
   let Ok(mut command) = Program::Udevadm.command_from(Path::new("/usr/bin"));
 
-  machine::capture(command.env_clear().args(arguments))
+  machine::LocalCommands::run(machine::capture(command.env_clear().args(arguments)))
 }
 
 pub fn wrote(home: &Path) -> Result<Option<String>, Never> {
-  let Ok(found) = kernel::here();
+  let Ok(found) = kernel::LocalFiles::run(kernel::here());
 
   let panel = match found {
     Some(panel) => panel,
@@ -90,7 +91,9 @@ pub fn wrote(home: &Path) -> Result<Option<String>, Never> {
     None => return Ok(None),
   };
 
-  match std::fs::create_dir_all(holding) {
+  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    holding,
+  )) {
     Ok(()) => {}
     Err(fault) => {
       eprintln!("{}: {fault}", holding.display());
@@ -101,7 +104,10 @@ pub fn wrote(home: &Path) -> Result<Option<String>, Never> {
 
   let Ok(()) = handed_over(holding);
 
-  match console_core_atomic_writes::write_and_sync(&at, block.as_bytes()) {
+  match LocalFiles::run(console_core_atomic_writes::write_and_sync(
+    &at,
+    block.as_bytes(),
+  )) {
     Ok(()) => {}
     Err(fault) => {
       eprintln!("{fault}");

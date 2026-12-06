@@ -126,7 +126,7 @@ fn fresh(generation: u64) -> Result<Workspace, Never> {
 fn dropping_the_watch_joins_an_in_flight_handshake_and_closes_the_socket() -> Result<(), Failure>
 {
   let (socket, mut peer) = pair()?;
-  let wake = latch::pipe()?;
+  let wake = latch::LocalWakeups::run(latch::pipe())?;
   let clock = TestClock::default();
   let readiness = shared_readiness()?;
   let watch = start(wake.saying, &clock, &readiness, sockets([socket]))?;
@@ -149,7 +149,7 @@ fn a_timed_out_request_closes_before_reconnect_and_its_late_reply_is_discarded()
 -> Result<(), Failure> {
   let (original, mut old_peer) = pair()?;
   let (replacement, mut new_peer) = pair()?;
-  let wake = latch::pipe()?;
+  let wake = latch::LocalWakeups::run(latch::pipe())?;
   let clock = TestClock::default();
   let readiness = shared_readiness()?;
   let watch = start(
@@ -167,7 +167,7 @@ fn a_timed_out_request_closes_before_reconnect_and_its_late_reply_is_discarded()
   clock.adjust(HANDSHAKE_TIME.saturating_sub(half));
   require_flags(&wake.waiting, LIMIT, PollFlags::IN)?;
   assert!(matches!(watch.take(), Ok(Some(Workspace::Stale))));
-  let Ok(()) = latch::drain(&wake.waiting);
+  let Ok(()) = latch::LocalWakeups::run(latch::drain(&wake.waiting));
   clock.wait_for_sleepers(1, LIMIT)?;
   require_flags(&old_peer, Duration::ZERO, PollFlags::HUP)?;
 
@@ -190,7 +190,7 @@ fn a_timed_out_request_closes_before_reconnect_and_its_late_reply_is_discarded()
 
   let Ok(update) = fresh(9);
   let line = Reply::Workspace(update.clone()).line(0)?;
-  let Ok(()) = latch::drain(&wake.waiting);
+  let Ok(()) = latch::LocalWakeups::run(latch::drain(&wake.waiting));
   new_peer.write_all(line.as_bytes())?;
   require_flags(&wake.waiting, LIMIT, PollFlags::IN)?;
   let Ok(published) = watch.take();
@@ -203,7 +203,7 @@ fn a_timed_out_request_closes_before_reconnect_and_its_late_reply_is_discarded()
 #[test]
 fn a_fatal_workspace_failure_publishes_stale_and_exits_without_retrying() -> Result<(), Failure> {
   let (socket, mut peer) = pair()?;
-  let wake = latch::pipe()?;
+  let wake = latch::LocalWakeups::run(latch::pipe())?;
   let clock = TestClock::default();
   let readiness = shared_readiness()?;
   let watch = start(wake.saying, &clock, &readiness, sockets([socket]))?;
@@ -212,7 +212,7 @@ fn a_fatal_workspace_failure_publishes_stale_and_exits_without_retrying() -> Res
   peer.write_all(reply.as_bytes())?;
   require_flags(&wake.waiting, LIMIT, PollFlags::IN)?;
   assert!(matches!(watch.take(), Ok(Some(Workspace::Stale))));
-  let Ok(()) = latch::drain(&wake.waiting);
+  let Ok(()) = latch::LocalWakeups::run(latch::drain(&wake.waiting));
 
   require_flags(&wake.waiting, LIMIT, PollFlags::HUP)?;
   assert!(matches!(
@@ -226,7 +226,7 @@ fn a_fatal_workspace_failure_publishes_stale_and_exits_without_retrying() -> Res
 
 #[test]
 fn interruption_during_backoff_prevents_another_workspace_connection() -> Result<(), Failure> {
-  let wake = latch::pipe()?;
+  let wake = latch::LocalWakeups::run(latch::pipe())?;
   let clock = TestClock::default();
   let time = clock.clone();
   let (attempt, attempts) = sync_channel(4);
@@ -261,7 +261,7 @@ fn interruption_during_backoff_prevents_another_workspace_connection() -> Result
   )
 )]
 fn interruption_during_acquisition_releases_the_late_socket() -> Result<(), Failure> {
-  let wake = latch::pipe()?;
+  let wake = latch::LocalWakeups::run(latch::pipe())?;
   let (socket, mut peer) = pair()?;
   let (report, entering) = sync_channel(1);
   let (release, released) = sync_channel(1);
@@ -297,7 +297,7 @@ fn the_handshake_deadline_also_covers_a_blocked_write() -> Result<(), Failure> {
   });
   assert_eq!(filled, Some(Errno::AGAIN));
 
-  let wake = latch::pipe()?;
+  let wake = latch::LocalWakeups::run(latch::pipe())?;
   let clock = TestClock::default();
   let readiness = shared_readiness()?;
   let watch = start(wake.saying, &clock, &readiness, sockets([socket]))?;

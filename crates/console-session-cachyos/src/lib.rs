@@ -2,15 +2,15 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io;
-use std::os::unix::process::CommandExt;
-use std::process::Stdio;
+use std::process::{Command, ExitStatus, Output, Stdio};
 use std::time::Duration;
 
-use console_core_external_programs::Program;
+use console_core_external_programs::{Effect, Program, replace_process};
 use console_core_never::Never;
+use console_program_lifetime::{capture_output, wait_for_exit};
 use console_session::{DESKTOP_ENTRY, Session, SwitchBackend};
-use console_waiting::clock::LiveClock;
-use console_waiting::{Schedule, until_some_handed_on_result};
+use console_waiting::clock::{Clock, LiveClock};
+use console_waiting::{Schedule, until_some_handed_result};
 
 pub type Failure = Box<dyn std::error::Error>;
 
@@ -23,25 +23,21 @@ const GAME_REQUEST: &str = "gamescope";
 pub struct CachyOs;
 
 impl SwitchBackend for CachyOs {
-  fn current(&self) -> Result<Session, Never> {
+  fn current(&mut self) -> Result<Session, Never> {
     let Ok(mut systemctl) = Program::Systemctl.command();
+    systemctl.args(["--user", "is-active", "--quiet", GAME_TARGET]);
 
-    Ok(
-      match systemctl
-        .args(["--user", "is-active", "--quiet", GAME_TARGET])
-        .status()
-      {
-        Ok(status) => match status.success().then_some(()) {
-          Some(()) => Session::Game,
-          None => Session::Desktop,
-        },
-        Err(fault) => {
-          console_core_logging::warn!("could not query the Steam session: {fault}");
-
-          Session::Desktop
-        }
+    Ok(match wait_for_exit().run(&mut systemctl) {
+      Ok(status) => match status.success().then_some(()) {
+        Some(()) => Session::Game,
+        None => Session::Desktop,
       },
-    )
+      Err(fault) => {
+        console_core_logging::warn!("could not query the Steam session: {fault}");
+
+        Session::Desktop
+      }
+    })
   }
 
   fn switch_command(&self, to: Session) -> Result<Vec<String>, Never> {
@@ -54,10 +50,57 @@ impl SwitchBackend for CachyOs {
   }
 }
 
-fn select(session: &str) -> io::Result<()> {
+pub trait SwitchServices {
+  type Clock: Clock;
+
+  fn wait(&mut self, command: &mut Command) -> io::Result<ExitStatus>;
+
+  fn capture(&mut self, command: &mut Command) -> io::Result<Output>;
+
+  fn replace(&mut self, command: &mut Command) -> Result<Never, io::Error>;
+
+  fn leave_desktop(&mut self) -> Result<console_compositor::DispatchResult, Never>;
+
+  fn clock(&mut self) -> Result<Self::Clock, Never>;
+}
+
+pub struct LocalSwitch;
+
+impl LocalSwitch {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
+}
+
+impl SwitchServices for LocalSwitch {
+  type Clock = LiveClock;
+
+  fn wait(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
+    wait_for_exit().run(command)
+  }
+
+  fn capture(&mut self, command: &mut Command) -> io::Result<Output> {
+    capture_output().run(command)
+  }
+
+  fn replace(&mut self, command: &mut Command) -> Result<Never, io::Error> {
+    replace_process().run(command)
+  }
+
+  fn leave_desktop(&mut self) -> Result<console_compositor::DispatchResult, Never> {
+    console_compositor::LocalCompositor::run(console_compositor::exit())
+  }
+
+  fn clock(&mut self) -> Result<Self::Clock, Never> {
+    LiveClock::started()
+  }
+}
+
+fn select(session: &str, services: &mut impl SwitchServices) -> io::Result<()> {
   let Ok(helper) = Program::SteamSetSession.name();
   let Ok(mut command) = Program::Pkexec.command();
-  let status = command.args([helper, session]).status()?;
+  command.args([helper, session]);
+  let status = services.wait(&mut command)?;
 
   match { ::core::primitive::bool::then_some(status.success(), ()) } {
     ::core::option::Option::Some(()) => Ok(()),
@@ -67,10 +110,12 @@ fn select(session: &str) -> io::Result<()> {
   }
 }
 
-fn stop_steam() -> Result<(), Never> {
+fn stop_steam(services: &mut impl SwitchServices) -> Result<(), Never> {
   let Ok(mut steam) = Program::Steam.command();
 
-  match steam.arg("-shutdown").status() {
+  steam.arg("-shutdown");
+
+  match services.wait(&mut steam) {
     Ok(status) => match bool::then_some(status.success(), ()) {
       Some(()) => {}
       None => console_core_logging::warn!("Steam shutdown request exited with {status}"),
@@ -100,20 +145,21 @@ impl Steam {
   }
 }
 
-fn steam_state(user: &str) -> io::Result<Steam> {
+fn steam_state(user: &str, services: &mut impl SwitchServices) -> io::Result<Steam> {
   let Ok(mut pgrep) = Program::Pgrep.command();
-  let status = pgrep
+  pgrep
     .args(["-u", user, "-x", "steam"])
     .stdout(Stdio::null())
-    .stderr(Stdio::null())
-    .status()?;
+    .stderr(Stdio::null());
+  let status = services.wait(&mut pgrep)?;
   Steam::from_exit_code(status.code())
     .map_err(|PgrepFailure| io::Error::other(format!("pgrep exited with {status}")))
 }
 
-fn steam_user() -> io::Result<u32> {
+fn steam_user(services: &mut impl SwitchServices) -> io::Result<u32> {
   let Ok(mut id) = Program::Id.command();
-  let output = id.arg("-u").output()?;
+  id.arg("-u");
+  let output = services.capture(&mut id)?;
 
   match bool::then_some(output.status.success(), ()) {
     Some(()) => {}
@@ -133,28 +179,31 @@ fn steam_user() -> io::Result<u32> {
     .map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault))
 }
 
-fn settle() -> io::Result<()> {
-  let id = steam_user()?;
+fn settle(services: &mut impl SwitchServices) -> io::Result<()> {
+  let id = steam_user(services)?;
   let user = id.to_string();
-  let before = steam_state(&user)?;
+  let before = steam_state(&user, services)?;
 
   match before {
     Steam::Gone => return Ok(()),
     Steam::Running => {}
   }
 
-  let Ok(()) = stop_steam();
+  let Ok(()) = stop_steam(services);
 
   let Ok(schedule) = Schedule::asking_every(Duration::from_secs(10), Duration::from_secs(1));
-  let Ok(mut clock) = LiveClock::started();
-  let exited = until_some_handed_on_result(&mut clock, schedule, &mut (), |()| {
-    let current = steam_state(&user)?;
+  let Ok(mut clock) = services.clock();
+  let exited = console_waiting::Effect::run(
+    until_some_handed_result(schedule, services, |services_2| {
+      let current = steam_state(&user, services_2)?;
 
-    Ok::<_, io::Error>(match current {
-      Steam::Gone => Some(()),
-      Steam::Running => None,
-    })
-  })?;
+      Ok::<_, io::Error>(match current {
+        Steam::Gone => Some(()),
+        Steam::Running => None,
+      })
+    }),
+    &mut clock,
+  )?;
 
   match exited {
     Some(()) => {}
@@ -166,20 +215,20 @@ fn settle() -> io::Result<()> {
   Ok(())
 }
 
-fn game() -> Result<(), Failure> {
-  match settle() {
+fn game(services: &mut impl SwitchServices) -> Result<(), Failure> {
+  match settle(services) {
     Ok(()) => {}
     Err(fault) => console_core_logging::warn!("could not check Steam shutdown: {fault}"),
   }
 
-  select(GAME_ENTRY)
+  select(GAME_ENTRY, services)
     .map_err(|fault| format!("the session was not recorded; staying on the desktop: {fault}"))?;
 
-  let Ok(leaving) = console_compositor::exit();
+  let Ok(leaving) = services.leave_desktop();
 
   match leaving {
     console_compositor::DispatchResult::Failure(reason) => {
-      select(DESKTOP_ENTRY)?;
+      select(DESKTOP_ENTRY, services)?;
       return Err(Failure::from(format!(
         "the compositor did not exit and the desktop session was restored: {reason}"
       )));
@@ -188,45 +237,50 @@ fn game() -> Result<(), Failure> {
   }
 
   let Ok(mut unset) = Program::Systemctl.command();
-  let _cleared = unset
-    .args([
-      "--user",
-      "unset-environment",
-      "DISPLAY",
-      console_compositor::session::SIGNATURE,
-      console_compositor::session::DISPLAY,
-      "XDG_CURRENT_DESKTOP",
-    ])
-    .status();
-  stop_target(console_session::TARGET)
+  unset.args([
+    "--user",
+    "unset-environment",
+    "DISPLAY",
+    console_compositor::session::SIGNATURE,
+    console_compositor::session::DISPLAY,
+    "XDG_CURRENT_DESKTOP",
+  ]);
+  let _cleared = services.wait(&mut unset);
+  stop_target(console_session::TARGET, services)
 }
 
-fn desktop() -> Result<(), Failure> {
-  select(DESKTOP_ENTRY)
+fn desktop(services: &mut impl SwitchServices) -> Result<(), Failure> {
+  select(DESKTOP_ENTRY, services)
     .map_err(|fault| format!("the session was not recorded; staying in game mode: {fault}"))?;
 
-  let ::core::result::Result::Ok(()) = stop_steam();
-  stop_target(GAME_TARGET)
+  let ::core::result::Result::Ok(()) = stop_steam(services);
+  stop_target(GAME_TARGET, services)
 }
 
-fn stop_target(target: &str) -> Result<(), Failure> {
+fn stop_target(target: &str, services: &mut impl SwitchServices) -> Result<(), Failure> {
   let Ok(mut systemctl) = Program::Systemctl.command();
-  Err(Failure::from(
-    systemctl.args(["--user", "stop", target]).exec(),
-  ))
+  systemctl.args(["--user", "stop", target]);
+  let Err(fault) = services.replace(&mut systemctl);
+  Err(Failure::from(fault))
 }
 
-pub fn switch(arguments: Vec<OsString>) -> Result<(), Failure> {
-  match arguments.first().and_then(|value| OsStr::to_str(value)) {
-    Some(GAME_REQUEST | "gamescope-session") => game(),
-    Some(DESKTOP_REQUEST | "plasma-session") => desktop(),
+#[must_use]
+pub fn switch<Dependency: SwitchServices>(
+  arguments: Vec<OsString>,
+) -> impl Effect<(), Failure, Dependency> {
+  move |services: &mut Dependency| match arguments.first().and_then(|value| OsStr::to_str(value))
+  {
+    Some(GAME_REQUEST | "gamescope-session") => game(services),
+    Some(DESKTOP_REQUEST | "plasma-session") => desktop(services),
     Some("persistent") => Ok(()),
     Some("oneshot") => Err(Failure::from(
       "this machine does not boot into Game Mode; see the masked unit",
     )),
     Some(_) | None => {
       let Ok(mut stock) = Program::StockSessionSelect.command();
-      Err(Failure::from(stock.args(arguments).exec()))
+      stock.args(arguments);
+      let Err(fault) = services.replace(&mut stock);
+      Err(Failure::from(fault))
     }
   }
 }

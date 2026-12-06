@@ -107,9 +107,9 @@ enum Highlight {
 
 impl From<bool> for Highlight {
   fn from(selected: bool) -> Self {
-    match bool::then_some(selected, ()) {
-      Some(()) => Self::Selected,
-      None => Self::Other,
+    match selected {
+      true => Self::Selected,
+      false => Self::Other,
     }
   }
 }
@@ -121,9 +121,9 @@ enum Visibility {
 
 impl From<bool> for Visibility {
   fn from(in_view: bool) -> Self {
-    match bool::then_some(in_view, ()) {
-      Some(()) => Self::Visible,
-      None => Self::Outside,
+    match in_view {
+      true => Self::Visible,
+      false => Self::Outside,
     }
   }
 }

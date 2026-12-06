@@ -1,6 +1,6 @@
 //! The [CPAL](https://docs.microsoft.com/en-us/typography/opentype/spec/cpal) table
 
-include!("../../generated/generated_cpal.rs");
+include!("../../../../generated/console-core-font-reading/generated_cpal.rs");
 
 #[cfg(test)]
 mod tests {

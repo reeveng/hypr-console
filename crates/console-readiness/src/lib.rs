@@ -11,22 +11,58 @@
 //! It is one datagram to the socket systemd names, and libsystemd is not
 //! linked to send it.
 
+use std::convert::Infallible;
 use std::env;
+use std::ffi::OsString;
 use std::io;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixDatagram};
 
+pub use console_core_state_machine::portable::Effect;
+
 const READY: &[u8] = b"READY=1";
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "NOTIFY_SOCKET is systemd's handed to this unit alone, read once at the one moment it is answered, and this is the one place the tree speaks the notify protocol"
-  )
-)]
-pub fn ready() -> io::Result<()> {
-  let socket = match env::var_os("NOTIFY_SOCKET") {
+pub trait ServiceManager {
+  fn notification_target(&mut self) -> Result<Option<OsString>, Infallible>;
+
+  fn send_ready(&mut self, to: &SocketAddr) -> io::Result<()>;
+}
+
+pub struct LocalServiceManager;
+
+impl LocalServiceManager {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
+}
+
+impl ServiceManager for LocalServiceManager {
+  #[cfg_attr(
+    dylint_lib = "explicit026_env_read_once",
+    allow(
+      explicit026_env_read_once,
+      reason = "the service manager supplies NOTIFY_SOCKET to this unit and this provider owns the notification protocol"
+    )
+  )]
+  fn notification_target(&mut self) -> Result<Option<OsString>, Infallible> {
+    Ok(env::var_os("NOTIFY_SOCKET"))
+  }
+
+  fn send_ready(&mut self, to: &SocketAddr) -> io::Result<()> {
+    let sender = UnixDatagram::unbound()?;
+    let _sent = sender.send_to_addr(READY, to)?;
+    Ok(())
+  }
+}
+
+#[must_use]
+pub fn ready<Dependency: ServiceManager>() -> impl Effect<(), io::Error, Dependency> {
+  |manager: &mut Dependency| notify(manager)
+}
+
+fn notify(manager: &mut impl ServiceManager) -> io::Result<()> {
+  let Ok(target) = manager.notification_target();
+  let socket = match target {
     Some(socket) => socket,
     None => return Ok(()),
   };
@@ -36,10 +72,5 @@ pub fn ready() -> io::Result<()> {
     None => return Ok(()),
   };
   let address = named?;
-  let made = UnixDatagram::unbound();
-  let sender = made?;
-
-  sender.send_to_addr(READY, &address)?;
-
-  Ok(())
+  manager.send_ready(&address)
 }

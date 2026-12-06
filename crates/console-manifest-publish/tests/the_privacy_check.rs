@@ -1,3 +1,4 @@
+use console_core_atomic_writes::LocalFiles;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -9,19 +10,29 @@ const EMAIL: &str = "release-fixture@example.invalid";
 #[test]
 fn an_offline_export_accepts_clean_files_and_refuses_the_local_git_email()
 -> Result<(), Box<dyn std::error::Error>> {
-  let empty = console_core_temporary_directories::fresh("publish-local-privacy");
+  let empty = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh("publish-local-privacy"),
+  );
   let fixture = empty?;
   let source = fixture.join("source");
   let export = fixture.join("export");
   let note = source.join("docs/note.txt");
-  let docs = std::fs::create_dir_all(source.join("docs"));
+  let docs = LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    source.join("docs"),
+  ));
 
   docs?;
 
-  let manifest = console_core_atomic_writes::whole(&source.join("desktop.conf"), b"[desktop]\n");
+  let manifest = LocalFiles::run(console_core_atomic_writes::whole(
+    &source.join("desktop.conf"),
+    b"[desktop]\n",
+  ));
   manifest?;
 
-  let clean = console_core_atomic_writes::whole(&note, b"A release note.\n");
+  let clean = LocalFiles::run(console_core_atomic_writes::whole(
+    &note,
+    b"A release note.\n",
+  ));
   clean?;
 
   let initialized = git(&source, &["init", "--quiet"]);
@@ -38,7 +49,7 @@ fn an_offline_export_accepts_clean_files_and_refuses_the_local_git_email()
   assert!(passed.status.success(), "{passed:?}");
 
   let text = format!("Personal contact {EMAIL}.\n");
-  let identifiable = console_core_atomic_writes::whole(&note, text.as_bytes());
+  let identifiable = LocalFiles::run(console_core_atomic_writes::whole(&note, text.as_bytes()));
   identifiable?;
 
   let repeated = publish(&source, &export);
@@ -50,14 +61,20 @@ fn an_offline_export_accepts_clean_files_and_refuses_the_local_git_email()
   assert!(diagnostics.contains("docs/note.txt contains the configured Git email"));
   assert!(!diagnostics.contains(EMAIL));
 
-  let removed = std::fs::remove_dir_all(fixture);
+  let removed = LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    fixture,
+  ));
   removed?;
   Ok(())
 }
 
+#[cfg(test)]
 fn git(source: &Path, arguments: &[&str]) -> std::io::Result<()> {
   let Ok(mut command) = Program::Git.command();
-  let run = command.current_dir(source).args(arguments).status();
+  let run = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    command.current_dir(source).args(arguments),
+  );
   let result = run?;
 
   assert!(result.success(), "git {arguments:?} returned {result}");
@@ -65,12 +82,14 @@ fn git(source: &Path, arguments: &[&str]) -> std::io::Result<()> {
 }
 
 fn publish(source: &Path, export: &Path) -> std::io::Result<Output> {
-  let output = Command::new(PUBLISHER)
-    .current_dir(source)
-    .env_remove("CONSOLE_HOST")
-    .arg("--export-only")
-    .arg(export)
-    .output();
+  let output = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    Command::new(PUBLISHER)
+      .current_dir(source)
+      .env_remove("CONSOLE_HOST")
+      .arg("--export-only")
+      .arg(export),
+  );
 
   output
 }

@@ -31,12 +31,16 @@
 //! EXPLICIT047 is about. The halves are three lines apart in one function body,
 //! and what `ended` hands back is what `Going` keeps for the line.
 
+use console_core_atomic_writes::{Effect, LocalFiles, Reader};
 use std::fs::OpenOptions;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::Path;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use console_core_never::Never;
+use console_core_time::{MonotonicClock, monotonic_time, wall_time};
+use console_operating_system_linux::calendar::LinuxClock;
+use console_response_times::LocalTiming;
 use console_response_times::line::{self, Entry, LoadAverage, UptimeSeconds};
 use console_response_times::measuring::{self, Measuring};
 
@@ -56,74 +60,139 @@ pub enum Confirmed {
   No,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "the variable that turns this on, read in the module that is what it turns on"
-  )
-)]
-pub fn confirmation_state() -> Result<Confirmed, Never> {
-  Ok(match std::env::var(ASKED) {
-    Err(_unset) => Confirmed::No,
-    Ok(_) => Confirmed::Yes,
-  })
+pub trait ConfirmationServices: MonotonicClock<Instant = Instant> + Reader {
+  fn requested(&mut self) -> Result<Confirmed, Never>;
+
+  fn print_stage(&mut self, label: &str, took: Duration) -> Result<(), Never>;
+
+  fn moment(&mut self) -> Result<Moment, Never>;
+
+  fn append(&mut self, text: &str) -> io::Result<()>;
 }
 
-pub fn to<T>(doing: &str, work: impl FnOnce() -> T) -> Result<T, Never> {
-  let Ok(asked) = confirmation_state();
+pub struct LocalConfirmation;
 
-  timing(asked, doing, work)
+impl LocalConfirmation {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
 }
 
-pub fn timing<T>(asked: Confirmed, doing: &str, work: impl FnOnce() -> T) -> Result<T, Never> {
-  let Ok(started) = started();
-  let done = work();
-  let Ok(took) = took_since(started);
-  let Ok(()) = printed(asked, doing, took);
+impl MonotonicClock for LocalConfirmation {
+  type Instant = Instant;
 
-  Ok(done)
+  fn now(&self) -> Result<Instant, Never> {
+    LocalTiming.now()
+  }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit039_no_reading_the_clock",
-  allow(
-    explicit039_no_reading_the_clock,
-    reason = "the clock is the subject here: this module is what answers where the time went, and an apply is the one caller"
-  )
-)]
-pub fn started() -> Result<Instant, Never> {
-  Ok(Instant::now())
+impl Reader for LocalConfirmation {
+  fn bytes_up_to(&mut self, at: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    LocalFiles.bytes_up_to(at, limit)
+  }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit039_no_reading_the_clock",
-  allow(
-    explicit039_no_reading_the_clock,
-    reason = "the other end of `started`, and an elapsed is the thing being measured"
-  )
-)]
-fn took_since(started: Instant) -> Result<Duration, Never> {
-  Ok(started.elapsed())
-}
+impl ConfirmationServices for LocalConfirmation {
+  fn requested(&mut self) -> Result<Confirmed, Never> {
+    let Ok(value) = console_response_times::TimingSources::environment(&mut LocalTiming, ASKED);
 
-pub fn ended(doing: &str, started: Instant) -> Result<Duration, Never> {
-  let Ok(took) = took_since(started);
-  let Ok(asked) = confirmation_state();
-  let Ok(()) = printed(asked, doing, took);
-
-  Ok(took)
-}
-
-fn printed(asked: Confirmed, doing: &str, took: Duration) -> Result<(), Never> {
-  let Ok(column) = console_core_number_conversion::index(COLUMN);
-
-  match asked {
-    Confirmed::Yes => eprintln!("  {doing:column$} {took:>10.1?}"),
-    Confirmed::No => {}
+    Ok(match value {
+      None => Confirmed::No,
+      Some(_) => Confirmed::Yes,
+    })
   }
 
-  Ok(())
+  fn print_stage(&mut self, label: &str, took: Duration) -> Result<(), Never> {
+    let Ok(column) = console_core_number_conversion::index(COLUMN);
+    eprintln!("  {label:column$} {took:>10.1?}");
+
+    Ok(())
+  }
+
+  fn moment(&mut self) -> Result<Moment, Never> {
+    observed_moment()
+  }
+
+  fn append(&mut self, text: &str) -> io::Result<()> {
+    #[cfg_attr(
+      dylint_lib = "explicit040_no_torn_write",
+      allow(
+        explicit040_no_torn_write,
+        reason = "this append preserves earlier measurements and the deployed apply holds the process lock"
+      )
+    )]
+    let mut file = OpenOptions::new().create(true).append(true).open(APPLIED)?;
+
+    file.write_all(text.as_bytes())
+  }
+}
+
+#[must_use]
+pub fn to<Value, Dependency: ConfirmationServices>(
+  doing: &str,
+  work: impl FnOnce() -> Value,
+) -> impl Effect<Value, Never, Dependency> {
+  move |services: &mut Dependency| {
+    let Ok(asked) = services.requested();
+
+    timing(asked, doing, work).run(services)
+  }
+}
+
+#[must_use]
+pub fn timing<Value, Dependency: ConfirmationServices>(
+  asked: Confirmed,
+  doing: &str,
+  work: impl FnOnce() -> Value,
+) -> impl Effect<Value, Never, Dependency> {
+  move |services: &mut Dependency| {
+    let Ok(began) = started().run(services);
+    let done = work();
+    let Ok(finished) = started().run(services);
+    let Ok(()) = printed(
+      asked,
+      doing,
+      finished.saturating_duration_since(began),
+      services,
+    );
+
+    Ok(done)
+  }
+}
+
+#[must_use]
+pub fn started<Dependency: MonotonicClock<Instant = Instant>>()
+-> impl Effect<Instant, Never, Dependency> {
+  |services: &mut Dependency| monotonic_time().run(&mut &*services)
+}
+
+#[must_use]
+pub fn ended<Dependency: ConfirmationServices>(
+  doing: &str,
+  began: Instant,
+) -> impl Effect<Duration, Never, Dependency> {
+  move |services: &mut Dependency| {
+    let Ok(finished) = started().run(services);
+    let took = finished.saturating_duration_since(began);
+    let Ok(asked) = services.requested();
+    let Ok(()) = printed(asked, doing, took, services);
+
+    Ok(took)
+  }
+}
+
+fn printed(
+  asked: Confirmed,
+  doing: &str,
+  took: Duration,
+  services: &mut impl ConfirmationServices,
+) -> Result<(), Never> {
+  match asked {
+    Confirmed::Yes => services.print_stage(doing, took),
+    Confirmed::No => Ok(()),
+  }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -153,24 +222,16 @@ pub fn entry(
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit039_no_reading_the_clock",
-  allow(
-    explicit039_no_reading_the_clock,
-    reason = "the moment the line is written is part of the line, and this is the module whose subject is the clock"
-  )
-)]
-fn now() -> Result<Moment, Never> {
-  let at = match SystemTime::now().duration_since(UNIX_EPOCH) {
-    Ok(since) => since.as_secs(),
-    Err(_before_the_epoch) => 0,
-  };
-  let Ok(up) = console_response_times::uptime();
+fn observed_moment() -> Result<Moment, Never> {
+  let Ok(wall) = wall_time().run(&mut &LinuxClock);
+  let Ok(since_epoch) = wall.since_epoch_or_zero();
+  let at = since_epoch.as_secs();
+  let Ok(up) = console_response_times::LocalTiming::run(console_response_times::uptime());
   let up_3 = match up {
     Some(up_2) => up_2.as_secs_f64(),
     None => 0.0,
   };
-  let load = match console_response_times::load() {
+  let load = match console_response_times::LocalTiming::run(console_response_times::load()) {
     Ok(load) => load,
     Err(fault) => {
       eprintln!("console: the apply's line says no load: {fault}");
@@ -186,9 +247,14 @@ fn now() -> Result<Moment, Never> {
   })
 }
 
-pub fn chosen_in(owner_home: &Path) -> Result<Measuring, Never> {
+#[must_use]
+fn chosen_in<Dependency: Reader>(owner_home: &Path) -> impl Effect<Measuring, Never, Dependency> {
+  move |files: &mut Dependency| chosen_in_with(owner_home, files)
+}
+
+fn chosen_in_with(owner_home: &Path, files: &mut impl Reader) -> Result<Measuring, Never> {
   let Ok(at) = console_defaults::under(owner_home);
-  let Ok(held) = console_core_atomic_writes::read(&at);
+  let Ok(held) = console_core_atomic_writes::read(&at).run(files);
 
   let said = match held {
     console_core_atomic_writes::Stored::Text(said) => said,
@@ -211,32 +277,33 @@ pub fn chosen_in(owner_home: &Path) -> Result<Measuring, Never> {
   measuring::read(chosen)
 }
 
-pub fn record_timings(
+#[must_use]
+pub fn record_timings<Dependency: ConfirmationServices>(
   owner_home: &Path,
   stages: &[(&'static str, Duration)],
   took: Duration,
+) -> impl Effect<(), Never, Dependency> {
+  move |services: &mut Dependency| record_with(owner_home, stages, took, services)
+}
+
+fn record_with(
+  owner_home: &Path,
+  stages: &[(&'static str, Duration)],
+  took: Duration,
+  services: &mut impl ConfirmationServices,
 ) -> Result<(), Never> {
-  let Ok(chosen) = chosen_in(owner_home);
+  let Ok(chosen) = chosen_in(owner_home).run(services);
 
   match chosen {
     Measuring::On => {}
     Measuring::Off => return Ok(()),
   }
 
-  let Ok(moment) = now();
+  let Ok(moment) = services.moment();
   let Ok(entry) = entry(stages, took, moment);
   let Ok(said) = line::serialize(&entry);
 
-  #[cfg_attr(
-    dylint_lib = "explicit040_no_torn_write",
-    allow(
-      explicit040_no_torn_write,
-      reason = "a log appended to a line at a time: a rename over it would take away every apply already in it, and one short line written to an O_APPEND descriptor lands whole"
-    )
-  )]
-  let opened = OpenOptions::new().create(true).append(true).open(APPLIED);
-
-  match opened.and_then(|mut file| file.write_all(format!("{said}\n").as_bytes())) {
+  match services.append(&format!("{said}\n")) {
     Ok(()) => {}
     Err(fault) => {
       eprintln!("console: {APPLIED}: where this apply's time went is not kept: {fault}")
@@ -253,8 +320,8 @@ mod tests {
 
   #[test]
   fn the_work_is_handed_back_whatever_it_says() {
-    let Ok(number) = to("nothing", || 7);
-    let Ok(word) = to("a word", || "written".to_string());
+    let Ok(number) = LocalConfirmation::run(to("nothing", || 7));
+    let Ok(word) = LocalConfirmation::run(to("a word", || "written".to_string()));
 
     assert_eq!(number, 7);
     assert_eq!(word, "written");
@@ -262,18 +329,20 @@ mod tests {
 
   #[test]
   fn a_failure_goes_through_it_whole() {
-    let Ok(done) = to("failing", || Err::<(), String>("would not".to_string()));
+    let Ok(done) =
+      LocalConfirmation::run(to("failing", || Err::<(), String>("would not".to_string())));
 
     assert_eq!(done, Err("would not".to_string()));
   }
 
   #[test]
   fn being_timed_does_not_change_what_the_work_says() {
-    let Ok(number) = timing(Confirmed::Yes, "nothing", || 7);
-    let Ok(word) = timing(Confirmed::Yes, "a word", || "written".to_string());
-    let Ok(done) = timing(Confirmed::Yes, "failing", || {
+    let Ok(number) = LocalConfirmation::run(timing(Confirmed::Yes, "nothing", || 7));
+    let Ok(word) =
+      LocalConfirmation::run(timing(Confirmed::Yes, "a word", || "written".to_string()));
+    let Ok(done) = LocalConfirmation::run(timing(Confirmed::Yes, "failing", || {
       Err::<(), String>("would not".to_string())
-    });
+    }));
 
     assert_eq!(number, 7);
     assert_eq!(word, "written");
@@ -320,18 +389,25 @@ mod tests {
   #[test]
   fn with_measuring_off_in_the_owners_home_nothing_is_kept()
   -> Result<(), Box<dyn std::error::Error>> {
-    let home = console_core_temporary_directories::fresh("apply-measuring")?;
+    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("apply-measuring"),
+    )?;
     let Ok(at) = console_defaults::under(&home);
 
-    console_core_atomic_writes::whole_with_folders(&at, b"measuring=off\n")?;
+    LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+      &at,
+      b"measuring=off\n",
+    ))?;
 
-    assert_eq!(chosen_in(&home), Ok(Measuring::Off));
+    assert_eq!(LocalFiles::run(chosen_in(&home)), Ok(Measuring::Off));
 
-    console_core_atomic_writes::whole(&at, b"search=ddg\n")?;
+    LocalFiles::run(console_core_atomic_writes::whole(&at, b"search=ddg\n"))?;
 
-    assert_eq!(chosen_in(&home), Ok(Measuring::On));
+    assert_eq!(LocalFiles::run(chosen_in(&home)), Ok(Measuring::On));
 
-    std::fs::remove_dir_all(&home)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &home,
+    ))?;
 
     Ok(())
   }
@@ -339,16 +415,16 @@ mod tests {
   #[test]
   fn the_work_runs_once_either_way() {
     let ran = Cell::new(0_u32);
-    let Ok(()) = timing(Confirmed::No, "quiet", || {
+    let Ok(()) = LocalConfirmation::run(timing(Confirmed::No, "quiet", || {
       ran.set(ran.get().saturating_add(1))
-    });
+    }));
 
     assert_eq!(ran.get(), 1, "untimed work did not run exactly once");
 
     let ran_2 = Cell::new(0_u32);
-    let Ok(()) = timing(Confirmed::Yes, "loud", || {
+    let Ok(()) = LocalConfirmation::run(timing(Confirmed::Yes, "loud", || {
       ran_2.set(ran_2.get().saturating_add(1))
-    });
+    }));
 
     assert_eq!(ran_2.get(), 1, "timed work did not run exactly once");
   }

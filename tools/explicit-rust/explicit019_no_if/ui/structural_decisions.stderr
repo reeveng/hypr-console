@@ -1,10 +1,14 @@
-error: `if` leaves an outcome implicit: the path not taken has no name here
-  --> $DIR/structural_decisions.rs:17:9
+warning: `if` leaves an outcome implicit: the path not taken has no name here
+  --> $DIR/structural_decisions.rs:19:9
    |
 LL |         if let Self::Move(x, y) = self { x + y } else { 0 }
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = note: `#[deny(explicit019_no_if)]` on by default
+note: the lint level is defined here
+  --> $DIR/structural_decisions.rs:6:9
+   |
+LL | #![warn(explicit019_no_if)]
+   |         ^^^^^^^^^^^^^^^^^
 help: name both outcomes in a match
    |
 LL ~         match self {
@@ -13,8 +17,8 @@ LL +             Self::Close | Self::Draw { .. } | Self::r#move => { 0 },
 LL +         }
    |
 
-error: `if` leaves an outcome implicit: the path not taken has no name here
-  --> $DIR/structural_decisions.rs:22:5
+warning: `if` leaves an outcome implicit: the path not taken has no name here
+  --> $DIR/structural_decisions.rs:24:5
    |
 LL |     if let Ok(Some(value)) = input { value } else { 0 }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -27,8 +31,8 @@ LL +         ::core::result::Result::Err(_) | ::core::result::Result::Ok(::core:
 LL +     }
    |
 
-error: `if` leaves an outcome implicit: the path not taken has no name here
-  --> $DIR/structural_decisions.rs:26:5
+warning: `if` leaves an outcome implicit: the path not taken has no name here
+  --> $DIR/structural_decisions.rs:28:5
    |
 LL |     if let (Some(x), Some(y)) = (left, right) { x + y } else { 0 }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -41,8 +45,8 @@ LL +         (::core::option::Option::None, _) | (_, ::core::option::Option::Non
 LL +     }
    |
 
-error: `if` leaves an outcome implicit: the path not taken has no name here
-  --> $DIR/structural_decisions.rs:38:5
+warning: `if` leaves an outcome implicit: the path not taken has no name here
+  --> $DIR/structural_decisions.rs:40:5
    |
 LL | /     if let Ok(value) = first.read() {
 LL | |         value
@@ -70,8 +74,8 @@ LL +         },
 LL +     }
    |
 
-error: `if` leaves an outcome implicit: the path not taken has no name here
-  --> $DIR/structural_decisions.rs:40:12
+warning: `if` leaves an outcome implicit: the path not taken has no name here
+  --> $DIR/structural_decisions.rs:42:12
    |
 LL |       } else if let Ok(value) = second.read() {
    |  ____________^
@@ -83,8 +87,8 @@ LL | |     }
    |
    = help: match on an enum that names the outcomes
 
-error: a match over a boolean needs an enum that names the outcomes
-  --> $DIR/structural_decisions.rs:48:5
+warning: a match over a boolean needs an enum that names the outcomes
+  --> $DIR/structural_decisions.rs:50:5
    |
 LL | /     match { count != 0 } {
 LL | |         true => { "text" }
@@ -99,8 +103,8 @@ LL ~         0 => "empty",
 LL ~         _ => { "text" },
    |
 
-error: a match over a boolean needs an enum that names the outcomes
-  --> $DIR/structural_decisions.rs:55:5
+warning: a match over a boolean needs an enum that names the outcomes
+  --> $DIR/structural_decisions.rs:57:5
    |
 LL | /     match { !items.is_empty() } {
 LL | |         true => "neighbors",
@@ -115,8 +119,8 @@ LL ~         [_, ..] => "neighbors",
 LL ~         [] => "isolated",
    |
 
-error: a match over a boolean needs an enum that names the outcomes
-  --> $DIR/structural_decisions.rs:63:18
+warning: a match over a boolean needs an enum that names the outcomes
+  --> $DIR/structural_decisions.rs:65:18
    |
 LL |       let result = match lhs >= { lhs = 11; 9 } {
    |  __________________^
@@ -132,8 +136,8 @@ LL ~         ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => lh
 LL ~         ::core::cmp::Ordering::Less => 0,
    |
 
-error: `if` leaves an outcome implicit: the path not taken has no name here
-  --> $DIR/structural_decisions.rs:85:5
+warning: `if` leaves an outcome implicit: the path not taken has no name here
+  --> $DIR/structural_decisions.rs:87:5
    |
 LL | /     if Observe(&drops).length() > 1 {
 LL | |         assert_eq!(drops.get(), 1);
@@ -150,8 +154,8 @@ LL +         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {},
 LL +     }
    |
 
-error: a match over a boolean needs an enum that names the outcomes
-  --> $DIR/structural_decisions.rs:88:5
+warning: a match over a boolean needs an enum that names the outcomes
+  --> $DIR/structural_decisions.rs:90:5
    |
 LL | /     match Observe(&drops).length() > 1 {
 LL | |         true => assert_eq!(drops.get(), 1),
@@ -166,8 +170,8 @@ LL ~         ::core::cmp::Ordering::Greater => assert_eq!(drops.get(), 1),
 LL ~         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => unreachable!(),
    |
 
-error: a match over a boolean needs an enum that names the outcomes
-  --> $DIR/structural_decisions.rs:92:5
+warning: a match over a boolean needs an enum that names the outcomes
+  --> $DIR/structural_decisions.rs:94:5
    |
 LL | /     match { Observe(&drops).length() > 1 } {
 LL | |         true => assert_eq!(drops.get(), 3),
@@ -182,8 +186,8 @@ LL ~         ::core::cmp::Ordering::Greater => assert_eq!(drops.get(), 3),
 LL ~         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => unreachable!(),
    |
 
-error: `if` leaves an outcome implicit: the path not taken has no name here
-  --> $DIR/structural_decisions.rs:98:9
+warning: `if` leaves an outcome implicit: the path not taken has no name here
+  --> $DIR/structural_decisions.rs:100:9
    |
 LL |         if let Ok(()) = Err(Observe(&drops)) { unreachable!() },
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -198,5 +202,5 @@ LL +             };
 LL ~         },
    |
 
-error: aborting due to 12 previous errors
+warning: 12 warnings emitted
 

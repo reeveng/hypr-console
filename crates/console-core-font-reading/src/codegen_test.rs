@@ -9,20 +9,20 @@
 //! $ cargo run --bin=codegen resources/test_plan.toml && cargo test
 
 pub mod records {
-  include!("../generated/generated_test_records.rs");
+  include!("../../../generated/console-core-font-reading/generated_test_records.rs");
 }
 
 pub mod formats {
-  include!("../generated/generated_test_formats.rs");
+  include!("../../../generated/console-core-font-reading/generated_test_formats.rs");
 }
 
 pub mod read_args {
-  include!("../generated/generated_test_read_args.rs");
+  include!("../../../generated/console-core-font-reading/generated_test_read_args.rs");
 }
 
 pub mod offsets_arrays {
 
-  include!("../generated/generated_test_offsets_arrays.rs");
+  include!("../../../generated/console-core-font-reading/generated_test_offsets_arrays.rs");
 
   pub struct VarSizeDummy<'a> {
     pub bytes: &'a [u8],
@@ -166,7 +166,7 @@ pub mod offsets_arrays {
 }
 
 pub mod flags {
-  include!("../generated/generated_test_flags.rs");
+  include!("../../../generated/console-core-font-reading/generated_test_flags.rs");
 
   #[test]
   fn basics() {
@@ -215,13 +215,13 @@ pub mod flags {
 }
 
 pub mod enums {
-  include!("../generated/generated_test_enum.rs");
+  include!("../../../generated/console-core-font-reading/generated_test_enum.rs");
 }
 
 pub mod count_all {
   use crate::FontData;
 
-  include!("../generated/generated_test_count_all.rs");
+  include!("../../../generated/console-core-font-reading/generated_test_count_all.rs");
 
   #[test]
   fn element_size_greater_than_one_with_padding()
@@ -252,7 +252,7 @@ pub mod conditions {
   use font_test_data::bebuffer::BeBuffer;
   use font_types::MajorMinor;
 
-  include!("../generated/generated_test_conditions.rs");
+  include!("../../../generated/console-core-font-reading/generated_test_conditions.rs");
 
   #[test]
   fn majorminor_1() -> ::core::result::Result<(), crate::read::ReadError> {
@@ -387,7 +387,7 @@ pub mod conditions {
 }
 
 pub mod generic_group {
-  include!("../generated/generated_test_generic_group.rs");
+  include!("../../../generated/console-core-font-reading/generated_test_generic_group.rs");
 
   #[cfg(test)]
   use font_test_data::bebuffer::BeBuffer;

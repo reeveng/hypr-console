@@ -188,9 +188,9 @@ impl PathBuilder {
 
   pub fn is_empty(&self) -> core::result::Result<crate::Emptiness, console_core_never::Never> {
     Ok(
-      match ::core::primitive::bool::then_some(self.verbs.is_empty(), ()) {
-        ::core::option::Option::Some(()) => crate::Emptiness::Empty,
-        ::core::option::Option::None => crate::Emptiness::NonEmpty,
+      match self.verbs.len() {
+        0 => crate::Emptiness::Empty,
+        1.. => crate::Emptiness::NonEmpty,
       },
     )
   }
@@ -306,17 +306,14 @@ impl PathBuilder {
   }
 
   pub fn close(&mut self) -> core::result::Result<(), console_core_never::Never> {
-    match ::core::primitive::bool::then_some(!self.verbs.is_empty(), ()) {
-      ::core::option::Option::Some(()) => match ::core::primitive::bool::then_some(
-        self.verbs.last().cloned() != Some(PathVerb::Close),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+    match self.verbs.len() {
+      1.. => match ::core::cmp::Ord::cmp(&::core::convert::identity(self.verbs.last().cloned()), &::core::convert::identity(Some(PathVerb::Close))) {
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           self.verbs.push(PathVerb::Close);
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Equal => {}
       },
-      ::core::option::Option::None => {}
+      0 => {}
     }
 
     let Ok(start) = self.contour.start();
@@ -576,11 +573,11 @@ impl PathBuilder {
       crate::Emptiness::NonEmpty => {}
     }
 
-    match ::core::primitive::bool::then_some(self.verbs.len() == 1, ()) {
-      ::core::option::Option::Some(()) => {
+    match self.verbs.len().cmp(&1) {
+      ::core::cmp::Ordering::Equal => {
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
     }
 
     let Ok(rect) = FloatRectangle::from_points(&self.points);

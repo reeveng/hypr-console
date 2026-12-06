@@ -186,11 +186,24 @@ dependencies = [
 name = "console-actor"
 version = "0.1.0"
 dependencies = [
+ "console-concurrency",
  "console-core-atomic-writes",
  "console-core-bytes",
  "console-core-logging",
  "console-core-never",
  "console-core-number-conversion",
+ "console-core-parallel-execution",
+ "console-core-state-machine",
+]
+
+[[package]]
+name = "console-concurrency"
+version = "0.1.0"
+dependencies = [
+ "console-core-iteration",
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-core-parallel-execution",
  "console-core-state-machine",
 ]
 
@@ -199,6 +212,7 @@ name = "console-core-atomic-writes"
 version = "0.1.0"
 dependencies = [
  "console-core-never",
+ "console-core-state-machine",
  "rustix",
 ]
 
@@ -241,6 +255,13 @@ name = "console-core-computer-concepts-byte"
 version = "0.1.0"
 
 [[package]]
+name = "console-core-iteration"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+]
+
+[[package]]
 name = "console-core-logging"
 version = "0.1.0"
 dependencies = [
@@ -249,6 +270,8 @@ dependencies = [
  "console-core-checksums",
  "console-core-never",
  "console-core-places",
+ "console-core-randomness",
+ "console-core-state-machine",
  "rustix",
  "serde_json",
  "url",
@@ -266,12 +289,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-core-parallel-execution"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+]
+
+[[package]]
 name = "console-core-places"
 version = "0.1.0"
 dependencies = [
  "console-core-atomic-writes",
  "console-core-never",
  "console-core-words",
+ "rustix",
+]
+
+[[package]]
+name = "console-core-randomness"
+version = "0.1.0"
+dependencies = [
  "rustix",
 ]
 
@@ -1438,6 +1475,15 @@ dependencies = [
 
 [[package]]
 name = "explicit106_no_import_alias"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit107_no_unconfined_archive_extraction"
 version = "0.1.0"
 dependencies = [
  "clippy_utils",

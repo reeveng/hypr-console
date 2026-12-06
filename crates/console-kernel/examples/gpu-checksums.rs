@@ -110,13 +110,6 @@ fn compare(
   }))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "constructing a failing recipe stages the typed error for execution"
-  )
-)]
 fn mismatch<A: Send + 'static>(count: u32, output: Output) -> Effect<A, ComputeError, Compute> {
   Effect::from_async(move |_| async move {
     Err(ComputeError::from(io::Error::other(format!(

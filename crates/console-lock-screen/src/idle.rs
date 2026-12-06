@@ -2,6 +2,7 @@
 
 use console_battery::PowerSource;
 use console_core_never::Never;
+use console_defaults::LocalDefaults;
 
 use crate::LockScreen;
 
@@ -110,7 +111,7 @@ impl Profile {
 }
 
 pub fn on_suspend() -> Result<LockScreen, Never> {
-  let Ok(value) = console_defaults::setting(SUSPEND_SETTING);
+  let Ok(value) = LocalDefaults::run(console_defaults::setting(SUSPEND_SETTING));
   crate::read_switch(SUSPEND_SETTING, value.as_deref())
 }
 
@@ -148,7 +149,7 @@ impl Action {
 
   fn stored(self, profile: Profile) -> Result<Option<Delay>, Never> {
     let Ok(key) = self.key(profile);
-    let Ok(value) = console_defaults::setting(key);
+    let Ok(value) = LocalDefaults::run(console_defaults::setting(key));
 
     match value.as_deref() {
       Some(text) => Delay::stored(text),
@@ -176,7 +177,10 @@ impl Action {
     let Ok(key) = self.key(profile);
     let Ok(seconds) = delay.seconds();
     let value = seconds.map_or_else(|| "never".to_owned(), |timeout| timeout.to_string());
-    console_defaults::set(console_defaults::Setting { key, value: &value })
+    LocalDefaults::run(console_defaults::set(console_defaults::Setting {
+      key,
+      value: &value,
+    }))
   }
 }
 

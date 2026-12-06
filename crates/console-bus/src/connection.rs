@@ -43,6 +43,7 @@
 //! so there is no scanning for a boundary and no buffer of leftovers: what is
 //! read is exactly one message, every time.
 
+use console_operating_system_linux::unix_stream::LocalSocket;
 use std::collections::VecDeque;
 use std::fmt;
 use std::io;
@@ -56,6 +57,7 @@ use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index};
 use console_core_synchronization::TimedMutex;
+pub use console_operating_system_linux::Effect;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 use rustix::net::{RecvFlags, SendFlags, recv, send};
@@ -236,38 +238,45 @@ pub struct Disconnected<Tag> {
   pub pending: Vec<Tag>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "the bus crate owns the session bus address and the interpretation of its absence"
-  )
-)]
-pub fn session_address() -> Result<Option<String>, Never> {
-  Ok(match std::env::var(SESSION) {
-    Ok(value) => Some(value),
-    Err(_unavailable) => None,
-  })
+pub trait Connector {
+  fn session_address(&mut self) -> Result<Option<String>, Never>;
+
+  fn session(&mut self) -> Result<Bus, ConnectionError>;
+
+  fn system(&mut self, stop: Option<&OwnedFd>) -> Result<Bus, ConnectionError>;
 }
 
-impl Bus {
-  pub fn session() -> Result<Bus, ConnectionError> {
-    let Ok(address) = session_address();
+pub struct LocalBus;
+
+#[must_use]
+pub fn session_address<ConnectorService: Connector>()
+-> impl Effect<Option<String>, Never, ConnectorService> {
+  ConnectorService::session_address
+}
+
+impl Connector for LocalBus {
+  #[cfg_attr(
+    dylint_lib = "explicit026_env_read_once",
+    allow(
+      explicit026_env_read_once,
+      reason = "the bus crate owns the session bus address and the interpretation of its absence"
+    )
+  )]
+  fn session_address(&mut self) -> Result<Option<String>, Never> {
+    Ok(match std::env::var(SESSION) {
+      Ok(value) => Some(value),
+      Err(_unavailable) => None,
+    })
+  }
+
+  fn session(&mut self) -> Result<Bus, ConnectionError> {
+    let Ok(address) = self.session_address();
     let value = address.ok_or(ConnectionError::Nowhere)?;
 
     Bus::at(&value, Instant::now, None)
   }
 
-  pub fn system() -> Result<Bus, ConnectionError> {
-    Self::system_with(None)
-  }
-
-  #[doc = "Open a system-bus connection whose authentication and I/O can be stopped."]
-  pub fn system_until(stop: &OwnedFd) -> Result<Bus, ConnectionError> {
-    Self::system_with(Some(stop))
-  }
-
-  fn system_with(stop: Option<&OwnedFd>) -> Result<Bus, ConnectionError> {
+  fn system(&mut self, stop: Option<&OwnedFd>) -> Result<Bus, ConnectionError> {
     #[cfg_attr(
       dylint_lib = "explicit026_env_read_once",
       allow(
@@ -281,6 +290,28 @@ impl Bus {
     };
 
     Bus::at(&value, Instant::now, stop)
+  }
+}
+
+impl Bus {
+  #[must_use]
+  pub fn session<ConnectorService: Connector>()
+  -> impl Effect<Bus, ConnectionError, ConnectorService> {
+    ConnectorService::session
+  }
+
+  #[must_use]
+  pub fn system<ConnectorService: Connector>()
+  -> impl Effect<Bus, ConnectionError, ConnectorService> {
+    |connector: &mut ConnectorService| connector.system(None)
+  }
+
+  #[doc = "Open a system-bus connection whose authentication and I/O can be stopped."]
+  #[must_use]
+  pub fn system_until<ConnectorService: Connector>(
+    stop: &OwnedFd,
+  ) -> impl Effect<Bus, ConnectionError, ConnectorService> {
+    move |connector: &mut ConnectorService| connector.system(Some(stop))
   }
 
   fn at(address: &str, clock: ReadClock, stop: Option<&OwnedFd>) -> Result<Bus, ConnectionError> {
@@ -330,7 +361,12 @@ impl Bus {
     Ok(&self.named)
   }
 
-  pub fn request_name(&mut self, name: &str) -> Result<NameRequestResult, ConnectionError> {
+  #[must_use]
+  pub fn request_name(name: &str) -> impl Effect<NameRequestResult, ConnectionError, Self> {
+    move |bus: &mut Self| bus.claim_name(name)
+  }
+
+  fn claim_name(&mut self, name: &str) -> Result<NameRequestResult, ConnectionError> {
     let Ok(asking) = Message::call(&Whom {
       to: BUS,
       at: BUS_PATH,
@@ -376,12 +412,14 @@ impl Bus {
     }
   }
 
-  pub fn say(&mut self, message: &Message) -> Result<u32, ConnectionError> {
-    self.saying.say(message)
+  #[must_use]
+  pub fn say(message: &Message) -> impl Effect<u32, ConnectionError, Self> {
+    move |bus: &mut Self| bus.saying.transmit(message)
   }
 
-  pub fn receive(&mut self) -> Result<Message, ConnectionError> {
-    self.hearing.receive()
+  #[must_use]
+  pub fn receive() -> impl Effect<Message, ConnectionError, Self> {
+    |bus: &mut Self| bus.hearing.receive_until(None)
   }
 
   pub fn split(self) -> Result<(Receiver, Sender), Never> {
@@ -398,24 +436,31 @@ impl Bus {
     })
   }
 
-  pub fn call(&mut self, message: &Message) -> Result<Message, ConnectionError> {
+  #[must_use]
+  pub fn call(message: &Message) -> impl Effect<Message, ConnectionError, Self> {
+    move |bus: &mut Self| bus.send_call(message)
+  }
+
+  fn send_call(&mut self, message: &Message) -> Result<Message, ConnectionError> {
     let deadline = Deadline::after(OPERATION_TIMEOUT, self.saying.clock)?;
 
     self.call_until(message, deadline)
   }
 
+  #[must_use]
   pub fn call_before(
-    &mut self,
     message: &Message,
     deadline: Instant,
-  ) -> Result<Message, ConnectionError> {
-    self.call_until(
-      message,
-      Deadline {
-        end: deadline,
-        clock: self.saying.clock,
-      },
-    )
+  ) -> impl Effect<Message, ConnectionError, Self> {
+    move |bus: &mut Self| {
+      bus.call_until(
+        message,
+        Deadline {
+          end: deadline,
+          clock: bus.saying.clock,
+        },
+      )
+    }
   }
 
   fn call_until(
@@ -453,7 +498,12 @@ impl Bus {
     }
   }
 
-  pub fn subscribe(&mut self, rule: &str) -> Result<(), ConnectionError> {
+  #[must_use]
+  pub fn subscribe(rule: &str) -> impl Effect<(), ConnectionError, Self> {
+    move |bus: &mut Self| bus.add_match(rule)
+  }
+
+  fn add_match(&mut self, rule: &str) -> Result<(), ConnectionError> {
     let Ok(adding) = Message::call(&Whom {
       to: BUS,
       at: BUS_PATH,
@@ -469,7 +519,7 @@ impl Bus {
   }
 
   fn answered(&mut self, message: &Message) -> Result<Message, ConnectionError> {
-    let answer = self.call(message)?;
+    let answer = self.send_call(message)?;
 
     match answer.fault.clone() {
       Some(named) => Err(ConnectionError::Rejected(named)),
@@ -515,9 +565,9 @@ impl Bus {
         self.hearing.stop.as_ref(),
       )?;
 
-      match ::core::primitive::bool::then_some(byte == b'\n', ()) {
-        ::core::option::Option::Some(()) => return Ok(line.trim_end().to_string()),
-        ::core::option::Option::None => {}
+      match byte {
+        b'\n' => return Ok(line.trim_end().to_string()),
+        _ => {}
       }
 
       line.push(char::from(byte));
@@ -528,7 +578,16 @@ impl Bus {
 }
 
 impl<Tag> Dispatcher<Tag> {
+  #[must_use]
   pub fn call(
+    tag: Tag,
+    message: &Message,
+    timeout: Duration,
+  ) -> impl Effect<u32, ConnectionError, Self> {
+    move |dispatcher: &mut Self| dispatcher.start_call(tag, message, timeout)
+  }
+
+  fn start_call(
     &mut self,
     tag: Tag,
     message: &Message,
@@ -557,14 +616,20 @@ impl<Tag> Dispatcher<Tag> {
     Ok(serial)
   }
 
-  pub fn say(&self, message: &Message) -> Result<u32, ConnectionError> {
-    match &self.closed {
+  #[must_use]
+  pub fn say<'bus>(message: &Message) -> impl Effect<u32, ConnectionError, &'bus Self> {
+    move |dispatcher: &mut &'bus Self| match &dispatcher.closed {
       Some(why) => Err(why.clone()),
-      None => self.bus.saying.say(message),
+      None => dispatcher.bus.saying.transmit(message),
     }
   }
 
-  pub fn receive(&mut self) -> Result<Dispatched<Tag>, Disconnected<Tag>> {
+  #[must_use]
+  pub fn receive() -> impl Effect<Dispatched<Tag>, Disconnected<Tag>, Self> {
+    Self::next
+  }
+
+  fn next(&mut self) -> Result<Dispatched<Tag>, Disconnected<Tag>> {
     match &self.closed {
       Some(reason) => {
         return Err(Disconnected {
@@ -653,8 +718,9 @@ impl Receiver {
     }
   }
 
-  pub fn receive(&mut self) -> Result<Message, ConnectionError> {
-    self.receive_until(None)
+  #[must_use]
+  pub fn receive() -> impl Effect<Message, ConnectionError, Self> {
+    |receiver: &mut Self| receiver.receive_until(None)
   }
 
   pub fn deferred(&self) -> Result<Deferred, Never> {
@@ -664,7 +730,15 @@ impl Receiver {
     })
   }
 
-  pub fn receive_with(&mut self, wakeup: BorrowedFd<'_>) -> Result<Incoming, ConnectionError> {
+  #[must_use]
+  pub fn receive_with(wakeup: BorrowedFd<'_>) -> impl Effect<Incoming, ConnectionError, Self> {
+    move |receiver: &mut Self| receiver.await_message_or_wake(wakeup)
+  }
+
+  fn await_message_or_wake(
+    &mut self,
+    wakeup: BorrowedFd<'_>,
+  ) -> Result<Incoming, ConnectionError> {
     let Ok(deferred) = self.deferred();
     let timeout = match deferred {
       Deferred::Ready => Some(Timespec::default()),
@@ -695,7 +769,7 @@ impl Receiver {
     ) {
       (_, _, false) => Ok(Incoming::Wake),
       (Deferred::Ready, _, true) | (Deferred::Empty, false, true) => {
-        self.receive().map(Incoming::Message)
+        self.receive_until(None).map(Incoming::Message)
       }
       (Deferred::Empty, true, true) => Err(ConnectionError::Ended),
     }
@@ -779,9 +853,9 @@ fn read_full(
   let Ok(max_reads) = fixed_index(output.len());
 
   for _ in 0..max_reads {
-    match ::core::primitive::bool::then_some(output.is_empty(), ()) {
-      ::core::option::Option::Some(()) => break,
-      ::core::option::Option::None => {}
+    match output.len() {
+      0 => break,
+      1.. => {}
     }
 
     let received = read_part(stream, output, Some(deadline), stop)?;
@@ -982,7 +1056,12 @@ impl Sender {
     })
   }
 
-  pub fn say(&self, message: &Message) -> Result<u32, ConnectionError> {
+  #[must_use]
+  pub fn say<'sender>(message: &Message) -> impl Effect<u32, ConnectionError, &'sender Self> {
+    move |sender: &mut &'sender Self| sender.transmit(message)
+  }
+
+  fn transmit(&self, message: &Message) -> Result<u32, ConnectionError> {
     let deadline = Deadline::after(OPERATION_TIMEOUT, self.clock)?;
 
     self.say_before(message, deadline)
@@ -1122,9 +1201,11 @@ fn opened(value: &str) -> Result<UnixStream, ConnectionError> {
   }
 
   let opened = match (path, hidden) {
-    (Some(path_2), _) => console_operating_system_linux::unix_stream::connect(Path::new(path_2)),
+    (Some(path_2), _) => console_operating_system_linux::unix_stream::connect(Path::new(path_2))
+      .run(&mut LocalSocket),
     (None, Some(hidden_2)) => {
       console_operating_system_linux::unix_stream::connect_abstract(hidden_2.as_bytes())
+        .run(&mut LocalSocket)
     }
     (None, None) => return Err(ConnectionError::Nowhere),
   };
@@ -1141,14 +1222,16 @@ mod tests {
     use std::sync::mpsc::sync_channel;
 
     let (stream, peer) = UnixStream::pair()?;
-    let stop = console_operating_system_linux::latch::pipe()?;
+    let stop = console_operating_system_linux::latch::LocalWakeups::run(
+      console_operating_system_linux::latch::pipe(),
+    )?;
     let (reading, ready) = sync_channel(1);
     let (tell, ended) = sync_channel(1);
     let worker = std::thread::Builder::new().spawn(move || {
       let Ok(mut receiver) = Receiver::new(stream, Instant::now);
       receiver.stop = Some(stop.waiting);
       let _notified = reading.try_send(());
-      let received = receiver.receive();
+      let received = Receiver::receive().run(&mut receiver);
       let _notified = tell.try_send(received);
     })?;
     let budget = Duration::from_secs(2);
@@ -1189,8 +1272,8 @@ mod tests {
     };
     reader.defer(first.clone(), INBOX_BYTES.saturating_sub(1))?;
     reader.defer(second.clone(), 1)?;
-    assert_eq!(reader.receive(), Ok(first));
-    assert_eq!(reader.receive(), Ok(second));
+    assert_eq!(Receiver::receive().run(&mut reader), Ok(first));
+    assert_eq!(Receiver::receive().run(&mut reader), Ok(second));
     assert_eq!(reader.inbox_bytes, 0);
 
     let too_large = INBOX_BYTES.saturating_add(1);
@@ -1227,7 +1310,7 @@ mod tests {
       .ok_or(ConnectionError::TimedOut)?;
     attempted_write?;
 
-    assert_eq!(sender.say(&Message::default()), Ok(1));
+    assert_eq!(Sender::say(&Message::default()).run(&mut &sender), Ok(1));
     let Ok(mut receiver) = Receiver::new(peer, Instant::now);
     let deadline = Deadline::after(SHORT, Instant::now)?;
     let received = receiver.receive_until(Some(deadline))?;
@@ -1246,17 +1329,20 @@ mod tests {
     peer.write_all(&bytes).map_err(ConnectionError::from)?;
     wake.write_all(b"x").map_err(ConnectionError::from)?;
 
-    assert_eq!(receiver.receive_with(woken.as_fd()), Ok(Incoming::Wake));
+    assert_eq!(
+      Receiver::receive_with(woken.as_fd()).run(&mut receiver),
+      Ok(Incoming::Wake)
+    );
 
     let mut signal = [0];
     let deadline = Deadline::after(SHORT, Instant::now)?;
     let _read = read_part(&woken, &mut signal, Some(deadline), None)?;
-    let next = receiver.receive_with(woken.as_fd())?;
+    let next = Receiver::receive_with(woken.as_fd()).run(&mut receiver)?;
 
     assert!(matches!(next, Incoming::Message(message) if message.serial == 1));
     drop(peer);
     assert_eq!(
-      receiver.receive_with(woken.as_fd()),
+      Receiver::receive_with(woken.as_fd()).run(&mut receiver),
       Err(ConnectionError::Ended)
     );
 
@@ -1295,7 +1381,7 @@ mod tests {
     let message = Message::default();
     let bytes = message.bytes(1)?;
     peer.write_all(&bytes).map_err(ConnectionError::from)?;
-    let received = receiver.receive()?;
+    let received = Receiver::receive().run(&mut receiver)?;
 
     assert_eq!(received.serial, 1);
 
@@ -1313,7 +1399,10 @@ mod tests {
       receiver.receive_until(Some(deadline)),
       Err(ConnectionError::TimedOut)
     );
-    assert_eq!(receiver.receive(), Err(ConnectionError::Ended));
+    assert_eq!(
+      Receiver::receive().run(&mut receiver),
+      Err(ConnectionError::Ended)
+    );
 
     Ok(())
   }

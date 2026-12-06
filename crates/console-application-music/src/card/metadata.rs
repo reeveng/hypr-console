@@ -172,7 +172,7 @@ fn unavailable(back: Row) -> Result<Vec<Row>, Never> {
 
 fn musicbrainz_door(held: &Panel, song: &Song, state: &Management) -> Result<Row, Never> {
   let Ok(query) = suggestions::query(song);
-  let Ok(previous) = suggestions::online_results(&query.file);
+  let Ok(previous) = suggestions::LocalMetadata::run(suggestions::online_results(&query.file));
   let Ok(activity) = state.lookup(&query.file);
   let cached = match previous {
     Some(_) => Cached::Yes,
@@ -193,7 +193,7 @@ fn musicbrainz_door(held: &Panel, song: &Song, state: &Management) -> Result<Row
 
 fn library_matches(held: &Panel, file: &FoundTrack) -> Result<Vec<Row>, Never> {
   let Ok(heading) = section("Matches in Your Library");
-  let Ok(local) = suggestions::local_results();
+  let Ok(local) = suggestions::LocalMetadata::run(suggestions::local_results());
   let mut rows = vec![heading];
 
   for proposal in local.iter().filter(|proposal| proposal.file == *file) {
@@ -248,7 +248,7 @@ fn musicbrainz(
 fn musicbrainz_rows(held: &Panel, song: &Song, state: &Management) -> Result<Vec<Row>, Never> {
   let Ok(query) = suggestions::query(song);
   let Ok(lookup) = state.lookup(&query.file);
-  let Ok(previous) = suggestions::online_results(&query.file);
+  let Ok(previous) = suggestions::LocalMetadata::run(suggestions::online_results(&query.file));
   let Ok(status) = search_row(held, query, lookup, previous.as_deref());
   let mut rows = vec![status];
 

@@ -137,12 +137,10 @@ pub fn rav1d_msac_decode_bools(
 }
 
 #[inline]
-pub fn rav1d_msac_decode_uniform(
-  s: &mut MsacContext,
-  n: c_uint,
-) -> core::result::Result<c_int, console_core_never::Never> {
+pub fn rav1d_msac_decode_uniform(s: &mut MsacContext, n: c_uint) -> Rav1dResult<c_int> {
+  (n >= 2).then_some(()).ok_or(Rav1dError::EINVAL)?;
+
   Ok({
-    assert!(n > 0);
     let l = u8::wrapping_add(
       {
         let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u8>(ulog2(n));
@@ -150,7 +148,6 @@ pub fn rav1d_msac_decode_uniform(
       },
       1,
     );
-    assert!(l > 1);
     let m = u32::wrapping_sub(
       u32::wrapping_shl(1, {
         let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(l);
@@ -162,9 +159,9 @@ pub fn rav1d_msac_decode_uniform(
 
     {
       let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, i32>(
-        match ::core::primitive::bool::then_some(v < m, ()) {
-          ::core::option::Option::Some(()) => v,
-          ::core::option::Option::None => u32::wrapping_add(
+        match ::core::cmp::Ord::cmp(&::core::convert::identity(v), &::core::convert::identity(m)) {
+          ::core::cmp::Ordering::Less => v,
+          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => u32::wrapping_add(
             u32::wrapping_sub(u32::wrapping_shl(v, 1_u32), m),
             u32::from(matches!(
               rav1d_msac_decode_bool_equi(s),
@@ -433,9 +430,9 @@ fn ctx_norm(
   s.rng = range.wrapping_shl(shift);
   s.cnt = available.wrapping_sub(consumed_bits);
 
-  match (available.cast_unsigned() < shift).then_some(()) {
-    Some(()) => ctx_refill(s),
-    None => Ok(()),
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(available.cast_unsigned()), &::core::convert::identity(shift)) {
+    ::core::cmp::Ordering::Less => ctx_refill(s),
+    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => Ok(()),
   }
 }
 
@@ -855,13 +852,6 @@ mod tests {
   use super::*;
   use crate::src::c_box::CBox;
 
-  #[cfg_attr(
-    dylint_lib = "explicit077_no_ambient_randomness",
-    allow(
-      explicit077_no_ambient_randomness,
-      reason = "the generator is written out here and takes its seed from the test, so a failing run is replayed rather than met again by chance"
-    )
-  )]
   fn next_sample(seed: &mut u64) -> core::result::Result<u32, console_core_never::Never> {
     Ok({
       *seed ^= u64::wrapping_shl(*seed, 13_u32);

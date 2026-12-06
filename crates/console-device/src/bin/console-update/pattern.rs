@@ -1,13 +1,15 @@
-use std::fs;
 use std::io::ErrorKind;
 use std::os::fd::OwnedFd;
 use std::path::Path;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
+use console_core_time::{Effect, MonotonicClock, WallClock};
 use console_login_window::stored_pattern::{self, Hash, Matched, StoredPattern};
-use console_operating_system_linux::program_lifetime::TimedReadPipe;
+use console_operating_system_linux::program_lifetime::{PipeService, TimedReadPipe};
 
-use super::{UpdateError, desktop_account, optional, recorded_version, undo_target, write};
+use super::{
+  UpdateError, desktop_account, optional, recorded_version, release_time, undo_target, write,
+};
 
 const ENROLLED: &str = "update-pattern";
 const ATTEMPT: &str = "update-pattern-attempt";
@@ -26,14 +28,21 @@ pub(super) enum Action {
 const INVALID: &str = "invalid update pattern request";
 
 impl Order {
-  pub(super) fn read(input: OwnedFd, clock: impl Fn() -> Instant) -> Result<Self, UpdateError> {
-    const WAIT_FOR_REQUEST: Duration = Duration::from_secs(5);
-    let deadline = clock().checked_add(WAIT_FOR_REQUEST).ok_or(INVALID)?;
-    let pipe = TimedReadPipe::new(input)?;
-    let mut bytes = [0_u8; 128];
-    let request_bytes = pipe.read_until(&mut bytes, deadline, clock)?;
-    let request = std::str::from_utf8(request_bytes).map_err(|_| INVALID)?;
-    Self::parse(request)
+  #[must_use]
+  pub(super) fn read<Dependency: PipeService>(
+    input: OwnedFd,
+    clock: &impl MonotonicClock<Instant = Instant>,
+  ) -> impl Effect<Self, UpdateError, Dependency> {
+    move |pipes: &mut Dependency| {
+      const WAIT_FOR_REQUEST: Duration = Duration::from_secs(5);
+      let Ok(now) = clock.now();
+      let deadline = now.checked_add(WAIT_FOR_REQUEST).ok_or(INVALID)?;
+      let pipe = TimedReadPipe::new(input).run(pipes)?;
+      let mut bytes = [0_u8; 128];
+      let request_bytes = pipe.read_until(&mut bytes, deadline, clock).run(pipes)?;
+      let request = std::str::from_utf8(request_bytes).map_err(|_| INVALID)?;
+      Self::parse(request)
+    }
   }
 
   fn parse(request: &str) -> Result<Self, UpdateError> {
@@ -119,7 +128,9 @@ pub(super) fn enroll(releases: &Path) -> Result<(), UpdateError> {
 }
 
 pub(super) fn forget(releases: &Path) -> Result<(), UpdateError> {
-  match fs::remove_file(releases.join(ENROLLED)) {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(releases.join(ENROLLED)),
+  ) {
     Ok(()) => Ok(()),
     Err(fault) => match bool::then_some(fault.kind() == ErrorKind::NotFound, ()) {
       Some(()) => Ok(()),
@@ -128,10 +139,22 @@ pub(super) fn forget(releases: &Path) -> Result<(), UpdateError> {
   }
 }
 
-pub(super) fn verify(releases: &Path, order: &Order) -> Result<(), UpdateError> {
+#[must_use]
+pub(super) fn verify<'request, 'clock, Dependency: WallClock>(
+  releases: &'request Path,
+  order: &'request Order,
+) -> impl Effect<(), UpdateError, &'clock Dependency> {
+  move |clock: &mut &'clock Dependency| verify_with(releases, order, *clock)
+}
+
+fn verify_with(
+  releases: &Path,
+  order: &Order,
+  clock: &impl WallClock,
+) -> Result<(), UpdateError> {
   let enrolled = hash(releases)?;
   let hash = enrolled.ok_or("no pattern is enrolled for Console updates")?;
-  let elapsed = SystemTime::now().duration_since(UNIX_EPOCH)?;
+  let elapsed = release_time().run(&mut &*clock)?;
   let now = elapsed.as_secs();
   let attempt = releases.join(ATTEMPT);
 

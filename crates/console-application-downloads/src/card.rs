@@ -28,6 +28,7 @@
 //! `send`, and the effects it answers with are carried out in the callback
 //! holding the surface.
 
+use console_core_atomic_writes::LocalFiles;
 use std::path::Path;
 
 use crate::getting;
@@ -98,11 +99,11 @@ fn carry(effect: &Effect<DownloadsEffect>, showing: &dyn Showing) -> Result<(), 
     }
     Effect::Custom(DownloadsEffect::Refresh) => showing.refresh(),
     Effect::Custom(DownloadsEffect::Notify(said)) => {
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Downloads"),
         said,
         None,
-      );
+      ));
     }
     Effect::Custom(DownloadsEffect::ForgetTyping) => showing.forget_typing(),
 
@@ -151,7 +152,7 @@ fn looked(kind: Kind, result: Option<Looked>) -> Result<Looked, Never> {
 
   let Ok(at) = store::found_at(&cache_3, kind);
 
-  let said = match console_core_atomic_writes::read_text(&at) {
+  let said = match LocalFiles::run(console_core_atomic_writes::read_text(&at)) {
     Ok(said) => said,
     Err(_unreadable) => return Ok(Looked::default()),
   };
@@ -290,7 +291,7 @@ fn picture(cache: &Path, found: &Found) -> Result<Picture, Never> {
   let Ok(at) = store::picture_of(cache, &found.id);
 
   Ok(match at {
-    Some(at_2) => match console_core_atomic_writes::read_prefix(&at_2, 1) {
+    Some(at_2) => match LocalFiles::run(console_core_atomic_writes::read_prefix(&at_2, 1)) {
       Ok(_header) => Picture::At(at_2),
       Err(_not_cached) => Picture::Space,
     },
@@ -491,7 +492,10 @@ fn page(held: &Panel, tab: u32, kind: Kind, searches: &Searches) -> Result<Page,
 pub const WHO: &str = "downloads";
 
 pub fn card(arguments: &[String]) -> Result<Card, Never> {
-  let Ok((searches, owner)) = Searches::open();
+  let (searches, owner) = match console_concurrency::HostWorkers::run(Searches::open()) {
+    Ok(opened) => opened,
+    Err(fault) => return Card::unavailable(&fault),
+  };
   let Ok(card) = Card::supervised::<Downloads, _>((), move |held| pages(held, &searches));
   let done = card.done;
   let card_2 = Card {

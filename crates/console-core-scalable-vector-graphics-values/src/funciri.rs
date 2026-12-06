@@ -58,11 +58,11 @@ impl<'a> Stream<'a> {
     self.consume_byte(b'#')?;
     let Ok(link) = self.consume_bytes(|_, c| c != b' ');
 
-    match ::core::primitive::bool::then_some(link.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match link.len() {
+      0 => {
         return Err(Error::InvalidValue);
       }
-      ::core::option::Option::None => {}
+      1.. => {}
     }
 
     Ok(link)
@@ -101,11 +101,11 @@ impl<'a> Stream<'a> {
       }
     };
 
-    match ::core::primitive::bool::then_some(link.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match link.len() {
+      0 => {
         return Err(Error::InvalidValue);
       }
-      ::core::option::Option::None => {}
+      1.. => {}
     }
 
     match ::core::primitive::bool::then_some(link.contains('\'') || link.contains('"'), ()) {

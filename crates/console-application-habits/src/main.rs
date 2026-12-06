@@ -12,23 +12,28 @@ mod setup;
 mod stored;
 
 use std::env;
-use std::fs::{self, DirBuilder};
+use std::fs::DirBuilder;
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::whole;
 use console_core_number_conversion::{Float, whole_u64};
 use console_core_places::Base;
+use console_core_places::LocalPlaces;
+use console_core_time::WallClock;
+use console_operating_system_linux::Effect;
 
 const APP_ID: &str = "console-habits";
 const DEFAULT_INTERVAL: u64 = 60;
 const DAY: u64 = 86_400;
 const USAGE: &str = "Console Habits\n\n  console-application-habits [open]                 Open the dashboard\n  console-application-habits record                 Run the foreground recorder\n  console-application-habits interval [minutes]     Show or set the interval (0.25–10 minutes)\n  console-application-habits export [hours]         Write a Mermaid timeline to standard output\n  console-application-habits browser-setup BROWSER  Prepare the companion for brave, chromium, chrome, firefox, librewolf, or zen\n  console-application-habits install                Install the user launcher and start recording\n";
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+type Failure = Box<dyn std::error::Error>;
+type Result<T> = std::result::Result<T, Failure>;
 
 struct Paths {
   home: PathBuf,
@@ -38,9 +43,9 @@ struct Paths {
 
 impl Paths {
   fn new() -> Result<Self> {
-    let Ok(user_home) = console_core_places::home();
+    let Ok(user_home) = LocalPlaces::run(console_core_places::home());
     let home = user_home.ok_or("HOME is required")?;
-    let Ok(user_runtime) = console_core_places::runtime();
+    let Ok(user_runtime) = LocalPlaces::run(console_core_places::runtime());
     let runtime_base = user_runtime.ok_or("XDG_RUNTIME_DIR is required")?;
     let Ok(state_base) = xdg(Base::State, &home);
     let runtime = runtime_base.join("habits");
@@ -52,17 +57,20 @@ impl Paths {
     })
   }
 
-  fn interval(&self) -> Result<u64> {
-    match fs::read_to_string(self.state.join("interval-seconds")) {
+  #[must_use]
+  fn interval<Dependency: FileSystem>(&self) -> impl Effect<u64, Failure, Dependency> {
+    move |files: &mut Dependency| match filesystem::read_text(self.state.join("interval-seconds"))
+      .run(files)
+    {
       Ok(text) => {
         let parse = text.trim().parse::<u64>()?;
 
         Ok(parse.clamp(15, 600))
       }
       Err(fault) => {
-        match ::core::primitive::bool::then_some(fault.kind() == io::ErrorKind::NotFound, ()) {
-          ::core::option::Option::Some(()) => Ok(DEFAULT_INTERVAL),
-          ::core::option::Option::None => Err(Box::new(fault)),
+        match fault.kind().cmp(&io::ErrorKind::NotFound) {
+          ::core::cmp::Ordering::Equal => Ok(DEFAULT_INTERVAL),
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Failure::from(fault)),
         }
       }
     }
@@ -71,7 +79,7 @@ impl Paths {
 
 #[must_use]
 fn xdg(base: Base, home: &Path) -> core::result::Result<PathBuf, console_core_never::Never> {
-  let Ok(configured) = base.configured();
+  let Ok(configured) = LocalPlaces::run(base.configured());
 
   match configured.filter(|path| path.is_absolute()) {
     Some(path) => Ok(path),
@@ -79,16 +87,33 @@ fn xdg(base: Base, home: &Path) -> core::result::Result<PathBuf, console_core_ne
   }
 }
 
-fn private_directory(path: &Path) -> io::Result<()> {
-  DirBuilder::new().recursive(true).mode(0o700).create(path)
+trait PrivateDirectories {
+  fn create_private(&mut self, path: &Path) -> io::Result<()>;
+}
+
+struct LocalPrivateDirectories;
+
+impl PrivateDirectories for LocalPrivateDirectories {
+  fn create_private(&mut self, path: &Path) -> io::Result<()> {
+    DirBuilder::new().recursive(true).mode(0o700).create(path)
+  }
 }
 
 #[must_use]
-fn now() -> core::result::Result<u64, console_core_never::Never> {
-  Ok(match SystemTime::now().duration_since(UNIX_EPOCH) {
-    Ok(elapsed) => elapsed.as_secs(),
-    Err(_before_epoch) => 0,
-  })
+fn private_directory<Dependency: PrivateDirectories>(
+  path: &Path,
+) -> impl Effect<(), io::Error, Dependency> {
+  move |directories: &mut Dependency| directories.create_private(path)
+}
+
+#[must_use]
+fn now<'clock, Dependency: WallClock + ?Sized>()
+-> impl Effect<u64, console_core_never::Never, &'clock Dependency> {
+  |clock: &mut &'clock Dependency| {
+    let Ok(unix_time) = console_core_time::wall_time().run(clock);
+    let Ok(elapsed) = unix_time.since_epoch_or_zero();
+    Ok(elapsed.as_secs())
+  }
 }
 
 fn seconds(minutes: &str) -> Result<u64> {
@@ -119,21 +144,23 @@ fn run(arguments: &[String]) -> Result<()> {
   let paths = Paths::new()?;
 
   match args.as_slice() {
-    [] | ["open"] => setup::open(&paths),
-    ["record"] => activity::record(&paths),
+    [] | ["open"] => {
+      setup::open(&paths).run(&mut (setup::LocalLauncher, dashboard::LocalDashboard))
+    }
+    ["record"] => activity::record(&paths).run(&mut activity::LocalRecorder),
     ["interval"] => {
-      let paths_interval = paths.interval()?;
+      let paths_interval = LocalFiles::run(paths.interval())?;
       let Ok(seconds) = paths_interval.float();
       println!("{} minute(s)", seconds / 60.0);
       Ok(())
     }
     ["interval", minutes] => {
       let interval = seconds(minutes)?;
-      private_directory(&paths.state)?;
-      whole(
+      private_directory(&paths.state).run(&mut LocalPrivateDirectories)?;
+      LocalFiles::run(whole(
         &paths.state.join("interval-seconds"),
         interval.to_string().as_bytes(),
-      )?;
+      ))?;
       println!("Sampling every {interval} seconds");
       Ok(())
     }

@@ -7,9 +7,10 @@
 //! the byte they spell, the way PDF writes a name, and `#` without them is a
 //! fault rather than itself.
 
+use alloc::vec::Vec;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use std::str::Utf8Error;
+use core::str::Utf8Error;
 
 use crate::ScanError;
 use crate::bytes::{Class, Follows, class, split_while};
@@ -33,7 +34,7 @@ impl<'a> Name<'a> {
   }
 
   pub fn as_str(&self) -> Result<&'a str, Utf8Error> {
-    std::str::from_utf8(self.body)
+    core::str::from_utf8(self.body)
   }
 
   pub fn decode(&self) -> Result<Vec<u8>, ScanError> {

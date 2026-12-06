@@ -4,12 +4,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use console_applications::{DesktopFiles, LocalDesktopFiles};
+pub use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::filesystem::FileSystem;
+use console_core_atomic_writes::{Effect, Reader, Writer, filesystem};
 use console_core_never::Never;
-use console_core_places::Base;
+pub use console_core_places::LocalPlaces;
+use console_core_places::{Base, Locations};
+use console_operating_system_linux::run_shared;
 
+use crate::socket::Connection;
 use crate::{
-  Clients, DispatchResult, HyprctlError, Pinned, Query, Question, Request, Window, ask_together,
-  lua, request,
+  Clients, DispatchResult, HyprctlError, LocalCompositor, Pinned, Query, Question, Request,
+  Window, ask_together, lua, request,
 };
 
 pub const MUSIC: &str = "console-music.desktop";
@@ -20,27 +27,91 @@ const WORKSPACE_RECORD: &str = "@workspace";
 pub type Applications = BTreeMap<String, Vec<String>>;
 pub type Workspaces = BTreeMap<String, Applications>;
 
-pub fn path() -> Result<Option<PathBuf>, Never> {
-  Ok(
-    {
-      let checked_value = Base::Configuration.ours()?;
-      checked_value
-    }
-    .map(|folder| folder.join("quick-workspace")),
-  )
+pub trait WorkspaceServices {
+  type Files: Reader;
+  type Places: Locations;
+  type Compositor: Connection;
+  type Desktop: DesktopFiles;
+
+  fn files(&mut self) -> &mut Self::Files;
+
+  fn places(&mut self) -> &mut Self::Places;
+
+  fn compositor(&mut self) -> &mut Self::Compositor;
+
+  fn desktop(&mut self) -> &mut Self::Desktop;
 }
 
-pub fn load(at: &Path) -> io::Result<Applications> {
-  let mut workspaces = load_workspaces(at)?;
-
-  Ok(match workspaces.remove(NAME) {
-    Some(apps) => apps,
-    None => Applications::new(),
-  })
+pub struct LocalWorkspace {
+  files: LocalFiles,
+  places: LocalPlaces,
+  compositor: LocalCompositor,
+  desktop: LocalDesktopFiles,
 }
 
-pub fn load_workspaces(at: &Path) -> io::Result<Workspaces> {
-  let saved = match console_core_atomic_writes::read_text(at) {
+impl LocalWorkspace {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self {
+      files: LocalFiles,
+      places: LocalPlaces,
+      compositor: LocalCompositor::default(),
+      desktop: LocalDesktopFiles::default(),
+    })
+  }
+}
+
+impl WorkspaceServices for LocalWorkspace {
+  type Files = LocalFiles;
+  type Places = LocalPlaces;
+  type Compositor = LocalCompositor;
+  type Desktop = LocalDesktopFiles;
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.files
+  }
+
+  fn places(&mut self) -> &mut Self::Places {
+    &mut self.places
+  }
+
+  fn compositor(&mut self) -> &mut Self::Compositor {
+    &mut self.compositor
+  }
+
+  fn desktop(&mut self) -> &mut Self::Desktop {
+    &mut self.desktop
+  }
+}
+
+#[must_use]
+pub fn path<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
+  |places: &mut Dependency| {
+    let Ok(folder) = Base::Configuration.ours().run(places);
+    Ok(folder.map(|path| path.join("quick-workspace")))
+  }
+}
+
+#[must_use]
+pub fn load<Dependency: Reader>(at: &Path) -> impl Effect<Applications, io::Error, Dependency> {
+  move |files: &mut Dependency| {
+    let mut workspaces = load_workspaces(at).run(files)?;
+
+    Ok(match workspaces.remove(NAME) {
+      Some(apps) => apps,
+      None => Applications::new(),
+    })
+  }
+}
+
+#[must_use]
+pub fn load_workspaces<Dependency: Reader>(
+  at: &Path,
+) -> impl Effect<Workspaces, io::Error, Dependency> {
+  move |files: &mut Dependency| read_workspaces(at, files)
+}
+
+fn read_workspaces(at: &Path, files: &mut impl Reader) -> io::Result<Workspaces> {
+  let saved = match console_core_atomic_writes::read_text(at).run(files) {
     Ok(saved) => saved,
     Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
       Some(()) => return Ok(BTreeMap::new()),
@@ -116,7 +187,19 @@ pub struct Assignment {
   pub selection: AppSelection,
 }
 
-pub fn save_assignment(at: &Path, assignment: &Assignment) -> io::Result<()> {
+#[must_use]
+pub fn save_assignment<'assignment, Dependency: Reader + Writer + FileSystem>(
+  at: &'assignment Path,
+  assignment: &'assignment Assignment,
+) -> impl Effect<(), io::Error, Dependency> + 'assignment {
+  move |files: &mut Dependency| write_assignment(at, assignment, files)
+}
+
+fn write_assignment(
+  at: &Path,
+  assignment: &Assignment,
+  files: &mut (impl Reader + Writer + FileSystem),
+) -> io::Result<()> {
   let Assignment {
     workspace,
     id,
@@ -150,14 +233,14 @@ pub fn save_assignment(at: &Path, assignment: &Assignment) -> io::Result<()> {
   }
 
   match at.parent() {
-    Some(folder) => std::fs::create_dir_all(folder)?,
+    Some(folder) => filesystem::create_folders(folder).run(files)?,
     None => {}
   }
 
-  let lock = console_core_atomic_writes::open_lock_file(&at.with_extension("lock"))?;
-  lock.try_lock().map_err(io::Error::from)?;
+  let lock = console_core_atomic_writes::open_lock_file(&at.with_extension("lock")).run(files)?;
+  run_shared(filesystem::try_lock(), &lock).map_err(io::Error::from)?;
 
-  let mut workspaces = load_workspaces(at)?;
+  let mut workspaces = load_workspaces(at).run(files)?;
 
   match selection {
     AppSelection::Include => {
@@ -176,7 +259,9 @@ pub fn save_assignment(at: &Path, assignment: &Assignment) -> io::Result<()> {
   }
 
   let Ok(saved) = serialize(&workspaces);
-  console_core_atomic_writes::whole(at, saved.as_bytes()).map_err(io::Error::other)
+  console_core_atomic_writes::whole(at, saved.as_bytes())
+    .run(files)
+    .map_err(io::Error::other)
 }
 
 fn serialize(workspaces: &Workspaces) -> Result<String, Never> {
@@ -208,20 +293,28 @@ fn serialize(workspaces: &Workspaces) -> Result<String, Never> {
   Ok(saved)
 }
 
-pub fn reload() -> Result<DispatchResult, Never> {
+#[must_use]
+pub fn reload<Dependency: Connection>() -> impl Effect<DispatchResult, Never, Dependency> {
   crate::reload_configuration()
 }
 
-pub fn toggle() -> Result<DispatchResult, Never> {
-  toggle_workspace(NAME)
+#[must_use]
+pub fn toggle<Dependency: WorkspaceServices>() -> impl Effect<DispatchResult, Never, Dependency> {
+  toggle_named(NAME)
 }
 
-pub fn toggle_named(name: &str) -> Result<DispatchResult, Never> {
-  toggle_workspace(name)
+#[must_use]
+pub fn toggle_named<Dependency: WorkspaceServices>(
+  name: &str,
+) -> impl Effect<DispatchResult, Never, Dependency> {
+  move |services: &mut Dependency| toggle_workspace(name, services)
 }
 
-fn toggle_workspace(name: &str) -> Result<DispatchResult, Never> {
-  let mut workspaces = match configured() {
+fn toggle_workspace(
+  name: &str,
+  services: &mut impl WorkspaceServices,
+) -> Result<DispatchResult, Never> {
+  let mut workspaces = match configured(services) {
     Ok(saved) => saved,
     Err(fault) => return Ok(DispatchResult::Failure(fault.to_string())),
   };
@@ -233,12 +326,13 @@ fn toggle_workspace(name: &str) -> Result<DispatchResult, Never> {
         Some(()) => request(
           Request::Script,
           &format!("if hl.get_workspace('special:{NAME}') then hl.dispatch({dispatcher}) end"),
-        ),
-        None => request(Request::Dispatch, &dispatcher),
+        )
+        .run(services.compositor()),
+        None => request(Request::Dispatch, &dispatcher).run(services.compositor()),
       };
     }
   };
-  let snapshot = ask_together(FocusedSpecialWorkspace, Clients);
+  let snapshot = ask_together(FocusedSpecialWorkspace, Clients).run(services.compositor());
   let (visible, windows) = match snapshot {
     Ok(observed) => observed,
     Err(fault) => return Ok(DispatchResult::Failure(fault.to_string())),
@@ -246,12 +340,12 @@ fn toggle_workspace(name: &str) -> Result<DispatchResult, Never> {
   let target = format!("special:{name}");
 
   match (visible.as_deref() == Some(target.as_str())).then_some(()) {
-    Some(()) => request(Request::Dispatch, &dispatcher),
+    Some(()) => request(Request::Dispatch, &dispatcher).run(services.compositor()),
     None => {
-      let Ok(roots) = console_core_places::applications();
-      let Ok(effects) = opening_apps(&target, &selected, &windows, &roots);
+      let Ok(roots) = console_core_places::applications().run(services.places());
+      let Ok(effects) = opening_apps(&target, &selected, &windows, &roots, services.desktop());
       let Ok(script) = opening_script(name, &effects);
-      request(Request::Script, &script)
+      request(Request::Script, &script).run(services.compositor())
     }
   }
 }
@@ -306,8 +400,9 @@ fn opening_apps(
   apps: &Applications,
   windows: &[Window],
   roots: &[PathBuf],
+  desktop: &mut impl DesktopFiles,
 ) -> Result<Vec<AppEffect>, Never> {
-  let Ok(entries) = console_applications::entry::files(roots);
+  let Ok(entries) = console_applications::entry::files(roots).run(desktop);
   let mut effects = Vec::new();
 
   for entry in entries {
@@ -362,7 +457,7 @@ fn opening_script(name: &str, effects: &[AppEffect]) -> Result<String, Never> {
         ));
       }
       AppEffect::Launch(entry) => {
-        let Ok(launch) = console_applications::launch::entry(entry);
+        let Ok(launch) = console_operating_system_linux::gio::launch_command(entry);
         let words: Option<Vec<_>> = std::iter::once(launch.get_program())
           .chain(launch.get_args())
           .map(std::ffi::OsStr::to_str)
@@ -388,20 +483,22 @@ fn opening_script(name: &str, effects: &[AppEffect]) -> Result<String, Never> {
   Ok(script)
 }
 
-fn configured() -> io::Result<Workspaces> {
-  let Ok(at) = path();
+fn configured(services: &mut impl WorkspaceServices) -> io::Result<Workspaces> {
+  let Ok(at) = path().run(services.places());
 
   match at {
-    Some(file) => load_workspaces(&file),
+    Some(file) => load_workspaces(&file).run(services.files()),
     None => Ok(Workspaces::new()),
   }
 }
 
-pub fn rules() -> io::Result<String> {
-  let saved = configured()?;
-  let Ok(script) = workspace_rules(&saved);
-
-  Ok(script)
+#[must_use]
+pub fn rules<Dependency: WorkspaceServices>() -> impl Effect<String, io::Error, Dependency> {
+  |services: &mut Dependency| {
+    let saved = configured(services)?;
+    let Ok(script) = workspace_rules(&saved);
+    Ok(script)
+  }
 }
 
 fn workspace_rules(saved: &Workspaces) -> Result<String, Never> {
@@ -451,9 +548,14 @@ mod tests {
   #[test]
   fn named_workspaces_keep_separate_apps_and_preserve_the_original_configuration()
   -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::fresh("quick-workspaces")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("quick-workspaces"),
+    )?;
     let at = folder.join("quick-workspace");
-    console_core_atomic_writes::whole(&at, b"console-music.desktop\tmusic\n")?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &at,
+      b"console-music.desktop\tmusic\n",
+    ))?;
     let mut notes = Assignment {
       workspace: "Research notes".to_owned(),
       id: "notes.desktop".to_owned(),
@@ -465,11 +567,11 @@ mod tests {
       classes: vec!["browser".to_owned()],
       ..notes.clone()
     };
-    save_assignment(&at, &notes)?;
-    save_assignment(&at, &browser)?;
-    save_assignment(&at, &browser)?;
+    LocalFiles::run(save_assignment(&at, &notes))?;
+    LocalFiles::run(save_assignment(&at, &browser))?;
+    LocalFiles::run(save_assignment(&at, &browser))?;
 
-    let loaded = load_workspaces(&at)?;
+    let loaded = LocalFiles::run(load_workspaces(&at))?;
     assert_eq!(
       loaded.get("Research notes"),
       Some(&Applications::from([
@@ -477,23 +579,25 @@ mod tests {
         (browser.id.clone(), browser.classes.clone()),
       ]))
     );
-    let original = load(&at)?;
+    let original = LocalFiles::run(load(&at))?;
     assert_eq!(
       original,
       Applications::from([(MUSIC.to_owned(), vec!["music".to_owned()])])
     );
 
-    let lock = console_core_atomic_writes::open_lock_file(&at.with_extension("lock"))?;
+    let lock = LocalFiles::run(console_core_atomic_writes::open_lock_file(
+      &at.with_extension("lock"),
+    ))?;
     lock.try_lock()?;
     notes.workspace = "Writing".to_owned();
-    let busy = save_assignment(&at, &notes);
+    let busy = LocalFiles::run(save_assignment(&at, &notes));
     assert!(matches!(busy, Err(fault) if fault.kind() == io::ErrorKind::WouldBlock));
-    let unchanged = load_workspaces(&at)?;
+    let unchanged = LocalFiles::run(load_workspaces(&at))?;
     assert_eq!(unchanged, loaded);
     drop(lock);
 
-    save_assignment(&at, &notes)?;
-    let changed = load_workspaces(&at)?;
+    LocalFiles::run(save_assignment(&at, &notes))?;
+    let changed = LocalFiles::run(load_workspaces(&at))?;
     assert_eq!(
       changed.get("Research notes"),
       Some(&Applications::from([(browser.id, browser.classes)]))
@@ -506,10 +610,10 @@ mod tests {
       )]))
     );
     notes.selection = AppSelection::Remove;
-    save_assignment(&at, &notes)?;
-    let remaining = load_workspaces(&at)?;
+    LocalFiles::run(save_assignment(&at, &notes))?;
+    let remaining = LocalFiles::run(load_workspaces(&at))?;
     assert!(!remaining.contains_key("Writing"));
-    let legacy = load(&at)?;
+    let legacy = LocalFiles::run(load(&at))?;
     assert_eq!(legacy, original);
     Ok(())
   }
@@ -517,7 +621,9 @@ mod tests {
   #[test]
   fn opening_brings_in_running_apps_and_starts_missing_apps_in_a_partly_filled_workspace()
   -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::fresh("opening-quick-workspace")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("opening-quick-workspace"),
+    )?;
     let installed = [
       folder.join("browser.desktop"),
       folder.join("notes.desktop"),
@@ -526,7 +632,7 @@ mod tests {
     ];
 
     for path in &installed {
-      console_core_atomic_writes::whole(path, b"")?;
+      LocalFiles::run(console_core_atomic_writes::whole(path, b""))?;
     }
 
     let selected = Applications::from(
@@ -542,7 +648,13 @@ mod tests {
         {"address":"0x3", "initialClass":"pinned", "pinned":true, "workspace":{"id":1,"name":"1"}},
       ]),
     )?;
-    let Ok(effects) = opening_apps(target, &selected, &windows, std::slice::from_ref(&folder));
+    let Ok(effects) = opening_apps(
+      target,
+      &selected,
+      &windows,
+      std::slice::from_ref(&folder),
+      &mut LocalDesktopFiles::default(),
+    );
     assert_eq!(
       effects,
       [
@@ -560,7 +672,17 @@ mod tests {
   }
 }
 
-pub fn music(command: &str) -> Result<DispatchResult, Never> {
+#[must_use]
+pub fn music<Dependency: Connection>(
+  command: &str,
+) -> impl Effect<DispatchResult, Never, Dependency> {
+  move |compositor: &mut Dependency| toggle_music(command, compositor)
+}
+
+fn toggle_music(
+  command: &str,
+  compositor: &mut impl Connection,
+) -> Result<DispatchResult, Never> {
   let Ok(command_2) = console_core_external_programs::shell::join([command]);
   let Ok(command_3) = lua::quote(&command_2);
 
@@ -593,4 +715,5 @@ hl.dispatch(hl.dsp.focus({{ window = music }}))
       command = command_3
     ),
   )
+  .run(compositor)
 }

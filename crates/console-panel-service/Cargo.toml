@@ -53,5 +53,7 @@ rustix.workspace = true
 workspace = true
 
 [dev-dependencies]
+console-core-atomic-writes.workspace = true
+console-program-lifetime.workspace = true
 console-core-external-programs.workspace = true
 console-core-temporary-directories.workspace = true

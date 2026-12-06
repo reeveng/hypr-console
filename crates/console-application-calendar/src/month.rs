@@ -16,6 +16,11 @@
 //! centered -- is what the tab says, so the words stay the
 //! locale's rather than being spelled again here.
 
+#[cfg(not(any(feature = "desktop", test)))]
+use alloc::{
+  string::{String, ToString},
+  vec::Vec,
+};
 use console_core_never::Never;
 
 pub const WEEK: u32 = 7;
@@ -44,7 +49,21 @@ pub struct Grid {
   pub weeks: Vec<Vec<String>>,
 }
 
+pub trait Source {
+  type Error: core::fmt::Display;
+
+  fn today(&self) -> Result<Day, Self::Error>;
+
+  fn grid(&self, at: Month) -> Result<Grid, Self::Error>;
+}
+
 impl Day {
+  pub fn read(said: &str) -> Result<Option<Day>, Never> {
+    let Ok(date) = console_core_time::Date::from_words(said);
+
+    Ok(date.map(Self::from))
+  }
+
   pub fn month(self) -> Result<Month, Never> {
     Ok(Month {
       year: self.year,
@@ -110,6 +129,28 @@ impl Month {
       },
     )
   }
+
+  pub fn marks(self, printed: &str, today: Day) -> Result<Mark, Never> {
+    let Ok(holds) = self.holds(today);
+
+    match holds {
+      Holds::No => return Ok(Mark::Ordinary),
+      Holds::Yes => {}
+    }
+
+    Ok(
+      match (printed.parse::<i32>() == Ok(today.day)).then_some(()) {
+        Some(()) => Mark::Today,
+        None => Mark::Ordinary,
+      },
+    )
+  }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+  Today,
+  Ordinary,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +207,16 @@ fn cells(line: &str) -> Result<Vec<String>, Never> {
   }
 
   Ok(cells)
+}
+
+impl From<console_core_time::Date> for Day {
+  fn from(date: console_core_time::Date) -> Self {
+    Self {
+      year: date.year,
+      month: date.month,
+      day: date.day,
+    }
+  }
 }
 
 #[cfg(test)]
@@ -310,5 +361,51 @@ Su Mo Tu We Th Fr Sa
 
     assert_eq!(holds, Holds::Yes);
     assert_eq!(elsewhere, Holds::No);
+  }
+
+  #[test]
+  fn the_day_the_machine_said_is_read_through_the_noughts_in_front_of_it() {
+    let Ok(day) = Day::read("2026 09 07");
+
+    assert_eq!(
+      day,
+      Some(Day {
+        year: 2026,
+        month: 9,
+        day: 7
+      })
+    );
+  }
+
+  #[test]
+  fn a_machine_that_would_not_say_what_day_it_is_is_not_a_day_in_1970() {
+    let Ok(nothing) = Day::read("");
+
+    assert_eq!(nothing, None);
+
+    let Ok(half) = Day::read("2026 09");
+
+    assert_eq!(half, None);
+  }
+
+  #[test]
+  fn today_is_lit_only_in_the_month_that_holds_it() {
+    let today = Day {
+      year: 2026,
+      month: 10,
+      day: 9,
+    };
+    let Ok(at) = today.month();
+    let Ok(next) = at.after();
+
+    let Ok(lit) = at.marks("9", today);
+    let Ok(elsewhere) = next.marks("9", today);
+    let Ok(another) = at.marks("8", today);
+    let Ok(blank) = at.marks("", today);
+
+    assert_eq!(lit, Mark::Today);
+    assert_eq!(elsewhere, Mark::Ordinary);
+    assert_eq!(another, Mark::Ordinary);
+    assert_eq!(blank, Mark::Ordinary);
   }
 }

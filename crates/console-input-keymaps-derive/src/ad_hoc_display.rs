@@ -68,10 +68,12 @@ impl Parse for Input {
   fn parse(input: ParseStream) -> syn::Result<Self> {
     let msg: Expr = input.parse()?;
 
-    let arguments = match ::core::primitive::bool::then_some(input.is_empty(), ()) {
-      ::core::option::Option::Some(()) => Punctuated::new(),
-      ::core::option::Option::None => {
-        let _comma: Token![,] = input.parse()?;
+    let arguments = match input.cursor().token_tree() {
+      None => Punctuated::new(),
+      Some((token, _rest)) => {
+        let _comma: Token![,] = input
+          .parse()
+          .map_err(|fault: syn::Error| syn::Error::new(token.span(), fault.to_string()))?;
 
         Punctuated::parse_terminated(input)?
       }

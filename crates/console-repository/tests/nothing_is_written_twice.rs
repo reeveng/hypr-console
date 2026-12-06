@@ -15,6 +15,8 @@
 //! because those are what the function does rather than what it calls things.
 //! Two shapes that share most of their runs of tokens are one function in two
 //! places, and the fault names both.
+//! Candidate pairs must share a run in their prefixes, ordered from rarest to
+//! most frequent. Each prefix leaves fewer runs than the match requires.
 //!
 //! What is not compared is what the rules dictate. A trait impl has the shape
 //! its trait gave it, and a test is a question asked in the shape every test
@@ -27,7 +29,7 @@
 //! folding an old one is deleting its line. A group on either that no longer
 //! matches is a line to delete, the way an edge in `the_families` is.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -45,7 +47,8 @@ const RUN: u32 = 6;
 
 const MET: u32 = 8;
 
-const ALIKE_ENOUGH: f64 = 0.7;
+const ALIKE_NUMERATOR: u32 = 7;
+const ALIKE_DENOMINATOR: u32 = 10;
 
 const ALIKE: [(&[&str], &str); 23] = [
   (
@@ -1296,7 +1299,9 @@ fn read(top: &Path, files: &[PathBuf]) -> Result<Vec<Written>, Never> {
   let mut found = Vec::new();
 
   for at in files {
-    let said = match std::fs::read_to_string(at) {
+    let said = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(at),
+    ) {
       Ok(said) => said,
       Err(_unreadable) => continue,
     };
@@ -1321,7 +1326,9 @@ fn read(top: &Path, files: &[PathBuf]) -> Result<Vec<Written>, Never> {
 
 fn scan_sources() -> Result<Vec<Written>, Never> {
   let Ok(top) = root();
-  let Ok(files) = console_repository::sources::under(&top.join("crates"));
+  let Ok(files) = console_repository::sources::LocalSources::run(
+    console_repository::sources::under(&top.join("crates")),
+  );
   let Ok(hands) =
     fitted::<_, u32>(std::thread::available_parallelism().map_or(1, |hands| hands.get()));
   let Ok(many) = fitted::<_, u32>(files.len());
@@ -1354,46 +1361,90 @@ fn scan_sources() -> Result<Vec<Written>, Never> {
 
 fn similar_pairs() -> Result<Vec<Pair>, Never> {
   let Ok(every) = scan_sources();
-  let mut holding: BTreeMap<u64, Vec<u32>> = BTreeMap::new();
+  let mut frequency = HashMap::<u64, u32>::new();
 
-  for (one, at) in every.iter().zip(0u32..) {
-    for run in &one.shape {
-      holding.entry(*run).or_default().push(at);
+  for function in &every {
+    for run in &function.shape {
+      let count = frequency.entry(*run).or_default();
+      *count = count.saturating_add(1);
     }
   }
 
-  let mut met: HashMap<(u32, u32), u32> = HashMap::new();
+  let mut holding = HashMap::<u64, Vec<(u32, &Written)>>::new();
+  let mut alike = Vec::new();
 
-  for holders in holding.values() {
-    for (at, one) in holders.iter().enumerate() {
-      for other in holders.iter().skip(at.saturating_add(1)) {
-        let counted = met.entry((*one, *other)).or_default();
-        *counted = counted.saturating_add(1);
+  for (function, at) in every.iter().zip(0u32..) {
+    let Ok(prefix) = candidate_prefix(function, &frequency);
+    let mut met = HashSet::new();
+
+    for run in prefix {
+      let holders = holding.entry(run).or_default();
+
+      for (earlier, former) in holders.iter() {
+        match met.insert(*earlier).then_some(()) {
+          Some(()) => {
+            let Ok(pair) = compare(former, function);
+            alike.extend(pair);
+          }
+          None => {}
+        }
       }
+
+      holders.push((at, function));
     }
   }
 
-  let mut alike: Vec<Pair> = met
-    .into_iter()
-    .filter(|(_, shared)| *shared >= MET)
-    .filter_map(|((one, other), _)| {
-      let Ok(one_2) = index(one);
-      let Ok(other_2) = index(other);
-      let (one_3, other_3) = every.get(one_2).zip(every.get(other_2))?;
-      let Ok(shared) = fitted::<_, u32>(one_3.shape.intersection(&other_3.shape).count());
-      let Ok(first) = fitted::<_, u32>(one_3.shape.len());
-      let Ok(second) = fitted::<_, u32>(other_3.shape.len());
-      let either = first.saturating_add(second).saturating_sub(shared).max(1);
-      let alike = f64::from(shared) / f64::from(either);
-
-      Some((one_3.named.clone(), other_3.named.clone(), alike))
-    })
-    .filter(|(_, _, alike)| *alike >= ALIKE_ENOUGH)
-    .collect();
-
-  alike.sort_by(|one, other| other.2.total_cmp(&one.2).then_with(|| one.0.cmp(&other.0)));
+  alike.sort_by(|one, other| {
+    other
+      .2
+      .total_cmp(&one.2)
+      .then_with(|| one.0.cmp(&other.0))
+      .then_with(|| one.1.cmp(&other.1))
+  });
 
   Ok(alike)
+}
+
+fn candidate_prefix(function: &Written, frequency: &HashMap<u64, u32>) -> Result<Vec<u64>, Never> {
+  let Ok(length) = fitted::<_, u32>(function.shape.len());
+  let shared = length
+    .saturating_mul(ALIKE_NUMERATOR)
+    .div_ceil(ALIKE_DENOMINATOR)
+    .max(MET);
+  let Ok(prefix) = index(length.saturating_add(1).saturating_sub(shared));
+  let mut runs: Vec<u64> = function.shape.iter().copied().collect();
+  runs.sort_unstable_by_key(|run| {
+    let sightings = match frequency.get(run) {
+      Some(count) => *count,
+      None => 0,
+    };
+
+    (sightings, *run)
+  });
+  runs.truncate(prefix);
+
+  Ok(runs)
+}
+
+fn compare(one: &Written, other: &Written) -> Result<Option<Pair>, Never> {
+  let Ok(first) = fitted::<_, u32>(one.shape.len());
+  let Ok(second) = fitted::<_, u32>(other.shape.len());
+  let minimum = first.max(second).saturating_mul(ALIKE_NUMERATOR).div_ceil(ALIKE_DENOMINATOR);
+
+  match (first.min(second) >= minimum.max(MET)).then_some(()) {
+    Some(()) => {}
+    None => return Ok(None),
+  }
+
+  let Ok(shared) = fitted::<_, u32>(one.shape.intersection(&other.shape).count());
+  let either = first.saturating_add(second).saturating_sub(shared).max(1);
+  let score = f64::from(shared) / f64::from(either);
+  let threshold = f64::from(ALIKE_NUMERATOR) / f64::from(ALIKE_DENOMINATOR);
+
+  Ok(match (shared >= MET && score >= threshold).then_some(()) {
+    Some(()) => Some((one.named.clone(), other.named.clone(), score)),
+    None => None,
+  })
 }
 
 fn without_line(named: &str) -> Result<&str, Never> {

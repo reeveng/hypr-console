@@ -32,20 +32,22 @@ fn an_item_can_read_shared_inputs_and_write_only_its_owned_slot() {
     _ => 0,
   };
   assert_eq!(read, expected);
+  let Ok(read_access) = item.partition_access();
   assert_eq!(
-    item.partition_access(),
-    Ok(match position {
+    read_access,
+    match position {
       2 => PartitionAccess::Violated,
       _ => PartitionAccess::Allowed,
-    })
+    }
   );
   let Ok(()) = item.set_word(WordAt(position), written);
+  let Ok(write_access) = item.partition_access();
   assert_eq!(
-    item.partition_access(),
-    Ok(match position {
+    write_access,
+    match position {
       3 => PartitionAccess::Allowed,
       _ => PartitionAccess::Violated,
-    })
+    }
   );
   assert_eq!(slot, if position == 3 { written } else { initial });
 }

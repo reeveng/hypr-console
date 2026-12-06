@@ -5,8 +5,8 @@
 //! is drawn across most of the card, and a store of every one of those at that
 //! size would be a store the size of the pictures folder -- so it is not kept
 //! there. What is held here is the one picture on the screen: decoded on a
-//! thread of its own the first time a card asks for it, and let go when a card
-//! asks for another.
+//! shared worker the first time a card asks for it. A newer request replaces
+//! queued work and invalidates earlier replies.
 //!
 //! A film is the same picture changing. Whoever plays it hands each frame to
 //! [`put`], and the frame replaces the last one. The decode that was started
@@ -42,6 +42,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::Duration;
 
+use console_concurrency::{HostWorkers, LatestValue, WorkerStopped};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_shapes::Pixels;
@@ -64,6 +65,94 @@ struct Looked {
   asked: Size<u32>,
   said: Vec<String>,
   device: DeviceTarget,
+  pending: Option<DecodeId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DecodeId(u64);
+
+struct Decode {
+  id: DecodeId,
+  of: PathBuf,
+  within: Size<u32>,
+}
+
+struct Resident {
+  frame: Option<Looked>,
+  next: u64,
+  worker: Option<LatestValue<Decode>>,
+}
+
+impl Resident {
+  fn look(&mut self, of: &Path, room: Size<u32>) -> Result<Decode, Never> {
+    self.frame = Some(Looked {
+      of: of.to_path_buf(),
+      room,
+      held: FrameState::Decoding,
+      asked: room,
+      said: Vec::new(),
+      device: DeviceTarget::Inactive,
+      pending: None,
+    });
+
+    self.request(of, room)
+  }
+
+  fn request(&mut self, of: &Path, within: Size<u32>) -> Result<Decode, Never> {
+    self.next = self.next.wrapping_add(1);
+    let id = DecodeId(self.next);
+
+    match self.frame.as_mut() {
+      Some(frame) => frame.pending = Some(id),
+      None => {}
+    }
+
+    Ok(Decode {
+      id,
+      of: of.to_path_buf(),
+      within,
+    })
+  }
+
+  fn finish(&mut self, id: DecodeId, pixels: Option<Pixels>) -> Result<FrameReceived, Never> {
+    let frame = match self
+      .frame
+      .as_mut()
+      .filter(|frame| frame.pending == Some(id))
+    {
+      Some(frame) => frame,
+      None => return Ok(FrameReceived::No),
+    };
+    frame.pending = None;
+
+    match (pixels, &frame.held) {
+      (Some(pixels_2), _) => frame.held = FrameState::Decoded(pixels_2),
+      (None, FrameState::Decoding) => frame.held = FrameState::Failed,
+      (None, FrameState::Decoded(_) | FrameState::Failed) => return Ok(FrameReceived::No),
+    }
+
+    Ok(FrameReceived::Yes)
+  }
+
+  fn submit(&mut self, request: Decode) -> io::Result<()> {
+    let worker = match &mut self.worker {
+      Some(worker) => worker,
+      empty @ None => {
+        let started =
+          HostWorkers::run(LatestValue::start(String::from("panel frame decoder"), decode))?;
+
+        empty.insert(started)
+      }
+    };
+
+    match worker.submit(request) {
+      Ok(()) => Ok(()),
+      Err(WorkerStopped) => {
+        self.worker = None;
+        Err(io::Error::from(io::ErrorKind::BrokenPipe))
+      }
+    }
+  }
 }
 
 enum DeviceTarget {
@@ -125,7 +214,11 @@ pub enum FrameReceived {
     reason = "the wake dispatcher stores the latest compositor observation shared by all process-local surfaces"
   )
 )]
-static LOOKING_AT: Mutex<Option<Looked>> = Mutex::new(None);
+static LOOKING_AT: Mutex<Resident> = Mutex::new(Resident {
+  frame: None,
+  next: 0,
+  worker: None,
+});
 
 #[cfg_attr(
   dylint_lib = "explicit044_no_ambient_value",
@@ -202,10 +295,10 @@ fn listeners() -> io::Result<MutexGuard<'static, Vec<UnixStream>>> {
 
   let Ok(mut clock) = LiveClock::started();
   let Ok(schedule) = Schedule::asking_every(Duration::from_millis(100), Duration::from_millis(1));
-  let waiting =
-    console_waiting::until_some_handed_on_result(&mut clock, schedule, &mut (), |_| {
-      try_listeners()
-    })?;
+  let waiting = console_waiting::Effect::run(
+    console_waiting::until_some_handed_result(schedule, &mut (), |_| try_listeners()),
+    &mut clock,
+  )?;
 
   waiting.ok_or_else(|| {
     io::Error::new(
@@ -301,7 +394,7 @@ pub(crate) fn snapshot(
   })
 }
 
-fn held_frame() -> Result<Option<MutexGuard<'static, Option<Looked>>>, Never> {
+fn held_frame() -> Result<Option<MutexGuard<'static, Resident>>, Never> {
   #[cfg_attr(
     dylint_lib = "explicit057_no_unbounded_wait",
     expect(
@@ -329,7 +422,7 @@ pub(crate) fn with_current<Context, T>(
     None => return Ok(None),
   };
 
-  match holding.as_mut() {
+  match holding.frame.as_mut() {
     Some(looked) => match ::core::primitive::bool::then_some(looked.of.as_path() == of, ()) {
       ::core::option::Option::Some(()) => {
         looked.room = room;
@@ -344,61 +437,66 @@ pub(crate) fn with_current<Context, T>(
     None => {}
   }
 
-  *holding = Some(Looked {
-    of: of.to_path_buf(),
-    room,
-    held: FrameState::Decoding,
-    asked: room,
-    said: Vec::new(),
-    device: DeviceTarget::Inactive,
-  });
-
-  drop(holding);
-
-  let at = of.to_path_buf();
-  let decoding = std::thread::spawn(move || {
-    let Ok(cores) = console_operating_system_linux::cpu::cores();
-    let read = match console_pictures::decoded(cores, &at, room) {
-      Ok(Some(pixels)) => FrameState::Decoded(pixels),
-      Ok(None) => FrameState::Failed,
-      Err(why) => {
-        console_core_logging::warn!("console-panel: no picture: {why}");
-
-        FrameState::Failed
-      }
-    };
-
-    let Ok(()) = store_frame(&at, read);
-  });
-
-  let Ok(()) = console_program_lifetime::threads::let_go(decoding);
+  let Ok(request) = holding.look(of, room);
+  let Ok(()) = submit_decode(holding, request);
 
   Ok(None)
 }
 
-fn store_frame(at: &Path, read: FrameState) -> Result<(), Never> {
+fn submit_decode(mut holding: MutexGuard<'_, Resident>, request: Decode) -> Result<(), Never> {
+  let id = request.id;
+
+  match holding.submit(request) {
+    Ok(()) => Ok(()),
+    Err(fault) => {
+      console_core_logging::warn!("console-panel: could not submit picture decode: {fault}");
+      let Ok(changed) = holding.finish(id, None);
+      drop(holding);
+
+      decoded_notice(changed)
+    }
+  }
+}
+
+fn decode(request: Decode) -> Result<(), Never> {
+  let Ok(cores) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::cpu::cores(),
+    &mut console_operating_system_linux::cpu::LocalTopology,
+  );
+  let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    console_pictures::LocalPictureSources::run(console_pictures::decoded(
+      cores,
+      &request.of,
+      request.within,
+    ))
+  }));
+  let pixels = match decoded {
+    Ok(Ok(pixels)) => pixels,
+    Ok(Err(fault)) => {
+      console_core_logging::warn!("console-panel: no picture: {fault}");
+      None
+    }
+    Err(panic) => {
+      let fault = console_program_lifetime::Defect::Panic(panic);
+      console_core_logging::error!("console-panel: picture decoder {fault}");
+      None
+    }
+  };
   let Ok(resident) = held_frame();
   let mut holding = match resident {
     Some(frame) => frame,
     None => return Ok(()),
   };
+  let Ok(changed) = holding.finish(request.id, pixels);
+  drop(holding);
 
-  let still_wanted = holding
-    .as_ref()
-    .is_some_and(|looked| looked.of.as_path() == at && looked.held == FrameState::Decoding);
+  decoded_notice(changed)
+}
 
-  match ::core::primitive::bool::then_some(still_wanted, ()) {
-    ::core::option::Option::Some(()) => {
-      match holding.as_mut() {
-        Some(looked) => looked.held = read,
-        None => {}
-      }
-
-      drop(holding);
-
-      tell(Notice::Card)
-    }
-    ::core::option::Option::None => Ok(()),
+fn decoded_notice(changed: FrameReceived) -> Result<(), Never> {
+  match changed {
+    FrameReceived::Yes => tell(Notice::Card),
+    FrameReceived::No => Ok(()),
   }
 }
 
@@ -409,7 +507,7 @@ pub fn sharpened(of: &Path, within: Size<u32>) -> Result<(), Never> {
     None => return Ok(()),
   };
 
-  let looked = match holding.as_mut() {
+  let looked = match holding.frame.as_mut() {
     Some(looked) => looked,
     None => return Ok(()),
   };
@@ -425,50 +523,8 @@ pub fn sharpened(of: &Path, within: Size<u32>) -> Result<(), Never> {
 
   looked.asked = within;
 
-  drop(holding);
-
-  let at = of.to_path_buf();
-  let decoding = std::thread::spawn(move || {
-    let Ok(cores) = console_operating_system_linux::cpu::cores();
-    let read = match console_pictures::decoded(cores, &at, within) {
-      Ok(Some(pixels)) => pixels,
-      Ok(None) => return,
-      Err(why) => {
-        console_core_logging::warn!("console-panel: no sharper picture: {why}");
-
-        return;
-      }
-    };
-
-    let Ok(()) = sharper(&at, within, read);
-  });
-
-  console_program_lifetime::threads::let_go(decoding)
-}
-
-fn sharper(at: &Path, within: Size<u32>, read: Pixels) -> Result<(), Never> {
-  let Ok(resident) = held_frame();
-  let mut holding = match resident {
-    Some(frame) => frame,
-    None => return Ok(()),
-  };
-
-  let looked = match holding.as_mut() {
-    Some(looked) => looked,
-    None => return Ok(()),
-  };
-
-  match ::core::primitive::bool::then_some(
-    looked.of.as_path() == at && looked.asked == within,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => looked.held = FrameState::Decoded(read),
-    ::core::option::Option::None => return Ok(()),
-  }
-
-  drop(holding);
-
-  tell(Notice::Card)
+  let Ok(request) = holding.request(of, within);
+  submit_decode(holding, request)
 }
 
 pub fn room(of: &Path) -> Result<Option<Size<u32>>, Never> {
@@ -480,6 +536,7 @@ pub fn room(of: &Path) -> Result<Option<Size<u32>>, Never> {
 
   Ok(
     holding
+      .frame
       .as_ref()
       .filter(|looked| looked.of.as_path() == of)
       .map(|looked| looked.room),
@@ -493,7 +550,7 @@ pub fn said(of: &Path) -> Result<Vec<String>, Never> {
     None => return Ok(Vec::new()),
   };
 
-  Ok(match holding.as_ref() {
+  Ok(match holding.frame.as_ref() {
     Some(looked) => match ::core::primitive::bool::then_some(looked.of.as_path() == of, ()) {
       ::core::option::Option::Some(()) => looked.said.clone(),
       ::core::option::Option::None => Vec::new(),
@@ -509,12 +566,17 @@ pub fn insert(of: &Path, pixels: Pixels, said: Vec<String>) -> Result<(), Never>
     None => return Ok(()),
   };
 
-  let looked = match holding.as_mut().filter(|frame| frame.of.as_path() == of) {
+  let looked = match holding
+    .frame
+    .as_mut()
+    .filter(|frame| frame.of.as_path() == of)
+  {
     Some(frame) => frame,
     None => return Ok(()),
   };
   looked.held = FrameState::Decoded(pixels);
   looked.asked = looked.room;
+  looked.pending = None;
   looked.said = said;
 
   match looked.device {
@@ -533,13 +595,13 @@ pub(crate) fn set_device_target(path: Option<&Path>) -> Result<DeviceRetired, Ne
     Some(holding) => holding,
     None => return Ok(DeviceRetired::No),
   };
-  let looked = match holding.as_mut() {
+  let looked = match holding.frame.as_mut() {
     Some(looked) => looked,
     None => return Ok(DeviceRetired::No),
   };
 
-  match (path == Some(looked.of.as_path())).then_some(()) {
-    Some(()) => {
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(path), &::core::convert::identity(Some(looked.of.as_path()))) {
+    ::core::cmp::Ordering::Equal => {
       match looked.device {
         DeviceTarget::Inactive => looked.device = DeviceTarget::Waiting,
         DeviceTarget::Waiting | DeviceTarget::Frame(_) => {}
@@ -547,7 +609,7 @@ pub(crate) fn set_device_target(path: Option<&Path>) -> Result<DeviceRetired, Ne
 
       Ok(DeviceRetired::No)
     }
-    None => match std::mem::replace(&mut looked.device, DeviceTarget::Inactive) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => match std::mem::replace(&mut looked.device, DeviceTarget::Inactive) {
       DeviceTarget::Frame(_) => Ok(DeviceRetired::Yes),
       DeviceTarget::Inactive | DeviceTarget::Waiting => Ok(DeviceRetired::No),
     },
@@ -559,7 +621,7 @@ pub fn device_room(of: &Path) -> Result<Option<Size<u32>>, Never> {
   Ok(
     resident
       .as_deref()
-      .and_then(Option::as_ref)
+      .and_then(|store| store.frame.as_ref())
       .filter(|looked| {
         looked.of.as_path() == of
           && matches!(
@@ -575,7 +637,7 @@ pub(crate) fn device_frame(of: &Path) -> io::Result<Option<DeviceFrame>> {
   let Ok(resident) = held_frame();
   let target = resident
     .as_deref()
-    .and_then(Option::as_ref)
+    .and_then(|store| store.frame.as_ref())
     .filter(|looked| looked.of.as_path() == of)
     .map(|looked| &looked.device);
 
@@ -604,7 +666,11 @@ pub fn insert_device(
     Some(holding) => holding,
     None => return Ok(DeviceInsertion::NotTargeted),
   };
-  let looked = match holding.as_mut().filter(|frame| frame.of.as_path() == of) {
+  let looked = match holding
+    .frame
+    .as_mut()
+    .filter(|frame| frame.of.as_path() == of)
+  {
     Some(frame) => frame,
     None => return Ok(DeviceInsertion::NotTargeted),
   };
@@ -667,7 +733,7 @@ pub(crate) fn a_red_picture(
     &console_core_portable_network_graphics_files::Picture { size, bytes: rgba },
   )?;
 
-  console_core_atomic_writes::whole(at, &written)?;
+  console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(at, &written))?;
 
   Ok(())
 }
@@ -703,8 +769,43 @@ mod tests {
     })
   }
 
+  #[test]
+  fn an_old_decode_cannot_replace_the_same_picture_selected_again() {
+    let mut resident = Resident {
+      frame: None,
+      next: 0,
+      worker: None,
+    };
+    let first = Path::new("first");
+    let second = Path::new("second");
+    let room = Size {
+      width: 40,
+      height: 30,
+    };
+    let Ok(old) = resident.look(first, room);
+    let Ok(_other) = resident.look(second, room);
+    let Ok(current) = resident.look(first, room);
+    let Ok(previous_pixels) = a_frame(10);
+    let Ok(current_pixels) = a_frame(120);
+
+    assert_eq!(
+      resident.finish(old.id, Some(previous_pixels)),
+      Ok(FrameReceived::No)
+    );
+    assert_eq!(
+      resident.finish(current.id, Some(current_pixels.clone())),
+      Ok(FrameReceived::Yes)
+    );
+    assert_eq!(
+      resident.frame.map(|frame| frame.held),
+      Some(FrameState::Decoded(current_pixels)),
+    );
+  }
+
   fn fresh_picture() -> Result<std::path::PathBuf, Failure> {
-    let folder = console_core_temporary_directories::fresh("panel-frames")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("panel-frames"),
+    )?;
     let at = folder.join("panel-frames.png");
     a_red_picture(
       &at,
@@ -736,16 +837,17 @@ mod tests {
 
     let told = Cell::new(FrameReceived::No);
     let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(20));
-    let Ok(drawn) = console_waiting::until_some(patience, || {
-      let Ok(heard) = waking.state();
+    let Ok(drawn) =
+      console_waiting::clock::LiveClock::run(console_waiting::until_some(patience, || {
+        let Ok(heard) = waking.state();
 
-      match heard.card {
-        FrameReceived::Yes => told.set(FrameReceived::Yes),
-        FrameReceived::No => {}
-      }
+        match heard.card {
+          FrameReceived::Yes => told.set(FrameReceived::Yes),
+          FrameReceived::No => {}
+        }
 
-      current(&at, space)
-    });
+        current(&at, space)
+      }));
     std::fs::remove_file(&at)?;
 
     let drawn_2 = drawn.ok_or("the picture was never decoded")?;
@@ -765,6 +867,10 @@ mod tests {
       "the loop was never told the card had changed"
     );
 
+    check_film_frames(&waking, space)
+  }
+
+  fn check_film_frames(waking: &WakeReceiver, space: Size<u32>) -> Result<(), Failure> {
     let film = Path::new("/nowhere/a-film.mkv");
     let Ok(bright) = a_frame(200);
     let Ok(dim) = a_frame(9);
@@ -788,7 +894,13 @@ mod tests {
     );
     assert_eq!(said(Path::new("/nowhere/another.mkv")), Ok(Vec::new()));
 
-    let Ok(()) = store_frame(film, FrameState::Failed);
+    {
+      let Ok(resident) = held_frame();
+      let mut resident_2 = resident.ok_or("the frame store should still be open")?;
+      let Ok(request) = resident_2.request(film, space);
+      let Ok(received) = resident_2.finish(request.id, None);
+      assert_eq!(received, FrameReceived::No);
+    }
 
     assert_eq!(
       current(film, space),

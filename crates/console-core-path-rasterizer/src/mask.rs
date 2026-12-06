@@ -1,4 +1,6 @@
 use crate::CoverageMode;
+#[cfg(feature = "png-format")]
+use console_core_atomic_writes::{Effect, Writer, filesystem};
 #[cfg(all(not(feature = "std"), feature = "no-std-float"))]
 use console_core_paths::NoStdFloat;
 
@@ -261,9 +263,14 @@ impl Mask {
   }
 
   #[cfg(feature = "png-format")]
-  pub fn load_png<P: AsRef<std::path::Path>>(path: P) -> Result<Self, std::io::Error> {
-    let data = std::fs::read(path)?;
-    Self::decode_png(&data)
+  #[must_use]
+  pub fn load_png<Dependency: filesystem::FileSystem>(
+    path: impl AsRef<std::path::Path>,
+  ) -> impl Effect<Self, std::io::Error, Dependency> {
+    move |files: &mut Dependency| {
+      let data = filesystem::read(path.as_ref()).run(files)?;
+      Self::decode_png(&data)
+    }
   }
 
   #[cfg(feature = "png-format")]
@@ -278,10 +285,17 @@ impl Mask {
   }
 
   #[cfg(feature = "png-format")]
-  pub fn save_png<P: AsRef<std::path::Path>>(&self, path: P) -> Result<(), std::io::Error> {
-    let data = self.encode_png()?;
-    console_core_atomic_writes::whole(path.as_ref(), &data).map_err(std::io::Error::other)?;
-    Ok(())
+  #[must_use]
+  pub fn save_png<Dependency: Writer>(
+    &self,
+    path: impl AsRef<std::path::Path>,
+  ) -> impl Effect<(), std::io::Error, Dependency> {
+    move |files: &mut Dependency| {
+      let data = self.encode_png()?;
+      console_core_atomic_writes::whole(path.as_ref(), &data)
+        .run(files)
+        .map_err(std::io::Error::other)
+    }
   }
 
   pub fn fill_path(

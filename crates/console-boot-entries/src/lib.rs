@@ -39,8 +39,17 @@
 //!
 //! A one-shot command with no identifier clears the pending boot selection.
 
-use std::collections::BTreeMap;
+#![no_std]
+#![forbid(unsafe_code)]
 
+extern crate alloc;
+
+use alloc::{
+  collections::BTreeMap,
+  format,
+  string::{String, ToString},
+  vec::Vec,
+};
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -75,7 +84,7 @@ pub fn entries(config: &str) -> Result<Vec<Entry>, Never> {
     .iter()
     .skip(1)
     .map(|heading| Some(heading.depth))
-    .chain(std::iter::once(None));
+    .chain(core::iter::once(None));
 
   Ok(
     headings
@@ -261,7 +270,7 @@ impl Walk {
     let path = self
       .above
       .iter()
-      .chain(std::iter::once(&this))
+      .chain(core::iter::once(&this))
       .map(|above| above.segment.as_str())
       .collect::<Vec<_>>()
       .join("/");
@@ -276,7 +285,7 @@ impl Walk {
         .above
         .iter()
         .map(|above| above.level.clone())
-        .chain(std::iter::once(this.level))
+        .chain(core::iter::once(this.level))
         .collect(),
       identifier: match before {
         0 => base,
@@ -397,6 +406,7 @@ fn snapshot_of(entry: &Entry) -> Result<Option<Snapshot>, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use alloc::vec;
 
   const DEVICE: &str = "timeout: 10
 default_entry: 2

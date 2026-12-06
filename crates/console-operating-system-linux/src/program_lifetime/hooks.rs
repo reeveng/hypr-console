@@ -66,6 +66,16 @@ pub(crate) fn detach(command: &mut Command) -> Result<(), Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::process::Stdio;
+  use std::time::Duration;
+
+  use crate::program_runtime::commands::{CaptureBudget, capture_command};
+
+  const FIXTURE_CAPTURE: CaptureBudget = CaptureBudget {
+    time: Duration::from_secs(10),
+    stdout_bytes: 64 * 1024,
+    stderr_bytes: 64 * 1024,
+  };
 
   #[test]
   #[cfg_attr(
@@ -94,9 +104,10 @@ mod tests {
         "--exact",
         "program_lifetime::hooks::tests::a_detached_child_leads_its_own_session",
       ])
-      .env("CONSOLE_TEST_DETACHED_SESSION", "1");
+      .env("CONSOLE_TEST_DETACHED_SESSION", "1")
+      .stdin(Stdio::null());
     let Ok(()) = detach(&mut command);
-    let output = command.output()?;
+    let output = crate::Effect::run(capture_command(FIXTURE_CAPTURE), &mut command)?;
 
     assert!(
       output.status.success(),
@@ -115,10 +126,12 @@ mod tests {
     let itself = std::env::current_exe()?;
     let mut command = Command::new(itself);
 
-    command.args(["--list", "--exact", "nothing-is-called-this"]);
+    command
+      .args(["--list", "--exact", "nothing-is-called-this"])
+      .stdin(Stdio::null());
 
     let Ok(()) = bind(&mut command);
-    let ran = command.output()?;
+    let ran = crate::Effect::run(capture_command(FIXTURE_CAPTURE), &mut command)?;
 
     assert!(
       ran.status.success(),

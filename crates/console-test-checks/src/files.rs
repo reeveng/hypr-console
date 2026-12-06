@@ -18,6 +18,8 @@
 //! that skips when the program is missing is a check that says nothing on the
 //! one day it had something to say.
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_internal_programs::LocalInternalPrograms;
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::Command;
@@ -66,11 +68,19 @@ fn draws(stage: &mut Desktop) -> CheckResult {
 }
 
 fn here(_stage: &mut Here) -> CheckResult {
-  let at =
-    console_core_temporary_directories::private("unzipping").map_err(Unchecked::Temporary)?;
+  let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::private("unzipping"),
+  )
+  .map_err(Unchecked::Temporary)?;
   let checked = unzip_fixture(&at);
 
-  after_removal(checked, &at, std::fs::remove_dir_all(&at))
+  after_removal(
+    checked,
+    &at,
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &at,
+    )),
+  )
 }
 
 fn unzip_fixture(at: &Path) -> CheckResult {
@@ -86,12 +96,15 @@ fn unzip_fixture(at: &Path) -> CheckResult {
     Ran::Fine => {}
   }
 
-  let Ok(unzipping) = console_core_internal_programs::beside_this_program(UNZIPS_WITH);
+  let Ok(unzipping) = LocalInternalPrograms::run(
+    console_core_internal_programs::beside_this_program(UNZIPS_WITH),
+  );
 
-  let status = Command::new(&unzipping)
-    .arg(&archive)
-    .status()
-    .map_err(|fault| Why::Failed(format!("{}: {fault}", unzipping.display())))?;
+  let status = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    Command::new(&unzipping).arg(&archive),
+  )
+  .map_err(|fault| Why::Failed(format!("{}: {fault}", unzipping.display())))?;
 
   match bool::then_some(status.success(), ()) {
     Some(()) => {}
@@ -149,11 +162,13 @@ enum Ran {
 }
 
 fn prepare_folders(wrapper: &Path) -> CheckResult {
-  std::fs::create_dir_all(wrapper)
-    .map_err(|fault| Why::Failed(format!("could not make {}: {fault}", wrapper.display())))?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    wrapper,
+  ))
+  .map_err(|fault| Why::Failed(format!("could not make {}: {fault}", wrapper.display())))?;
 
   for fixture in [wrapper.join(PACKAGE), wrapper.join(SCRIPT)] {
-    console_core_atomic_writes::whole(&fixture, &[])
+    LocalFiles::run(console_core_atomic_writes::whole(&fixture, &[]))
       .map_err(|fault| Why::Failed(fault.to_string()))?;
   }
 
@@ -163,12 +178,14 @@ fn prepare_folders(wrapper: &Path) -> CheckResult {
 fn zipped(holding: &Path, into: &Path) -> Result<Ran, Never> {
   let Ok(mut seven) = Program::SevenZip.command();
 
-  let ran = seven
-    .current_dir(holding)
-    .args(["a", "-bso0", "-bsp0"])
-    .arg(into)
-    .arg(WRAPPED)
-    .output();
+  let ran = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    seven
+      .current_dir(holding)
+      .args(["a", "-bso0", "-bsp0"])
+      .arg(into)
+      .arg(WRAPPED),
+  );
 
   let done = match ran {
     Ok(done) => done,
@@ -180,9 +197,9 @@ fn zipped(holding: &Path, into: &Path) -> Result<Ran, Never> {
   };
 
   Ok(
-    match ::core::primitive::bool::then_some(done.status.success(), ()) {
-      ::core::option::Option::Some(()) => Ran::Fine,
-      ::core::option::Option::None => match String::from_utf8(done.stderr) {
+    match done.status.code() {
+      Some(0) => Ran::Fine,
+      Some(_) | None => match String::from_utf8(done.stderr) {
         Ok(text) => Ran::Badly(text.trim().to_string()),
         Err(fault) => Ran::Badly(format!("7z wrote invalid UTF-8: {fault}")),
       },
@@ -191,7 +208,9 @@ fn zipped(holding: &Path, into: &Path) -> Result<Ran, Never> {
 }
 
 fn list_names(folder: &Path) -> Result<Vec<OsString>, Never> {
-  let reading = match std::fs::read_dir(folder) {
+  let reading = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(folder),
+  ) {
     Ok(reading) => reading,
     Err(_unreadable) => return Ok(Vec::new()),
   };

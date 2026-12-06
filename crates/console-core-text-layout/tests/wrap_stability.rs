@@ -93,7 +93,8 @@ fn check_variants(
 
 #[test]
 fn wrap_extra_line() -> Result<(), Box<dyn std::error::Error>> {
-  let Ok(mut font_system) = FontSystem::new();
+  let Ok(mut font_system) =
+    console_core_text_layout::LocalFontEnvironment::run(FontSystem::new());
   let Ok(metrics) = Metrics::new(14.0, console_core_text_layout::LineHeight(20.0));
 
   let Ok(mut buffer) = Buffer::new(&mut font_system, metrics);
@@ -138,6 +139,7 @@ struct WrapCase {
   start_width_opt: Option<f32>,
 }
 
+#[cfg(test)]
 fn check_wrap(
   font_system: &mut FontSystem,
   text: &str,

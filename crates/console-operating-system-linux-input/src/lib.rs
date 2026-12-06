@@ -15,6 +15,12 @@
 
 #![cfg(target_os = "linux")]
 
+use std::io;
+use std::path::Path;
+
+use console_core_never::Never;
+pub use console_core_state_machine::portable::{Effect, run_shared};
+
 pub mod device;
 pub mod devices;
 mod directory;
@@ -26,3 +32,41 @@ pub use kernel::{AbsInfo, InputId};
 pub use virtual_device::{Setup, Step, Unmade, VirtualDevice};
 
 const EMPTY_BATCH: [u8; 64 * 24] = [0; 64 * 24];
+
+pub trait Service {
+  fn open(&mut self, at: &Path) -> io::Result<Device>;
+
+  fn devices(&mut self) -> Result<Vec<Device>, Never>;
+
+  fn watch(&mut self) -> io::Result<devices::Devices>;
+
+  fn create(&mut self, setup: &Setup) -> Result<VirtualDevice, Unmade>;
+}
+
+pub struct LocalInput;
+
+impl LocalInput {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl Service for LocalInput {
+  fn open(&mut self, at: &Path) -> io::Result<Device> {
+    Device::open_native(at)
+  }
+
+  fn devices(&mut self) -> Result<Vec<Device>, Never> {
+    Device::enumerate()
+  }
+
+  fn watch(&mut self) -> io::Result<devices::Devices> {
+    devices::Devices::watch()
+  }
+
+  fn create(&mut self, setup: &Setup) -> Result<VirtualDevice, Unmade> {
+    VirtualDevice::create_native(setup)
+  }
+}

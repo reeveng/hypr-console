@@ -1709,13 +1709,13 @@ fn convert_path(
     ::core::option::Option::None => {}
   }
 
-  let id = match ::core::primitive::bool::then_some(state.parent_markers.is_empty(), ()) {
-    ::core::option::Option::Some(()) => ({
+  let id = match state.parent_markers.len() {
+    0 => ({
       let Ok(explicit_value) = node.element_id();
       explicit_value
     })
     .to_string(),
-    ::core::option::Option::None => String::new(),
+    1.. => String::new(),
   };
 
   let path_3 = {

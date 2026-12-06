@@ -13,6 +13,7 @@ name = "console-browser-renderer"
 version = "0.1.0"
 dependencies = [
  "console-core-geometry",
+ "console-core-state-machine",
  "console-core-web-engine",
  "rustix",
 ]
@@ -41,6 +42,7 @@ name = "console-core-atomic-writes"
 version = "0.1.0"
 dependencies = [
  "console-core-never",
+ "console-core-state-machine",
  "rustix",
 ]
 
@@ -175,6 +177,8 @@ dependencies = [
  "console-core-checksums",
  "console-core-never",
  "console-core-places",
+ "console-core-randomness",
+ "console-core-state-machine",
  "rustix",
  "serde_json",
  "url",
@@ -217,6 +221,23 @@ dependencies = [
  "console-core-never",
  "console-core-words",
  "rustix",
+]
+
+[[package]]
+name = "console-core-randomness"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
+name = "console-core-state-machine"
+version = "0.1.0"
+dependencies = [
+ "console-core-bytes",
+ "console-core-checksums",
+ "console-core-never",
+ "console-core-number-conversion",
 ]
 
 [[package]]

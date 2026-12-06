@@ -2,7 +2,6 @@
 //! identify the current compositor's outputs and never go into the setup file.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -11,6 +10,7 @@ use console_compositor::setup::{
   TouchUpdate, WorkspaceLocations, configure_outputs, workspace_selector,
 };
 use console_compositor::{DispatchResult, Operation, Script};
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
 use console_core_never::Never;
 use console_program_lifetime::Detached;
@@ -29,7 +29,7 @@ const DISPLAY_WAIT: Duration = Duration::from_secs(2);
 const DISPLAY_POLL: Duration = Duration::from_millis(100);
 
 fn try_edit() -> Result<Option<std::fs::File>, Unresumed> {
-  console_compositor::setup::try_edit()
+  console_compositor::LocalCompositor::run(console_compositor::setup::try_edit())
     .map_err(|fault| Unresumed::ApplyingSetup(fault.to_string()))
 }
 
@@ -98,9 +98,9 @@ enum Agreement {
 
 impl From<bool> for Agreement {
   fn from(same: bool) -> Self {
-    match bool::then_some(same, ()) {
-      Some(()) => Self::Same,
-      None => Self::Different,
+    match same {
+      true => Self::Same,
+      false => Self::Different,
     }
   }
 }
@@ -135,9 +135,9 @@ enum Focus {
 
 impl From<bool> for Focus {
   fn from(focused: bool) -> Self {
-    match focused.then_some(()) {
-      Some(()) => Self::Focused,
-      None => Self::Unfocused,
+    match focused {
+      true => Self::Focused,
+      false => Self::Unfocused,
     }
   }
 }
@@ -229,7 +229,7 @@ pub(super) struct Topology(Vec<(Display, String, i64)>);
 
 impl Live {
   pub(super) fn read() -> Result<Self, Unresumed> {
-    let outputs = console_compositor::ask(Outputs)?;
+    let outputs = console_compositor::LocalCompositor::run(console_compositor::ask(Outputs))?;
 
     let Ok(live) = Self::from_outputs(outputs);
     Ok(live)
@@ -312,7 +312,8 @@ impl Live {
   }
 
   fn snapshot(&self) -> Result<Profile, Unresumed> {
-    let locations = console_compositor::ask(WorkspaceLocations)?;
+    let locations =
+      console_compositor::LocalCompositor::run(console_compositor::ask(WorkspaceLocations))?;
     let mut connectors = BTreeMap::new();
 
     for (display, output) in &self.outputs {
@@ -360,7 +361,7 @@ impl Live {
 
 pub(super) fn read(at: &Path) -> Result<Vec<Profile>, Unresumed> {
   let file = at.join(SETUPS);
-  let Ok(stored) = console_core_atomic_writes::read(&file);
+  let Ok(stored) = LocalFiles::run(console_core_atomic_writes::read(&file));
 
   match stored {
     Stored::Absent => Ok(Vec::new()),
@@ -459,8 +460,9 @@ impl Watcher {
     }
 
     self.last_sample = Some(now);
-    let Ok(notifications) =
-      console_program_lifetime::reap(std::mem::take(&mut self.notifications));
+    let Ok(notifications) = console_program_lifetime::LocalChildren::run(
+      console_program_lifetime::reap(std::mem::take(&mut self.notifications)),
+    );
     self.notifications = notifications;
 
     let available_edit = try_edit()?;
@@ -551,9 +553,10 @@ pub(super) fn save(at: &Path, live: &Live) -> Result<(), Unresumed> {
     Displays::Connected => {}
   }
 
-  fs::create_dir_all(at).map_err(|fault| Unresumed::Making(at.to_owned(), fault))?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(at))
+    .map_err(|fault| Unresumed::Making(at.to_owned(), fault))?;
   let lock = at.join(LOCK);
-  let guard = console_core_atomic_writes::open_lock_file(&lock)
+  let guard = LocalFiles::run(console_core_atomic_writes::open_lock_file(&lock))
     .map_err(|fault| Unresumed::Making(lock.clone(), fault))?;
   guard
     .lock()
@@ -600,7 +603,7 @@ pub(super) fn save(at: &Path, live: &Live) -> Result<(), Unresumed> {
   let file = at.join(SETUPS);
   let bytes =
     serde_json::to_vec(&profiles).map_err(|fault| Unresumed::Unparsed(file.clone(), fault))?;
-  console_core_atomic_writes::whole(&file, &bytes).map_err(Unresumed::Unwritten)
+  LocalFiles::run(console_core_atomic_writes::whole(&file, &bytes)).map_err(Unresumed::Unwritten)
 }
 
 impl Profile {
@@ -766,26 +769,27 @@ impl Profile {
 
   fn wait_for_outputs(&self, ready: impl Fn(&Live) -> bool) -> Result<(), Unresumed> {
     let Ok(patience) = Schedule::asking_every(DISPLAY_WAIT, DISPLAY_POLL);
-    let Ok(ready_2) = console_waiting::until_some(patience, || {
-      let current = match Live::read() {
-        Ok(current) => current,
-        Err(fault) => return Ok(Some(Err(fault))),
-      };
+    let Ok(ready_2) =
+      console_waiting::clock::LiveClock::run(console_waiting::until_some(patience, || {
+        let current = match Live::read() {
+          Ok(current) => current,
+          Err(fault) => return Ok(Some(Err(fault))),
+        };
 
-      match {
-        ::core::primitive::bool::then_some(
-          matches!(self.matches(&current), Ok(Agreement::Different)),
-          (),
-        )
-      } {
-        ::core::option::Option::Some(()) => {
-          return Ok(Some(Err(Unresumed::DisplaysChanged)));
+        match {
+          ::core::primitive::bool::then_some(
+            matches!(self.matches(&current), Ok(Agreement::Different)),
+            (),
+          )
+        } {
+          ::core::option::Option::Some(()) => {
+            return Ok(Some(Err(Unresumed::DisplaysChanged)));
+          }
+          ::core::option::Option::None => {}
         }
-        ::core::option::Option::None => {}
-      }
 
-      Ok(ready(&current).then_some(Ok(())))
-    });
+        Ok(ready(&current).then_some(Ok(())))
+      }));
 
     match ready_2 {
       ::core::option::Option::Some(present) => present,
@@ -808,7 +812,8 @@ impl Profile {
       ::core::option::Option::None => {}
     }
 
-    let locations = console_compositor::ask(WorkspaceLocations)?;
+    let locations =
+      console_compositor::LocalCompositor::run(console_compositor::ask(WorkspaceLocations))?;
     let located: BTreeMap<_, _> = locations
       .iter()
       .map(|location| {
@@ -922,7 +927,7 @@ fn apply(script: &Script, really: Really) -> Result<(), Unresumed> {
     ::core::option::Option::None => {}
   }
 
-  let Ok(result) = script.run();
+  let Ok(result) = console_compositor::LocalCompositor::run(script.run());
 
   match result {
     DispatchResult::Success => Ok(()),

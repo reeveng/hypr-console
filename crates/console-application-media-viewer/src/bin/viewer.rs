@@ -13,6 +13,7 @@
 //! is empty, because the entry that opens the pictures folder is on the home
 //! screen, and a press there that draws nothing cannot be told from a crash.
 
+use console_core_places::session::LocalSessions;
 use std::process::ExitCode;
 
 use console_application_media_viewer::card::{COMMAND, Worth};
@@ -34,7 +35,7 @@ fn main() -> ExitCode {
   match worth {
     Worth::None => ExitCode::SUCCESS,
     Worth::Opening => {
-      let ended = console_operating_system_linux::cpu::provide(|cores| {
+      let viewing = console_operating_system_linux::cpu::provide(|cores| {
         let Ok(code) = open_app(
           &asked,
           App {
@@ -46,7 +47,11 @@ fn main() -> ExitCode {
 
         Exit::<_, console_core_never::Never>::Success(code)
       });
-      let Ok(()) = console_core_places::session::forget();
+      let Ok(ended) = console_operating_system_linux::Effect::run(
+        viewing,
+        &mut console_operating_system_linux::cpu::LocalTopology,
+      );
+      let Ok(()) = LocalSessions::run(console_core_places::session::forget());
 
       match ended {
         Exit::Success(code) => code,

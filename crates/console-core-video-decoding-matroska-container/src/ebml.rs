@@ -7,7 +7,10 @@
 //! back at the widths this reader holds a width and an offset at. Writing an
 //! element went with the writer, to `forks/console-core-video-decoding-matroska-container-writer`.
 
-use std::cmp::Ordering;
+#[cfg(not(any(feature = "std", test)))]
+use alloc::{string::String, vec::Vec};
+
+use core::cmp::Ordering;
 
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};

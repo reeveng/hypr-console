@@ -30,9 +30,9 @@ enum CoefficientSign {
 
 impl From<bool> for CoefficientSign {
   fn from(positive: bool) -> Self {
-    match bool::then_some(positive, ()) {
-      Some(()) => Self::Positive,
-      None => Self::NonPositive,
+    match positive {
+      true => Self::Positive,
+      false => Self::NonPositive,
     }
   }
 }

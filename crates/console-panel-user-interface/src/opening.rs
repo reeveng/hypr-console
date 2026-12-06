@@ -25,7 +25,7 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use console_core_never::Never;
-use console_response_times::{Note, Wait, Waiting};
+use console_response_times::{LocalTiming, Note, Wait, Waiting};
 
 thread_local! {
     static OPENING: Cell<Option<Waiting>> = const { Cell::new(None) };
@@ -47,10 +47,10 @@ pub fn handed(handed: Provided) -> Result<(), Never> {
 }
 
 pub fn started(who: &str) -> Result<(), Never> {
-  let Ok(waiting) = Waiting::on(Wait {
+  let Ok(waiting) = LocalTiming::run(Waiting::on(Wait {
     who,
     what: "opening",
-  });
+  }));
 
   OPENING.with(|held| held.set(Some(waiting)));
 
@@ -70,7 +70,7 @@ pub fn start(
     who,
     what: "opening",
   };
-  let Ok(waiting) = Waiting::start(wait, pressed, from.0, exec);
+  let Ok(waiting) = LocalTiming::run(Waiting::start(wait, pressed, from.0, exec));
 
   OPENING.with(|held| held.set(Some(waiting)));
 
@@ -78,7 +78,7 @@ pub fn start(
 }
 
 pub fn mark(doing: &str) -> Result<(), Never> {
-  with(|waiting| waiting.mark(doing))
+  with(|waiting| LocalTiming::run(waiting.mark(doing)))
 }
 
 pub fn taking(doing: &str, took: Duration) -> Result<(), Never> {
@@ -117,7 +117,7 @@ pub fn finish() -> Result<(), Never> {
 
   match waiting {
     Some(waiting_2) => {
-      let Ok(()) = waiting_2.finish();
+      let Ok(()) = LocalTiming::run(waiting_2.finish());
     }
     None => {}
   }

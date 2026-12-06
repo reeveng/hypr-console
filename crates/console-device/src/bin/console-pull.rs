@@ -12,7 +12,7 @@ use console_device::pulling::{Named, Pull};
 use console_operating_system_linux::program_runtime::Pure;
 
 fn main() -> ExitCode {
-  let host = match console_device_name::device() {
+  let host = match console_device_name::LocalDeviceName::run(console_device_name::device()) {
     Ok(host) => host,
     Err(fault) => {
       eprintln!("{fault}");
@@ -22,9 +22,8 @@ fn main() -> ExitCode {
   };
 
   let Ok(named) = Named::of(Some(&host));
-  let Ok(code) = console_operating_system_linux::program_runtime::run::<Pull, Pure>(
-    "console-pull",
-    &named,
+  let Ok(code) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::program_runtime::run::<Pull, Pure>("console-pull", &named),
     &mut Pure,
   );
 

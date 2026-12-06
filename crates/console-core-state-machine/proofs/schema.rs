@@ -25,7 +25,9 @@ fn a_checked_slice_preserves_the_result_and_the_decoder_position() {
 
   let expected = read_byte_by_byte(&mut previous);
   assert_eq!(current.bytes().as_deref(), expected.as_deref());
-  assert_eq!(current.cursor.rest(), previous.cursor.rest());
+  let Ok(current_rest) = current.cursor.rest();
+  let Ok(previous_rest) = previous.cursor.rest();
+  assert_eq!(current_rest, previous_rest);
   kani::cover!(expected.as_ref().is_ok_and(|bytes| !bytes.is_empty()));
   kani::cover!(length < 8);
   kani::cover!(length == 12 && bytes[..8] == u64::MAX.to_be_bytes());

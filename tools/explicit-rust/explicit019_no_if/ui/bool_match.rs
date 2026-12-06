@@ -1,5 +1,8 @@
 // run-rustfix
+// rustfix-only-machine-applicable
 // edition:2024
+
+#![warn(explicit019_no_if)]
 
 fn choice(wide: bool, request: Option<(u8, u8)>) -> u8 {
     if wide {

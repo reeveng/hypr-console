@@ -6,6 +6,7 @@
 
 mod watch;
 
+pub use console_operating_system_linux::Effect;
 use std::fmt;
 use std::io::{self, BufReader, Write};
 use std::net::Shutdown;
@@ -21,16 +22,20 @@ use console_core_interprocess_communication::{Frame, Protocol};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
+use console_core_places::{LocalPlaces, Locations};
 use console_core_reconnect::Wait;
+use console_core_time::monotonic_time;
 use console_core_tracing::{Descriptor, Observation, Span, SpanId, log};
 use console_operating_system_linux::unix_stream::{
-  Transfer, Within, connect, receive_line_until, write_until,
+  Address, Connector, LocalSocket, Mode, Transfer, Within, connect, receive_line_until,
+  write_until,
 };
+use console_waiting::clock::SystemMonotonicClock;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 
-pub use watch::Watch;
+pub use watch::{SubscriptionService, Watch};
 
 pub const VERSION: u16 = 1;
 const PROTOCOL: Protocol<'_> = Protocol("ipc");
@@ -308,6 +313,36 @@ pub struct Client {
   trace_clock: Option<LiveClock>,
 }
 
+pub trait ConnectionService: Connector {
+  type Places: Locations;
+
+  fn locations(&mut self) -> &mut Self::Places;
+}
+
+pub struct LocalEvents(LocalPlaces);
+
+impl LocalEvents {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self(LocalPlaces))
+  }
+}
+
+impl Connector for LocalEvents {
+  fn connect(&mut self, address: Address<'_>, mode: Mode) -> io::Result<UnixStream> {
+    LocalSocket.connect(address, mode)
+  }
+}
+
+impl ConnectionService for LocalEvents {
+  type Places = LocalPlaces;
+
+  fn locations(&mut self) -> &mut Self::Places {
+    &mut self.0
+  }
+}
+
 pub(crate) fn wait_for_stop(stopped: &impl AsFd, gap: Duration) -> Result<Wait, Error> {
   let timeout = Timespec::try_from(gap).map_err(io::Error::other)?;
   let mut watched = [PollFd::new(stopped, PollFlags::IN)];
@@ -330,17 +365,28 @@ fn wait_for_ready(watched: &mut [PollFd<'_>], timeout: &Timespec) -> Result<Wait
 }
 
 impl Client {
-  pub fn session(trace: Trace) -> Result<Self, Error> {
-    let at = crate::place::socket().map_err(|_| Error::Session)?;
+  #[must_use]
+  pub fn session<Service: ConnectionService>(trace: Trace) -> impl Effect<Self, Error, Service> {
+    move |service: &mut Service| {
+      let at = crate::place::socket()
+        .run(service.locations())
+        .map_err(|_| Error::Session)?;
 
-    Self::at(&at, trace)
+      Self::at(&at, trace).run(service)
+    }
   }
 
-  pub fn at(at: &Path, trace: Trace) -> Result<Self, Error> {
-    let stream = connect(at)?;
-    let Ok(client) = Self::from_stream(stream, trace);
+  #[must_use]
+  pub fn at<SocketService: Connector>(
+    at: &Path,
+    trace: Trace,
+  ) -> impl Effect<Self, Error, SocketService> {
+    move |socket: &mut SocketService| {
+      let stream = connect(at).run(socket)?;
+      let Ok(client) = Self::from_stream(stream, trace);
 
-    Ok(client)
+      Ok(client)
+    }
   }
 
   fn from_stream(stream: UnixStream, trace: Trace) -> Result<Self, Never> {
@@ -356,29 +402,29 @@ impl Client {
     })
   }
 
-  pub fn call(&mut self, request: Request, timeout: Duration) -> Result<Reply, Error> {
-    let deadline = deadline_after(timeout)?;
-    let reply = self.call_before(request, deadline, None)?;
+  #[must_use]
+  pub fn call(request: Request, timeout: Duration) -> impl Effect<Reply, Error, Self> {
+    move |client: &mut Self| {
+      let deadline = deadline_after(timeout)?;
+      let reply = client.call_before(request, deadline, None)?;
 
-    match reply {
-      Transfer::Complete(answer) => Ok(answer),
-      Transfer::Interrupted => Err(Error::from(io::Error::from(io::ErrorKind::Interrupted))),
+      complete(reply)
     }
   }
 
   #[doc = "Connect and make one request within a single timeout."]
-  pub fn request_session(
+  #[must_use]
+  pub fn request_session<Service: ConnectionService>(
     request: Request,
     timeout: Duration,
     trace: Trace,
-  ) -> Result<Reply, Error> {
-    let deadline = deadline_after(timeout)?;
-    let mut client = Self::session(trace)?;
-    let reply = client.call_before(request, deadline, None)?;
+  ) -> impl Effect<Reply, Error, Service> {
+    move |service: &mut Service| {
+      let deadline = deadline_after(timeout)?;
+      let mut client = Self::session(trace).run(service)?;
+      let reply = client.call_before(request, deadline, None)?;
 
-    match reply {
-      Transfer::Complete(answer) => Ok(answer),
-      Transfer::Interrupted => Err(Error::from(io::Error::from(io::ErrorKind::Interrupted))),
+      complete(reply)
     }
   }
 
@@ -418,11 +464,11 @@ impl Client {
     deadline: Instant,
     stopped: Option<BorrowedFd<'_>>,
   ) -> Result<Transfer<Reply>, Error> {
-    let stream = self.stream.get_ref();
+    let mut stream = self.stream.get_ref();
 
     match stopped {
       Some(stop) => {
-        let written = write_until(stream, line.as_bytes(), deadline, stop)?;
+        let written = write_until(line.as_bytes(), deadline, stop).run(&mut stream)?;
 
         match written {
           Transfer::Complete(()) => {}
@@ -445,25 +491,27 @@ impl Client {
     reply_for(serial, (answered, reply)).map(Transfer::Complete)
   }
 
-  pub fn next_workspace(&mut self, deadline: Option<Instant>) -> Result<Workspace, Error> {
-    let answer = self.workspace_before(deadline, None)?;
+  #[must_use]
+  pub fn next_workspace(deadline: Option<Instant>) -> impl Effect<Workspace, Error, Self> {
+    move |client: &mut Self| {
+      let answer = client.workspace_before(deadline, None)?;
 
-    match answer {
-      Transfer::Complete(workspace) => Ok(workspace),
-      Transfer::Interrupted => Err(Error::from(io::Error::from(io::ErrorKind::Interrupted))),
+      complete(answer)
     }
   }
 
+  #[must_use]
   pub fn workspace_until_stopped(
-    &mut self,
     stopped: &impl AsFd,
-  ) -> Result<Option<Workspace>, Error> {
-    let answer = self.workspace_before(None, Some(stopped.as_fd()))?;
+  ) -> impl Effect<Option<Workspace>, Error, Self> {
+    move |client: &mut Self| {
+      let answer = client.workspace_before(None, Some(stopped.as_fd()))?;
 
-    Ok(match answer {
-      Transfer::Complete(workspace) => Some(workspace),
-      Transfer::Interrupted => None,
-    })
+      Ok(match answer {
+        Transfer::Complete(workspace) => Some(workspace),
+        Transfer::Interrupted => None,
+      })
+    }
   }
 
   fn workspace_before(
@@ -484,13 +532,8 @@ impl Client {
     deadline: Option<Instant>,
     stopped: Option<BorrowedFd<'_>>,
   ) -> Result<Transfer<(u64, Reply)>, Error> {
-    match receive_line_until(
-      &mut self.stream,
-      &mut self.frame,
-      deadline,
-      FRAME_TIME,
-      stopped,
-    ) {
+    match receive_line_until(&mut self.frame, deadline, FRAME_TIME, stopped).run(&mut self.stream)
+    {
       Ok(Transfer::Complete(LinePart::Complete)) => {}
       Ok(Transfer::Complete(LinePart::End | LinePart::Partial)) => return Err(Error::Closed),
       Ok(Transfer::Interrupted) => return Ok(Transfer::Interrupted),
@@ -500,6 +543,13 @@ impl Client {
     }
 
     decode_reply(&self.frame, self.trace).map(Transfer::Complete)
+  }
+}
+
+fn complete<Value>(answer: Transfer<Value>) -> Result<Value, Error> {
+  match answer {
+    Transfer::Complete(value) => Ok(value),
+    Transfer::Interrupted => Err(Error::from(io::Error::from(io::ErrorKind::Interrupted))),
   }
 }
 
@@ -567,15 +617,9 @@ fn workspace_reply(frame: (u64, Reply)) -> Result<Workspace, Error> {
   }
 }
 
-#[cfg_attr(
-  all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
-  expect(
-    explicit039_no_reading_the_clock,
-    reason = "the request deadline starts at the client I/O boundary"
-  )
-)]
 fn deadline_after(timeout: Duration) -> Result<Instant, Error> {
-  Instant::now().checked_add(timeout).ok_or(Error::TimedOut)
+  let Ok(now) = console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock);
+  now.checked_add(timeout).ok_or(Error::TimedOut)
 }
 
 #[cfg(test)]
@@ -590,18 +634,21 @@ mod tests {
   fn cancellation_closes_a_request_before_a_late_reply_can_settle_it()
   -> Result<(), Box<dyn std::error::Error>> {
     let (connection, mut peer) = UnixStream::pair()?;
-    let stop = latch::pipe()?;
+    let stop = latch::LocalWakeups::run(latch::pipe())?;
     let timeout = Duration::from_secs(5);
     let deadline = deadline_after(timeout)?;
-    let scope = Fiber::start(stop.saying, move || {
-      let Ok(mut client) = Client::from_stream(connection, Trace::Quiet);
+    let scope = console_program_lifetime::threads::LocalThreads::run(Fiber::start(
+      stop.saying,
+      move || {
+        let Ok(mut client) = Client::from_stream(connection, Trace::Quiet);
 
-      match client.call_before(Request::Ping, deadline, Some(stop.waiting.as_fd())) {
-        Ok(Transfer::Interrupted) => Exit::Failure(Cause::Interrupt),
-        Ok(Transfer::Complete(reply)) => Exit::Success(reply),
-        Err(fault) => Exit::Failure(Cause::Fail(fault)),
-      }
-    })?;
+        match client.call_before(Request::Ping, deadline, Some(stop.waiting.as_fd())) {
+          Ok(Transfer::Interrupted) => Exit::Failure(Cause::Interrupt),
+          Ok(Transfer::Complete(reply)) => Exit::Success(reply),
+          Err(fault) => Exit::Failure(Cause::Fail(fault)),
+        }
+      },
+    ))?;
     peer.set_read_timeout(Some(timeout))?;
     let mut request = *b"ipc 1 1 1 -\n";
     #[cfg_attr(
@@ -625,12 +672,14 @@ mod tests {
   #[test]
   fn dropping_a_watch_waits_for_an_incomplete_handshake_to_release_its_descriptors()
   -> Result<(), Box<dyn std::error::Error>> {
-    let directory = console_core_temporary_directories::fresh("workspace-handshake")?;
+    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("workspace-handshake"),
+    )?;
     let at = directory.join("socket");
     let listener = UnixListener::bind(&at)?;
-    let wake = latch::pipe()?;
+    let wake = latch::LocalWakeups::run(latch::pipe())?;
     let Ok(clock) = LiveClock::started();
-    let watch = Watch::at(&at, wake.saying, Trace::Quiet, clock)?;
+    let watch = LocalEvents::run(Watch::at(&at, wake.saying, Trace::Quiet, clock))?;
     let mut incoming = [PollFd::new(&listener, PollFlags::IN)];
     let deadline = Timespec::try_from(Duration::from_secs(5)).map_err(io::Error::other)?;
     let ready = wait_for_ready(&mut incoming, &deadline)?;
@@ -651,10 +700,17 @@ mod tests {
   #[test]
   fn dropping_a_watch_during_reconnect_releases_the_workers_wake_descriptor()
   -> Result<(), Box<dyn std::error::Error>> {
-    let directory = console_core_temporary_directories::fresh("workspace-watch")?;
-    let wake = latch::pipe()?;
+    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("workspace-watch"),
+    )?;
+    let wake = latch::LocalWakeups::run(latch::pipe())?;
     let Ok(clock) = LiveClock::started();
-    let watch = Watch::at(&directory.join("absent"), wake.saying, Trace::Quiet, clock)?;
+    let watch = LocalEvents::run(Watch::at(
+      &directory.join("absent"),
+      wake.saying,
+      Trace::Quiet,
+      clock,
+    ))?;
     let mut watched = [PollFd::new(&wake.waiting, PollFlags::IN)];
     let deadline = Timespec::try_from(Duration::from_secs(5)).map_err(io::Error::other)?;
     let ready = wait_for_ready(&mut watched, &deadline)?;

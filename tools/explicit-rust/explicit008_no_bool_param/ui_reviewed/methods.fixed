@@ -7,6 +7,15 @@ enum TreeSize {
     Small,
 }
 
+impl From<bool> for TreeSize {
+    fn from(large: bool) -> Self {
+        match large {
+            true => Self::Large,
+            false => Self::Small,
+        }
+    }
+}
+
 struct Tree;
 
 impl Tree {
@@ -33,7 +42,7 @@ impl OtherTree {
 fn main() {
     let tree = Tree;
     let depending_on_args = std::env::args().len() > 1;
-    let _ = tree.leaf(match ::core::primitive::bool::then_some(depending_on_args, ()) { ::core::option::Option::Some(()) => crate::TreeSize::Large, ::core::option::Option::None => crate::TreeSize::Small });
+    let _ = tree.leaf(<crate::TreeSize as ::core::convert::From<::core::primitive::bool>>::from(depending_on_args));
     assert_eq!(Tree::branch(&tree, crate::TreeSize::Small), 64);
     assert_eq!(OtherTree.branch(), 8);
 }

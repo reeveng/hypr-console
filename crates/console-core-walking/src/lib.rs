@@ -22,7 +22,13 @@
 //! again at the front, stay where it was, say it is gone -- and the three are
 //! not the same answer. This crate will not pick one.
 
-use std::num::NonZeroU32;
+#![no_std]
+#![forbid(unsafe_code)]
+
+#[cfg(test)]
+extern crate alloc;
+
+use core::num::NonZeroU32;
 
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -117,8 +123,9 @@ pub fn where_it_is<T: PartialEq>(every: &[T], wanted: &T) -> Result<Option<u32>,
 #[cfg(test)]
 mod tests {
   use super::*;
+  use alloc::boxed::Box;
 
-  use std::error::Error;
+  use core::error::Error;
 
   fn ring(many: u32) -> Result<Ring, Box<dyn Error>> {
     let Ok(round) = Ring::round(many);

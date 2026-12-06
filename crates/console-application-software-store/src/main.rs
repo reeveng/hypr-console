@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod catalogue;
-mod detail_window;
+mod detail_view;
 mod footprint;
 mod maintenance;
 mod packages;
@@ -14,18 +14,21 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::io;
+use std::num::NonZeroU32;
 use std::process::ExitCode;
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::mpsc::{self, Receiver, TrySendError};
 use std::time::{Duration, Instant};
 
 use catalogue::{Package, Source};
+use console_concurrency::{HostWorkers, WorkQueue, Workers};
 use console_core_external_programs::Installed;
 use console_core_geometry::{Containment, Point, Size};
 use console_core_iteration::{Step, iterate};
 use console_core_number_conversion::toward_zero_i32;
 use console_core_state_machine::{Machine, SingleEffectMachine};
+use console_core_time::MonotonicClock;
 use console_input_text::{InputDeletion, TextField, Typed};
-use console_package_manager::catalogue::{Catalogue, Manager, Matches};
+use console_package_manager::catalogue::{Catalogue, LocalPackages, Manager, Matches};
 use console_package_manager::user::Profile;
 use console_panel_user_interface::canvas::{Area, AreaLayout, FocusDirection};
 use console_panel_user_interface::keys::{
@@ -39,13 +42,14 @@ use console_panel_user_interface::ui::surface::{
   PhysicalKeyPress, PointerEvent, RepaintHover, Scale, Surface, Surrounding, TextInputChange,
   TextInputState, Window,
 };
-use console_program_lifetime::threads::let_go;
-use detail_window::DetailWindow;
+use console_waiting::clock::SystemMonotonicClock;
+use detail_view::DetailView;
 use maintenance::{Change, Maintenance, Operation};
 use packages::{Local, sources};
 use view::{Frame, Theme};
 
 const APP_ID: &str = "console-application-software-store";
+const TITLE: &str = "Console Store";
 const WINDOW: Size<u32> = Size {
   width: 1080,
   height: 740,
@@ -151,6 +155,12 @@ enum SearchStatus {
   Settled,
 }
 
+enum BrowseCatalogue {
+  Unread,
+  Reading,
+  Ready,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Editing {
   Updated,
@@ -166,12 +176,16 @@ enum WindowFlow {
 
 enum Reply {
   Search(Manager, search::SearchId, io::Result<Matches>),
+  BrowseCatalogue(io::Result<console_package_manager::catalogue::Available>),
   Maintenance(maintenance::Request),
   Footprint(footprint::Ticket, io::Result<Option<String>>),
   Open(io::Result<()>),
 }
 
+type ReplyWork = Box<dyn FnOnce() -> Reply + Send>;
+
 struct Shop {
+  clock: &'static (dyn MonotonicClock<Instant = Instant> + Sync),
   page: Page,
   query: TextField,
   preedit: Option<Composition>,
@@ -180,6 +194,7 @@ struct Shop {
   suggestions: Vec<Package>,
   results: BTreeMap<Manager, Matches>,
   catalogue: Catalogue,
+  browse_catalogue: BrowseCatalogue,
   cached_results: Matches,
   pacman_changes: Installed,
   terminal: Installed,
@@ -197,7 +212,7 @@ struct Shop {
   hover: Hover<(Area, Action)>,
   detail: Option<DetailPage>,
   footprint: footprint::State,
-  send: SyncSender<Reply>,
+  workers: Option<WorkQueue<ReplyWork>>,
   replies: Receiver<Reply>,
 }
 
@@ -206,6 +221,7 @@ struct ScrollPositions {
   browse: i32,
   installed: i32,
   search: i32,
+  installed_search: i32,
 }
 
 impl ScrollPositions {
@@ -214,19 +230,59 @@ impl ScrollPositions {
       view::PageView::Browse => &mut self.browse,
       view::PageView::Installed => &mut self.installed,
       view::PageView::Search => &mut self.search,
+      view::PageView::InstalledSearch => &mut self.installed_search,
     })
   }
 }
 
 impl Shop {
-  fn new() -> io::Result<Self> {
+  #[must_use]
+  fn new<Dependency: Workers<StartError = io::Error>>(
+    clock: &'static (dyn MonotonicClock<Instant = Instant> + Sync),
+  ) -> impl console_core_time::Effect<Self, io::Error, Dependency> {
+    move |workers: &mut Dependency| Self::open(clock, workers)
+  }
+
+  fn open(
+    clock: &'static (dyn MonotonicClock<Instant = Instant> + Sync),
+    workers: &mut impl Workers<StartError = io::Error>,
+  ) -> io::Result<Self> {
     let (send, replies) = mpsc::sync_channel(4);
-    let profile = packages::profile()?;
-    let Ok(nix_available) = Manager::Nix.availability();
-    let Ok(catalogue) = Catalogue::detecting();
-    let Ok(pacman_changes) = console_package_manager::system::applications::can_change();
-    let Ok(terminal) = packages::has(console_core_external_programs::Program::Alacritty);
+    let width = match NonZeroU32::new(4) {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => NonZeroU32::MIN,
+    };
+    let capacity = match NonZeroU32::new(16) {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => NonZeroU32::MIN,
+    };
+    let worker_queue = console_concurrency::Effect::run(
+      WorkQueue::start(
+        "software store",
+        width,
+        capacity,
+        move |work: ReplyWork| match send.send(work()) {
+          Ok(()) => {}
+          Err(_window_closed) => {
+            console_core_logging::debug!(
+              "software store worker finished after the window closed"
+            );
+          }
+        },
+      ),
+      workers,
+    )?;
+    let profile = packages::LocalPlaces::run(packages::profile())?;
+    let Ok(nix_available) = LocalPackages::run(Manager::Nix.availability());
+    let Ok(catalogue) = LocalPackages::run(Catalogue::detecting());
+    let Ok(pacman_changes) = console_package_manager::system::LocalPacman::run(
+      console_package_manager::system::applications::can_change(),
+    );
+    let Ok(terminal) = packages::LocalPrograms::run(packages::has(
+      console_core_external_programs::Program::Alacritty,
+    ));
     let mut shop = Self {
+      clock,
       page: Page::Browse,
       query: TextField::default(),
       preedit: None,
@@ -235,6 +291,7 @@ impl Shop {
       suggestions: Vec::new(),
       results: BTreeMap::new(),
       catalogue,
+      browse_catalogue: BrowseCatalogue::Unread,
       cached_results: Matches::default(),
       pacman_changes,
       terminal,
@@ -252,7 +309,7 @@ impl Shop {
       hover: Hover::default(),
       detail: None,
       footprint: footprint::State::default(),
-      send,
+      workers: Some(worker_queue),
       replies,
     };
     let Ok(()) = shop.maintain(maintenance::Request::Refresh);
@@ -268,32 +325,38 @@ impl Shop {
 
   #[must_use]
   fn searching(&self) -> Result<SearchStatus, Infallible> {
-    let Ok(status) = self.search.status();
-    Ok(status)
+    match (self.page, &self.browse_catalogue) {
+      (Page::Browse, BrowseCatalogue::Reading) => Ok(SearchStatus::Searching),
+      (Page::Browse, BrowseCatalogue::Unread | BrowseCatalogue::Ready) => {
+        let Ok(status) = self.search.status();
+        Ok(status)
+      }
+      (Page::Installed, _) => Ok(SearchStatus::Settled),
+    }
   }
 
   #[must_use]
   fn rows(&self) -> core::result::Result<Vec<Package>, core::convert::Infallible> {
     let Ok(query) = self.query();
 
-    match bool::then_some(!query.trim().is_empty(), ()) {
-      Some(()) => {
-        return self.results_for_view();
+    match (self.page, query.trim()) {
+      (Page::Browse, "") => catalogue::featured(),
+      (Page::Browse, _) => self.results_for_view(),
+      (Page::Installed, filter) => {
+        let terms: Vec<_> = filter.split_whitespace().map(str::to_lowercase).collect();
+        Ok(
+          self
+            .installed
+            .iter()
+            .map(|entry| &entry.package)
+            .filter(|package| {
+              terms.is_empty() || catalogue::matches(package, &terms) == Ok(Some(()))
+            })
+            .cloned()
+            .collect(),
+        )
       }
-      None => {}
     }
-
-    Ok(match self.page {
-      Page::Browse => {
-        let Ok(explicit_value) = catalogue::featured();
-        explicit_value
-      }
-      Page::Installed => self
-        .installed
-        .iter()
-        .map(|entry| entry.package.clone())
-        .collect(),
-    })
   }
 
   fn results_for_view(&self) -> Result<Vec<Package>, Infallible> {
@@ -382,8 +445,16 @@ impl Shop {
   }
 
   fn edit_query(&mut self) -> Result<(), Infallible> {
-    self.scroll.search = 0;
     self.wheel = scrolling::Position::default();
+
+    match self.page {
+      Page::Installed => {
+        self.scroll.installed_search = 0;
+        return Ok(());
+      }
+      Page::Browse => self.scroll.search = 0,
+    }
+
     self.search_problem = None;
     self.results.clear();
     let Ok(()) = self.match_catalogue();
@@ -393,24 +464,31 @@ impl Shop {
     let (features, managers) = match query.as_str() {
       "" => (Vec::new(), BTreeSet::new()),
       pattern => {
+        let Ok(()) = self.load_browse_catalogue();
         let Ok(features) = catalogue::suggested(pattern);
         let Ok(managers) = self.catalogue.remote_managers();
         (features, managers.collect())
       }
     };
     self.suggestions = features;
+    let Ok(now) = self.clock.now();
     let Ok(_) = self.search_event(search::Request::Edit {
       query,
       managers,
-      now: Instant::now(),
+      now,
     });
     Ok(())
   }
 
   fn match_catalogue(&mut self) -> Result<(), Infallible> {
-    let Ok(query) = self.query();
-    let Ok(matches) = self.catalogue.cached_matches(query.trim(), None);
-    self.cached_results = matches;
+    match self.page {
+      Page::Browse => {
+        let Ok(query) = self.query();
+        let Ok(matches) = self.catalogue.cached_matches(query.trim(), None);
+        self.cached_results = matches;
+      }
+      Page::Installed => {}
+    }
 
     Ok(())
   }
@@ -423,6 +501,30 @@ impl Shop {
     };
 
     Ok(())
+  }
+
+  fn load_browse_catalogue(&mut self) -> Result<(), Infallible> {
+    match self.browse_catalogue {
+      BrowseCatalogue::Unread => {}
+      BrowseCatalogue::Reading | BrowseCatalogue::Ready => return Ok(()),
+    }
+
+    let submitted = self.submit(
+      || {
+        let Ok(available) =
+          LocalPackages::run(console_package_manager::catalogue::Available::read());
+        Reply::BrowseCatalogue(Ok(available))
+      },
+      |fault| Reply::BrowseCatalogue(Err(fault)),
+    );
+
+    match submitted {
+      Ok(()) => {
+        self.browse_catalogue = BrowseCatalogue::Reading;
+        Ok(())
+      }
+      Err(fault) => self.receive(Reply::BrowseCatalogue(Err(fault))),
+    }
   }
 
   #[must_use]
@@ -444,11 +546,11 @@ impl Shop {
       Some(explanation) => format!("{explanation}\n{message}"),
       None => message.clone(),
     };
-    let Ok(()) = console_notifications::notify(
+    let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
       console_notifications::Application("Console Store"),
       &title,
       Some(&body),
-    );
+    ));
 
     Ok(Notice {
       title,
@@ -497,10 +599,13 @@ impl Shop {
     Ok(match effect {
       Effect::Read(ticket) => {
         let profile = self.profile.clone();
-        let started = spawn_reply(&self.send, "store-profile", move || {
-          let Ok(inventory) = sources::inventory(&profile);
-          Reply::Maintenance(Request::ReadFinished(ticket, Ok(inventory)))
-        });
+        let started = self.submit(
+          move || {
+            let Ok(inventory) = LocalPackages::run(sources::inventory(&profile));
+            Reply::Maintenance(Request::ReadFinished(ticket, Ok(inventory)))
+          },
+          move |fault| Reply::Maintenance(Request::ReadFinished(ticket, Err(fault))),
+        );
 
         match started {
           Ok(()) => None,
@@ -510,16 +615,21 @@ impl Shop {
       Effect::Change(ticket, change) => {
         self.change_feedback = None;
         let profile = self.profile.clone();
-        let started = spawn_reply(&self.send, "store-change", move || {
-          let outcome = match change {
-            Change::Install(package) => sources::install(&package, &profile),
-            Change::Remove(package) => package.remove(&profile),
-          };
-          Reply::Maintenance(Request::ChangeFinished(
-            ticket,
-            outcome.map_err(Failure::Command),
-          ))
-        });
+        let started = self.submit(
+          move || {
+            let outcome = match change {
+              Change::Install(package) => sources::install(&package, &profile),
+              Change::Remove(package) => LocalPackages::run(package.remove(&profile)),
+            };
+            Reply::Maintenance(Request::ChangeFinished(
+              ticket,
+              outcome.map_err(Failure::Command),
+            ))
+          },
+          move |fault| {
+            Reply::Maintenance(Request::ChangeFinished(ticket, Err(Failure::Start(fault))))
+          },
+        );
 
         match started {
           Ok(()) => None,
@@ -565,7 +675,7 @@ impl Shop {
     self.nix_available = inventory.nix;
     self.pacman_changes = inventory.pacman_changes;
     self.terminal = inventory.terminal;
-    self.catalogue = inventory.catalogue;
+    let Ok(()) = self.catalogue.update_installed(inventory.catalogue);
 
     self
       .installed
@@ -601,18 +711,16 @@ impl Shop {
     let active: BTreeSet<_> = current.collect();
     self.results.retain(|manager, _| active.contains(manager));
     let added = active.difference(&known).copied().collect();
-    let Ok(_) = self.search_event(search::Request::Sources {
-      active,
-      added,
-      now: Instant::now(),
-    });
+    let Ok(now) = self.clock.now();
+    let Ok(_) = self.search_event(search::Request::Sources { active, added, now });
 
     let Ok(()) = self.inventory_finished();
     self.refresh_footprint()
   }
 
   fn advance(&mut self) -> Result<Editing, Infallible> {
-    let Ok(mut changed) = self.search_event(search::Request::Poll(Instant::now()));
+    let Ok(now) = self.clock.now();
+    let Ok(mut changed) = self.search_event(search::Request::Poll(now));
 
     for _ in 0..4 {
       let reply = match self.replies.try_recv() {
@@ -654,9 +762,16 @@ impl Shop {
     id: search::SearchId,
     query: String,
   ) -> Result<(), Infallible> {
-    match spawn_reply(&self.send, "store-search", move || {
-      Reply::Search(manager, id, manager.search_remote(&query))
-    }) {
+    match self.submit(
+      move || {
+        Reply::Search(
+          manager,
+          id,
+          LocalPackages::run(manager.search_remote(&query)),
+        )
+      },
+      move |fault| Reply::Search(manager, id, Err(fault)),
+    ) {
       Ok(()) => {}
       Err(fault) => {
         let Ok(()) = self.complete_search(manager, id, Err(search::Failure::Launch(fault)));
@@ -672,10 +787,11 @@ impl Shop {
     id: search::SearchId,
     outcome: Result<Matches, search::Failure>,
   ) -> Result<(), Infallible> {
+    let Ok(now) = self.clock.now();
     let event = search::Request::Finished {
       manager: source,
       id,
-      now: Instant::now(),
+      now,
       result: outcome,
     };
     let Ok(turn) = search::Search::transition(std::mem::take(&mut self.search), event);
@@ -701,12 +817,35 @@ impl Shop {
   fn receive(&mut self, reply: Reply) -> Result<(), Infallible> {
     match reply {
       Reply::Search(manager, request, result) => {
+        let Ok(now) = self.clock.now();
         let Ok(_) = self.search_event(search::Request::Finished {
           manager,
           id: request,
-          now: Instant::now(),
+          now,
           result: result.map_err(search::Failure::Search),
         });
+        Ok(())
+      }
+      Reply::BrowseCatalogue(Ok(available)) => {
+        self.browse_catalogue = BrowseCatalogue::Ready;
+        let Ok(()) = self.catalogue.set_available(available);
+
+        match (self.page, self.focus) {
+          (Page::Browse, Some(Action::Details(_))) => self.focus = None,
+          (Page::Installed, _) | (Page::Browse, _) => {}
+        }
+
+        self.match_catalogue()
+      }
+      Reply::BrowseCatalogue(Err(fault)) => {
+        self.browse_catalogue = BrowseCatalogue::Unread;
+        let Ok(notice) = Self::failure(
+          String::from("Package catalogue could not be read."),
+          &fault,
+          FailureSource::Application,
+        );
+        self.search_problem = Some(notice);
+
         Ok(())
       }
       Reply::Maintenance(request) => self.maintain(request),
@@ -752,11 +891,12 @@ impl Shop {
           Operation::Install => format!("{name} is installed."),
           Operation::Remove => format!("{name} was removed."),
         };
-        let Ok(()) = console_notifications::notify(
-          console_notifications::Application("Console Store"),
-          &title,
-          None,
-        );
+        let Ok(()) =
+          console_notifications::LocalNotifications::run(console_notifications::notify(
+            console_notifications::Application("Console Store"),
+            &title,
+            None,
+          ));
         ChangeStatus::Synchronizing(operation)
       }
       Err(failure) => {
@@ -845,9 +985,10 @@ impl Shop {
       (LaunchStatus::Idle, None) | (LaunchStatus::Opening, _) => return Ok(()),
     };
 
-    match spawn_reply(&self.send, "store-open", move || {
-      Reply::Open(local.launch())
-    }) {
+    match self.submit(
+      move || Reply::Open(packages::LocalPrograms::run(local.launch())),
+      |fault| Reply::Open(Err(fault)),
+    ) {
       Ok(()) => {
         self.launching = LaunchStatus::Opening;
       }
@@ -902,9 +1043,10 @@ impl Shop {
       None => return Ok(()),
     };
 
-    match spawn_reply(&self.send, "store-size", move || {
-      Reply::Footprint(ticket, query.measure())
-    }) {
+    match self.submit(
+      move || Reply::Footprint(ticket, query.measure()),
+      move |fault| Reply::Footprint(ticket, Err(fault)),
+    ) {
       Ok(()) => {}
       Err(fault) => {
         console_core_logging::debug!(
@@ -1037,7 +1179,8 @@ impl Shop {
       }
       Action::RetrySearch => {
         let Ok(()) = self.edit_query();
-        let Ok(_) = self.search_event(search::Request::Expedite(Instant::now()));
+        let Ok(now) = self.clock.now();
+        let Ok(_) = self.search_event(search::Request::Expedite(now));
       }
       Action::Refresh => {
         let Ok(refresh) = self.maintain(maintenance::Request::Refresh);
@@ -1065,10 +1208,10 @@ impl Shop {
   }
 
   fn show_page(&mut self, page: Page) -> Result<(), Infallible> {
+    let Ok(()) = self.clear_query();
     self.page = page;
     self.focus = None;
     let Ok(_redrawn_for_page) = self.hover.observe(None);
-    let Ok(()) = self.clear_query();
 
     match page {
       Page::Browse => Ok(()),
@@ -1244,7 +1387,8 @@ impl Shop {
   fn choose(&mut self, frame: &Frame) -> Result<WindowFlow, Infallible> {
     match self.focus {
       Some(Action::Search) => {
-        let Ok(_) = self.search_event(search::Request::Expedite(Instant::now()));
+        let Ok(now) = self.clock.now();
+        let Ok(_) = self.search_event(search::Request::Expedite(now));
         let Ok(()) = self.step_row(1, frame);
         Ok(WindowFlow::Stay)
       }
@@ -1362,6 +1506,7 @@ impl Shop {
       view::PageView::Browse => self.scroll.browse,
       view::PageView::Installed => self.scroll.installed,
       view::PageView::Search => self.scroll.search,
+      view::PageView::InstalledSearch => self.scroll.installed_search,
     })
   }
 
@@ -1432,47 +1577,62 @@ impl Shop {
 }
 
 fn tab_direction(key: Keysym, modifiers: u32) -> Result<FocusDirection, Infallible> {
-  Ok(
-    match (key == Keysym::ISO_Left_Tab || modifiers & 1 != 0).then_some(()) {
-      Some(()) => FocusDirection::Previous,
-      None => FocusDirection::Next,
-    },
-  )
+  Ok(match (key, modifiers & 1) {
+    (Keysym::ISO_Left_Tab, _) | (_, 1) => FocusDirection::Previous,
+    (_, _) => FocusDirection::Next,
+  })
 }
 
-fn spawn_reply(
-  sender: &SyncSender<Reply>,
-  job: &str,
-  work: impl FnOnce() -> Reply + Send + 'static,
-) -> io::Result<()> {
-  let send = sender.clone();
-  let worker = std::thread::Builder::new()
-    .name(job.to_owned())
-    .spawn(move || match send.send(work()) {
-      Ok(()) => {}
-      Err(_window_closed) => {
-        console_core_logging::debug!("software store worker finished after the window closed")
+impl Shop {
+  fn submit(
+    &self,
+    work: impl FnOnce() -> Reply + Send + 'static,
+    failed: impl FnOnce(io::Error) -> Reply + Send + 'static,
+  ) -> io::Result<()> {
+    let queue = self.workers.as_ref().ok_or(io::ErrorKind::BrokenPipe)?;
+    let guarded: ReplyWork =
+      Box::new(
+        move || match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+          Ok(reply) => reply,
+          Err(panic) => {
+            let fault = console_program_lifetime::Defect::Panic(panic);
+            failed(io::Error::other(format!("software store worker {fault}")))
+          },
+        },
+      );
+    queue.try_submit(guarded).map_err(|fault| match fault {
+      TrySendError::Full(_) => io::Error::from(io::ErrorKind::WouldBlock),
+      TrySendError::Disconnected(_) => io::Error::from(io::ErrorKind::BrokenPipe),
+    })
+  }
+}
+
+impl Drop for Shop {
+  fn drop(&mut self) {
+    match self.workers.take() {
+      Some(workers) => {
+        let Ok(()) = workers.stop_in_background();
       }
-    })?;
-  let Ok(()) = let_go(worker);
-  Ok(())
+      None => {}
+    }
+  }
 }
 
 fn show_catalogue(surface: &mut Surface) -> Result<(), Box<dyn std::error::Error>> {
-  surface.show_window_sized(
+  surface.perform(Surface::show_window_sized(
     &Window {
       app_id: APP_ID.to_owned(),
-      title: "Console Store".to_owned(),
+      title: TITLE.to_owned(),
     },
     WINDOW,
-  )?;
+  ))?;
   Ok(())
 }
 
 fn open() -> Result<(), Box<dyn std::error::Error>> {
-  let shop = Shop::new()?;
+  let shop = HostWorkers::run(Shop::new(&SystemMonotonicClock))?;
   let theme = Theme::new()?;
-  let mut surface = Surface::connect()?;
+  let mut surface = Surface::run(Surface::connect())?;
   show_catalogue(&mut surface)?;
   let initial = StoreWindow {
     shop,
@@ -1525,7 +1685,7 @@ struct StoreWindow {
   frame: Frame,
   drawing: Drawing,
   gesture: Option<Gesture>,
-  details: Option<DetailWindow>,
+  details: Option<DetailView>,
   closed: Closed,
 }
 
@@ -1544,23 +1704,44 @@ impl StoreWindow {
       Editing::Unchanged => {}
     }
 
-    match self.details.as_mut() {
-      Some(_) => return self.update_details(advance),
-      None => {}
-    }
-
     let Ok(pending) = self.shop.maintenance.pending();
 
     match (self.closed, pending) {
       (Closed::Yes, None) => return Ok(WindowFlow::Close),
       (Closed::Yes, Some(_)) => {
-        self.surface.wait(&[], Some(UI_WAIT))?;
+        self.surface.perform(Surface::wait(&[], Some(UI_WAIT)))?;
         return Ok(WindowFlow::Stay);
       }
-      (Closed::No, _) => self.paint()?,
+      (Closed::No, _) => match self.details.as_mut() {
+        Some(details) => {
+          let Ok(()) = details.update(advance);
+          details.paint(&mut self.surface, &self.shop, &self.theme)?;
+        }
+        None => self.paint()?,
+      },
     }
 
-    self.surface.wait(&[], Some(UI_WAIT))?;
+    self.surface.perform(Surface::wait(&[], Some(UI_WAIT)))?;
+    let Ok(requested) = self.surface.take_window_close_request();
+
+    match requested {
+      Some(()) => {
+        match self.details {
+          Some(_) => {
+            let Ok(()) = self.shop.dismiss_details();
+            let Ok(_keys) = self.surface.physical_key_presses();
+            let Ok(_pointers) = self.surface.pointer_events();
+            let Ok(_text) = self.surface.text_input_changes();
+            let Ok(()) = self.return_to_catalogue();
+          }
+          None => self.closed = Closed::Yes,
+        }
+
+        return Ok(WindowFlow::Stay);
+      }
+      None => {}
+    }
+
     let Ok(closed) = self.surface.closed();
 
     match closed {
@@ -1572,7 +1753,21 @@ impl StoreWindow {
       Closed::No => {}
     }
 
-    self.catalogue_events()
+    match self.details.as_mut() {
+      Some(details) => {
+        details.events(&mut self.surface, &mut self.shop, &self.theme)?;
+
+        match self.shop.detail {
+          Some(_) => {}
+          None => {
+            let Ok(()) = self.return_to_catalogue();
+          }
+        }
+
+        Ok(WindowFlow::Stay)
+      }
+      None => self.catalogue_events(),
+    }
   }
 
   fn catalogue_events(&mut self) -> Result<WindowFlow, Box<dyn std::error::Error>> {
@@ -1643,52 +1838,23 @@ impl StoreWindow {
       None => return Ok(()),
     };
 
-    let Ok(layout) = self.surface.logical();
-    let room = match layout {
-      Some(size) => size,
-      None => WINDOW,
-    };
-
-    match DetailWindow::open(detail, room) {
-      Ok(window) => {
-        let Ok(()) = self.surface.hide();
-        self.gesture = None;
-        self.details = Some(window);
-      }
-      Err(fault) => {
-        self.details = None;
-        let Ok(()) = self.shop.dismiss_details();
-        let Ok(_notice) = Shop::failure(
-          String::from("Package details could not open."),
-          &io::Error::other(fault.to_string()),
-          FailureSource::Application,
-        );
-      }
-    }
-
+    let Ok(title) = detail.title();
+    let Ok(()) = self.surface.set_window_title(title);
+    let Ok(()) = self.surface.set_text_input(None);
+    let Ok(_pointers) = self.surface.pointer_events();
+    let Ok(_text) = self.surface.text_input_changes();
+    self.shop.preedit = None;
+    self.gesture = None;
+    let Ok(details) = DetailView::new();
+    self.details = Some(details);
     Ok(())
   }
 
-  fn update_details(
-    &mut self,
-    advance: Editing,
-  ) -> Result<WindowFlow, Box<dyn std::error::Error>> {
-    let window = match self.details.as_mut() {
-      Some(window) => window,
-      None => return Ok(WindowFlow::Stay),
-    };
-
-    match window.turn(&mut self.shop, &self.theme, advance) {
-      Ok(Closed::No) => return Ok(WindowFlow::Stay),
-      Ok(Closed::Yes) => {}
-      Err(fault) => console_core_logging::warn!("Console Store details window: {fault}"),
-    }
-
+  fn return_to_catalogue(&mut self) -> Result<(), Infallible> {
     self.details = None;
-    let Ok(()) = self.shop.dismiss_details();
-    show_catalogue(&mut self.surface)?;
+    let Ok(()) = self.surface.set_window_title(TITLE);
     self.drawing = Drawing::Pending;
-    Ok(WindowFlow::Stay)
+    Ok(())
   }
 
   fn paint(&mut self) -> Result<(), Box<dyn std::error::Error>> {
@@ -1921,7 +2087,7 @@ mod tests {
   use super::*;
   use std::path::{Component, Path, PathBuf};
 
-  use console_core_places::Base;
+  use console_core_places::{Base, LocalPlaces};
   use console_panel_user_interface::ui::shapes::Shape;
   use console_waiting::{Outcome, Ready, Schedule, until_handed};
 
@@ -1938,7 +2104,7 @@ mod tests {
   #[test]
   fn escape_leaves_the_store_search_before_closing_the_window()
   -> Result<(), Box<dyn std::error::Error>> {
-    let mut shop = Shop::new()?;
+    let mut shop = HostWorkers::run(Shop::new(&SystemMonotonicClock))?;
     let theme = Theme::new()?;
     let Ok(frame) = view::draw(&shop, WINDOW, &theme);
     let Ok(query) = TextField::holding("obs");
@@ -1973,7 +2139,7 @@ mod tests {
   #[test]
   fn store_details_and_other_tabs_keep_the_list_scroll() -> Result<(), Box<dyn std::error::Error>>
   {
-    let mut shop = Shop::new()?;
+    let mut shop = HostWorkers::run(Shop::new(&SystemMonotonicClock))?;
     let Ok(_) = shop.wheel(LogicalPixels(128.5), 500);
     let Ok(_) = shop.action(Action::Details(0));
     assert!(matches!(shop.detail, Some(DetailPage::Package(_))));
@@ -1995,7 +2161,7 @@ mod tests {
   #[test]
   fn tabs_and_search_use_the_same_header_for_keys_and_clicks()
   -> Result<(), Box<dyn std::error::Error>> {
-    let mut shop = Shop::new()?;
+    let mut shop = HostWorkers::run(Shop::new(&SystemMonotonicClock))?;
     let theme = Theme::new()?;
     let Ok(frame) = view::draw(&shop, WINDOW, &theme);
 
@@ -2030,8 +2196,60 @@ mod tests {
   }
 
   #[test]
+  fn installed_search_filters_the_local_shelf_without_scheduling_sources()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let mut shop = HostWorkers::run(Shop::new(&SystemMonotonicClock))?;
+    let zen = Package {
+      source: Source::Pacman("zen-browser-bin".to_owned()),
+      title: "Zen Browser".to_owned(),
+      description: "Browse the web".to_owned(),
+      version: String::new(),
+    };
+    let Ok(local) = Local::packaged(zen.clone(), None);
+    shop.installed = vec![local];
+    let now = Instant::now();
+    let Ok(_) = shop.search_event(search::Request::Edit {
+      query: "browse".to_owned(),
+      managers: BTreeSet::from([Manager::Nix, Manager::Aur]),
+      now,
+    });
+
+    let Ok(_) = shop.action(Action::Page(Page::Installed));
+    let Ok(query) = TextField::holding("ZEN-BROWSER web");
+    shop.query = query;
+    let Ok(()) = shop.edit_query();
+    assert_eq!(shop.rows(), Ok(vec![zen.clone()]));
+    assert!(matches!(shop.browse_catalogue, BrowseCatalogue::Unread));
+    assert!(shop.search.status() == Ok(SearchStatus::Settled));
+    let Ok(_) = shop.action(Action::Details(0));
+    assert!(matches!(&shop.detail, Some(DetailPage::Package(package)) if *package == zen));
+
+    let Ok(_) = shop.action(Action::Back);
+    let Ok(uninstalled_query) = TextField::holding("obs");
+    shop.query = uninstalled_query;
+    let Ok(()) = shop.edit_query();
+    assert_eq!(shop.rows(), Ok(Vec::new()));
+    assert!(view::PageView::current(&shop) == Ok(view::PageView::InstalledSearch));
+
+    let theme = Theme::new()?;
+    let Ok(frame) = view::draw(&shop, WINDOW, &theme);
+    assert!(frame.canvas.shapes.iter().any(|shape| {
+      matches!(shape, Shape::Text(label) if label.said == "No installed packages match")
+    }));
+
+    let Ok(_) = shop.action(Action::Page(Page::Browse));
+    assert_eq!(shop.query(), Ok(""));
+    let Ok(browse_query) = TextField::holding("obs");
+    shop.query = browse_query;
+    let Ok(()) = shop.edit_query();
+    let Ok(rows) = shop.rows();
+    assert!(rows.iter().any(|package| package.title == "OBS Studio"));
+    Ok(())
+  }
+
+  #[test]
   fn browse_results_start_directly_below_search() -> Result<(), Box<dyn std::error::Error>> {
-    let mut shop = Shop::new()?;
+    let mut shop = HostWorkers::run(Shop::new(&SystemMonotonicClock))?;
     shop.nix_available = Installed::Yes;
     let theme = Theme::new()?;
     let Ok(frame) = view::draw(&shop, WINDOW, &theme);
@@ -2051,7 +2269,7 @@ mod tests {
   #[test]
   fn failed_search_shows_an_error_and_keeps_the_original_diagnostic()
   -> Result<(), Box<dyn std::error::Error>> {
-    let mut shop = Shop::new()?;
+    let mut shop = HostWorkers::run(Shop::new(&SystemMonotonicClock))?;
     let Ok(query) = TextField::holding("no match");
     shop.query = query;
     let diagnostic = "error: opening lock file '/nix/var/nix/db/big-lock': Read-only file system";
@@ -2109,7 +2327,7 @@ mod tests {
   #[test]
   fn zen_uses_its_pacman_actions_without_a_nix_profile() -> Result<(), Box<dyn std::error::Error>>
   {
-    let mut shop = Shop::new()?;
+    let mut shop = HostWorkers::run(Shop::new(&SystemMonotonicClock))?;
     shop.nix_available = Installed::No;
     shop.pacman_changes = Installed::Yes;
     shop.profile_available = ProfileAvailability::Ready;
@@ -2164,7 +2382,7 @@ mod tests {
 
   #[test]
   fn browse_lists_obs_as_a_regular_package_row() -> Result<(), Box<dyn std::error::Error>> {
-    let mut shop = Shop::new()?;
+    let mut shop = HostWorkers::run(Shop::new(&SystemMonotonicClock))?;
     shop.nix_available = Installed::Yes;
     let theme = Theme::new()?;
     let Ok(frame) = view::draw(&shop, WINDOW, &theme);
@@ -2242,7 +2460,7 @@ mod tests {
 
   #[test]
   fn focused_search_keeps_its_caret_and_clear_target() -> Result<(), Box<dyn std::error::Error>> {
-    let mut shop = Shop::new()?;
+    let mut shop = HostWorkers::run(Shop::new(&SystemMonotonicClock))?;
     let Ok(query) = TextField::holding("obs");
     shop.query = query;
     shop.focus = Some(Action::Search);
@@ -2310,7 +2528,9 @@ mod tests {
 
         let encoded =
           console_core_portable_network_graphics_files::encoded_rgba(WINDOW, &pixels)?;
-        console_core_atomic_writes::whole(&path, &encoded)?;
+        console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+          &path, &encoded,
+        ))?;
       }
       None => {}
     }
@@ -2338,7 +2558,7 @@ mod tests {
         std::env::var_os("CONSOLE_STORE_TEST_ROOT").ok_or("Missing CONSOLE_STORE_TEST_ROOT")?;
       let store = std::env::var_os("NIX_STORE_DIR").ok_or("Missing NIX_STORE_DIR")?;
       let nix_state = std::env::var_os("NIX_STATE_DIR").ok_or("Missing NIX_STATE_DIR")?;
-      let Ok(state) = Base::configured(Base::State);
+      let Ok(state) = LocalPlaces::run(Base::State.configured());
       let xdg_state = state.ok_or("Missing XDG_STATE_HOME")?;
       Ok(Self {
         root: PathBuf::from(root),
@@ -2372,7 +2592,7 @@ mod tests {
   fn searches_installs_opens_and_removes_using_nix() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = NixFixture::configured()?;
     let Ok(()) = fixture.ensure_isolation();
-    let mut shop = Shop::new()?;
+    let mut shop = HostWorkers::run(Shop::new(&SystemMonotonicClock))?;
     assert_eq!(shop.nix_available, Installed::Yes);
     wait_for(&mut shop, FixtureWait::Profile)?;
     assert!(shop.profile_available == ProfileAvailability::Ready);
@@ -2404,7 +2624,7 @@ mod tests {
     let installed = observed.ok_or("OBS Studio was not installed")?;
     assert_eq!(installed.package.title, "OBS Studio");
     assert!(shop.change_feedback.is_none());
-    let Ok(launch_label) = installed.launch_label();
+    let Ok(launch_label) = packages::LocalPrograms::run(installed.launch_label());
     assert_eq!(launch_label, Some("Open"));
 
     let Ok(_installed_page) = shop.action(Action::Page(Page::Installed));
@@ -2430,25 +2650,26 @@ mod tests {
 
   fn wait_for(shop: &mut Shop, event: FixtureWait) -> io::Result<()> {
     let Ok(patience) = Schedule::asking_every(Duration::from_secs(20), Duration::from_millis(20));
-    let Ok(outcome) = until_handed(patience, shop, |fixture| {
-      let Ok(_advance) = fixture.advance();
-      let settled = match event {
-        FixtureWait::Profile => fixture.maintenance.reading() == Ok(None),
-        FixtureWait::Search => fixture.searching() == Ok(SearchStatus::Settled),
-        FixtureWait::Change => {
-          fixture
-            .maintenance
-            .pending()
-            .is_ok_and(|pending| pending.is_none())
-            && fixture.maintenance.reading() == Ok(None)
-        }
-        FixtureWait::Launch => fixture.launching == LaunchStatus::Idle,
-      };
-      Ok(match settled.then_some(()) {
-        Some(()) => Ready::Yes,
-        None => Ready::NotYet,
-      })
-    });
+    let Ok(outcome) =
+      console_waiting::clock::LiveClock::run(until_handed(patience, shop, |fixture| {
+        let Ok(_advance) = fixture.advance();
+        let settled = match event {
+          FixtureWait::Profile => fixture.maintenance.reading() == Ok(None),
+          FixtureWait::Search => fixture.searching() == Ok(SearchStatus::Settled),
+          FixtureWait::Change => {
+            fixture
+              .maintenance
+              .pending()
+              .is_ok_and(|pending| pending.is_none())
+              && fixture.maintenance.reading() == Ok(None)
+          }
+          FixtureWait::Launch => fixture.launching == LaunchStatus::Idle,
+        };
+        Ok(match settled.then_some(()) {
+          Some(()) => Ready::Yes,
+          None => Ready::NotYet,
+        })
+      }));
 
     match outcome {
       Outcome::Happened => Ok(()),

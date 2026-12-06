@@ -5,20 +5,22 @@ use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
 
-use crate::power::{Attribute, Presence, Reading, SystemSupply, present, reading, system_supply};
-use crate::{BATTERY, SUPPLIES};
+use crate::power::{Supply, supply_at};
+use crate::{Effect, Service};
 
 pub use console_battery::charge_limit::{COMMAND, Limit, percent};
 
 const END: &str = "charge_control_end_threshold";
 
 #[must_use]
-pub fn available() -> Result<Vec<Limit>, Never> {
-  available_at(Path::new(SUPPLIES))
+pub fn available<ServiceProvider: Service>() -> impl Effect<Vec<Limit>, Never, ServiceProvider> {
+  ServiceProvider::adjustable_limits
 }
 
-fn available_at(root: &Path) -> Result<Vec<Limit>, Never> {
-  let entries = match std::fs::read_dir(root) {
+pub(super) fn available_at(root: &Path) -> Result<Vec<Limit>, Never> {
+  let entries = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(root),
+  ) {
     Ok(entries) => entries,
     Err(_supply_directory_unavailable) => return Ok(Vec::new()),
   };
@@ -34,7 +36,9 @@ fn available_at(root: &Path) -> Result<Vec<Limit>, Never> {
       };
       let Ok(candidate) = threshold(&at);
       let attribute = candidate?;
-      let reported = std::fs::read_to_string(&attribute.0);
+      let reported = console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::read_text(&attribute.0),
+      );
       let value = match reported {
         Ok(value) => value,
         Err(_attribute_unavailable) => return None,
@@ -52,41 +56,33 @@ struct Threshold(PathBuf);
 
 fn threshold(battery: &Path) -> Result<Option<Threshold>, Never> {
   let path = battery.join(END);
-  let supported =
-    std::fs::metadata(&path).is_ok_and(|file| file.is_file() && !file.permissions().readonly());
+  let supported = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata(&path),
+  )
+  .is_ok_and(|file| file.is_file() && !file.permissions().readonly());
 
   match bool::then_some(supported, ()) {
     Some(()) => {}
     None => return Ok(None),
   }
 
-  let Ok(scope) = system_supply(battery);
+  let Ok(supply) = supply_at(battery);
 
-  match scope {
-    SystemSupply::System => {}
-    SystemSupply::Peripheral => return Ok(None),
-  }
-
-  let Ok(presence) = present(battery);
-
-  match presence {
-    Presence::Present => {}
-    Presence::Absent => return Ok(None),
-  }
-
-  let Ok(kind) = reading(battery, Attribute::Type);
-
-  Ok(match kind {
-    Reading::Value(label) => bool::then_some(label == BATTERY, Threshold(path)),
-    Reading::Absent | Reading::Unreadable => None,
+  Ok(match supply {
+    Supply::SystemBattery => Some(Threshold(path)),
+    Supply::ExternalPower | Supply::Other => None,
   })
 }
 
-pub fn set(battery: &str, value: u8) -> io::Result<()> {
-  set_at(Path::new(SUPPLIES), battery, value)
+#[must_use]
+pub fn set<ServiceProvider: Service>(
+  battery: &str,
+  value: u8,
+) -> impl Effect<(), io::Error, ServiceProvider> {
+  move |service: &mut ServiceProvider| service.set_limit(battery, value)
 }
 
-fn set_at(root: &Path, battery: &str, value: u8) -> io::Result<()> {
+pub(super) fn set_at(root: &Path, battery: &str, value: u8) -> io::Result<()> {
   match { ::core::primitive::bool::then_some(!(1..=100).contains(&value), ()) } {
     ::core::option::Option::Some(()) => {
       return Err(io::Error::new(
@@ -97,7 +93,9 @@ fn set_at(root: &Path, battery: &str, value: u8) -> io::Result<()> {
     ::core::option::Option::None => {}
   }
 
-  let supplies = std::fs::read_dir(root)?;
+  let supplies = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(root),
+  )?;
   let attribute = supplies
     .flatten()
     .find(|supply| supply.file_name() == battery)
@@ -134,18 +132,31 @@ mod tests {
 
   #[test]
   fn reads_and_sets_only_a_supported_system_battery() -> Result<(), Box<dyn std::error::Error>> {
-    let root = console_core_temporary_directories::fresh("console-charge-limit")?;
+    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("console-charge-limit"),
+    )?;
     let battery = root.join("BAT1");
-    std::fs::create_dir(&battery)?;
-    console_core_atomic_writes::whole(&battery.join("type"), b"Battery\n")?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(&battery),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &battery.join("type"),
+      b"Battery\n",
+    ))?;
     let Ok(limits) = available_at(&root);
     assert!(limits.is_empty());
 
     let attribute = battery.join(END);
-    console_core_atomic_writes::whole(&attribute, b"100\n")?;
-    let before = std::fs::metadata(&attribute)?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &attribute, b"100\n",
+    ))?;
+    let before = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&attribute),
+    )?;
     set_at(&root, "BAT1", 83)?;
-    let after = std::fs::metadata(&attribute)?;
+    let after = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&attribute),
+    )?;
     assert_eq!(before.ino(), after.ino());
     assert_eq!(
       available_at(&root),
@@ -160,10 +171,15 @@ mod tests {
     assert!(
       matches!(set_at(&root, "BAT1", 0), Err(fault) if fault.kind() == io::ErrorKind::InvalidInput)
     );
-    let to_string = std::fs::read_to_string(battery.join(END))?;
+    let to_string = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(battery.join(END)),
+    )?;
     assert_eq!(to_string, "83\n");
 
-    console_core_atomic_writes::whole(&battery.join("scope"), b"Device\n")?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &battery.join("scope"),
+      b"Device\n",
+    ))?;
     let Ok(peripheral_limits) = available_at(&root);
     assert!(peripheral_limits.is_empty());
     assert!(

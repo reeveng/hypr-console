@@ -12,6 +12,7 @@
 //! land where the numbers said. `CONSOLE_BAR_PICTURE` names a file to write the
 //! frame into when someone wants to look at one.
 
+use console_core_atomic_writes::LocalFiles;
 use std::error::Error;
 use std::path::PathBuf;
 
@@ -301,6 +302,7 @@ fn sidebar_fixture() -> Result<(Bar, Vec<Measured>, Fitting, Size<u32>), Never> 
   Ok((bar, applets, fitting, room))
 }
 
+#[cfg(test)]
 fn hit_regions_agree(drawn: &showing::Rendered) -> Result<(), Never> {
   let mut previous_bottom = 0;
 
@@ -518,7 +520,7 @@ fn a_picture_of_the_bar_is_written_when_someone_asks_for_one() -> Result<(), Box
   };
   let (pixels, device) = painted(Filling::At(380))?;
 
-  console_core_atomic_writes::whole(&into, &pixels)?;
+  LocalFiles::run(console_core_atomic_writes::whole(&into, &pixels))?;
 
   println!(
     "{}: {}x{} bgra",
@@ -636,7 +638,7 @@ fn the_volume_tiles_match_full_paints_after_reusing_a_buffer() -> Result<(), Box
   let mut actual = vec![0; initial.len()];
   let mut retained = Retained::default();
   retained.replace(device, initial)?;
-  let buffer = Shared::of(length)?;
+  let buffer = console_draw_surface::memory::LocalSharedMemory::run(Shared::of(length))?;
   let mut revision = BufferRevision::default();
   retained.copy_to(&buffer, &mut revision)?;
   let mut changed = held.clone();
@@ -658,7 +660,7 @@ fn the_volume_tiles_match_full_paints_after_reusing_a_buffer() -> Result<(), Box
     .render();
     let expected = pixels(&expected_frame, device)?;
     retained.copy_to(&buffer, &mut revision)?;
-    buffer.read_pixels_at(&mut actual, 0)?;
+    console_draw_surface::memory::LocalSharedMemory::run(buffer.read_pixels_at(&mut actual, 0))?;
     assert!(actual == expected, "retained pixels differ for {volume:?}");
 
     packed.verify(&tiles, volume, frame, &expected)?;
@@ -698,7 +700,7 @@ impl PackedTileCapture {
     let length = u64::from(size.width)
       .saturating_mul(u64::from(size.height))
       .saturating_mul(4);
-    let buffer = Shared::of(length)?;
+    let buffer = console_draw_surface::memory::LocalSharedMemory::run(Shared::of(length))?;
     let Ok(bytes) = index(length);
 
     Ok(Self {
@@ -707,6 +709,7 @@ impl PackedTileCapture {
     })
   }
 
+  #[cfg(test)]
   fn verify(
     &mut self,
     tiles: &console_status_bar::retained::VolumeTiles,
@@ -717,7 +720,9 @@ impl PackedTileCapture {
     let Ok(tile) = tiles.tile(volume);
     let (part, patch) = tile.ok_or("fixture needs a packed tile for every icon")?;
     patch.write_tile(&self.buffer)?;
-    self.buffer.read_pixels_at(&mut self.pixels, 0)?;
+    console_draw_surface::memory::LocalSharedMemory::run(
+      self.buffer.read_pixels_at(&mut self.pixels, 0),
+    )?;
     let Ok(region) = console_draw_surface::on_the_device(part, frame.points, frame.device);
     let wanted = tile_bytes_at(expected, frame.device.width, region)?;
     assert_eq!(self.pixels, wanted, "packed pixels differ for {volume:?}");

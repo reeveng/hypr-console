@@ -730,7 +730,7 @@ fn the_pad_is_picked_up_again_when_it_comes_back() -> Result<(), Failure> {
 }
 
 fn every_file(under: &Path, (skipping, only): (&str, &str)) -> Result<Vec<PathBuf>, Never> {
-  let Ok(listing) =
+  let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
     console_core_directory_listing::recursive(
       under,
       |at| match ::core::primitive::bool::then_some(
@@ -740,13 +740,17 @@ fn every_file(under: &Path, (skipping, only): (&str, &str)) -> Result<Vec<PathBu
         ::core::option::Option::Some(()) => Descend::Past,
         ::core::option::Option::None => Descend::Into,
       },
-    );
+    ),
+  );
 
   Ok(
     listing
       .filter_map(|entry| match entry {
         Ok(path) => {
-          let file = std::fs::metadata(&path).is_ok_and(|metadata| !metadata.is_dir());
+          let file = console_core_atomic_writes::LocalFiles::run(
+            console_core_atomic_writes::filesystem::metadata(&path),
+          )
+          .is_ok_and(|metadata| !metadata.is_dir());
           let matches = path.to_str().is_some_and(|text| text.contains(only));
 
           match ::core::primitive::bool::then_some(file && matches, ()) {
@@ -765,7 +769,9 @@ fn lines_saying(
   path: &Path,
   (comment, said): (&str, &[&str]),
 ) -> Result<Vec<String>, Never> {
-  let held = match std::fs::read_to_string(path) {
+  let held = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(path),
+  ) {
     Ok(held) => held,
     Err(_unreadable_file) => return Ok(Vec::new()),
   };
@@ -838,8 +844,11 @@ fn no_program_here_stops_a_unit_with_a_signal() {
 #[test]
 fn the_keyboard_runs_no_hook_when_it_appears_or_goes() -> Result<(), Failure> {
   let Ok(root) = harness::root();
-  let held =
-    std::fs::read_to_string(root.join("files/etc/systemd/user/console-input-keyboard.service"))?;
+  let held = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(
+      root.join("files/etc/systemd/user/console-input-keyboard.service"),
+    ),
+  )?;
   let hooks: Vec<&str> = held
     .lines()
     .filter(|line| !line.trim_start().starts_with('#'))

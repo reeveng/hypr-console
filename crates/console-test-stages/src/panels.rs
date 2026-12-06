@@ -83,6 +83,8 @@
 //! }
 //! ```
 
+use console_core_internal_programs::LocalInternalPrograms;
+use console_core_places::LocalPlaces;
 use rustix::fs::flock;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -103,7 +105,7 @@ const ONE_AT_A_TIME: &str = "console-panel-stage.lock";
 
 impl Room {
   fn for_one_more() -> Result<Room, Never> {
-    let Ok(runtime) = console_core_places::runtime_or_user();
+    let Ok(runtime) = LocalPlaces::run(console_core_places::runtime_or_user());
     let at = runtime.join(ONE_AT_A_TIME);
 
     #[cfg_attr(
@@ -188,15 +190,17 @@ fn built_since_the_panel_code(program: &Path) -> Result<(), Error> {
     None => return Ok(()),
   };
 
-  let Ok(listing) = console_core_directory_listing::recursive(&library_3, |at| {
-    match ::core::primitive::bool::then_some(
-      at.file_name().is_some_and(|named| named == PROGRAMS),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Descend::Past,
-      ::core::option::Option::None => Descend::Into,
-    }
-  });
+  let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
+    console_core_directory_listing::recursive(&library_3, |at| {
+      match ::core::primitive::bool::then_some(
+        at.file_name().is_some_and(|named| named == PROGRAMS),
+        (),
+      ) {
+        ::core::option::Option::Some(()) => Descend::Past,
+        ::core::option::Option::None => Descend::Into,
+      }
+    }),
+  );
 
   let mut newest = listing
     .filter_map(|entry| match entry {
@@ -262,7 +266,7 @@ impl Panel {
   pub fn opening(program: &str, arguments: &[&str]) -> Result<Panel, Never> {
     let mine = ONE_AFTER_ANOTHER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 
-    let Ok(runtime) = console_core_places::runtime_or_user();
+    let Ok(runtime) = LocalPlaces::run(console_core_places::runtime_or_user());
     let name = RuntimeName::panel(mine)?;
     let here = runtime.join(name);
 
@@ -317,7 +321,9 @@ impl Panel {
   }
 
   fn script(&self, told: &Path) -> Result<Option<String>, Never> {
-    let Ok(desktop) = console_core_internal_programs::beside_this_program("console-desktop");
+    let Ok(desktop) = LocalInternalPrograms::run(
+      console_core_internal_programs::beside_this_program("console-desktop"),
+    );
 
     let every: Vec<String> = self
       .presses
@@ -334,9 +340,9 @@ impl Panel {
       .collect();
 
     Ok(
-      match ::core::primitive::bool::then_some(every.is_empty(), ()) {
-        ::core::option::Option::Some(()) => None,
-        ::core::option::Option::None => Some(every.join(" && ")),
+      match every.len() {
+        0 => None,
+        1.. => Some(every.join(" && ")),
       },
     )
   }
@@ -347,26 +353,40 @@ impl Panel {
       None => {}
     }
 
-    let _ = std::fs::metadata("/etc/console-test-vm").map_err(|fault| {
+    let _ = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata("/etc/console-test-vm"),
+    )
+    .map_err(|fault| {
       Error::Machine(std::io::Error::new(
         fault.kind(),
         "panel scenarios require a test VM. Run just test e2e-panels",
       ))
     })?;
     let Ok(_room) = Room::for_one_more();
-    let Ok(program) = console_core_internal_programs::beside_this_program(&self.program);
+    let Ok(program) = LocalInternalPrograms::run(
+      console_core_internal_programs::beside_this_program(&self.program),
+    );
 
-    let built = std::fs::metadata(&program).is_ok_and(|entry| entry.is_file());
+    let built = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&program),
+    )
+    .is_ok_and(|entry| entry.is_file());
 
     match bool::then_some(built, ()) {
       Some(()) => built_since_the_panel_code(&program)?,
       None => return Err(Error::NotBuilt(program)),
     }
 
-    std::fs::create_dir_all(&self.here).map_err(Error::Machine)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(&self.here),
+    )
+    .map_err(Error::Machine)?;
 
     let told = self.here.join("told.jsonl");
-    missing_is_removed(std::fs::remove_file(&told)).map_err(Error::Machine)?;
+    missing_is_removed(console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(&told),
+    ))
+    .map_err(Error::Machine)?;
 
     let opening = format!(
       "CONSOLE_PANEL_TELLS={} {} {}",
@@ -375,7 +395,9 @@ impl Panel {
       self.arguments.join(" ")
     );
 
-    let Ok(desktop) = console_core_internal_programs::beside_this_program("console-desktop");
+    let Ok(desktop) = LocalInternalPrograms::run(
+      console_core_internal_programs::beside_this_program("console-desktop"),
+    );
     let mut nesting = Command::new(desktop);
     nesting.arg("describe");
 
@@ -392,18 +414,24 @@ impl Panel {
       None => {}
     }
 
-    let said = nesting.output().map_err(Error::Machine)?;
+    let said = console_program_lifetime::Effect::run(
+      console_program_lifetime::capture_output(),
+      &mut nesting,
+    ).map_err(Error::Machine)?;
 
-    match ::core::primitive::bool::then_some(said.status.success(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match said.status.code() {
+      Some(0) => {}
+      Some(_) | None => {
         let Ok(why) = why(&said.stderr);
 
         return Err(Error::NotNested(self.program.clone(), why));
       }
     }
 
-    let read = std::fs::read_to_string(&told).map_err(|fault| {
+    let read = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&told),
+    )
+    .map_err(|fault| {
       let Ok(why) = why(&said.stderr);
 
       Error::SaidNothingDrawn(self.program.clone(), fault, why)
@@ -411,9 +439,9 @@ impl Panel {
 
     let every = description::every(&read)?;
 
-    match ::core::primitive::bool::then_some(every.is_empty(), ()) {
-      ::core::option::Option::Some(()) => Err(Error::DrewNothing(self.program.clone())),
-      ::core::option::Option::None => {
+    match every.len() {
+      0 => Err(Error::DrewNothing(self.program.clone())),
+      1.. => {
         self.read = Some(every.clone());
 
         Ok(every)
@@ -479,9 +507,9 @@ pub fn every_offer_answered(card: &Description) -> Result<(), Error> {
     })
     .collect();
 
-  match ::core::primitive::bool::then_some(missing.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => Err(Error::OfferUnanswered(card.panel.clone(), missing)),
+  match missing.len() {
+    0 => Ok(()),
+    1.. => Err(Error::OfferUnanswered(card.panel.clone(), missing)),
   }
 }
 
@@ -518,9 +546,9 @@ pub fn every_mark_reachable(card: &Description) -> Result<(), Error> {
     .map(|spot| format!("{} at {:?} of {:?}", spot.name, spot.at, spot.big))
     .collect();
 
-  match ::core::primitive::bool::then_some(off.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => Err(Error::OutOfReach(card.panel.clone(), card.room, off)),
+  match off.len() {
+    0 => Ok(()),
+    1.. => Err(Error::OutOfReach(card.panel.clone(), card.room, off)),
   }
 }
 
@@ -555,17 +583,17 @@ pub fn every_row_draws_what_it_carries(card: &Description) -> Result<(), Error> 
     })
     .collect();
 
-  match ::core::primitive::bool::then_some(missing.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => Err(Error::Hidden(card.panel.clone(), missing)),
+  match missing.len() {
+    0 => Ok(()),
+    1.. => Err(Error::Hidden(card.panel.clone(), missing)),
   }
 }
 
 fn said_of(line: &Line) -> Result<String, Never> {
   Ok(
-    match ::core::primitive::bool::then_some(line.says.is_empty(), ()) {
-      ::core::option::Option::Some(()) => format!("row {}", line.at),
-      ::core::option::Option::None => format!("row {} ({})", line.at, line.says),
+    match line.says.len() {
+      0 => format!("row {}", line.at),
+      1.. => format!("row {} ({})", line.at, line.says),
     },
   )
 }

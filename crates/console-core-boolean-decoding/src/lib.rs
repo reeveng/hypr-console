@@ -26,6 +26,9 @@
 //! the first one, a tree walked by its answers, a magnitude and then its
 //! sign: none of those are here.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
 use console_core_never::Never;
 use console_core_number_conversion::index;
 
@@ -42,13 +45,13 @@ pub const EVEN: u8 = 0x80;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PastTheEnd;
 
-impl std::fmt::Display for PastTheEnd {
-  fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for PastTheEnd {
+  fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     formatter.write_str("the bits ran out before the reading did")
   }
 }
 
-impl std::error::Error for PastTheEnd {}
+impl core::error::Error for PastTheEnd {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reachability {

@@ -1,4 +1,5 @@
-#[cfg(all(test, target_arch = "x86_64", feature = "bitdepth_8"))]
+#[cfg(test)]
+#[cfg(all(target_arch = "x86_64", feature = "bitdepth_8"))]
 mod mask_parity_tests {
   use super::*;
   use crate::src::loopfilter::{ScalarFilterFixture, loop_filter_scalar_for_test};

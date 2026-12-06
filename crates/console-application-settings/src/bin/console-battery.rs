@@ -24,8 +24,8 @@ use console_core_never::Never;
 use console_notifications::reading::DoNotDisturb;
 use console_notifications::saying::{Content, StatePath, journal, raise_kept};
 use console_notifications::serving::load_inbox;
-use console_operating_system_linux::battery::charge;
 use console_operating_system_linux::battery::charge_limit;
+use console_operating_system_linux::battery::{LocalBattery, charge};
 use console_sound_effects::catalogue::Sound;
 use console_sound_effects::{Degree, SoundEffects};
 use console_waiting::{Schedule, until_some};
@@ -85,7 +85,7 @@ fn main() -> ExitCode {
     }
   };
 
-  let Ok(said) = charge();
+  let Ok(said) = LocalBattery::run(charge());
   let Ok(now) = Charge::of(&said);
   let Ok(emergency_percent) = now.emergency();
 
@@ -108,7 +108,7 @@ fn main() -> ExitCode {
     }
   };
 
-  let Ok(stop) = stop(action);
+  let Ok(stop) = console_core_atomic_writes::LocalFiles::run(stop(action));
   let Ok(()) = announce(action, percent, stop);
   let Ok(()) = play_warning();
 
@@ -140,31 +140,33 @@ fn set_charge_limit(values: &[String]) -> core::result::Result<ExitCode, Never> 
     }
   };
 
-  Ok(match charge_limit::set(battery, percent) {
-    Ok(()) => ExitCode::SUCCESS,
-    Err(fault) => {
-      eprintln!("Could not set {battery} to {percent}%: {fault}");
-      ExitCode::FAILURE
-    }
-  })
+  Ok(
+    match LocalBattery::run(charge_limit::set(battery, percent)) {
+      Ok(()) => ExitCode::SUCCESS,
+      Err(fault) => {
+        eprintln!("Could not set {battery} to {percent}%: {fault}");
+        ExitCode::FAILURE
+      }
+    },
+  )
 }
 
 fn announce(action: Action, percent: i32, stop: Stop) -> Result<(), Never> {
   let Ok(card) = card(action, percent, stop);
-  let Ok(kept) = StatePath::new("battery");
+  let Ok(kept) = console_core_places::LocalPlaces::run(StatePath::new("battery"));
 
-  raise_kept(card, &kept)
+  console_notifications::LocalNotifications::run(raise_kept(card, &kept))
 }
 
 fn play_warning() -> Result<(), Never> {
-  let Ok(effects) = SoundEffects::current();
+  let Ok(effects) = console_sound_effects::LocalDefaults::run(SoundEffects::current());
 
   match effects {
     SoundEffects::Off => return Ok(()),
     SoundEffects::On => {}
   }
 
-  let Ok(inbox) = load_inbox();
+  let Ok(inbox) = console_notifications::LocalNotifications::run(load_inbox());
 
   let Ok(quiet) = inbox.effective_do_not_disturb();
 
@@ -175,7 +177,7 @@ fn play_warning() -> Result<(), Never> {
 
   let Ok(cue) = Sound::Warning.cue();
 
-  match console_sound_effects::play(&cue, Degree(0)) {
+  match console_sound_effects::LocalAudio::run(console_sound_effects::play(&cue, Degree(0))) {
     Ok(()) => {}
     Err(fault) => eprintln!("console-battery: {fault}"),
   }
@@ -185,7 +187,7 @@ fn play_warning() -> Result<(), Never> {
 
 fn stopping(percent: i32, stop: Stop) -> Result<ExitCode, Never> {
   let Ok(patience) = Schedule::asking_every(GRACE, LOOKING);
-  let Ok(changed) = until_some(patience, power_change);
+  let Ok(changed) = console_waiting::clock::LiveClock::run(until_some(patience, power_change));
 
   match changed {
     Some(PowerChange::PluggedIn(percent_2)) => plugged_in(percent_2, Configured(Step::Protect)),
@@ -202,12 +204,12 @@ fn stopping(percent: i32, stop: Stop) -> Result<ExitCode, Never> {
 }
 
 fn plugged_in(percent: i32, action: Action) -> Result<ExitCode, Never> {
-  let Ok(()) = journal(&format!(
+  let Ok(()) = console_notifications::LocalNotifications::run(journal(&format!(
     "battery at {percent}%: the cable went in, so nothing was stopped"
-  ));
+  )));
   let Ok(saved) = saved();
-  let Ok(kept) = StatePath::new("battery");
-  let Ok(()) = raise_kept(saved, &kept);
+  let Ok(kept) = console_core_places::LocalPlaces::run(StatePath::new("battery"));
+  let Ok(()) = console_notifications::LocalNotifications::run(raise_kept(saved, &kept));
 
   Ok(match action {
     Emergency => ExitCode::from(EMERGENCY_CANCELED),
@@ -216,7 +218,7 @@ fn plugged_in(percent: i32, action: Action) -> Result<ExitCode, Never> {
 }
 
 fn emergency(percent: i32) -> Result<ExitCode, Never> {
-  let Ok(stop) = stop(Emergency);
+  let Ok(stop) = console_core_atomic_writes::LocalFiles::run(stop(Emergency));
   let Ok(()) = announce(Emergency, percent, stop);
 
   let Ok(result) = request_stop(Emergency, percent, stop);
@@ -266,11 +268,17 @@ fn request_stop(action: Action, percent: i32, stop: Stop) -> Result<Protection, 
         reason = "each shutdown fallback may stop the machine; only try the next one if this one failed and power has not returned"
       )
     )]
-    match Command::new(program).args(rest).status() {
+    let mut command = Command::new(program);
+    command.args(rest);
+
+    match console_program_lifetime::Effect::run(
+      console_program_lifetime::wait_for_exit(),
+      &mut command,
+    ) {
       Ok(how) => match ::core::primitive::bool::then_some(how.success(), ()) {
         ::core::option::Option::Some(()) => {
           let Ok(said) = for_the_journal(percent, doing);
-          let Ok(()) = journal(&said);
+          let Ok(()) = console_notifications::LocalNotifications::run(journal(&said));
 
           return Ok(Protection::Finished(ExitCode::SUCCESS));
         }
@@ -287,12 +295,12 @@ fn request_stop(action: Action, percent: i32, stop: Stop) -> Result<Protection, 
   });
   let Ok(notification_2) = notification.urgent();
   let Ok(notification_3) = notification_2.staying();
-  let Ok(kept) = StatePath::new("battery");
+  let Ok(kept) = console_core_places::LocalPlaces::run(StatePath::new("battery"));
 
-  let Ok(()) = journal(&format!(
+  let Ok(()) = console_notifications::LocalNotifications::run(journal(&format!(
     "battery at {percent}%: nothing would stop the machine"
-  ));
-  let Ok(()) = raise_kept(notification_3, &kept);
+  )));
+  let Ok(()) = console_notifications::LocalNotifications::run(raise_kept(notification_3, &kept));
 
   Ok(Protection::Finished(ExitCode::FAILURE))
 }
@@ -303,7 +311,7 @@ enum PowerChange {
 }
 
 fn power_change() -> Result<Option<PowerChange>, Never> {
-  let said = charge()?;
+  let said = LocalBattery::run(charge())?;
   let now = Charge::of(&said)?;
   let Ok(cable) = now.filling.cable();
 

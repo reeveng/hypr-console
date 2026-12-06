@@ -11,14 +11,15 @@ use console_default_applications::editors::{self, Application, Support};
 use crate::paths;
 
 pub fn programs(kind: &str) -> Result<Vec<Application>, Never> {
-  match ::core::primitive::bool::then_some(kind.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match kind.len() {
+    0 => {
       return Ok(Vec::new());
     }
-    ::core::option::Option::None => {}
+    1.. => {}
   }
 
-  let installed = editors::installed()?;
+  let installed =
+    console_default_applications::LocalDesktopPreferences::run(editors::installed())?;
   let mut found: Vec<Application> = installed
     .into_iter()
     .filter(|app| {
@@ -43,7 +44,7 @@ pub fn started(at: &Path, path: &Path) -> Result<(), Never> {
       return Ok(());
     }
   };
-  let arguments = match launch::for_file(at, file) {
+  let arguments = match console_core_atomic_writes::LocalFiles::run(launch::for_file(at, file)) {
     Ok(arguments) => arguments,
     Err(fault) => {
       console_core_logging::warn!("{}: {fault}", at.display());
@@ -52,5 +53,7 @@ pub fn started(at: &Path, path: &Path) -> Result<(), Never> {
     }
   };
 
-  console_panel_user_interface::running::left_running(&arguments)
+  console_panel_user_interface::running::pressed(
+    console_panel_user_interface::running::left_running(&arguments),
+  )
 }

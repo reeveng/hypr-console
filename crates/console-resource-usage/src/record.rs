@@ -2,8 +2,9 @@
 //! Older records can leave out optional readings. A malformed optional
 //! number or amount remains absent, and a malformed line is skipped.
 
-use std::cmp::Ordering;
-use std::io::{BufRead, Read};
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::cmp::Ordering;
 
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -104,65 +105,15 @@ pub fn of(text: &str) -> Result<Option<Moment>, Never> {
   }))
 }
 
-pub fn read_moments(reader: impl BufRead) -> Result<Vec<Moment>, Never> {
-  let records = LogRecords {
-    reader,
-    line: Vec::new(),
-  };
-
-  Ok(records.flatten().collect())
-}
-
-struct LogRecords<R> {
-  reader: R,
-  line: Vec<u8>,
-}
-
-impl<R: BufRead> Iterator for LogRecords<R> {
-  type Item = Option<Moment>;
-
-  fn next(&mut self) -> Option<Self::Item> {
-    self.line.clear();
-    let mut bounded = self
-      .reader
-      .by_ref()
-      .take(MAX_RECORD_BYTES.saturating_add(2));
-
-    match bounded.read_until(b'\n', &mut self.line) {
-      Ok(0) => return None,
-      Err(_log_could_not_be_read) => return None,
-      Ok(_bytes) => {}
-    }
-
-    let Ok(bytes) = fitted::<_, u64>(self.line.len());
-
-    match (bytes.cmp(&MAX_RECORD_BYTES), self.line.last()) {
-      (Ordering::Greater, Some(b'\n')) | (Ordering::Equal | Ordering::Less, _) => {}
-      (Ordering::Greater, Some(_) | None) => {
-        return match self.reader.skip_until(b'\n') {
-          Ok(_skipped) => Some(None),
-          Err(_unreadable) => None,
-        };
-      }
-    }
-
-    let text = match std::str::from_utf8(&self.line) {
-      Ok(text) => text,
-      Err(_not_text) => return Some(None),
-    };
-    let Ok(moment) = of(text.trim_end_matches(['\r', '\n']));
-
-    Some(moment)
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
+  use alloc::boxed::Box;
+  use alloc::string::ToString;
 
   #[test]
   fn older_records_keep_valid_readings_and_omit_unavailable_values()
-  -> Result<(), Box<dyn std::error::Error>> {
+  -> Result<(), Box<dyn core::error::Error>> {
     let Ok(parsed) = of(r#"{"at":7,"up":32.4,"draw":"unknown","busy":{"a":3.2,"b":"unknown"}}"#);
     let logged = parsed.ok_or("the old record should still be readable")?;
 
@@ -174,22 +125,5 @@ mod tests {
     assert!(logged.held.is_empty());
 
     Ok(())
-  }
-
-  #[test]
-  fn reading_recovers_at_the_next_line_after_oversized_or_unknown_records() {
-    let mut lines = br#"{"at":1}"#.to_vec();
-    lines.resize(1_048_576, b' ');
-    lines.extend_from_slice(b"\r\n");
-
-    let mut oversized = br#"{"at":2}"#.to_vec();
-    oversized.resize(1_048_580, b' ');
-    lines.extend(oversized);
-    lines.extend_from_slice(b"\n{\"at\":3,\"unrecognized\":0}\n{\"at\":4}\r\n");
-
-    let Ok(logged) = read_moments(lines.as_slice());
-    let timestamps: Vec<_> = logged.into_iter().map(|moment| moment.at).collect();
-
-    assert_eq!(timestamps, [1, 4]);
   }
 }

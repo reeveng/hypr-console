@@ -17,6 +17,7 @@ use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 use std::time::Duration;
 
 use console_bus::connection::{Bus, ConnectionError, NameRequestResult};
+use console_bus::connection::{Effect, LocalBus};
 use console_bus::messages::{Kind, Value};
 use console_core_external_programs::Program;
 use console_core_iteration::{Step, iterate};
@@ -26,7 +27,7 @@ const PATH: &str = "/console/Bus";
 const HEARD: &str = "heard: hello";
 
 fn bus() -> Result<Option<Bus>, ConnectionError> {
-  match Bus::session() {
+  match Bus::session().run(&mut LocalBus) {
     Ok(bus) => Ok(Some(bus)),
     Err(ConnectionError::Nowhere) => Ok(None),
     Err(why) => Err(why),
@@ -50,12 +51,15 @@ fn a_name_taken_here_is_a_name_the_bus_says_we_have() -> Result<(), Box<dyn Erro
     "the bus named this connection {named:?}"
   );
   assert_eq!(
-    bus.request_name("console.Bus.Asked"),
+    Bus::request_name("console.Bus.Asked").run(&mut bus),
     Ok(NameRequestResult::PrimaryOwner)
   );
 
   let Ok(busctl) = Program::Busctl.name();
-  let listing = Command::new(busctl).args(["--user", "list"]).output()?;
+  let listing = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    &mut Command::new(busctl).args(["--user", "list"]),
+  )?;
   let listed = String::from_utf8(listing.stdout)?;
 
   assert!(
@@ -76,7 +80,7 @@ fn a_call_from_someone_else_is_read_and_the_answer_is_read_back() -> Result<(), 
   };
 
   assert_eq!(
-    bus.request_name("console.Bus.Answering"),
+    Bus::request_name("console.Bus.Answering").run(&mut bus),
     Ok(NameRequestResult::PrimaryOwner)
   );
 
@@ -84,7 +88,7 @@ fn a_call_from_someone_else_is_read_and_the_answer_is_read_back() -> Result<(), 
 
   let _answer_is_reported_over_the_channel = std::thread::spawn(move || {
     let served = iterate(bus, |mut bus_3| {
-      let message = match bus_3.receive() {
+      let message = match Bus::receive().run(&mut bus_3) {
         Ok(message) => message,
         Err(why) => return Ok(Step::Halt(Err(why))),
       };
@@ -98,7 +102,7 @@ fn a_call_from_someone_else_is_read_and_the_answer_is_read_back() -> Result<(), 
           let Ok(answer) = message.answering();
           let Ok(answer_2) = answer.carrying("s", vec![Value::Word(format!("heard: {value}"))]);
 
-          Step::Halt(bus_3.say(&answer_2).map(|_serial| ()))
+          Step::Halt(Bus::say(&answer_2).run(&mut bus_3).map(|_serial| ()))
         }
         (Kind::Call, Some(_)) | (Kind::Call, None) => Step::Again(bus_3),
         (Kind::Answer | Kind::ErrorReply | Kind::Signal, _) => Step::Again(bus_3),
@@ -111,18 +115,20 @@ fn a_call_from_someone_else_is_read_and_the_answer_is_read_back() -> Result<(), 
 
   let Ok(busctl) = Program::Busctl.name();
 
-  let called = Command::new(busctl)
-    .args([
-      "--user",
-      "call",
-      "console.Bus.Answering",
-      PATH,
-      "console.Bus",
-      "Asked",
-      "s",
-      "hello",
-    ])
-    .output()?;
+  let called = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    Command::new(busctl)
+      .args([
+        "--user",
+        "call",
+        "console.Bus.Answering",
+        PATH,
+        "console.Bus",
+        "Asked",
+        "s",
+        "hello",
+      ]),
+  )?;
 
   let printed = String::from_utf8(called.stdout)?;
   let complained = String::from_utf8(called.stderr)?;
@@ -148,7 +154,7 @@ fn a_call_with_a_dictionary_in_it_arrives_whole() -> Result<(), Box<dyn Error>> 
   };
 
   assert_eq!(
-    bus.request_name("console.Bus.Hinted"),
+    Bus::request_name("console.Bus.Hinted").run(&mut bus),
     Ok(NameRequestResult::PrimaryOwner)
   );
 
@@ -156,7 +162,7 @@ fn a_call_with_a_dictionary_in_it_arrives_whole() -> Result<(), Box<dyn Error>> 
 
   let _answer_is_reported_over_the_channel = std::thread::spawn(move || {
     let served = iterate(bus, |mut bus_3| {
-      let message = match bus_3.receive() {
+      let message = match Bus::receive().run(&mut bus_3) {
         Ok(message) => message,
         Err(why) => return Ok(Step::Halt(Err(why))),
       };
@@ -165,7 +171,11 @@ fn a_call_with_a_dictionary_in_it_arrives_whole() -> Result<(), Box<dyn Error>> 
         (Kind::Call, Some("Hinted")) => {
           let Ok(answer) = message.answering();
           let Ok(answer_2) = answer.carrying("", Vec::new());
-          Step::Halt(bus_3.say(&answer_2).map(|_serial| message.values))
+          Step::Halt(
+            Bus::say(&answer_2)
+              .run(&mut bus_3)
+              .map(|_serial| message.values),
+          )
         }
         (Kind::Call, Some(_)) | (Kind::Call, None) => Step::Again(bus_3),
         (Kind::Answer | Kind::ErrorReply | Kind::Signal, _) => Step::Again(bus_3),
@@ -178,26 +188,28 @@ fn a_call_with_a_dictionary_in_it_arrives_whole() -> Result<(), Box<dyn Error>> 
 
   let Ok(busctl) = Program::Busctl.name();
 
-  let called = Command::new(busctl)
-    .args([
-      "--user",
-      "call",
-      "console.Bus.Hinted",
-      PATH,
-      "console.Bus",
-      "Hinted",
-      "sa{sv}i",
-      "Console",
-      "2",
-      "urgency",
-      "y",
-      "2",
-      "value",
-      "i",
-      "40",
-      "7",
-    ])
-    .output()?;
+  let called = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    Command::new(busctl)
+      .args([
+        "--user",
+        "call",
+        "console.Bus.Hinted",
+        PATH,
+        "console.Bus",
+        "Hinted",
+        "sa{sv}i",
+        "Console",
+        "2",
+        "urgency",
+        "y",
+        "2",
+        "value",
+        "i",
+        "40",
+        "7",
+      ]),
+  )?;
 
   let complained = String::from_utf8(called.stderr)?;
   assert!(called.status.success(), "busctl value: {complained}");

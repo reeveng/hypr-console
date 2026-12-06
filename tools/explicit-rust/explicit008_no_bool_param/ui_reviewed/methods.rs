@@ -7,6 +7,15 @@ enum TreeSize {
     Small,
 }
 
+impl From<bool> for TreeSize {
+    fn from(large: bool) -> Self {
+        match large {
+            true => Self::Large,
+            false => Self::Small,
+        }
+    }
+}
+
 struct Tree;
 
 impl Tree {

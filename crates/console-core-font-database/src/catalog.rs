@@ -3,6 +3,8 @@
 //! a caller actually needs a face. Any changed file invalidates its directory
 //! entry, and atomic publication lets other processes keep reading it.
 
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, Reader, Writer};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::ops::RangeInclusive;
@@ -12,7 +14,7 @@ use std::path::{Path, PathBuf};
 use console_core_never::Never;
 use serde::{Deserialize, Serialize};
 
-use crate::{FaceInfo, ID, Language, Pitch, Source, Stretch, Style, Weight};
+use crate::{FaceInfo, FontSources, ID, Language, Pitch, Source, Stretch, Style, Weight};
 
 const MAX_INDEX_BYTES: u32 = 8 * 1024 * 1024;
 
@@ -28,8 +30,8 @@ struct Stamp {
 }
 
 impl Stamp {
-  fn read(path: &Path) -> io::Result<Self> {
-    let metadata = std::fs::metadata(path)?;
+  fn read(path: &Path, files: &mut impl FileSystem) -> io::Result<Self> {
+    let metadata = filesystem::metadata(path).run(files)?;
 
     Ok(Self {
       path: path.to_path_buf(),
@@ -109,13 +111,16 @@ impl IndexedFace {
 pub(crate) fn load(
   directory: &Path,
   files: &[PathBuf],
+  sources: &mut impl FontSources,
 ) -> io::Result<Option<Vec<Vec<FaceInfo>>>> {
   match files {
     [] => return Ok(None),
     [_, ..] => {}
   }
 
-  let Ok(cache_root) = console_core_places::Base::Cache.ours();
+  let Ok(cache_root) = console_core_places::Base::Cache
+    .ours()
+    .run(sources.places());
   let cache = match cache_root {
     Some(root) => root.join("font-catalog-v1"),
     None => return Ok(None),
@@ -130,17 +135,19 @@ pub(crate) fn load(
     )
   )]
   let record = cache.join(format!("{:016x}.json", hash.finish()));
-  let stamps = files
-    .iter()
-    .map(|file| Stamp::read(file))
-    .collect::<io::Result<Vec<_>>>()?;
+  let mut stamps = Vec::with_capacity(files.len());
 
-  let Ok(previous) = read(&record, &stamps);
+  for file in files {
+    let stamp = Stamp::read(file, sources.files())?;
+    stamps.push(stamp);
+  }
+
+  let Ok(previous) = read(&record, &stamps, sources.files());
   let indexed = match previous {
     Some(indexed) => indexed,
     None => {
-      let indexed = scan(stamps, files)?;
-      let Ok(()) = publish(&record, &indexed);
+      let indexed = scan(stamps, files, sources)?;
+      let Ok(()) = publish(&record, &indexed, sources.files());
 
       indexed
     }
@@ -164,9 +171,15 @@ pub(crate) fn load(
   ))
 }
 
-fn read(record: &Path, stamps: &[Stamp]) -> Result<Option<Vec<IndexedFile>>, Never> {
+fn read(
+  record: &Path,
+  stamps: &[Stamp],
+  files: &mut impl Reader,
+) -> Result<Option<Vec<IndexedFile>>, Never> {
   let bytes =
-    match console_core_atomic_writes::read_prefix(record, MAX_INDEX_BYTES.saturating_add(1)) {
+    match console_core_atomic_writes::read_prefix(record, MAX_INDEX_BYTES.saturating_add(1))
+      .run(files)
+    {
       Ok(bytes) => bytes,
       Err(fault) => {
         console_core_logging::debug!("Opening font index '{}': {fault}", record.display());
@@ -199,8 +212,12 @@ fn read(record: &Path, stamps: &[Stamp]) -> Result<Option<Vec<IndexedFile>>, Nev
   )
 }
 
-fn scan(stamps: Vec<Stamp>, files: &[PathBuf]) -> io::Result<Vec<IndexedFile>> {
-  let Ok(scanned) = crate::files::read_files(files);
+fn scan(
+  stamps: Vec<Stamp>,
+  files: &[PathBuf],
+  sources: &mut impl FontSources,
+) -> io::Result<Vec<IndexedFile>> {
+  let Ok(scanned) = sources.read_faces(files);
   stamps
     .into_iter()
     .zip(scanned)
@@ -215,7 +232,7 @@ fn scan(stamps: Vec<Stamp>, files: &[PathBuf]) -> io::Result<Vec<IndexedFile>> {
     .collect()
 }
 
-fn publish(record: &Path, indexed: &[IndexedFile]) -> Result<(), Never> {
+fn publish(record: &Path, indexed: &[IndexedFile], files: &mut impl Writer) -> Result<(), Never> {
   let bytes = match serde_json::to_vec(indexed) {
     Ok(bytes) => bytes,
     Err(fault) => {
@@ -227,7 +244,7 @@ fn publish(record: &Path, indexed: &[IndexedFile]) -> Result<(), Never> {
   let Ok(size) = console_core_number_conversion::fixed_index(bytes.len());
 
   match (size <= u64::from(MAX_INDEX_BYTES)).then_some(()) {
-    Some(()) => match console_core_atomic_writes::whole_with_folders(record, &bytes) {
+    Some(()) => match console_core_atomic_writes::whole_with_folders(record, &bytes).run(files) {
       Ok(()) => {}
       Err(fault) => {
         console_core_logging::debug!("Publishing font index '{}': {fault}", record.display())

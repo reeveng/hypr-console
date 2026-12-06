@@ -10,18 +10,15 @@
 //! start with the weekday names and highlight today in the month that holds it.
 
 use console_core_arguments::{Command, Operands};
-use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::page::{Active, Cell, Neighbor, Page, Row, Rows};
 
-use crate::month::{self, Day, Grid, Holds, Month};
+use crate::month::{Day, Grid, Mark, Month, Source};
 
 pub const WHO: &str = "calendar-panel";
 
 const DOOR: &str = "calendar";
-
-const TODAY: &str = "+%Y %m %d";
 
 const NO_DAY: &str = "Date Unavailable";
 
@@ -36,8 +33,18 @@ pub fn door(_argv: &[String]) -> Result<Door, Never> {
   Door::closing(DOOR)
 }
 
+#[cfg(target_os = "linux")]
 pub fn card(_argv: &[String]) -> Result<Card, Never> {
-  let Ok(now) = today();
+  card_with(crate::linux::LocalCalendar)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn card(_argv: &[String]) -> Result<Card, Never> {
+  unavailable()
+}
+
+pub fn card_with(source: impl Source + Clone + Send + Sync + 'static) -> Result<Card, Never> {
+  let Ok(now) = today(&source);
   let at = match now {
     Some(day) => {
       let Ok(month) = day.month();
@@ -45,15 +52,15 @@ pub fn card(_argv: &[String]) -> Result<Card, Never> {
     }
     None => return unavailable(),
   };
-  let Ok(opening) = month_page(at);
+  let Ok(opening) = month_page(at, &source);
   let current = match opening {
     Some(page) => page,
     None => return unavailable(),
   };
   let title = current.title.clone();
   let Ok(card) = Card::new(move || {
-    let Ok(before) = neighbor(at, Neighbor::Before);
-    let Ok(after) = neighbor(at, Neighbor::After);
+    let Ok(before) = neighbor(at, Neighbor::Before, &source);
+    let Ok(after) = neighbor(at, Neighbor::After, &source);
 
     before.into_iter().chain([current]).chain(after).collect()
   });
@@ -68,35 +75,47 @@ fn unavailable() -> Result<Card, Never> {
   })
 }
 
-fn neighbor(at: Month, direction: Neighbor) -> Result<Option<Page>, Never> {
+fn neighbor(
+  at: Month,
+  direction: Neighbor,
+  source: &(impl Source + Clone + Send + Sync + 'static),
+) -> Result<Option<Page>, Never> {
   let Ok(month) = match direction {
     Neighbor::Before => at.before(),
     Neighbor::After => at.after(),
   };
 
   match (month.year > 0 && month != at).then_some(()) {
-    Some(()) => month_page(month),
+    Some(()) => month_page(month, source),
     None => Ok(None),
   }
 }
 
-fn month_page(at: Month) -> Result<Option<Page>, Never> {
-  let Ok(said) = run_cal(at);
-  let Ok(grid) = month::read(&said);
-
-  match grid.said.as_str() {
-    "" => Ok(None),
-    _ => {
-      let Ok(page) = tab(at, grid);
+fn month_page(
+  at: Month,
+  source: &(impl Source + Clone + Send + Sync + 'static),
+) -> Result<Option<Page>, Never> {
+  match source.grid(at) {
+    Ok(grid) => {
+      let Ok(page) = tab(at, grid, source.clone());
       Ok(Some(page))
+    }
+    Err(fault) => {
+      console_core_logging::warn!("Calendar could not load {}-{}: {fault}", at.year, at.month);
+      Ok(None)
     }
   }
 }
 
-fn tab(at: Month, grid: Grid) -> Result<Page, Never> {
+fn tab(
+  at: Month,
+  grid: Grid,
+  source: impl Source + Clone + Send + Sync + 'static,
+) -> Result<Page, Never> {
   let title = grid.said.clone();
+  let clock = source.clone();
   let compute = move || {
-    let Ok(now) = today();
+    let Ok(now) = today(&clock);
     let Ok(rows) = rows(&grid, at, now);
 
     rows
@@ -105,7 +124,7 @@ fn tab(at: Month, grid: Grid) -> Result<Page, Never> {
   let Ok(page) = Page::new(&title, rows);
   let Ok(preview) = page.meanwhile(compute);
 
-  preview.with_neighbors(move |direction| neighbor(at, direction))
+  preview.with_neighbors(move |direction| neighbor(at, direction, &source))
 }
 
 fn rows(grid: &Grid, at: Month, today: Option<Day>) -> Result<Vec<Row>, Never> {
@@ -139,8 +158,12 @@ fn week_row(week: &[String], at: Month, today: Option<Day>) -> Result<Row, Never
   for day in week {
     let now = match today {
       Some(today_day) => {
-        let Ok(active) = highlight(day, at, today_day);
-        active
+        let Ok(mark) = at.marks(day, today_day);
+
+        match mark {
+          Mark::Today => Active::Yes,
+          Mark::Ordinary => Active::No,
+        }
       }
       None => Active::No,
     };
@@ -152,167 +175,74 @@ fn week_row(week: &[String], at: Month, today: Option<Day>) -> Result<Row, Never
   Row::celled(cells)
 }
 
-fn highlight(day: &str, at: Month, today: Day) -> Result<Active, Never> {
-  let Ok(holds) = at.holds(today);
-
-  match holds {
-    Holds::No => return Ok(Active::No),
-    Holds::Yes => {}
+fn today(source: &impl Source) -> Result<Option<Day>, Never> {
+  match source.today() {
+    Ok(day) => Ok(Some(day)),
+    Err(fault) => {
+      console_core_logging::warn!("Calendar could not read today's date: {fault}");
+      Ok(None)
+    }
   }
-
-  Ok(
-    match ::core::primitive::bool::then_some(day.parse::<i32>() == Ok(today.day), ()) {
-      ::core::option::Option::Some(()) => Active::Yes,
-      ::core::option::Option::None => Active::No,
-    },
-  )
-}
-
-fn run_cal(at: Month) -> Result<String, Never> {
-  let Ok(mut command) = Program::Cal.command();
-
-  let out = command
-    .arg(at.month.to_string())
-    .arg(at.year.to_string())
-    .output();
-
-  let text = match out {
-    Ok(output) => String::from_utf8(output.stdout),
-    Err(_the_machine_will_not_draw_a_month) => return Ok(String::new()),
-  };
-
-  Ok(match text {
-    Ok(said) => said,
-    Err(_calendar_output_is_not_utf8) => String::new(),
-  })
-}
-
-fn today() -> Result<Option<Day>, Never> {
-  let Ok(mut command) = Program::Date.command();
-
-  let out = command.arg(TODAY).output();
-
-  let output = match out {
-    Ok(output) => output,
-    Err(_the_machine_will_not_say_what_day_it_is) => return Ok(None),
-  };
-
-  match std::str::from_utf8(&output.stdout) {
-    Ok(said) => read_day(said),
-    Err(_date_output_is_not_utf8) => Ok(None),
-  }
-}
-
-fn read_day(said: &str) -> Result<Option<Day>, Never> {
-  let mut words = said.split_whitespace();
-
-  let Ok(year) = number(words.next());
-  let Ok(month) = number(words.next());
-  let Ok(day) = number(words.next());
-
-  let year_3 = match year {
-    Some(year_2) => year_2,
-    None => return Ok(None),
-  };
-
-  let month_3 = match month {
-    Some(month_2) => month_2,
-    None => return Ok(None),
-  };
-
-  let day_3 = match day {
-    Some(day_2) => day_2,
-    None => return Ok(None),
-  };
-
-  Ok(Some(Day {
-    year: year_3,
-    month: month_3,
-    day: day_3,
-  }))
-}
-
-fn number(word: Option<&str>) -> Result<Option<i32>, Never> {
-  let word_3 = match word {
-    Some(word_2) => word_2,
-    None => return Ok(None),
-  };
-
-  Ok(match word_3.parse::<i32>() {
-    Ok(number) => Some(number),
-    Err(_the_machine_said_something_that_is_not_a_number) => None,
-  })
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::month;
+
+  #[derive(Clone, Copy)]
+  struct January;
+
+  impl Source for January {
+    type Error = Never;
+
+    fn today(&self) -> Result<Day, Never> {
+      Ok(Day {
+        year: 2027,
+        month: 1,
+        day: 2,
+      })
+    }
+
+    fn grid(&self, at: Month) -> Result<Grid, Never> {
+      let title = match at.month {
+        12 => "December 2026",
+        1 => "January 2027",
+        2 => "February 2027",
+        _another_month => "Another Month",
+      };
+
+      month::read(&format!(
+        "{title}\nSu Mo Tu We Th Fr Sa\n                1  2"
+      ))
+    }
+  }
 
   #[test]
-  fn the_month_name_is_in_the_tab_and_the_grid_starts_with_weekdays()
+  fn an_injected_calendar_opens_the_current_month_with_its_neighboring_months()
   -> Result<(), Box<dyn std::error::Error>> {
-    let Ok(grid) = month::read(
-      "    January 2027
-Su Mo Tu We Th Fr Sa
-                1  2",
-    );
-    let at = Month {
-      year: 2027,
-      month: 1,
-    };
-    let Ok(page) = tab(at, grid);
-    assert_eq!(page.title, "January 2027");
+    let Ok(card) = card_with(January);
+    assert_eq!(card.start.as_deref(), Some("January 2027"));
+
+    let pages = (card.build)();
+    let titles: Vec<_> = pages.iter().map(|page| page.title.as_str()).collect();
+    assert_eq!(titles, ["December 2026", "January 2027", "February 2027"]);
+
+    let page = pages.get(1).ok_or("missing January")?;
     let Ok(rows) = page.rows.read();
     let first = rows.first().ok_or("missing weekdays")?;
     let labels: Vec<_> = first.cells.iter().map(|cell| cell.says.as_str()).collect();
     assert_eq!(labels, ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]);
 
+    let week = rows.get(1).ok_or("missing first week")?;
+    let marked: Vec<_> = week
+      .cells
+      .iter()
+      .filter(|cell| cell.now)
+      .map(|cell| cell.says.as_str())
+      .collect();
+    assert_eq!(marked, ["2"]);
+
     Ok(())
-  }
-
-  #[test]
-  fn the_day_the_machine_said_is_read_through_the_noughts_in_front_of_it() {
-    let Ok(day) = read_day("2026 09 07");
-
-    assert_eq!(
-      day,
-      Some(Day {
-        year: 2026,
-        month: 9,
-        day: 7
-      })
-    );
-  }
-
-  #[test]
-  fn a_machine_that_would_not_say_what_day_it_is_is_not_a_day_in_1970() {
-    let Ok(nothing) = read_day("");
-
-    assert_eq!(nothing, None);
-
-    let Ok(half) = read_day("2026 09");
-
-    assert_eq!(half, None);
-  }
-
-  #[test]
-  fn today_is_lit_only_in_the_month_that_holds_it() {
-    let today = Day {
-      year: 2026,
-      month: 10,
-      day: 9,
-    };
-    let Ok(at) = today.month();
-    let Ok(next) = at.after();
-
-    let Ok(lit) = highlight("9", at, today);
-    let Ok(elsewhere) = highlight("9", next, today);
-    let Ok(another) = highlight("8", at, today);
-    let Ok(blank) = highlight("", at, today);
-
-    assert_eq!(lit, Active::Yes);
-    assert_eq!(elsewhere, Active::No);
-    assert_eq!(another, Active::No);
-    assert_eq!(blank, Active::No);
   }
 }

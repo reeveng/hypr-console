@@ -90,9 +90,7 @@ fn bump(plan: &mut Plan, name: &str) {
 }
 fn belongs(file: &Path, packages: &BTreeMap<String, PathBuf>, generated: bool) -> Option<String> {
     packages.iter().find_map(|(name, directory)| {
-        (file.starts_with(directory.join("src"))
-            || generated && file.starts_with(directory.join("generated")))
-        .then(|| name.clone())
+        numerics::owned(file, std::slice::from_ref(directory), generated).then(|| name.clone())
     })
 }
 fn from(value: &Value, root: &Path) -> Outcome<Span> {

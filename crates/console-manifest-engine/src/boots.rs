@@ -439,7 +439,10 @@ mod tests {
           Selection::Snapshot(_) => return Err(Unapplied::BootRecordingStopped),
         };
         writes.one(one_shot, || {
-          console_core_atomic_writes::whole(one_shot, bytes).map_err(Unapplied::from)
+          console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+            one_shot, bytes,
+          ))
+          .map_err(Unapplied::from)
         })
       },
     )
@@ -486,12 +489,16 @@ mod tests {
         (Failure::KillAfter(1), 1),
         (Failure::KillAfter(2), 2),
       ] {
-        let folder = console_core_temporary_directories::private("boot-record-replay")?;
+        let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+          console_core_temporary_directories::private("boot-record-replay"),
+        )?;
         let ledger = folder.join("generations");
         let one_shot = folder.join("loader-oneshot");
         let Ok(generation) = applied(1, Some(12), Tries(tries), Boot::Pending);
         generations::remember(&ledger, &generation)?;
-        console_core_atomic_writes::whole(&one_shot, initial)?;
+        console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+          &one_shot, initial,
+        ))?;
 
         match failure {
           Failure::DiskFullBefore(_) => {
@@ -502,24 +509,28 @@ mod tests {
             ));
           }
           Failure::KillAfter(cut) => {
-            let status = Command::new(&executable)
-              .args([
-                "--exact",
-                "boots::tests::boot_recording_killed_writer",
-                "--quiet",
-              ])
-              .env("CONSOLE_BOOT_RECORDING_PATH", &folder)
-              .env("CONSOLE_BOOT_RECORDING_EVENT", spelling)
-              .env("CONSOLE_BOOT_RECORDING_CUT", cut.to_string())
-              .stdout(std::process::Stdio::null())
-              .status()?;
+            let status = console_program_lifetime::Effect::run(
+              console_program_lifetime::wait_for_exit(),
+              Command::new(&executable)
+                .args([
+                  "--exact",
+                  "boots::tests::boot_recording_killed_writer",
+                  "--quiet",
+                ])
+                .env("CONSOLE_BOOT_RECORDING_PATH", &folder)
+                .env("CONSOLE_BOOT_RECORDING_EVENT", spelling)
+                .env("CONSOLE_BOOT_RECORDING_CUT", cut.to_string())
+                .stdout(std::process::Stdio::null()),
+            )?;
             assert_eq!(status.signal(), Some(Signal::KILL.as_raw()));
           }
           Failure::None => return Err(Box::from("missing injected failure")),
         }
 
         let interrupted = generations::read(&ledger)?;
-        let pending_boot = console_core_atomic_writes::read_bytes(&one_shot)?;
+        let pending_boot = console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::read_bytes(&one_shot),
+        )?;
 
         match event {
           Event::Started => {
@@ -559,7 +570,9 @@ mod tests {
 
         recorded_with(&folder, event, Failure::None)?;
         let final_ledger = generations::read(&ledger)?;
-        let selected = console_core_atomic_writes::read_bytes(&one_shot)?;
+        let selected = console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::read_bytes(&one_shot),
+        )?;
         assert!(match event {
           Event::Started =>
             selected == ARMED
@@ -571,7 +584,9 @@ mod tests {
               && matches!(final_ledger.as_slice(), [entry] if entry.boot == Boot::Good),
           Event::Failed => false,
         });
-        std::fs::remove_dir_all(folder)?;
+        console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::remove_folder_tree(folder),
+        )?;
       }
     }
 

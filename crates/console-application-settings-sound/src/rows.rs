@@ -246,7 +246,7 @@ pub fn sound_effects(effects: SoundEffects) -> Result<Row, Never> {
   };
   let Ok(turning) = Handler::and_stay(move |showing| {
     let Ok(turned) = effects.flipped();
-    let Ok(()) = turned.choose();
+    let Ok(()) = console_sound_effects::LocalDefaults::run(turned.choose());
 
     showing.refresh();
   });

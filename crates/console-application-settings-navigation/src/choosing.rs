@@ -33,7 +33,7 @@
 //! gone, which costs the one B press that puts it right.
 //!
 //! The home grid is here for a different reason. Stepping it is arithmetic on
-//! someone's screen -- one column fewer, one size up the ladder -- and it was
+//! someone's screen -- one column fewer or one row more -- and it was
 //! written twice inside two closures with no test on either. The file it ends
 //! up in is written by the binary, because where someone's home is is not
 //! something this may look up.
@@ -41,10 +41,8 @@
 use console_core_media_access_control_addresses::Address;
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
-use console_home_screen::shape::{self, Shape, Size};
+use console_home_screen::shape::Shape;
 use console_program_contract::{Effect, Event};
-
-const THE_FIRST_SIZE: u32 = 0;
 
 pub const SEARCH: u32 = 0;
 
@@ -124,7 +122,6 @@ pub enum SettingsEvent {
   HideNetwork,
   Across { shape: Shape, step: i32 },
   Down { shape: Shape, step: i32 },
-  Sized { shape: Shape, step: i32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -283,14 +280,6 @@ impl Machine for Settings {
         grid(state, down, effects)
       }
 
-      Event::Custom(SettingsEvent::Sized { shape, step }) => {
-        let Ok(size) = rung(shape.size, step);
-
-        let Ok(sized) = shape.sized(size);
-
-        grid(state, sized, effects)
-      }
-
       Event::Opened
       | Event::Modified(_)
       | Event::Tick(_, _)
@@ -392,24 +381,6 @@ fn step_index(now: u32, step: i32) -> Result<u32, Never> {
     ::core::option::Option::Some(()) => Ok(now.saturating_add(1)),
     ::core::option::Option::None => Ok(now.saturating_sub(1)),
   }
-}
-
-fn rung(now: Size, step: i32) -> Result<Size, Never> {
-  let Ok(at) = match shape::EVERY.iter().position(|size| *size == now) {
-    Some(at) => console_core_number_conversion::fitted::<_, u32>(at),
-    None => Ok(THE_FIRST_SIZE),
-  };
-
-  let Ok(last) =
-    console_core_number_conversion::fitted::<_, i32>(shape::EVERY.len().saturating_sub(1));
-  let Ok(from) = console_core_number_conversion::fitted::<u32, i32>(at);
-  let went = from.saturating_add(step).clamp(0, last);
-  let Ok(went_2) = console_core_number_conversion::index(went);
-
-  Ok(match shape::EVERY.get(went_2).copied() {
-    Some(size) => size,
-    None => now,
-  })
 }
 
 #[cfg(test)]
@@ -643,45 +614,6 @@ mod tests {
     assert_eq!(
       down,
       vec![Effect::Custom(SettingsEffect::HomeScreen(shallower))]
-    );
-  }
-
-  #[test]
-  fn the_size_stops_at_both_ends_of_the_ladder() {
-    let Ok(smallest) = Shape::USUAL.sized(Size::Tiny);
-
-    let Ok(biggest) = Shape::USUAL.sized(Size::Huge);
-    let Ok((_state, smaller)) = ran(&[SettingsEvent::Sized {
-      shape: smallest,
-      step: -1,
-    }]);
-    let Ok((_state, bigger)) = ran(&[SettingsEvent::Sized {
-      shape: biggest,
-      step: 1,
-    }]);
-
-    assert_eq!(
-      smaller,
-      vec![Effect::Custom(SettingsEffect::HomeScreen(smallest))]
-    );
-    assert_eq!(
-      bigger,
-      vec![Effect::Custom(SettingsEffect::HomeScreen(biggest))]
-    );
-  }
-
-  #[test]
-  fn a_size_chosen_three_rungs_away_is_reached_in_one_step() {
-    let Ok(smallest) = Shape::USUAL.sized(Size::Tiny);
-    let Ok(bigger) = Shape::USUAL.sized(Size::Bigger);
-    let Ok((_state, chosen)) = ran(&[SettingsEvent::Sized {
-      shape: smallest,
-      step: 3,
-    }]);
-
-    assert_eq!(
-      chosen,
-      vec![Effect::Custom(SettingsEffect::HomeScreen(bigger))]
     );
   }
 }

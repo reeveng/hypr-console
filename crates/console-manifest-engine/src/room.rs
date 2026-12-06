@@ -80,9 +80,9 @@ pub fn words(bytes: u64) -> Result<String, Never> {
     None => return Ok(format!("{bytes} bytes")),
   };
 
-  Ok(match ::core::primitive::bool::then_some(whole == 0, ()) {
-    ::core::option::Option::Some(()) => "less than a gigabyte".to_string(),
-    ::core::option::Option::None => format!("{whole} GB"),
+  Ok(match whole {
+    0 => "less than a gigabyte".to_string(),
+    _ => format!("{whole} GB"),
   })
 }
 
@@ -106,9 +106,9 @@ fn where_it_went(went: &[Place]) -> Result<String, Never> {
     .collect();
 
   Ok(
-    match ::core::primitive::bool::then_some(named.is_empty(), ()) {
-      ::core::option::Option::Some(()) => String::new(),
-      ::core::option::Option::None => {
+    match named.len() {
+      0 => String::new(),
+      1.. => {
         format!(" Most of the room has gone to {}.", named.join(", "))
       }
     },

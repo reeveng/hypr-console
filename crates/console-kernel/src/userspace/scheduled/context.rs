@@ -1,0 +1,222 @@
+//! x86-64 register and stack boundary for resumable userspace.
+
+use core::arch::{asm, global_asm};
+use core::marker::PhantomData;
+use core::mem::{offset_of, size_of};
+
+use console_core_never::Never;
+use console_core_state_machine::portable::Effect;
+use console_kernel::interrupts::scheduled::{
+  FLAGS_OFFSET, INSTRUCTION_OFFSET, InvalidReturn, SCHEDULED_KERNEL_SAVE_BYTES, STACK_OFFSET,
+  USER_CONTEXT_OFFSET, UserReturn, check_return, restrict_execution_controls,
+};
+use console_kernel::interrupts::{Address, KERNEL_DATA, USER_CODE, USER_DATA};
+
+use super::super::{BootstrapProcessor, Trap, paging};
+
+#[cfg(target_feature = "avx")]
+compile_error!("native scheduling requires an SSE-only kernel build");
+
+pub(super) struct RestrictedExecution {
+  previous: u64,
+  processor: PhantomData<*mut ()>,
+}
+
+#[must_use]
+pub(super) fn processor_controls() -> impl Effect<u64, Never, BootstrapProcessor> {
+  |_: &mut BootstrapProcessor| read_processor_controls()
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit058_contain_unsafe",
+  expect(
+    explicit058_contain_unsafe,
+    reason = "this reads the bootstrap processor control register from kernel privilege"
+  )
+)]
+fn read_processor_controls() -> Result<u64, Never> {
+  let value: u64;
+
+  // SAFETY: this code is running on the bootstrap processor at kernel privilege.
+  unsafe {
+    asm!("mov {}, cr4", out(reg) value, options(nostack, preserves_flags));
+  }
+
+  Ok(value)
+}
+
+impl RestrictedExecution {
+  #[must_use]
+  pub(super) fn acquire() -> impl Effect<Self, Never, BootstrapProcessor> {
+    |_: &mut BootstrapProcessor| Self::restrict_on_processor()
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit058_contain_unsafe",
+    expect(
+      explicit058_contain_unsafe,
+      reason = "the scheduler owns the bootstrap processor while it holds this control register scope"
+    )
+  )]
+  fn restrict_on_processor() -> Result<Self, Never> {
+    let Ok(previous) = read_processor_controls();
+    let Ok(restricted) = restrict_execution_controls(previous);
+
+    // SAFETY: the configured kernel uses baseline floating-point registers and
+    // the scheduler runs with the kernel's own page root between task turns.
+    unsafe {
+      asm!("mov cr4, {}", in(reg) restricted, options(nostack, preserves_flags));
+    }
+
+    Ok(Self {
+      previous,
+      processor: PhantomData,
+    })
+  }
+}
+
+impl Drop for RestrictedExecution {
+  #[cfg_attr(
+    dylint_lib = "explicit058_contain_unsafe",
+    expect(
+      explicit058_contain_unsafe,
+      reason = "the scheduling effect releases this scope on the processor where it acquired it"
+    )
+  )]
+  fn drop(&mut self) {
+    // SAFETY: the scheduling effect owns this scope until the last turn
+    // returns on the kernel page root. The previous value came from this core.
+    unsafe {
+      asm!("mov cr4, {}", in(reg) self.previous, options(nostack, preserves_flags));
+    }
+  }
+}
+
+#[derive(Default)]
+#[repr(C)]
+pub(super) struct Registers {
+  pub(super) rax: u64,
+  pub(super) rbx: u64,
+  pub(super) rcx: u64,
+  pub(super) rdx: u64,
+  pub(super) rsi: u64,
+  pub(super) rdi: u64,
+  rbp: u64,
+  r8: u64,
+  r9: u64,
+  r10: u64,
+  r11: u64,
+  r12: u64,
+  pub(super) r13: u64,
+  r14: u64,
+  r15: u64,
+}
+
+#[repr(C, align(16))]
+pub(super) struct Context {
+  pub(super) registers: Registers,
+  pub(super) instruction: u64,
+  flags: u64,
+  stack: u64,
+  floating_point: FloatingPoint,
+}
+
+#[repr(C, align(16))]
+struct FloatingPoint {
+  control: [u8; 2],
+  x87_state: [u8; 22],
+  simd_control: [u8; 4],
+  remaining: [u8; 484],
+}
+
+const _: () = {
+  assert!(size_of::<Registers>() == 120);
+  assert!(size_of::<FloatingPoint>() == 512);
+  assert!(SCHEDULED_KERNEL_SAVE_BYTES == 512 + 16);
+  assert!(offset_of!(FloatingPoint, simd_control) == 24);
+  assert!(offset_of!(Context, registers) == 0);
+  assert!(offset_of!(Context, instruction) == 120);
+  assert!(offset_of!(Context, flags) == 128);
+  assert!(offset_of!(Context, stack) == 136);
+  assert!(offset_of!(Context, floating_point) == 144);
+  assert!(size_of::<Context>() == 656);
+  assert!(core::mem::align_of::<Context>() == 16);
+};
+
+impl Context {
+  #[cfg(feature = "native-ipc-benchmark")]
+  pub(super) fn use_benchmark_stack(&mut self) -> Result<(), Never> {
+    self.stack = paging::BENCHMARK_STACK_TOP;
+    Ok(())
+  }
+
+  pub(super) fn initial(service_generation: u64) -> Result<Self, Never> {
+    Ok(Self {
+      registers: Registers {
+        rsi: service_generation,
+        ..Registers::default()
+      },
+      instruction: paging::CODE_ADDRESS,
+      flags: 0x202,
+      stack: paging::STACK_TOP,
+      floating_point: FloatingPoint {
+        control: 0x037f_u16.to_le_bytes(),
+        x87_state: [0; 22],
+        simd_control: 0x1f80_u32.to_le_bytes(),
+        remaining: [0; 484],
+      },
+    })
+  }
+
+  pub(super) fn resume(
+    &mut self,
+    root: u64,
+    trap_stack: Address,
+  ) -> impl Effect<Trap, InvalidReturn, RestrictedExecution> {
+    move |controls: &mut RestrictedExecution| self.resume_on_processor(root, trap_stack, controls)
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit058_contain_unsafe",
+    expect(
+      explicit058_contain_unsafe,
+      reason = "this procedure validates the user return frame and owns the aligned context passed to the assembly boundary"
+    )
+  )]
+  fn resume_on_processor(
+    &mut self,
+    root: u64,
+    trap_stack: Address,
+    _controls: &RestrictedExecution,
+  ) -> Result<Trap, InvalidReturn> {
+    check_return(UserReturn {
+      instruction: self.instruction,
+      stack: self.stack,
+      flags: self.flags,
+    })?;
+    // SAFETY: the owner supplies a prepared supervisor/user root and the installed TSS stack.
+    // The control scope is active on this core and the aligned context stays in supervisor
+    // memory. System call and interrupt entry restore the kernel page root and register state.
+    let trap = unsafe { console_resume_user(root, trap_stack.0, self) };
+
+    Ok(trap)
+  }
+}
+
+unsafe extern "sysv64" {
+  fn console_resume_user(root: u64, trap_stack: u64, context: &mut Context) -> Trap;
+}
+
+global_asm!(
+  include_str!("context.S"),
+  kernel_data = const KERNEL_DATA.0,
+  user_code = const USER_CODE.0,
+  user_data = const USER_DATA.0,
+  scheduled_kernel_save_bytes = const SCHEDULED_KERNEL_SAVE_BYTES,
+  general_register_words = const size_of::<Registers>() / size_of::<u64>(),
+  general_register_bytes = const size_of::<Registers>(),
+  instruction_offset = const INSTRUCTION_OFFSET,
+  flags_offset = const FLAGS_OFFSET,
+  stack_offset = const STACK_OFFSET,
+  user_context_offset = const USER_CONTEXT_OFFSET,
+);

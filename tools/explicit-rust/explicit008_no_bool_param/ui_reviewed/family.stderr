@@ -1,5 +1,5 @@
 error: boolean parameter is forbidden
-  --> $DIR/family.rs:10:35
+  --> $DIR/family.rs:19:35
    |
 LL | fn scale(value: i32, apply_scale: bool) -> i32 {
    |                                   ^^^^
@@ -20,12 +20,12 @@ LL |     scale(value, apply_scale)
 LL | fn main() {
 LL ~     assert_eq!(forward(4, crate::Scaling::Apply), 8);
 LL |     let depends_on_input = std::env::args().len() > 1;
-LL ~     let _ = forward(4, match ::core::primitive::bool::then_some(depends_on_input, ()) { ::core::option::Option::Some(()) => crate::Scaling::Apply, ::core::option::Option::None => crate::Scaling::Skip });
+LL ~     let _ = forward(4, <crate::Scaling as ::core::convert::From<::core::primitive::bool>>::from(depends_on_input));
 LL ~     assert_eq!(scale(4, crate::Scaling::Skip), 4);
    |
 
 error: boolean parameter is forbidden
-  --> $DIR/family.rs:17:37
+  --> $DIR/family.rs:26:37
    |
 LL | fn forward(value: i32, apply_scale: bool) -> i32 {
    |                                     ^^^^

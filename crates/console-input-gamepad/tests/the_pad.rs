@@ -32,8 +32,8 @@ fn under(profiles: BTreeMap<String, Profile>, profile: &str) -> Result<Pad, Game
 }
 
 fn go(profile: &str) -> Result<Pad, Box<dyn Error>> {
-  let root = console_repository::root()?;
-  let profiles = every_profile(&root)?;
+  let root = console_repository::LocalFiles::run(console_repository::root())?;
+  let profiles = console_input_gamepad::profile::LocalFiles::run(every_profile(&root))?;
   let pad = under(profiles, profile)?;
 
   Ok(pad)

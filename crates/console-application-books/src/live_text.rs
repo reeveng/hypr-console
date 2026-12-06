@@ -405,8 +405,8 @@ pub fn languages(script: Option<&str>, installed: &[String]) -> Result<String, N
     None => Vec::new(),
   };
 
-  let chosen_2 = match ::core::primitive::bool::then_some(chosen.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  let chosen_2 = match chosen.len() {
+    0 => {
       let (kept, _) = SCRIPTS
         .iter()
         .flat_map(|(_, languages)| languages.iter().copied())
@@ -425,7 +425,7 @@ pub fn languages(script: Option<&str>, installed: &[String]) -> Result<String, N
 
       kept
     }
-    ::core::option::Option::None => chosen,
+    1.. => chosen,
   };
 
   Ok(chosen_2.join("+"))

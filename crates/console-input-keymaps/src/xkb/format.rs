@@ -166,9 +166,9 @@ impl Format for Keycodes<'_> {
         nested.write_newline()?;
       }
 
-      match ::core::primitive::bool::then_some(m.keycodes.is_empty(), ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => {
+      match m.keycodes.len() {
+        0 => {}
+        1.. => {
           nested.write_newline()?;
           KeycodeKeys(m).format(nested)?;
         }
@@ -615,17 +615,17 @@ impl Format for Symbols<'_> {
     f.write_nested(|f_2| {
       let mut need_newline = false;
 
-      match ::core::primitive::bool::then_some(m.mod_maps.is_empty(), ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => {
+      match m.mod_maps.len() {
+        0 => {}
+        1.. => {
           ModMaps(m).format(f_2)?;
           need_newline = true;
         }
       }
 
-      match ::core::primitive::bool::then_some(m.group_names.is_empty(), ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => {
+      match m.group_names.len() {
+        0 => {}
+        1.. => {
           match ::core::primitive::bool::then_some(need_newline, ()) {
             ::core::option::Option::Some(()) => {
               f_2.write_newline()?;
@@ -638,9 +638,9 @@ impl Format for Symbols<'_> {
         }
       }
 
-      match ::core::primitive::bool::then_some(m.keys.is_empty(), ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => {
+      match m.keys.len() {
+        0 => {}
+        1.. => {
           match ::core::primitive::bool::then_some(need_newline, ()) {
             ::core::option::Option::Some(()) => {
               f_2.write_newline()?;
@@ -726,9 +726,9 @@ fn write_key(f: &mut Writer<'_, '_>, key: &Key, types: &[KeyType]) -> fmt::Resul
 
   for (group, idx) in key.groups.iter().zip(1u32..) {
     match group {
-      Some(group_2) => match ::core::primitive::bool::then_some(group_2.levels.is_empty(), ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => {
+      Some(group_2) => match group_2.levels.len() {
+        0 => {}
+        1.. => {
           handle_newline(&mut needs_newline, f)?;
           f.write_nesting()?;
           write!(f.f, "type[Group{idx}] = ")?;
@@ -974,9 +974,9 @@ const REAL_MODIFIERS: [&str; 8] = [
 
 fn modifier_mask(mm: ModifierMask) -> Result<impl Display, Never> {
   Ok(std::fmt::from_fn(
-    move |f| match ::core::primitive::bool::then_some(mm.0 == 0, ()) {
-      ::core::option::Option::Some(()) => f.write_str("None"),
-      ::core::option::Option::None => {
+    move |f| match mm.0 {
+      0 => f.write_str("None"),
+      _ => {
         match ::core::primitive::bool::then_some(mm.0 & !0xff != 0, ()) {
           ::core::option::Option::Some(()) => {
             write!(f, "0x{:08x}", mm.0)

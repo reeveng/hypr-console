@@ -76,16 +76,11 @@ fn precinct_count<'a>(
     None => return Ok(0),
   };
   let Ok(component_tile) = ComponentTile::new(tile, info);
-  let resolution = packet.resolution;
-  let Ok(max_resolution) = info.num_resolution_levels();
+  let Ok(found) = ResolutionTile::new(component_tile, packet.resolution);
 
-  match resolution.cmp(&max_resolution) {
-    Ordering::Less => {
-      let Ok(resolution_tile) = ResolutionTile::new(component_tile, resolution);
-      let Ok(count) = resolution_tile.num_precincts();
-      Ok(count)
-    }
-    Ordering::Equal | Ordering::Greater => Ok(0),
+  match found {
+    Some(resolution) => resolution.num_precincts(),
+    None => Ok(0),
   }
 }
 

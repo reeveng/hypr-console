@@ -1,5 +1,6 @@
 //! Night Light preferences and the display temperature curve.
 
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
 use console_core_never::Never;
 use console_core_number_conversion::whole_u32;
@@ -201,7 +202,7 @@ pub enum Standing {
 
 pub fn load(home: &Path) -> Result<Standing, Never> {
   let Ok(at) = at(home);
-  let Ok(held) = console_core_atomic_writes::read(&at);
+  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at));
 
   Ok(match held {
     Stored::Text(said) => {
@@ -393,7 +394,9 @@ mod tests {
 
   #[test]
   fn a_home_with_nothing_written_in_it_follows_the_clock() -> Result<(), Failure> {
-    let home = console_core_temporary_directories::fresh("warm-never-asked")?;
+    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("warm-never-asked"),
+    )?;
 
     let Ok(standing) = load(&home);
 
@@ -404,10 +407,12 @@ mod tests {
 
   #[test]
   fn an_answer_that_will_not_be_read_is_not_an_answer() -> Result<(), Failure> {
-    let home = console_core_temporary_directories::fresh("warm-unreadable")?;
+    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("warm-unreadable"),
+    )?;
     let Ok(at) = at(&home);
 
-    std::fs::create_dir_all(&at)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(&at))?;
 
     let Ok(standing) = load(&home);
 
@@ -416,23 +421,32 @@ mod tests {
       "a setting that would not be read came back as {standing:?}"
     );
 
-    std::fs::remove_dir_all(&home)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &home,
+    ))?;
 
     Ok(())
   }
 
   #[test]
   fn a_refusal_that_was_written_down_is_read_back() -> Result<(), Failure> {
-    let home = console_core_temporary_directories::fresh("warm-ordinary")?;
+    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("warm-ordinary"),
+    )?;
     let Ok(at) = at(&home);
 
-    console_core_atomic_writes::whole_with_folders(&at, b"ordinary\n")?;
+    LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+      &at,
+      b"ordinary\n",
+    ))?;
 
     let Ok(standing) = load(&home);
 
     assert_eq!(standing, Standing::Loaded(NightShift::Off));
 
-    std::fs::remove_dir_all(&home)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &home,
+    ))?;
 
     Ok(())
   }

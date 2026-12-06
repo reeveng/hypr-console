@@ -20,6 +20,7 @@ mod spend;
 mod terminal;
 
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes, ValidationError};
+use console_core_atomic_writes::LocalFiles;
 use console_core_color::Short;
 use console_core_never::Never;
 use std::path::{Path, PathBuf};
@@ -121,9 +122,11 @@ fn effect(said: &[String]) -> Result<Effect, ValidationError> {
 }
 
 fn run(doing: Effect) -> Result<ExitCode, Unspent> {
-  let root = console_repository::root()?;
-  let declared = console_core_atomic_writes::read_text(&root.join("theme/palette.toml"))
-    .map_err(Unspent::Undeclared)?;
+  let root = console_repository::LocalFiles::run(console_repository::root())?;
+  let declared = LocalFiles::run(console_core_atomic_writes::read_text(
+    &root.join("theme/palette.toml"),
+  ))
+  .map_err(Unspent::Undeclared)?;
   let configuration: configuration::Configuration =
     toml::from_str(&declared).map_err(Unspent::Unparsed)?;
 
@@ -157,9 +160,13 @@ fn run(doing: Effect) -> Result<ExitCode, Unspent> {
     .collect::<Result<Vec<_>, Unspent>>()?;
   let changed = asked
     .into_iter()
-    .filter(|(written, body)| match std::fs::read(&written.path) {
-      Ok(held) => held != body.as_bytes(),
-      Err(_unreadable) => true,
+    .filter(|(written, body)| {
+      match console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::read(&written.path),
+      ) {
+        Ok(held) => held != body.as_bytes(),
+        Err(_unreadable) => true,
+      }
     })
     .map(|(written, body)| match doing {
       Effect::Check => Ok(written.path.clone()),
@@ -196,8 +203,10 @@ fn desired_contents(written: &Written) -> Result<String, Unspent> {
   match written.how {
     How::Whole => Ok(written.body.clone()),
     How::Region => {
-      let held = std::fs::read_to_string(&written.path)
-        .map_err(|fault| Unspent::Read(written.path.clone(), fault))?;
+      let held = console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::read_text(&written.path),
+      )
+      .map_err(|fault| Unspent::Read(written.path.clone(), fault))?;
       let Ok(spliced) = region::spliced(&held, region::Body(&written.body));
 
       spliced.ok_or_else(|| Unspent::NoRegion(written.path.clone()))
@@ -207,12 +216,15 @@ fn desired_contents(written: &Written) -> Result<String, Unspent> {
 
 fn write_file(path: &Path, body: &str) -> Result<(), Unspent> {
   match path.parent() {
-    Some(holding) => std::fs::create_dir_all(holding)
-      .map_err(|fault| Unspent::Holding(holding.to_path_buf(), fault))?,
+    Some(holding) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      holding,
+    ))
+    .map_err(|fault| Unspent::Holding(holding.to_path_buf(), fault))?,
     None => {}
   }
 
-  console_core_atomic_writes::whole(path, body.as_bytes()).map_err(Unspent::Writing)
+  LocalFiles::run(console_core_atomic_writes::whole(path, body.as_bytes()))
+    .map_err(Unspent::Writing)
 }
 
 fn falls_short(rows: &[Row]) -> Result<Option<String>, Never> {

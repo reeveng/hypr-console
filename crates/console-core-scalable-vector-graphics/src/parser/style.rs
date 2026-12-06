@@ -48,9 +48,9 @@ pub(crate) enum ObjectBounds {
 
 impl From<bool> for ObjectBounds {
   fn from(has_bounds: bool) -> Self {
-    match has_bounds.then_some(()) {
-      Some(()) => Self::Available,
-      None => Self::Absent,
+    match has_bounds {
+      true => Self::Available,
+      false => Self::Absent,
     }
   }
 }
@@ -216,9 +216,9 @@ pub(crate) fn resolve_stroke(
     ::core::option::Option::Some(present) => present,
     ::core::option::Option::None => 4.0,
   };
-  let miterlimit_2 = match ::core::primitive::bool::then_some(miterlimit < 1.0, ()) {
-    ::core::option::Option::Some(()) => 1.0,
-    ::core::option::Option::None => miterlimit,
+  let miterlimit_2 = match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(miterlimit), &::core::convert::identity(1.0)) {
+    ::core::option::Option::Some(::core::cmp::Ordering::Less) => 1.0,
+    ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => miterlimit,
   };
   let Ok(miterlimit_3) = StrokeMiterlimit::new(miterlimit_2);
 
@@ -478,13 +478,13 @@ fn conv_dasharray(
     }
   }
 
-  match ::core::primitive::bool::then_some(list.len().wrapping_rem(2) != 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(list.len().wrapping_rem(2)), &::core::convert::identity(0)) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
       let mut tmp_list = list.clone();
       tmp_list.extend_from_slice(&list);
       return Ok(Some(tmp_list));
     }
-    ::core::option::Option::None => {}
+    ::core::cmp::Ordering::Equal => {}
   }
 
   Ok(Some(list))

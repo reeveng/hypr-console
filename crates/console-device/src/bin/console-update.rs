@@ -2,31 +2,37 @@
 //!
 //! While GitHub lists the migration release as latest, fetch its canonical counterpart.
 
-use std::collections::BTreeSet;
+use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_places::LocalPlaces;
+use std::collections::btree_map::Entry;
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, DirBuilder};
+use std::fs::DirBuilder;
 use std::io::ErrorKind;
 use std::os::fd::AsFd;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-use std::os::unix::net::{SocketAddr, UnixListener};
-use std::os::unix::process::CommandExt;
+use std::os::unix::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use console_core_external_programs::Program;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_state_machine::SingleEffectMachine;
+use console_core_time::{Effect, UnixTime, WallClock, wall_time};
 use console_device::update_menu::{
-  self, Hex, PreviousRelease, ReleaseSlot, UndoFault, UpdateError, checked, hex, output,
-  undo_target,
+  self, Hex, LocalUpdates, PreviousRelease, ReleaseSlot, UndoFault, UpdateError, checked, hex,
+  output, undo_target,
 };
-use console_operating_system_linux::program_lifetime::forked;
+use console_operating_system_linux::calendar::LinuxClock;
+use console_operating_system_linux::program_lifetime::{LocalPipes, forked};
 use console_operating_system_linux::program_runtime::commands::finished;
 use console_operating_system_linux::program_runtime::for_each;
+use console_operating_system_linux::unix_stream::{LocalSocket, bind_address};
 use console_program_contract::ExitStatus;
+use console_waiting::clock::SystemMonotonicClock;
 
 #[path = "console-update/installation.rs"]
 mod installation;
@@ -50,6 +56,9 @@ const TAG_PREFIX: &str = "console-v";
 const LEGACY_TAG_PREFIX: &str = "legion-go-v";
 const CONSOLE_BUNDLE: &str = "console-x86_64.tar.gz";
 const STAGED_BUNDLE: &str = "bundle.tar.gz";
+const MAX_BUNDLE_MEMBERS: u32 = 4096;
+const MAX_BUNDLE_NAME_BYTES: u32 = 128;
+const MAX_EXPANDED_BUNDLE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const RELEASE_ROOT: &str = console_repository::RELEASE_ROOT;
 const RELEASES: &str = "/etc/.console-releases";
 const MARK: &str = console_repository::RELEASE_MARKER;
@@ -92,7 +101,7 @@ struct Switch {
 }
 
 fn main() -> ExitCode {
-  let Ok(caller) = console_core_places::sudo_invoker();
+  let Ok(caller) = LocalPlaces::run(console_core_places::sudo_invoker());
 
   match run(caller.as_deref()) {
     Ok(()) => ExitCode::SUCCESS,
@@ -138,14 +147,14 @@ fn parse_request(arguments: &[OsString]) -> Result<Request, UpdateError> {
 fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
   let arguments: Vec<_> = std::env::args_os().skip(1).collect();
   let mut request = parse_request(&arguments)?;
-  let Ok(live) = console_repository::release_root();
+  let Ok(live) = console_repository::LocalFiles::run(console_repository::release_root());
 
   match request {
     Request::Help => {
       println!("{USAGE}");
       return Ok(());
     }
-    Request::Prompt => return update_menu::open(),
+    Request::Prompt => return LocalUpdates::run(update_menu::open()),
     Request::AvailableUpdate => return print_available(live),
     Request::Latest
     | Request::Check
@@ -166,7 +175,7 @@ fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
     Request::PatternEntry => return from_desktop(caller),
     Request::VerifyPattern => {
       let input = std::io::stdin().as_fd().try_clone_to_owned()?;
-      let order = pattern::Order::read(input, std::time::Instant::now)?;
+      let order = LocalPipes::run(pattern::Order::read(input, &SystemMonotonicClock))?;
       Some(order)
     }
     Request::Help
@@ -211,7 +220,7 @@ fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
   }
 
   let lock_address = SocketAddr::from_abstract_name(b"console/update")?;
-  let _lock = UnixListener::bind_addr(&lock_address)?;
+  let _lock = LocalSocket::run(bind_address(&lock_address))?;
 
   match request {
     Request::EnrollPattern => return pattern::enroll(releases),
@@ -232,7 +241,7 @@ fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
 
   match &order {
     Some(requested) => {
-      pattern::verify(releases, requested)?;
+      pattern::verify(releases, requested).run(&mut &LinuxClock)?;
 
       match &requested.action {
         pattern::Action::Install(_) => {}
@@ -307,7 +316,11 @@ fn from_desktop(caller: Option<&OsStr>) -> Result<(), UpdateError> {
     .current_dir("/");
   let Ok(()) = console_core_places::set_home(&mut command, Path::new("/root"));
 
-  Err(UpdateError::from(command.exec()))
+  let Err(fault) = console_core_external_programs::Effect::run(
+    console_core_external_programs::replace_process(),
+    &mut command,
+  );
+  Err(UpdateError::from(fault))
 }
 
 fn prepare_release_directory(releases: &Path) -> Result<(), UpdateError> {
@@ -319,7 +332,7 @@ fn prepare_release_directory(releases: &Path) -> Result<(), UpdateError> {
     },
   }
 
-  let metadata = fs::symlink_metadata(releases)?;
+  let metadata = LocalFiles::run(filesystem::link_metadata(releases))?;
   let private = metadata.is_dir() && metadata.uid() == 0 && metadata.mode() & 0o077 == 0;
 
   match bool::then_some(private, ()) {
@@ -423,9 +436,24 @@ fn request_release(
     None => {}
   }
 
-  let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?;
+  let stamp = release_time().run(&mut &LinuxClock)?;
   let slot = format!("release-{}-{}", std::process::id(), stamp.as_nanos());
   install_release(live, releases, &slot, &release)
+}
+
+#[must_use]
+fn release_time<'clock, Dependency: WallClock>()
+-> impl Effect<Duration, UpdateError, &'clock Dependency> {
+  |clock: &mut &'clock Dependency| {
+    let Ok(reading) = wall_time().run(clock);
+
+    match reading {
+      UnixTime::SinceEpoch(duration) => Ok(duration),
+      UnixTime::BeforeEpoch(_) => Err(UpdateError::from(
+        "the system clock is before the Unix epoch",
+      )),
+    }
+  }
 }
 
 fn check_checkout(live: &Path) -> Result<(), UpdateError> {
@@ -624,19 +652,21 @@ fn notice_eligibility(releases: &Path, tag: &str) -> Result<notices::Eligibility
 fn notify_update(tag: &str) -> Result<Delivery, UpdateError> {
   let Ok(systemctl) = Program::Systemctl.name();
   let mut desktop = desktop_command()?;
-  let daemon = desktop
-    .args([
-      systemctl,
-      "--user",
-      "is-active",
-      "--quiet",
-      "console-notify.service",
-    ])
-    .output()?;
+  desktop.args([
+    systemctl,
+    "--user",
+    "is-active",
+    "--quiet",
+    "console-notify.service",
+  ]);
+  let daemon = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    &mut desktop,
+  )?;
 
-  match ::core::primitive::bool::then_some(daemon.status.success(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(Delivery::Deferred),
+  match daemon.status.code() {
+    Some(0) => {}
+    Some(_) | None => return Ok(Delivery::Deferred),
   }
 
   let body = format!("{tag} is available. Open Console Updates to choose when to install it.");
@@ -647,7 +677,7 @@ fn notify_update(tag: &str) -> Result<Delivery, UpdateError> {
   };
   let Ok(arguments) = options.invocation("Console update available", Some(&body));
   let mut notify = desktop_command()?;
-  checked(notify.args(arguments))?;
+  LocalUpdates::run(checked(notify.args(arguments)))?;
   Ok(Delivery::Posted)
 }
 
@@ -727,7 +757,7 @@ fn fetch_release(tag: Option<&str>) -> Result<release_metadata::GitHubRelease, U
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
-  let request = forked(&mut metadata)?;
+  let request = console_operating_system_linux::Effect::run(forked(), &mut metadata)?;
   let response = finished(request, None)?;
 
   match response.status {
@@ -836,7 +866,7 @@ fn install_release(
 
   let storage = ReleaseSlot::parse(slot)?;
   let stage = releases.join(storage);
-  fs::create_dir(&stage)?;
+  LocalFiles::run(filesystem::create_directory(&stage))?;
   let Ok(first) = Installation::initialize(&(), None);
   let mut progress = ProgressNotice::default();
   let outcome = Installation::run_effects(first, 3, &mut progress, |notice, effect| {
@@ -904,7 +934,7 @@ fn discard_failed_stage(releases: &Path, stage: &Path, slot: &str) -> Result<(),
 }
 
 fn remove_release_slot(stage: &Path) -> Result<(), UpdateError> {
-  match fs::remove_dir_all(stage) {
+  match LocalFiles::run(filesystem::remove_folder_tree(stage)) {
     Ok(()) => Ok(()),
     Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
       Some(()) => Ok(()),
@@ -942,7 +972,9 @@ impl ProgressNotice {
     };
     let Ok(arguments) = options.invocation(title, Some(release));
 
-    match desktop_command().and_then(|mut desktop| output(desktop.args(arguments))) {
+    match desktop_command()
+      .and_then(|mut desktop| LocalUpdates::run(output(desktop.args(arguments))))
+    {
       Ok(reply) => {
         self.id = match reply.parse() {
           Ok(id) => Some(id),
@@ -964,11 +996,11 @@ fn download(stage: &Path, release: &Release) -> Result<(), UpdateError> {
   let tag = &release.tag;
   let url = format!("{REPOSITORY}/releases/download/{tag}/{CONSOLE_BUNDLE}");
   let Ok(mut download) = curl(&url);
-  checked(
+  LocalUpdates::run(checked(
     download
       .args(["--max-filesize", &release.bytes.to_string(), "--output"])
       .arg(&archive),
-  )
+  ))
 }
 
 enum ReleaseDownload {
@@ -977,7 +1009,10 @@ enum ReleaseDownload {
 }
 
 fn download_release(stage: &Path, release: &Release) -> Result<(), UpdateError> {
-  let Ok(cores) = console_operating_system_linux::cpu::cores();
+  let Ok(cores) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::cpu::cores(),
+    &mut console_operating_system_linux::cpu::LocalTopology,
+  );
   let transfers = [ReleaseDownload::Bundle, ReleaseDownload::Checkout];
   let completed = for_each(cores, &transfers, |transfer| {
     let result = match transfer {
@@ -995,9 +1030,11 @@ fn download_release(stage: &Path, release: &Release) -> Result<(), UpdateError> 
 }
 
 fn fetch_checkout(checkout: &Path, tag: &str) -> Result<(), UpdateError> {
-  fs::create_dir(checkout)?;
+  LocalFiles::run(filesystem::create_directory(checkout))?;
   let Ok(mut initialize) = Program::Git.command();
-  checked(initialize.arg("-C").arg(checkout).args(["init", "--quiet"]))?;
+  LocalUpdates::run(checked(
+    initialize.arg("-C").arg(checkout).args(["init", "--quiet"]),
+  ))?;
   let tag_ref = format!("refs/tags/{tag}");
   git(
     checkout,
@@ -1021,8 +1058,8 @@ fn fetch_checkout(checkout: &Path, tag: &str) -> Result<(), UpdateError> {
 fn verify_bundle(stage: &Path, release: &Release) -> Result<(), UpdateError> {
   let archive = stage.join(STAGED_BUNDLE);
   let Ok(mut checksum) = Program::Sha256sum.command();
-  let digest = output(checksum.arg(&archive))?;
-  let file = fs::metadata(&archive)?;
+  let digest = LocalUpdates::run(output(checksum.arg(&archive)))?;
+  let file = LocalFiles::run(filesystem::metadata(&archive))?;
   let same = file.len() == release.bytes
     && digest.split_whitespace().next() == Some(release.digest.as_str());
 
@@ -1040,7 +1077,7 @@ fn verify_bundle(stage: &Path, release: &Release) -> Result<(), UpdateError> {
   let commit = git(&checkout, &["rev-parse", "HEAD"])?;
 
   match {
-    let unpacked_revision = fs::read_to_string(unpacked.join("revision"))?;
+    let unpacked_revision = LocalFiles::run(filesystem::read_text(unpacked.join("revision")))?;
 
     ::core::primitive::bool::then_some(unpacked_revision.trim() != commit, ())
   } {
@@ -1052,42 +1089,36 @@ fn verify_bundle(stage: &Path, release: &Release) -> Result<(), UpdateError> {
     ::core::option::Option::None => {}
   }
 
-  fs::create_dir(checkout.join("target"))?;
-  fs::rename(unpacked.join("bin"), checkout.join("target/release"))?;
+  LocalFiles::run(filesystem::create_directory(checkout.join("target")))?;
+  LocalFiles::run(filesystem::rename(
+    unpacked.join("bin"),
+    checkout.join("target/release"),
+  ))?;
   write(
     &checkout.join(MARK),
     &format!("{}\n{commit}\n", release.tag),
   )?;
-  fs::remove_file(archive)?;
-  fs::remove_dir_all(unpacked)?;
+  LocalFiles::run(filesystem::remove_file(archive))?;
+  LocalFiles::run(filesystem::remove_folder_tree(unpacked))?;
   Ok(())
 }
 
 fn unpack_bundle(stage: &Path) -> Result<PathBuf, UpdateError> {
   let archive = stage.join(STAGED_BUNDLE);
   let Ok(mut list) = Program::Tar.command();
-  let listing = output(list.arg("-tzf").arg(&archive))?;
-  let mut members = BTreeSet::new();
-
-  for entry in listing.lines() {
-    let member = BundleMember::parse(entry)?;
-    let unique = members.insert(member);
-
-    match bool::then_some(unique, ()) {
-      Some(()) => {}
-      None => {
-        return Err(UpdateError::from(format!(
-          "unexpected bundle member {entry:?}"
-        )));
-      }
-    }
-  }
+  list
+    .env("LC_ALL", "C")
+    .env_remove("TAR_OPTIONS")
+    .args(["--numeric-owner", "--quoting-style=escape", "-tvzf"])
+    .arg(&archive);
+  let listing = LocalUpdates::run(output(&mut list))?;
+  let members = bundle_members(&listing)?;
 
   let Ok(console) = InternalProgram::Console.name();
   let Ok(updater) = InternalProgram::Update.name();
-  let required = members.contains(&BundleMember("revision"))
-    && members.contains(&BundleMember(format!("bin/{console}").as_str()))
-    && members.contains(&BundleMember(format!("bin/{updater}").as_str()));
+  let required = members.contains_key(&BundleMember("revision"))
+    && members.contains_key(&BundleMember(format!("bin/{console}").as_str()))
+    && members.contains_key(&BundleMember(format!("bin/{updater}").as_str()));
 
   match bool::then_some(required, ()) {
     Some(()) => {}
@@ -1099,30 +1130,112 @@ fn unpack_bundle(stage: &Path) -> Result<PathBuf, UpdateError> {
   }
 
   let unpacked = stage.join("unpacked");
-  fs::create_dir(&unpacked)?;
-  let Ok(mut tar) = Program::Tar.command();
-  checked(
-    tar
-      .args(["--no-same-owner", "--no-same-permissions", "-xzf"])
-      .arg(&archive)
-      .arg("-C")
-      .arg(&unpacked),
-  )?;
+  LocalFiles::run(filesystem::create_directory(&unpacked))?;
+  LocalFiles::run(filesystem::create_directory(unpacked.join("bin")))?;
+  extract_bundle_members(&archive, &unpacked, &members)?;
 
-  for entry in members {
-    let regular = fs::symlink_metadata(unpacked.join(entry)).is_ok_and(|file| file.is_file());
+  Ok(unpacked)
+}
 
-    match bool::then_some(regular, ()) {
-      Some(()) => {}
-      None => {
-        return Err(UpdateError::from(
-          "the bundle contains an entry that is not a regular file",
-        ));
+fn bundle_members(listing: &str) -> Result<BTreeMap<BundleMember<'_>, u64>, UpdateError> {
+  let mut members = BTreeMap::new();
+  let mut total = 0_u64;
+
+  for line in listing.lines() {
+    let (member, size) = bundle_entry(line)?;
+    let count = u32::try_from(members.len())?;
+    total = total.saturating_add(size);
+
+    match (count.cmp(&MAX_BUNDLE_MEMBERS), total.cmp(&MAX_EXPANDED_BUNDLE_BYTES)) {
+      (std::cmp::Ordering::Less, std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => {}
+      (_, _) => return Err(UpdateError::from("the released bundle exceeds its extraction budget")),
+    }
+
+    match members.entry(member) {
+      Entry::Vacant(slot) => {
+        let _listed = slot.insert(size);
+      }
+      Entry::Occupied(_) => {
+        return Err(UpdateError::from(format!(
+          "duplicate released bundle member {:?}", member.0,
+        )));
       }
     }
   }
 
-  Ok(unpacked)
+  Ok(members)
+}
+
+fn bundle_entry(line: &str) -> Result<(BundleMember<'_>, u64), UpdateError> {
+  let mut fields = line.split_ascii_whitespace();
+  let header = [
+    fields.next(),
+    fields.next(),
+    fields.next(),
+    fields.next(),
+    fields.next(),
+    fields.next(),
+    fields.next(),
+  ];
+  let (path, size) = match header {
+    [Some(mode), Some(_owner), Some(size), Some(_date), Some(_time), Some(path), None] => {
+      match mode.as_bytes() {
+        [b'-', ..] => {}
+        _non_regular => {
+          return Err(UpdateError::from(format!("bundle member {path:?} is not a regular file")));
+        }
+      }
+
+      let bytes = size.parse::<u64>().map_err(|fault| format!("invalid size for bundle member {path:?}: {fault}"))?;
+
+      (path, bytes)
+    }
+    _invalid => {
+      return Err(UpdateError::from(
+        "the bundle directory contains an invalid entry",
+      ));
+    }
+  };
+  let member = BundleMember::parse(path)?;
+  let length = u32::try_from(path.len())?;
+
+  match length.cmp(&MAX_BUNDLE_NAME_BYTES) {
+    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => Ok((member, size)),
+    std::cmp::Ordering::Greater => Err(UpdateError::from("a bundle member name exceeds its length limit")),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit107_no_unconfined_archive_extraction",
+  expect(explicit107_no_unconfined_archive_extraction, reason = "the archive is in a root-private release stage and only checked regular members within the entry and expanded-byte budgets are extracted into its new directory")
+)]
+fn extract_bundle_members(
+  archive: &Path,
+  unpacked: &Path,
+  members: &BTreeMap<BundleMember<'_>, u64>,
+) -> Result<(), UpdateError> {
+  let Ok(mut tar) = Program::Tar.command();
+  LocalUpdates::run(checked(
+    tar
+      .env_remove("TAR_OPTIONS")
+      .args(["--no-same-owner", "--no-same-permissions", "--keep-old-files", "-xzf"])
+      .arg(archive)
+      .arg("-C")
+      .arg(unpacked)
+      .arg("--")
+      .args(members.keys().map(|member| member.0)),
+  ))?;
+
+  for (entry, expected) in members {
+    let file = LocalFiles::run(filesystem::link_metadata(unpacked.join(entry)))?;
+
+    match (rustix::fs::FileType::from_raw_mode(file.mode()), file.len().cmp(expected)) {
+      (rustix::fs::FileType::RegularFile, std::cmp::Ordering::Equal) => {}
+      (_, _) => return Err(UpdateError::from(format!("bundle member {:?} differs from its listing", entry.0))),
+    }
+  }
+
+  Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -1159,10 +1272,10 @@ fn slot_path(releases: &Path, slot: &str) -> Result<PathBuf, UpdateError> {
 }
 
 fn checkout_revision(root: &Path) -> Result<Option<String>, UpdateError> {
-  match fs::symlink_metadata(root) {
+  match LocalFiles::run(filesystem::link_metadata(root)) {
     Ok(metadata) => match metadata.is_dir().then_some(()) {
       Some(()) => {
-        let _repository = fs::metadata(root.join(".git"))
+        let _repository = LocalFiles::run(filesystem::metadata(root.join(".git")))
           .map_err(|fault| format!("{} is not a Console checkout: {fault}", root.display()))?;
         git(root, &["rev-parse", "--verify", "HEAD"]).map(Some)
       }
@@ -1335,7 +1448,7 @@ fn begin(live: &Path, releases: &Path, slot: &str) -> Result<(), UpdateError> {
 }
 
 fn prepare_configuration_directory(path: &Path) -> Result<(), UpdateError> {
-  match fs::create_dir(path) {
+  match LocalFiles::run(filesystem::create_directory(path)) {
     Ok(()) => {}
     Err(fault) => match (fault.kind() == ErrorKind::AlreadyExists).then_some(()) {
       Some(()) => {}
@@ -1343,7 +1456,7 @@ fn prepare_configuration_directory(path: &Path) -> Result<(), UpdateError> {
     },
   }
 
-  let metadata = fs::symlink_metadata(path)?;
+  let metadata = LocalFiles::run(filesystem::link_metadata(path))?;
   let writable_by_root = metadata.is_dir() && metadata.uid() == 0 && metadata.mode() & 0o022 == 0;
 
   match writable_by_root.then_some(()) {
@@ -1401,7 +1514,7 @@ fn switch_effect(
     SwitchEffect::Verify => {
       let Ok(console) = InternalProgram::Console.path();
       Ok(Report::Verified(desktop_command().and_then(
-        |mut command| checked(command.args([console, "health"])),
+        |mut command| LocalUpdates::run(checked(command.args([console, "health"]))),
       )))
     }
     SwitchEffect::ReadLiveRevision => {
@@ -1469,7 +1582,7 @@ fn finalize_switch(
           None
         }
       };
-      fs::remove_file(releases.join(PENDING))?;
+      LocalFiles::run(filesystem::remove_file(releases.join(PENDING)))?;
 
       match retire.filter(|saved| saved.trim() != change.slot) {
         Some(saved) => {
@@ -1480,9 +1593,9 @@ fn finalize_switch(
 
       println!("Console release {} is active.", change.after);
     }
-    Finalize::Restored => fs::remove_file(releases.join(PENDING))?,
+    Finalize::Restored => LocalFiles::run(filesystem::remove_file(releases.join(PENDING)))?,
     Finalize::FailedActivation => {
-      fs::remove_file(releases.join(PENDING))?;
+      LocalFiles::run(filesystem::remove_file(releases.join(PENDING)))?;
       let previous = optional(&releases.join(PREVIOUS))?;
 
       match ::core::primitive::bool::then_some(
@@ -1493,7 +1606,7 @@ fn finalize_switch(
       ) {
         Some(()) => {
           let tree = other.parent().ok_or("invalid release path")?;
-          fs::remove_dir_all(tree)?;
+          LocalFiles::run(filesystem::remove_folder_tree(tree))?;
         }
         None => {}
       }
@@ -1510,7 +1623,7 @@ fn retire_release(releases: &Path, slot: &str) -> Result<(), UpdateError> {
   match known {
     Some(_) => {
       let tree = retired.parent().ok_or("invalid retired release path")?;
-      fs::remove_dir_all(tree)?;
+      LocalFiles::run(filesystem::remove_folder_tree(tree))?;
     }
     None => {}
   }
@@ -1600,7 +1713,7 @@ fn activate(live: &Path, other: &Path, revisions: Revisions<'_>) -> Result<(), U
     Activation::Resume => {}
   }
 
-  checked(&mut apply)?;
+  LocalUpdates::run(checked(&mut apply))?;
   let activated = git(live, &["rev-parse", "HEAD"])?;
 
   match ::core::primitive::bool::then_some(activated != revisions.wanted, ()) {
@@ -1637,7 +1750,7 @@ fn desktop_command() -> Result<Command, UpdateError> {
 
 fn desktop_account() -> Result<String, UpdateError> {
   let Ok(mut getent) = Program::Getent.command();
-  output(getent.args(["passwd", "1000"]))
+  LocalUpdates::run(output(getent.args(["passwd", "1000"])))
 }
 
 fn marker(root: &Path) -> Result<Option<(String, String)>, UpdateError> {
@@ -1666,7 +1779,7 @@ fn marker(root: &Path) -> Result<Option<(String, String)>, UpdateError> {
 }
 
 fn optional(path: &Path) -> Result<Option<String>, UpdateError> {
-  match fs::read_to_string(path) {
+  match LocalFiles::run(filesystem::read_text(path)) {
     Ok(text) => Ok(Some(text)),
     Err(fault) => match bool::then_some(fault.kind() == ErrorKind::NotFound, ()) {
       Some(()) => Ok(None),
@@ -1676,23 +1789,24 @@ fn optional(path: &Path) -> Result<Option<String>, UpdateError> {
 }
 
 fn write(path: &Path, text: &str) -> Result<(), UpdateError> {
-  console_core_atomic_writes::whole(path, text.as_bytes()).map_err(Into::into)
+  LocalFiles::run(console_core_atomic_writes::whole(path, text.as_bytes())).map_err(Into::into)
 }
 
 fn git(root: &Path, arguments: &[&str]) -> Result<String, UpdateError> {
   let Ok(mut command) = Program::Git.command();
-  output(
+  LocalUpdates::run(output(
     command
       .env("GIT_TERMINAL_PROMPT", "0")
       .arg("-C")
       .arg(root)
       .args(arguments),
-  )
+  ))
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::fs;
 
   const TAG: &str = "console-v0.2.0";
   const DIGEST: &str = "aaaaaaaabbbbbbbbccccccccddddddddeeeeeeeeffffffff0000000011111111";
@@ -1909,7 +2023,9 @@ mod tests {
 
   #[test]
   fn an_old_install_record_compares_with_console_releases() -> Result<(), UpdateError> {
-    let checkout = console_core_temporary_directories::private("console-update-record")?;
+    let checkout = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("console-update-record"),
+    )?;
     fs::create_dir(checkout.join(".git"))?;
     let tag = "legion-go-v0.1.7";
     let commit = "0123456789abcdef0123456789abcdef01234567";
@@ -1940,6 +2056,28 @@ mod tests {
   }
 
   #[test]
+  fn a_release_rejects_link_entries_and_excess_expansion() -> Result<(), UpdateError> {
+    let regular = "-rwxr-xr-x 0/0 4 2026-01-01 00:01 bin/console";
+    let valid = format!("{regular}\n-rw-r--r-- 0/0 40 2026-01-01 00:01 revision");
+    let members = bundle_members(&valid)?;
+    assert_eq!(members.get(&BundleMember("bin/console")), Some(&4));
+
+    let duplicate = format!("{regular}\n{regular}");
+    let oversized = MAX_EXPANDED_BUNDLE_BYTES.saturating_add(1);
+    let large = format!("-rw-r--r-- 0/0 {oversized} 2026-01-01 00:01 revision");
+
+    for rejected in [
+      "lrwxrwxrwx 0/0 0 2026-01-01 00:01 bin/console -> /outside",
+      &duplicate,
+      &large,
+    ] {
+      assert!(matches!(bundle_members(rejected), Err(fault) if !fault.to_string().is_empty()));
+    }
+
+    Ok(())
+  }
+
+  #[test]
   fn a_background_check_leaves_an_interrupted_install_for_the_user() -> Result<(), UpdateError> {
     check(
       Path::new("/unused-checkout"),
@@ -1950,7 +2088,9 @@ mod tests {
 
   #[test]
   fn an_update_notice_is_remembered_only_after_delivery() -> Result<(), UpdateError> {
-    let releases = console_core_temporary_directories::private("console-update-notice")?;
+    let releases = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("console-update-notice"),
+    )?;
     let tag = "console-v1.2.3";
     let noticed = releases.join(NOTICED);
 

@@ -30,8 +30,11 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 const APART: f64 = 35.0;
 
+#[cfg(test)]
 fn spent() -> Result<BTreeMap<String, String>, Failure> {
-  let held = std::fs::read_to_string(Path::new(ROOT).join("files").join(SPENT))?;
+  let held = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(Path::new(ROOT).join("files").join(SPENT)),
+  )?;
   let Ok(palette) = read(&held);
 
   assert!(!palette.is_empty(), "no colors in files/{SPENT}");

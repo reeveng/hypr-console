@@ -14,6 +14,7 @@
 //! Once per thing, ever. What is made goes into the store every desktop shares,
 //! so the second visit to a folder is the listing and the pictures together.
 
+use console_core_atomic_writes::LocalFiles;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -23,6 +24,7 @@ use console_content_types::Table;
 use console_core_arguments::{Command, Operands, ValidationError, read};
 use console_core_never::Never;
 use console_core_places::Base;
+use console_core_places::LocalPlaces;
 
 const FOLDER: [&str; 1] = ["FOLDER"];
 
@@ -51,7 +53,7 @@ fn main() -> ExitCode {
 }
 
 fn make(folder: &str) -> Result<(), Never> {
-  let Ok(cache) = Base::Cache.user();
+  let Ok(cache) = LocalPlaces::run(Base::Cache.user());
 
   let cache_3 = match cache {
     Some(cache_2) => cache_2,
@@ -64,7 +66,9 @@ fn make(folder: &str) -> Result<(), Never> {
 
   let Ok(store) = thumbnails::store(&cache_3);
 
-  match std::fs::create_dir_all(&store) {
+  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    &store,
+  )) {
     Ok(()) => {}
     Err(fault) => {
       eprintln!(
@@ -78,7 +82,10 @@ fn make(folder: &str) -> Result<(), Never> {
 
   let Ok(wanting) = wanting(Path::new(&folder), &store);
 
-  let Ok(cores) = console_operating_system_linux::cpu::cores();
+  let Ok(cores) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::cpu::cores(),
+    &mut console_operating_system_linux::cpu::LocalTopology,
+  );
   let every = console_concurrency::for_each(cores, &wanting, |(thing, kind)| {
     make_thumbnail(thing, kind, &store)
   });
@@ -92,7 +99,7 @@ fn make(folder: &str) -> Result<(), Never> {
 }
 
 fn wanting(folder: &Path, store: &Path) -> Result<Vec<(PathBuf, String)>, Never> {
-  let kinds = match Table::here() {
+  let kinds = match LocalFiles::run(Table::here()) {
     Ok(kinds) => kinds,
     Err(why) => {
       eprintln!("files-thumbnails: nothing says what a file is: {why}");
@@ -101,7 +108,9 @@ fn wanting(folder: &Path, store: &Path) -> Result<Vec<(PathBuf, String)>, Never>
     }
   };
 
-  let children = match std::fs::read_dir(folder) {
+  let children = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(folder),
+  ) {
     Ok(children) => children,
     Err(_nothing_to_walk) => return Ok(Vec::new()),
   };
@@ -165,7 +174,7 @@ fn make_thumbnail(thing: &Path, kind: &str, store: &Path) -> Result<(), Never> {
     }
   };
 
-  match console_core_atomic_writes::whole(&kept_3, &png) {
+  match LocalFiles::run(console_core_atomic_writes::whole(&kept_3, &png)) {
     Ok(()) => {}
     Err(fault) => eprintln!(
       "files-thumbnails: {}: writing the picture: {fault}",

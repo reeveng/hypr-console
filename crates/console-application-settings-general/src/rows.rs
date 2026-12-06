@@ -7,7 +7,7 @@ use console_application_settings_controls::rows::{
 use console_application_settings_controls::words::Word;
 use console_core_external_programs::Program;
 use console_core_internal_programs::InternalProgram;
-use console_core_localization::text;
+use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
 use console_default_applications::clock::{self, Clock};
 use console_default_applications::engines;
@@ -34,7 +34,7 @@ pub fn search_rows(engine: &str, back: impl Chosen) -> Result<Vec<Row>, Never> {
     let Ok(telling) = set_engine_command(key);
     let Ok(tells) = Task::of(telling);
     let Ok(chooses) = Handler::and_stay(move |showing| {
-      let Ok(()) = engines::choose(key);
+      let Ok(()) = engines::LocalDefaults::run(engines::choose(key));
 
       showing.run(tells.clone());
       back_2(showing);
@@ -73,7 +73,7 @@ pub fn region_rows(
   back: impl Chosen,
   opening: impl Fn(u32, &str) -> Result<Handler, Never>,
 ) -> Result<Vec<Row>, Never> {
-  let Ok(where_) = text(&Word::TimeZone);
+  let Ok(where_) = LocalLocale::run(text(&Word::TimeZone));
   let Ok(mut rows) = leading(&where_, back);
 
   let Ok(first) = console_core_number_conversion::fitted::<_, u32>(rows.len());
@@ -133,7 +133,7 @@ pub fn zone_rows(
 
 pub fn clock_rows(now: Clock, back: impl Chosen) -> Result<Vec<Row>, Never> {
   let leaving = back.clone();
-  let Ok(the_clock) = text(&Word::TimeFormat);
+  let Ok(the_clock) = LocalLocale::run(text(&Word::TimeFormat));
   let Ok(mut rows) = leading(&the_clock, leaving);
 
   for reading in clock::EVERY {
@@ -144,7 +144,7 @@ pub fn clock_rows(now: Clock, back: impl Chosen) -> Result<Vec<Row>, Never> {
     let Ok(says) = reading.says();
     let leaving_2 = back.clone();
     let Ok(chooses) = Handler::and_stay(move |showing| {
-      let Ok(()) = clock::choose(reading);
+      let Ok(()) = clock::LocalDefaults::run(clock::choose(reading));
 
       leaving_2(showing);
     });
@@ -157,7 +157,7 @@ pub fn clock_rows(now: Clock, back: impl Chosen) -> Result<Vec<Row>, Never> {
 }
 
 pub fn called_row(name: &str) -> Result<Row, Never> {
-  let Ok(says) = text(&Word::Name);
+  let Ok(says) = LocalLocale::run(text(&Word::Name));
   let asking = says.clone();
   let Ok(asks) = Handler::and_stay(move |showing| {
     let Ok(respond) = answer(move |showing_2, word| {
@@ -173,11 +173,12 @@ pub fn called_row(name: &str) -> Result<Row, Never> {
           showing_2.run(names);
         }
         Allowed::No => {
-          let Ok(()) = console_notifications::notify(
-            console_notifications::Application("Settings"),
-            NOT_A_NAME,
-            None,
-          );
+          let Ok(()) =
+            console_notifications::LocalNotifications::run(console_notifications::notify(
+              console_notifications::Application("Settings"),
+              NOT_A_NAME,
+              None,
+            ));
         }
       }
     });

@@ -1,6 +1,6 @@
 //! The [DSIG](https://learn.microsoft.com/en-us/typography/opentype/spec/dsig) table
 
-include!("../../generated/generated_dsig.rs");
+include!("../../../../generated/console-core-font-reading/generated_dsig.rs");
 
 impl SignatureRecord {
   pub fn signature_block<'a>(
@@ -19,9 +19,9 @@ impl SignatureRecord {
 
         let Ok(length) = self.length();
 
-        match ::core::primitive::bool::then_some(length == actual_len, ()) {
-          ::core::option::Option::Some(()) => Ok(signature),
-          ::core::option::Option::None => {
+        match ::core::cmp::Ord::cmp(&::core::convert::identity(length), &::core::convert::identity(actual_len)) {
+          ::core::cmp::Ordering::Equal => Ok(signature),
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
             Err(ReadError::MalformedData("ambiguous DSIG signature length"))
           }
         }

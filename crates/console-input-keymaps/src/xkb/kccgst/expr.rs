@@ -1099,9 +1099,9 @@ fn eval_radio_group_or_0(
 ) -> Result<Spanned<Option<RadioGroup>>, Spanned<EvalError>> {
   let res = eval_u32_str_prefix(interner, expr, RADIO_GROUP_PREFIXES, RADIO_GROUP_FAULTS)?;
 
-  match ::core::primitive::bool::then_some(res.val == 0, ()) {
-    ::core::option::Option::Some(()) => Ok(None.spanned2(res.span)),
-    ::core::option::Option::None => {
+  match res.val {
+    0 => Ok(None.spanned2(res.span)),
+    _ => {
       let Ok(radio_group) = RadioGroup::new(res.val);
       radio_group
         .map(Some)

@@ -28,6 +28,13 @@
 //! Writing is the same two things the other way round, and `writing` says how
 //! a code is chosen when nobody has handed one over.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::{vec, vec::Vec};
+
 mod writing;
 
 pub use crate::writing::{BitWriter, Codebook, Field};
@@ -50,24 +57,24 @@ const SYMBOLS: u32 = 65_536;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PastTheEnd;
 
-impl std::fmt::Display for PastTheEnd {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for PastTheEnd {
+  fn fmt(&self, to: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     write!(to, "the bits ran out before what they hold did")
   }
 }
 
-impl std::error::Error for PastTheEnd {}
+impl core::error::Error for PastTheEnd {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TooLong;
 
-impl std::fmt::Display for TooLong {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for TooLong {
+  fn fmt(&self, to: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     write!(to, "these are more bytes than a stream is counted in")
   }
 }
 
-impl std::error::Error for TooLong {}
+impl core::error::Error for TooLong {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodeError {
@@ -79,8 +86,8 @@ pub enum CodeError {
   TooManySymbols,
 }
 
-impl std::fmt::Display for CodeError {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for CodeError {
+  fn fmt(&self, to: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     match self {
       CodeError::Oversubscribed => write!(to, "these lengths ask for more codes than there are"),
       CodeError::Incomplete => write!(to, "these lengths leave strings of bits that are no code"),
@@ -95,7 +102,7 @@ impl std::fmt::Display for CodeError {
   }
 }
 
-impl std::error::Error for CodeError {}
+impl core::error::Error for CodeError {}
 
 pub struct Bits<'a> {
   bytes: &'a [u8],
@@ -442,7 +449,7 @@ fn quick(lengths: &[u8], counted: (&[u16; 16], u32)) -> Result<Vec<Quick>, Never
   let (count, looked) = counted;
   let mut first = [0u32; 16];
   let mut code = 0u32;
-  let shorter = std::iter::once(0u16).chain(count.iter().skip(1).copied());
+  let shorter = core::iter::once(0u16).chain(count.iter().skip(1).copied());
 
   for (slot, counted_2) in first.iter_mut().skip(1).zip(shorter) {
     code = code.saturating_add(u32::from(counted_2)).wrapping_shl(1);
@@ -485,6 +492,7 @@ fn spread(quick: &mut [Quick], code: u32, coded: (u8, u16)) -> Result<(), Never>
 #[cfg(test)]
 mod tests {
   use super::*;
+  use alloc::boxed::Box;
 
   #[test]
   fn fields_are_taken_from_the_low_end_of_each_byte() -> Result<(), TooLong> {
@@ -520,7 +528,7 @@ mod tests {
   }
 
   #[test]
-  fn a_complete_code_of_one_symbol_is_read_in_no_bits() -> Result<(), Box<dyn std::error::Error>>
+  fn a_complete_code_of_one_symbol_is_read_in_no_bits() -> Result<(), Box<dyn core::error::Error>>
   {
     let mut bits = Bits::new(&[0xFF])?;
     let only = Code::complete(&[0, 0, 3, 0])?;
@@ -556,7 +564,7 @@ mod tests {
   }
 
   #[test]
-  fn the_largest_symbol_can_be_the_only_code() -> Result<(), Box<dyn std::error::Error>> {
+  fn the_largest_symbol_can_be_the_only_code() -> Result<(), Box<dyn core::error::Error>> {
     let mut lengths = vec![0u8; 65_536];
     let last = lengths.last_mut().ok_or(CodeError::Unused)?;
 
@@ -575,7 +583,7 @@ mod tests {
   }
 
   #[test]
-  fn the_longest_code_can_use_every_string_of_bits() -> Result<(), Box<dyn std::error::Error>> {
+  fn the_longest_code_can_use_every_string_of_bits() -> Result<(), Box<dyn core::error::Error>> {
     let lengths = vec![15u8; 32_768];
     let code = Code::complete(&lengths)?;
 
@@ -591,7 +599,7 @@ mod tests {
   }
 
   #[test]
-  fn codes_longer_than_the_table_are_counted_out() -> Result<(), Box<dyn std::error::Error>> {
+  fn codes_longer_than_the_table_are_counted_out() -> Result<(), Box<dyn core::error::Error>> {
     let lengths = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 15];
     let code = Code::complete(&lengths)?;
     let longest_but_one = [0xFF, 0xBF];

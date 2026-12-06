@@ -22,9 +22,9 @@ enum Rounding {
 
 impl From<bool> for Rounding {
   fn from(round_up: bool) -> Self {
-    match bool::then_some(round_up, ()) {
-      Some(()) => Self::Increment,
-      None => Self::Retain,
+    match round_up {
+      true => Self::Increment,
+      false => Self::Retain,
     }
   }
 }

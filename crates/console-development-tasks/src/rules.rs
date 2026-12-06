@@ -38,9 +38,9 @@ pub fn libraries(metadata: &str) -> Result<Vec<String>, LibrariesFault> {
   names.sort();
   names.dedup();
 
-  match ::core::primitive::bool::then_some(names.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Err(LibrariesFault::NoRules),
-    ::core::option::Option::None => Ok(names),
+  match names.len() {
+    0 => Err(LibrariesFault::NoRules),
+    1.. => Ok(names),
   }
 }
 

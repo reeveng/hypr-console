@@ -13,6 +13,9 @@
 //! closes. Closing waits for the drawing thread before calling its finalizer.
 //! A surface that outlives the close deadline keeps its finalizer uncalled.
 
+use console_operating_system_linux::Effect;
+use console_operating_system_linux::unix_stream::{self, Connector, Listeners, LocalSocket};
+use console_response_times::LocalTiming;
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -21,11 +24,11 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
+use console_concurrency::{HostWorkers, Worker, WorkerState, Workers};
 use console_core_arguments::{Command, Operands};
 use console_core_bounded_reads::{Line, LineEnding, LinePart, ReadError};
 use console_core_internal_programs::InternalProgram;
@@ -124,7 +127,7 @@ pub const PANELS: &[Panel] = &[
   Panel {
     who: console_application_calculator::WHO,
     command: console_application_calculator::COMMAND,
-    card: calculator_card,
+    card: console_application_calculator::linux::card,
     door: console_application_calculator::door,
     program: InternalProgram::Calculator,
   },
@@ -151,29 +154,6 @@ pub const PANELS: &[Panel] = &[
   },
 ];
 
-fn calculator_card(_asked: &[String]) -> Result<Card, Never> {
-  use console_application_calculator::configuration::{
-    self, APPLICATION, Format, RECORD, Request,
-  };
-
-  use console_operating_system_linux::configuration::{RecordLocation, for_user};
-
-  let stored = for_user(RecordLocation {
-    application: APPLICATION,
-    record: RECORD,
-  })
-  .and_then(|mut file| configuration::run(&mut file, Request::Open));
-  let format = match stored {
-    Ok(format) => format,
-    Err(fault) => {
-      console_core_logging::warn!("Calculator could not load its number format: {fault}");
-      Format::default()
-    }
-  };
-
-  console_application_calculator::card_with_format(format)
-}
-
 pub fn one(who: &str) -> Result<Option<&'static Panel>, Never> {
   Ok(PANELS.iter().find(|panel| panel.who == who))
 }
@@ -181,7 +161,7 @@ pub fn one(who: &str) -> Result<Option<&'static Panel>, Never> {
 struct Up {
   who: String,
   shut: surface::Close,
-  thread: thread::JoinHandle<Result<(), Never>>,
+  drawing: Worker,
   owner: Owner,
   while_it_is_up: OwnedFd,
   done: Option<Finalizer>,
@@ -265,14 +245,20 @@ impl PanelResources {
 
   fn remember(&self, open: Option<&LeftOpen>) -> Result<(), Never> {
     match self.journal.as_ref() {
-      Some(journal) => journal.remember(open),
-      None => left_open::remember_directly(open, || {}),
+      Some(journal) => left_open::LocalNotes::run(journal.remember(open)),
+      None => left_open::LocalNotes::run(left_open::remember_directly(open, || {})),
     }
   }
 }
 
-pub fn serve() -> Result<(), Never> {
-  let Ok(where_) = handoff::where_();
+#[must_use]
+pub fn serve<Dependency: Connector + Listeners>()
+-> impl console_operating_system_linux::Effect<(), Never, Dependency> {
+  |sockets: &mut Dependency| serve_with(sockets)
+}
+
+fn serve_with(sockets: &mut (impl Connector + Listeners)) -> Result<(), Never> {
+  let Ok(where_) = handoff::LocalPlaces::run(handoff::where_());
 
   let at = match where_ {
     Some(at) => at,
@@ -283,7 +269,7 @@ pub fn serve() -> Result<(), Never> {
     }
   };
 
-  match no_one_is_there(&at) {
+  match no_one_is_there(&at, sockets) {
     Ok(Free::Occupied) => {
       console_core_logging::info!("{} is answering already", at.display());
 
@@ -297,7 +283,7 @@ pub fn serve() -> Result<(), Never> {
     }
   }
 
-  let listening = match UnixListener::bind(&at) {
+  let listening = match unix_stream::bind(&at).run(sockets) {
     Ok(listening) => listening,
     Err(fault) => {
       console_core_logging::warn!("{}: {fault}", at.display());
@@ -306,7 +292,7 @@ pub fn serve() -> Result<(), Never> {
     }
   };
 
-  match listening.set_nonblocking(true) {
+  match unix_stream::listener_mode(&listening, unix_stream::Mode::Nonblocking).run(sockets) {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!("the panel listener could not be made nonblocking: {fault}");
@@ -325,8 +311,8 @@ pub fn serve() -> Result<(), Never> {
       return clean_socket(&at);
     }
   };
-  let Ok(fonts) = surface::prepare_fonts();
-  let record_worker = match Journal::start() {
+  let Ok(fonts) = surface::LocalFontEnvironment::run(surface::prepare_fonts());
+  let record_worker = match left_open::LocalNotes::run(Journal::start()) {
     Ok(journal) => Some(journal),
     Err(fault) => {
       console_core_logging::warn!(
@@ -340,7 +326,11 @@ pub fn serve() -> Result<(), Never> {
     fonts,
     journal: record_worker,
     prepared: VecDeque::new(),
-    connection: match connection::Spare::start() {
+    connection: match console_concurrency::HostWorkers::run(connection::Spare::start(|| {
+      use console_panel_user_interface::surface::Connected;
+
+      Connected::run(Connected::open())
+    })) {
       Ok(spare) => Some(spare),
       Err(fault) => {
         console_core_logging::warn!("could not start the spare panel connection: {fault}");
@@ -349,14 +339,14 @@ pub fn serve() -> Result<(), Never> {
       }
     },
   };
-  let Ok(resident) = listen_for_resident();
+  let Ok(resident) = listen_for_resident(sockets);
 
   console_core_logging::info!("holding the panels, listening at {}", at.display());
 
   let Ok(()) = put_back();
   let held_until_stopped = console_core_iteration::iterate(
-    (None::<Up>, &mut resources, VecDeque::new()),
-    |(mut up, held_resources, mut pending)| {
+    (None::<Up>, &mut resources, VecDeque::new(), sockets),
+    |(mut up, held_resources, mut pending, sockets_2)| {
       let held = up.as_ref().map(|up_2| {
         let Ok(reader) = up_2.owner.reader();
 
@@ -380,11 +370,11 @@ pub fn serve() -> Result<(), Never> {
           return Ok(Step::Halt(()));
         }
         PanelRequest::ForAPanel => {
-          let Ok(()) = accept_pending(&mut pending, &listening);
+          let Ok(()) = accept_pending(&mut pending, &listening, sockets_2);
         }
         PanelRequest::FromResident => match resident.as_ref() {
           Some((_, socket)) => {
-            let Ok(()) = accept_pending(&mut pending, socket);
+            let Ok(()) = accept_pending(&mut pending, socket, sockets_2);
           }
           None => {}
         },
@@ -408,7 +398,7 @@ pub fn serve() -> Result<(), Never> {
         PanelRequest::None => {}
       }
 
-      Ok(Step::Again((up, held_resources, pending)))
+      Ok(Step::Again((up, held_resources, pending, sockets_2)))
     },
   );
 
@@ -433,19 +423,22 @@ pub fn serve() -> Result<(), Never> {
     None => {}
   }
 
-  kept.scope.close()
+  console_actor::HostWorkers::run(kept.scope.close())
 }
 
-fn listen_for_resident() -> Result<Option<(std::path::PathBuf, UnixListener)>, Never> {
-  let Ok(address) = handoff::resident_where();
+fn listen_for_resident(
+  sockets: &mut (impl Connector + Listeners),
+) -> Result<Option<(std::path::PathBuf, UnixListener)>, Never> {
+  let Ok(address) = handoff::LocalPlaces::run(handoff::resident_where());
   let at = match address {
     Some(at) => at,
     None => return Ok(None),
   };
-  let listening = no_one_is_there(&at).and_then(|free| match free {
-    Free::Yes => UnixListener::bind(&at),
-    Free::Occupied => Err(io::Error::from(io::ErrorKind::AddrInUse)),
-  });
+  let listening = match no_one_is_there(&at, sockets) {
+    Ok(Free::Yes) => unix_stream::bind(&at).run(sockets),
+    Ok(Free::Occupied) => Err(io::Error::from(io::ErrorKind::AddrInUse)),
+    Err(fault) => Err(fault),
+  };
   let listener = match listening {
     Ok(listener) => listener,
     Err(fault) => {
@@ -455,19 +448,21 @@ fn listen_for_resident() -> Result<Option<(std::path::PathBuf, UnixListener)>, N
     }
   };
 
-  Ok(match listener.set_nonblocking(true) {
-    Ok(()) => Some((at, listener)),
-    Err(fault) => {
-      console_core_logging::warn!("making the resident panel socket nonblocking: {fault}");
-      let Ok(()) = clean_socket(&at);
+  Ok(
+    match unix_stream::listener_mode(&listener, unix_stream::Mode::Nonblocking).run(sockets) {
+      Ok(()) => Some((at, listener)),
+      Err(fault) => {
+        console_core_logging::warn!("making the resident panel socket nonblocking: {fault}");
+        let Ok(()) = clean_socket(&at);
 
-      None
-    }
-  })
+        None
+      }
+    },
+  )
 }
 
 fn put_back() -> Result<(), Never> {
-  let Ok(left) = console_panel_user_interface::left_open::load();
+  let Ok(left) = left_open::LocalNotes::run(console_panel_user_interface::left_open::load());
 
   let left_3 = match left {
     Some(left_2) => left_2,
@@ -477,9 +472,10 @@ fn put_back() -> Result<(), Never> {
   let Ok(known) = one(&left_3.who);
 
   match known {
-    Some(known_2) => {
-      console_panel_user_interface::left_open::started(known_2.program, left_3.arguments)
-    }
+    Some(known_2) => left_open::run_launch(console_panel_user_interface::left_open::started(
+      known_2.program,
+      left_3.arguments,
+    )),
     None => {
       console_core_logging::warn!("{:?} was left open and nothing here draws it", left_3.who);
 
@@ -643,8 +639,8 @@ enum Free {
   Occupied,
 }
 
-fn no_one_is_there(at: &Path) -> io::Result<Free> {
-  match console_operating_system_linux::unix_stream::connect(at) {
+fn no_one_is_there(at: &Path, sockets: &mut impl Connector) -> io::Result<Free> {
+  match unix_stream::connect(at).run(sockets) {
     Ok(_answered) => Ok(Free::Occupied),
     Err(fault) => match (
       fault.kind() == io::ErrorKind::NotFound,
@@ -706,6 +702,7 @@ fn clean_socket(at: &Path) -> Result<(), Never> {
 fn accept_pending(
   pending: &mut VecDeque<Incoming>,
   listening: &UnixListener,
+  sockets: &mut impl Listeners,
 ) -> Result<(), Never> {
   for _ in 0..ACCEPTS_PER_TURN {
     let Ok(count) = fixed_index(pending.len());
@@ -716,7 +713,7 @@ fn accept_pending(
       Some(expires) => expires,
       None => break,
     };
-    let asking = match listening.accept() {
+    let asking = match unix_stream::accept(listening).run(sockets) {
       Ok((asking, _address)) => asking,
       Err(fault) => match (
         fault.kind() == io::ErrorKind::WouldBlock,
@@ -798,19 +795,21 @@ enum Frame {
 }
 
 fn incoming_frame(reader: &mut impl BufRead, frame: &mut Line) -> Result<Frame, Never> {
-  Ok(match frame.read_part(reader) {
-    Ok(LinePart::Complete) => Frame::Ready,
-    Ok(LinePart::Partial) => Frame::Waiting,
-    Ok(LinePart::End) => Frame::Closed,
-    Err(ReadError::Io(fault)) => match (fault.kind() == io::ErrorKind::WouldBlock
-      || fault.kind() == io::ErrorKind::Interrupted)
-      .then_some(())
-    {
-      Some(()) => Frame::Waiting,
-      None => Frame::Closed,
+  Ok(
+    match console_core_bounded_reads::Effect::run(frame.read_part(), reader) {
+      Ok(LinePart::Complete) => Frame::Ready,
+      Ok(LinePart::Partial) => Frame::Waiting,
+      Ok(LinePart::End) => Frame::Closed,
+      Err(ReadError::Io(fault)) => match (fault.kind() == io::ErrorKind::WouldBlock
+        || fault.kind() == io::ErrorKind::Interrupted)
+        .then_some(())
+      {
+        Some(()) => Frame::Waiting,
+        None => Frame::Closed,
+      },
+      Err(ReadError::TooLong { .. } | ReadError::NotUtf8(_)) => Frame::Closed,
     },
-    Err(ReadError::TooLong { .. } | ReadError::NotUtf8(_)) => Frame::Closed,
-  })
+  )
 }
 
 fn stand_in(
@@ -880,11 +879,11 @@ fn resident(
   };
   let lease = match offered {
     Ok(Some(lease)) => lease,
-    Ok(None) => return left_open::started(panel.program, asked.arguments),
+    Ok(None) => return left_open::run_launch(left_open::started(panel.program, asked.arguments)),
     Err(fault) => {
       console_core_logging::warn!("the resident picker could not take the screen: {fault}");
 
-      return left_open::started(panel.program, asked.arguments);
+      return left_open::run_launch(left_open::started(panel.program, asked.arguments));
     }
   };
 
@@ -946,7 +945,7 @@ fn put_up(
     None => None,
   };
   let (remember, prepared) = mpsc::sync_channel(1);
-  let Ok((shut, surface_thread)) = surface::run(
+  let started = HostWorkers::run(surface::run(
     &asked.who,
     (build, resources.tasks.clone()),
     column,
@@ -962,14 +961,23 @@ fn put_up(
       },
     },
     asked.tells,
-  );
+  ));
+  let (shut, drawing) = match started {
+    Ok(launched) => launched,
+    Err(fault) => {
+      console_core_logging::warn!("starting the {} surface: {fault}", asked.who);
+      let Ok(()) = done();
+
+      return owner.report(Progress::Failed);
+    }
+  };
 
   let Ok(clock) = console_waiting::clock::LiveClock::started();
   let presented = wait_for_drawing(&drawn, &clock, picker::COMING);
   let mut incoming = Up {
     who: asked.who.clone(),
     shut,
-    thread: surface_thread,
+    drawing,
     owner,
     while_it_is_up,
     done: Some(done),
@@ -1004,7 +1012,7 @@ fn put_up(
       let Ok(()) = finish(incoming, Finish::Unpresented(fault));
 
       match recover {
-        Some(program) => left_open::started(program, asked.arguments),
+        Some(program) => left_open::run_launch(left_open::started(program, asked.arguments)),
         None => Ok(()),
       }
     }
@@ -1139,26 +1147,30 @@ enum Finish {
 }
 
 fn finish(up: Up, finished: Finish) -> Result<(), Never> {
-  let Ok(mut closing) = console_response_times::Waiting::here(console_response_times::Wait {
-    who: &up.who,
-    what: "closing",
-  });
+  let Ok(mut closing) = LocalTiming::run(console_response_times::Waiting::here(
+    console_response_times::Wait {
+      who: &up.who,
+      what: "closing",
+    },
+  ));
   let Ok(()) = up.shut.shut();
   let Up {
     who,
     shut: _,
-    thread,
+    drawing,
     mut owner,
     while_it_is_up: _,
     done,
   } = up;
   let Ok(patience) = Schedule::asking_every(CLOSE_PATIENCE, CLOSE_CHECK);
-  let Ok(stopped) = until(patience, || {
-    Ok(match bool::then_some(thread.is_finished(), ()) {
-      Some(()) => Ready::Yes,
-      None => Ready::NotYet,
+  let Ok(stopped) = console_waiting::clock::LiveClock::run(until(patience, || {
+    let Ok(state) = drawing.state();
+
+    Ok(match state {
+      WorkerState::Finished => Ready::Yes,
+      WorkerState::Pending => Ready::NotYet,
     })
-  });
+  }));
 
   match stopped {
     Outcome::Happened => {}
@@ -1172,21 +1184,14 @@ fn finish(up: Up, finished: Finish) -> Result<(), Never> {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the bounded wait immediately above verified that the surface worker has finished"
-    )
-  )]
-  let joined = thread.join();
+  let joined = HostWorkers.join(drawing);
 
   match joined {
-    Ok(Ok(())) => {}
+    Ok(()) => {}
     Err(_worker_panicked) => console_core_logging::warn!("the {who} surface worker panicked"),
   }
 
-  let Ok(()) = closing.mark("drawing");
+  let Ok(()) = LocalTiming::run(closing.mark("drawing"));
 
   match done {
     Some(done_2) => {
@@ -1195,9 +1200,9 @@ fn finish(up: Up, finished: Finish) -> Result<(), Never> {
     None => {}
   }
 
-  let Ok(()) = closing.mark("finishing");
+  let Ok(()) = LocalTiming::run(closing.mark("finishing"));
 
-  let Ok(()) = closing.finish();
+  let Ok(()) = LocalTiming::run(closing.finish());
 
   match finished {
     Finish::Presented => owner.report(Progress::Gone),
@@ -1258,7 +1263,7 @@ pub fn asked_for(arguments: &[String]) -> Result<ExitCode, Never> {
 
   match arguments.split_first() {
     None => {
-      let Ok(()) = serve();
+      let Ok(()) = LocalSocket::run(serve());
 
       Ok(ExitCode::SUCCESS)
     }
@@ -1273,16 +1278,18 @@ mod tests {
 
   #[test]
   fn startup_retires_a_stale_socket_and_preserves_other_paths() -> Result<(), Box<dyn Error>> {
-    let fresh = console_core_temporary_directories::fresh("panel-socket-startup")?;
+    let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("panel-socket-startup"),
+    )?;
     let socket = fresh.join("panels.sock");
     let stale = UnixListener::bind(&socket)?;
     drop(stale);
 
-    let recovered = no_one_is_there(&socket)?;
+    let recovered = no_one_is_there(&socket, &mut LocalSocket)?;
     assert_eq!(recovered, Free::Yes);
 
     let listening = UnixListener::bind(&socket)?;
-    let occupied = no_one_is_there(&socket)?;
+    let occupied = no_one_is_there(&socket, &mut LocalSocket)?;
     assert_eq!(occupied, Free::Occupied);
     drop(listening);
     remove_socket(&socket)?;
@@ -1293,7 +1300,7 @@ mod tests {
       OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
       Mode::RUSR | Mode::WUSR,
     )?;
-    let refused = no_one_is_there(&socket);
+    let refused = no_one_is_there(&socket, &mut LocalSocket);
     let metadata = socket.symlink_metadata()?;
 
     assert!(matches!(refused, Err(_not_a_socket)));
@@ -1362,7 +1369,9 @@ mod tests {
   #[test]
   fn a_close_read_ahead_of_its_turn_is_handled_before_another_open() -> Result<(), Box<dyn Error>>
   {
-    let fresh = console_core_temporary_directories::fresh("panels-buffered-close")?;
+    let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("panels-buffered-close"),
+    )?;
     let at = fresh.join("panels.sock");
     let listening = UnixListener::bind(&at)?;
     let _another_open = UnixStream::connect(&at)?;
@@ -1370,10 +1379,12 @@ mod tests {
 
     asker.write_all(b"open launcher\nclose\n")?;
 
+    asked_by.set_read_timeout(Some(CLOSE_PATIENCE))?;
     let mut reader = BufReader::new(asked_by);
-    let mut opening = String::new();
-
-    reader.read_line(&mut opening)?;
+    let limit = u32::try_from(REQUEST_BYTES)?;
+  let Ok(mut frame) = Line::new(limit, LineEnding::Required);
+    let opening = frame.read().run(&mut reader)?;
+    assert_eq!(opening, Some(b"open launcher".as_slice()));
 
     let (while_it_is_up, _still_up) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
     let heard = wait_for_request(
@@ -1395,7 +1406,9 @@ mod tests {
   #[test]
   fn a_panel_that_put_itself_away_is_gone_without_a_word_from_whoever_asked_for_it()
   -> Result<(), Box<dyn Error>> {
-    let fresh = console_core_temporary_directories::fresh("panels-gone")?;
+    let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("panels-gone"),
+    )?;
     let at = fresh.join("panels.sock");
     let listening = UnixListener::bind(&at)?;
     let (asked_by, _still_waiting) = UnixStream::pair()?;
@@ -1541,7 +1554,10 @@ mod tests {
     };
 
     drop(started.stdin.take());
-    let status = started.wait()?;
+    let status = console_program_lifetime::Children::wait(
+      &mut console_program_lifetime::LocalChildren,
+      &mut started,
+    )?;
 
     assert!(
       status.success(),

@@ -34,9 +34,9 @@ enum DefaultValue {
 
 impl From<bool> for DefaultValue {
   fn from(is_default: bool) -> Self {
-    match is_default.then_some(()) {
-      Some(()) => Self::Default,
-      None => Self::Custom,
+    match is_default {
+      true => Self::Default,
+      false => Self::Custom,
     }
   }
 }
@@ -913,11 +913,11 @@ fn write_element(
     Node::Image(img) => {
       xml.start_svg_element(EId::Image)?;
 
-      match ::core::primitive::bool::then_some(!img.id.is_empty(), ()) {
-        ::core::option::Option::Some(()) => {
+      match img.id.len() {
+        1.. => {
           xml.write_id_attribute(&img.id, opt)?;
         }
-        ::core::option::Option::None => {}
+        0 => {}
       }
 
       let Ok(size) = img.size();
@@ -983,11 +983,11 @@ fn write_element(
       TextOutput::Text => {
         xml.start_svg_element(EId::Text)?;
 
-        match ::core::primitive::bool::then_some(!text.id.is_empty(), ()) {
-          ::core::option::Option::Some(()) => {
+        match text.id.len() {
+          1.. => {
             xml.write_id_attribute(&text.id, opt)?;
           }
-          ::core::option::Option::None => {}
+          0 => {}
         }
 
         xml.write_attribute("xml:space", "preserve")?;
@@ -1120,11 +1120,11 @@ fn write_group_element(
 
   xml.start_svg_element(EId::G)?;
 
-  match ::core::primitive::bool::then_some(!g.id.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match g.id.len() {
+    1.. => {
       xml.write_id_attribute(&g.id, opt)?;
     }
-    ::core::option::Option::None => {}
+    0 => {}
   };
 
   match g.clip_path {
@@ -1143,8 +1143,8 @@ fn write_group_element(
     None => {}
   }
 
-  match ::core::primitive::bool::then_some(!g.filters.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match g.filters.len() {
+    1.. => {
       let prefix = match opt.id_prefix.as_deref() {
         ::core::option::Option::Some(explicit_present) => explicit_present,
         ::core::option::Option::None => "",
@@ -1160,7 +1160,7 @@ fn write_group_element(
         .collect();
       xml.write_svg_attribute(AId::Filter, &ids.join(" "))?;
     }
-    ::core::option::Option::None => {}
+    0 => {}
   }
 
   match ::core::primitive::bool::then_some(g.opacity != Opacity::ONE, ()) {
@@ -1499,11 +1499,11 @@ impl XmlWriterExt for XmlWriter {
           buf.push(b' ');
         }
 
-        match ::core::primitive::bool::then_some(!list.is_empty(), ()) {
-          ::core::option::Option::Some(()) => {
+        match list.len() {
+          1.. => {
             buf.pop();
           }
-          ::core::option::Option::None => {}
+          0 => {}
         }
       },
     )?;
@@ -1539,11 +1539,8 @@ impl XmlWriterExt for XmlWriter {
     let Ok(parent_x) = parent_rect.x();
     let Ok(filter_x) = fe.rect().and_then(|rect| rect.x());
 
-    match ::core::primitive::bool::then_some(
-      parent_x.partial_cmp(&filter_x) != Some(core::cmp::Ordering::Equal),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(parent_x.partial_cmp(&filter_x)), &::core::convert::identity(Some(core::cmp::Ordering::Equal))) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         let Ok(rect) = fe.rect();
         self.write_svg_attribute(
           AId::X,
@@ -1553,17 +1550,14 @@ impl XmlWriterExt for XmlWriter {
           }),
         )?;
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Equal => {}
     }
 
     let Ok(parent_y) = parent_rect.y();
     let Ok(filter_y) = fe.rect().and_then(|rect| rect.y());
 
-    match ::core::primitive::bool::then_some(
-      parent_y.partial_cmp(&filter_y) != Some(core::cmp::Ordering::Equal),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(parent_y.partial_cmp(&filter_y)), &::core::convert::identity(Some(core::cmp::Ordering::Equal))) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         let Ok(rect) = fe.rect();
         self.write_svg_attribute(
           AId::Y,
@@ -1573,19 +1567,15 @@ impl XmlWriterExt for XmlWriter {
           }),
         )?;
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Equal => {}
     }
 
     let Ok(width) = parent_rect.width();
     let Ok(rect) = fe.rect();
     let Ok(rect_width) = rect.width();
 
-    match ::core::primitive::bool::then_some(
-      <::core::primitive::f32 as ::core::cmp::PartialOrd>::partial_cmp(&width, &rect_width)
-        != ::core::option::Option::Some(::core::cmp::Ordering::Equal),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(<::core::primitive::f32 as ::core::cmp::PartialOrd>::partial_cmp(&width, &rect_width)), &::core::convert::identity(::core::option::Option::Some(::core::cmp::Ordering::Equal))) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         let Ok(fe_rect) = fe.rect();
         self.write_svg_attribute(
           AId::Width,
@@ -1595,19 +1585,15 @@ impl XmlWriterExt for XmlWriter {
           }),
         )?;
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Equal => {}
     }
 
     let Ok(height) = parent_rect.height();
     let Ok(fe_rect) = fe.rect();
     let Ok(rect_height) = fe_rect.height();
 
-    match ::core::primitive::bool::then_some(
-      <::core::primitive::f32 as ::core::cmp::PartialOrd>::partial_cmp(&height, &rect_height)
-        != ::core::option::Option::Some(::core::cmp::Ordering::Equal),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(<::core::primitive::f32 as ::core::cmp::PartialOrd>::partial_cmp(&height, &rect_height)), &::core::convert::identity(::core::option::Option::Some(::core::cmp::Ordering::Equal))) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         self.write_svg_attribute(
           AId::Height,
           &({
@@ -1620,7 +1606,7 @@ impl XmlWriterExt for XmlWriter {
           }),
         )?;
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Equal => {}
     }
 
     self.write_attribute(
@@ -1763,11 +1749,11 @@ fn write_base_grad(
     xml.write_svg_attribute(AId::Offset, &s.offset.get())?;
     xml.write_color(AId::StopColor, s.color)?;
 
-    match ::core::primitive::bool::then_some(s.opacity != Opacity::ONE, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(s.opacity), &::core::convert::identity(Opacity::ONE)) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         xml.write_svg_attribute(AId::StopOpacity, &s.opacity.get())?;
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Equal => {}
     }
 
     xml.end_element()?;
@@ -1786,11 +1772,11 @@ fn write_path(
 ) -> Result<(), console_core_extensible_markup_writer::Error> {
   xml.start_svg_element(EId::Path)?;
 
-  match ::core::primitive::bool::then_some(!path.id.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match path.id.len() {
+    1.. => {
       xml.write_id_attribute(&path.id, opt)?;
     }
-    ::core::option::Option::None => {}
+    0 => {}
   }
 
   write_fill(&path.fill, destination, opt, xml)?;
@@ -1893,11 +1879,11 @@ fn write_fill(
     Some(fill_2) => {
       write_paint(AId::Fill, &fill_2.paint, opt, xml)?;
 
-      match ::core::primitive::bool::then_some(fill_2.opacity != Opacity::ONE, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(fill_2.opacity), &::core::convert::identity(Opacity::ONE)) {
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           xml.write_svg_attribute(AId::FillOpacity, &fill_2.opacity.get())?;
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Equal => {}
       }
 
       match fill_2.rule {
@@ -1929,11 +1915,11 @@ fn write_stroke(
     Some(stroke_2) => {
       write_paint(AId::Stroke, &stroke_2.paint, opt, xml)?;
 
-      match ::core::primitive::bool::then_some(stroke_2.opacity != Opacity::ONE, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(stroke_2.opacity), &::core::convert::identity(Opacity::ONE)) {
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           xml.write_svg_attribute(AId::StrokeOpacity, &stroke_2.opacity.get())?;
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Equal => {}
       }
 
       match stroke_2.dashoffset.0.zero_proximity(4) {
@@ -1951,15 +1937,11 @@ fn write_stroke(
         DefaultValue::Default => {}
       }
 
-      match ::core::primitive::bool::then_some(
-        ::core::primitive::f32::to_bits(stroke_2.width.get())
-          != ::core::primitive::f32::to_bits(1.0),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(::core::primitive::f32::to_bits(stroke_2.width.get())), &::core::convert::identity(::core::primitive::f32::to_bits(1.0))) {
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           xml.write_svg_attribute(AId::StrokeWidth, &stroke_2.width.get())?;
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Equal => {}
       }
 
       match stroke_2.linecap {
@@ -2143,8 +2125,8 @@ fn write_font_families(
     },
   };
 
-  match ::core::primitive::bool::then_some(!families.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match families.len() {
+    1.. => {
       let written = families
         .iter()
         .map(font_family_to_str)
@@ -2152,7 +2134,7 @@ fn write_font_families(
         .join(", ");
       xml.write_svg_attribute(AId::FontFamily, &written)?;
     }
-    ::core::option::Option::None => {}
+    0 => {}
   }
 
   Ok(())

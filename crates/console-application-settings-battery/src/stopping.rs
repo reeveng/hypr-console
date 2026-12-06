@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use console_battery::Action::{Configured, Emergency};
 use console_battery::{Action, Step};
+use console_core_atomic_writes::Effect;
+use console_core_atomic_writes::filesystem::{FileSystem, read_text};
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_notifications::saying::{Content, Notification};
@@ -74,19 +76,24 @@ impl Stop {
 pub const STATE: &str = "/sys/power/state";
 pub const RESUME: &str = "/sys/power/resume";
 
-pub fn stop(action: Action) -> Result<Stop, Never> {
-  let said = |at: &str| match std::fs::read_to_string(at) {
+#[must_use]
+pub fn stop<Dependency: FileSystem>(action: Action) -> impl Effect<Stop, Never, Dependency> {
+  move |files: &mut Dependency| {
+    let Ok(state) = available(STATE, files);
+    let Ok(resume) = available(RESUME, files);
+
+    match action {
+      Emergency => Stop::emergency_of(&state, Resume(&resume)),
+      Configured(_) => Stop::of(&state, Resume(&resume)),
+    }
+  }
+}
+
+fn available(at: &str, files: &mut impl FileSystem) -> Result<String, Never> {
+  Ok(match read_text(at).run(files) {
     Ok(said) => said,
     Err(_unreadable) => String::new(),
-  };
-
-  let state = said(STATE);
-  let resume = said(RESUME);
-
-  match action {
-    Emergency => Stop::emergency_of(&state, Resume(&resume)),
-    Configured(_) => Stop::of(&state, Resume(&resume)),
-  }
+  })
 }
 
 pub fn card(action: Action, charge: i32, stop: Stop) -> Result<Notification, Never> {

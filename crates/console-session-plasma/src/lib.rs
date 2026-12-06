@@ -37,7 +37,7 @@ fn parse_session(said: Option<&str>) -> Result<String, Never> {
 pub struct PlasmaLogin;
 
 impl LoginBackend for PlasmaLogin {
-  fn next_entry(&self) -> Result<String, Never> {
+  fn next_entry(&mut self) -> Result<String, Never> {
     match fs::read_to_string(CHOSEN) {
       Ok(text) => parse_session(Some(&text)),
       Err(fault) => match bool::then_some(fault.kind() == io::ErrorKind::NotFound, ()) {

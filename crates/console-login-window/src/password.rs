@@ -4,6 +4,7 @@
 //! The user manager starts `passwd --status` and PAM verification separately
 //! so the confined lock screen never needs access to the shadow file.
 
+use console_core_places::LocalPlaces;
 use std::fs::File;
 use std::io::{self, Seek, Write};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -11,19 +12,24 @@ use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
+use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_number_conversion::{const_u16_index, fitted, index};
 use console_core_text_boundaries::previous_word_start;
+use console_core_time::{Effect, MonotonicClock};
 use console_login_session::{Request, Rules, authenticate};
-use console_operating_system_linux::program_lifetime::TimedReadPipe;
+#[cfg(test)]
+use console_operating_system_linux::program_lifetime::LocalPipes;
+use console_operating_system_linux::program_lifetime::{PipeService, TimedReadPipe};
+use console_operating_system_linux::program_runtime::commands::{CaptureBudget, capture_command};
 use rustix::fs::{
   AtFlags, FileType, MemfdFlags, Mode, OFlags, SealFlags, fcntl_add_seals, memfd_create, open,
   statat,
 };
 use rustix::process::{DumpableBehavior, set_dumpable_behavior};
 
-use crate::authentication::{PAM_DIRECTORY, PamService, worker_path};
+use crate::authentication::{LocalAuthenticationFiles, PAM_DIRECTORY, PamService, worker_path};
 use crate::fingerprint::{Worker, session_account};
 use crate::{Availability, Verification};
 
@@ -33,6 +39,11 @@ const MAX_READ: u16 = LIMIT.saturating_add(1);
 
 const UNIX_LIMIT: u32 = 511;
 const MASK_CHARACTERS: u32 = 24;
+const PASSWORD_STATUS_BUDGET: CaptureBudget = CaptureBudget {
+  time: Duration::from_secs(30),
+  stdout_bytes: 16 * 1024,
+  stderr_bytes: 64 * 1024,
+};
 
 pub struct Password {
   bytes: Vec<u8>,
@@ -228,7 +239,7 @@ impl Check {
 
   fn spawn(password: &Password, service: &str) -> io::Result<Self> {
     let mut command = transient_worker("RuntimeMaxSec=20s")?;
-    let executable = worker_path()?;
+    let executable = crate::system::LocalLoginResources::run(worker_path())?;
     let input = sealed_input(password)?;
     command
       .arg("--")
@@ -390,11 +401,13 @@ mod tests {
     assert!(matches!(truncate, Err(fault) if fault.kind() == io::ErrorKind::PermissionDenied));
     assert!(matches!(overwrite, Err(fault) if fault.kind() == io::ErrorKind::PermissionDenied));
     let mut encoded = [0_u8; 4];
-    let file = TimedReadPipe::new(OwnedFd::from(input))?;
-    let deadline = Instant::now()
+    let file = LocalPipes::run(TimedReadPipe::new(OwnedFd::from(input)))?;
+    let clock = console_waiting::clock::SystemMonotonicClock;
+    let Ok(now) = clock.now();
+    let deadline = now
       .checked_add(Duration::from_secs(1))
       .ok_or(io::ErrorKind::TimedOut)?;
-    let received = file.read_until(&mut encoded, deadline, Instant::now)?;
+    let received = LocalPipes::run(file.read_until(&mut encoded, deadline, &clock))?;
     assert_eq!(received, "😀".as_bytes());
     Ok(())
   }
@@ -440,11 +453,11 @@ pub fn configured_for_session() -> Result<Availability, Never> {
 }
 
 fn account_password_status() -> io::Result<Availability> {
-  let passwd = Program::Passwd.provide()?;
+  let passwd = LocalPrograms::run(Program::Passwd.provide())?;
   let mut command = transient_worker("RuntimeMaxSec=1500ms")?;
   command.env_clear();
 
-  let Ok(runtime) = console_core_places::runtime();
+  let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
 
   match runtime {
     Some(path) => {
@@ -453,7 +466,10 @@ fn account_password_status() -> io::Result<Availability> {
     None => {}
   }
 
-  let Ok(address) = console_bus::connection::session_address();
+  let Ok(address) = console_bus::connection::Effect::run(
+    console_bus::connection::session_address(),
+    &mut console_bus::connection::LocalBus,
+  );
 
   match address {
     Some(bus) => {
@@ -462,11 +478,15 @@ fn account_password_status() -> io::Result<Availability> {
     None => {}
   }
 
-  let output = command
+  command
     .args(["--setenv=LC_ALL=C", "--"])
     .arg(passwd.get_program())
     .arg("--status")
-    .output()?;
+    .stdin(Stdio::null());
+  let output = console_operating_system_linux::Effect::run(
+    capture_command(PASSWORD_STATUS_BUDGET),
+    &mut command,
+  )?;
 
   match output.status.success().then_some(()) {
     Some(()) => {}
@@ -504,7 +524,7 @@ fn rules() -> Result<Option<(PamService, u32)>, Never> {
     ]
     .into_iter()
     .find(|(service, _)| {
-      let Ok(availability) = service.availability();
+      let Ok(availability) = LocalAuthenticationFiles::run(service.availability());
       availability == Availability::Available
     }),
   )
@@ -526,11 +546,21 @@ fn protect_process() -> Result<Protection, Never> {
 }
 
 #[must_use]
-pub fn work(
+pub fn work<'request, Dependency: PipeService>(
+  service: &'request str,
+  login_name: Option<&'request str>,
+  input: OwnedFd,
+  clock: &'request impl MonotonicClock<Instant = Instant>,
+) -> impl Effect<ExitCode, Never, Dependency> {
+  move |pipes: &mut Dependency| work_with(service, login_name, input, clock, pipes)
+}
+
+fn work_with(
   service: &str,
   login_name: Option<&str>,
   input: OwnedFd,
-  clock: impl Fn() -> Instant,
+  clock: &impl MonotonicClock<Instant = Instant>,
+  pipes: &mut impl PipeService,
 ) -> Result<ExitCode, Never> {
   let Ok(protection) = protect_process();
 
@@ -577,7 +607,7 @@ pub fn work(
     overflow: 0,
   };
 
-  let received = read_password(input, &mut password.bytes, clock);
+  let received = read_password(input, &mut password.bytes, clock, pipes);
   let entered = match received {
     Ok(bytes) => bytes,
     Err(fault) => {
@@ -595,7 +625,7 @@ pub fn work(
     ::core::option::Option::None => {}
   }
 
-  let null = match crate::system::null_input() {
+  let null = match crate::system::LocalLoginResources::run(crate::system::null_input()) {
     Ok(null) => null,
     Err(fault) => {
       console_core_logging::debug!("could not detach password input: {fault}");
@@ -635,14 +665,16 @@ pub fn work(
 fn read_password(
   input: OwnedFd,
   bytes: &mut [u8],
-  clock: impl Fn() -> Instant,
+  clock: &impl MonotonicClock<Instant = Instant>,
+  pipes: &mut impl PipeService,
 ) -> io::Result<u32> {
   const WAIT_FOR_INPUT: Duration = Duration::from_secs(5);
-  let deadline = clock()
+  let Ok(now) = clock.now();
+  let deadline = now
     .checked_add(WAIT_FOR_INPUT)
     .ok_or(io::ErrorKind::TimedOut)?;
-  let pipe = TimedReadPipe::new(input)?;
-  let filled = pipe.read_until(bytes, deadline, clock)?;
+  let pipe = TimedReadPipe::new(input).run(pipes)?;
+  let filled = pipe.read_until(bytes, deadline, clock).run(pipes)?;
   let Ok(received) = fitted::<_, u32>(filled.len());
   Ok(received)
 }

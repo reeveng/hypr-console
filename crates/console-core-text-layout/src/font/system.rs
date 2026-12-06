@@ -7,6 +7,8 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+pub use console_core_localization::Effect;
+use console_core_localization::{LocalLocale, locale};
 use core::fmt;
 use core::ops::{Deref, DerefMut};
 use fontdb::{FaceInfo, Pitch, Query, Style};
@@ -16,6 +18,40 @@ pub use fontdb;
 pub use harfrust;
 
 use super::fallback::{Fallback, Fallbacks, MonospaceFallbackInfo, PlatformFallback};
+
+pub trait FontEnvironment {
+  type Sources: fontdb::FontSources;
+
+  fn locale(&mut self) -> Result<String, console_core_never::Never>;
+
+  fn sources(&mut self) -> &mut Self::Sources;
+}
+
+pub struct LocalFontEnvironment(fontdb::LocalFontSources);
+
+impl fmt::Debug for LocalFontEnvironment {
+  fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    formatter.write_str("LocalFontEnvironment")
+  }
+}
+
+impl LocalFontEnvironment {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self(fontdb::LocalFontSources::default()))
+  }
+}
+
+impl FontEnvironment for LocalFontEnvironment {
+  type Sources = fontdb::LocalFontSources;
+
+  fn locale(&mut self) -> Result<String, console_core_never::Never> {
+    LocalLocale::run(locale())
+  }
+
+  fn sources(&mut self) -> &mut Self::Sources {
+    &mut self.0
+  }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(
@@ -234,19 +270,25 @@ impl fmt::Debug for FontSystem {
 impl FontSystem {
   const FONT_MATCHES_CACHE_SIZE_LIMIT: u32 = 256;
 
-  pub fn new() -> Result<Self, console_core_never::Never> {
-    {
-      Ok(match Self::new_with_fonts(core::iter::empty()) {
-        Ok(value) => value,
-      })
-    }
+  #[must_use]
+  pub fn new<Dependency: FontEnvironment>()
+  -> impl Effect<Self, console_core_never::Never, Dependency> {
+    Self::new_with_fonts(core::iter::empty())
   }
 
-  pub fn new_with_fonts(
+  #[must_use]
+  pub fn new_with_fonts<Dependency: FontEnvironment>(
     fonts: impl IntoIterator<Item = fontdb::Source>,
+  ) -> impl Effect<Self, console_core_never::Never, Dependency> {
+    move |environment: &mut Dependency| Self::discover_with(fonts, environment)
+  }
+
+  fn discover_with(
+    fonts: impl IntoIterator<Item = fontdb::Source>,
+    environment: &mut impl FontEnvironment,
   ) -> Result<Self, console_core_never::Never> {
     {
-      let Ok(locale) = Self::get_locale();
+      let Ok(locale) = environment.locale();
       console_core_logging::debug!("Locale: {locale}");
 
       let mut db = {
@@ -254,7 +296,7 @@ impl FontSystem {
         adapted
       };
 
-      match Self::load_fonts(&mut db, fonts.into_iter()) {
+      match Self::load_fonts(&mut db, fonts.into_iter(), environment.sources()) {
         Ok(value) => value,
       };
 
@@ -521,25 +563,26 @@ impl FontSystem {
     Ok(Arc::clone(matches))
   }
 
-  fn get_locale() -> Result<String, console_core_never::Never> {
-    console_core_localization::locale()
-  }
-
   fn load_fonts(
     db: &mut fontdb::Database,
     fonts: impl Iterator<Item = fontdb::Source>,
+    sources: &mut impl fontdb::FontSources,
   ) -> Result<(), console_core_never::Never> {
     {
       ({
-        let Ok(adapted) = db.load_system_fonts();
+        let Ok(adapted) = db.load_system_fonts().run(sources);
         adapted
       });
 
       for source in fonts {
-        ({
-          let Ok(adapted) = db.load_font_source(source);
-          adapted
-        });
+        match source {
+          fontdb::Source::File(path) => {
+            let _loaded = db.load_font_file(path).run(sources);
+          }
+          fontdb::Source::Binary(_) | fontdb::Source::SharedFile(_, _) => {
+            let Ok(_loaded) = db.load_font_source(source);
+          }
+        }
       }
 
       console_core_logging::debug!(
@@ -560,7 +603,7 @@ fn load_shaper(
   id: fontdb::ID,
   weight: fontdb::Weight,
 ) -> Result<Option<Font>, console_core_never::Never> {
-  let Ok(backing) = db.make_shared_face_data(id);
+  let Ok(backing) = fontdb::LocalFontSources::run(db.make_shared_face_data(id));
   let candidate = match backing {
     Some(_) => {
       let Ok(found) = Font::new(db, id, weight);

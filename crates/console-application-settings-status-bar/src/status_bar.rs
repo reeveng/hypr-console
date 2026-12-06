@@ -1,3 +1,4 @@
+use console_core_places::LocalPlaces;
 use std::path::{Path, PathBuf};
 
 use console_core_controls::Switch;
@@ -21,7 +22,7 @@ pub fn rows() -> Result<Vec<Row>, Never> {
   };
 
   let Ok(folders) = applets::folders();
-  let Ok(applications) = console_core_places::applications();
+  let Ok(applications) = LocalPlaces::run(console_core_places::applications());
 
   rows_at(&path, &folders, &applications)
 }
@@ -119,16 +120,32 @@ mod tests {
     Ok(())
   }
 
+  fn settings_fixture() -> Result<(PathBuf, PathBuf), Box<dyn std::error::Error>> {
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("settings-status-bar"),
+    )?;
+    let configuration = folder.join("config");
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(&configuration),
+    )?;
+    let at = configuration.join("status-bar.json");
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &at,
+      br#"{"hidden":["battery"]}"#,
+    ))?;
+    let applet_at = folder.join("example.json");
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &applet_at,
+      br#"{"name":"Example applet"}"#,
+    ))?;
+
+    Ok((folder, at))
+  }
+
   #[test]
   fn bar_settings_save_the_position_and_both_kinds_of_switch()
   -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::fresh("settings-status-bar")?;
-    let configuration = folder.join("config");
-    std::fs::create_dir(&configuration)?;
-    let at = configuration.join("status-bar.json");
-    console_core_atomic_writes::whole(&at, br#"{"hidden":["battery"]}"#)?;
-    let applet_at = folder.join("example.json");
-    console_core_atomic_writes::whole(&applet_at, br#"{"name":"Example applet"}"#)?;
+    let (folder, at) = settings_fixture()?;
     let Ok(rows) = rows_at(&at, std::slice::from_ref(&folder), &[]);
     let row = |name: &str| {
       rows
@@ -203,23 +220,27 @@ mod tests {
   #[test]
   fn obs_has_an_off_switch_only_when_its_desktop_entry_exists()
   -> Result<(), Box<dyn std::error::Error>> {
-    let root = console_core_temporary_directories::fresh("settings-obs-applet")?;
+    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("settings-obs-applet"),
+    )?;
     let at = root.join("status-bar.json");
     let applications = [root.join("applications")];
     let [application_folder] = &applications;
     let folders = std::slice::from_ref(&root);
-    console_core_atomic_writes::whole(
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &root.join("obs.json"),
       include_bytes!("../../../files/usr/local/share/console/bar-applets/obs.json"),
-    )?;
+    ))?;
     let Ok(absent) = rows_at(&at, folders, &applications);
     assert!(absent.iter().all(|row| row.says != "OBS stream status"));
 
-    std::fs::create_dir(application_folder)?;
-    console_core_atomic_writes::whole(
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(application_folder),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &application_folder.join("com.obsproject.Studio.desktop"),
       b"[Desktop Entry]\nName=OBS Studio\n",
-    )?;
+    ))?;
     let Ok(installed) = rows_at(&at, folders, &applications);
     let setting = installed
       .iter()
@@ -280,11 +301,11 @@ fn save(
   match Preferences::update(at, change) {
     Ok(()) => showing.refresh(),
     Err(error) => {
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Settings"),
         "Could not save status bar settings",
         Some(&error.to_string()),
-      );
+      ));
     }
   }
 

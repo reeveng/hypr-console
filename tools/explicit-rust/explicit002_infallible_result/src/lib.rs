@@ -12,8 +12,10 @@ mod private_helpers;
 
 use clippy_utils::diagnostics::span_lint_and_then;
 use rustc_abi::ExternAbi;
+use rustc_hir::def_id::DefId;
 use rustc_hir::{FnDecl, FnRetTy, TyKind};
 use rustc_lint::{LateContext, LateLintPass, LintContext};
+use rustc_middle::ty;
 
 dylint_linting::impl_late_lint! {
     /// EXPLICIT002: an infallible function still returns `Result<T, Never>`, so
@@ -42,7 +44,7 @@ dylint_linting::impl_late_lint! {
     ///
     /// What a function answers is read after the aliases are resolved, so a
     /// `Result` under another name is a function that already says how it
-    /// fails.
+    /// fails. Console effects declare their execution error in the same way.
     pub EXPLICIT002_INFALLIBLE_RESULT,
     Deny,
     "an infallible function should still return `Result<T, Never>`",
@@ -109,7 +111,7 @@ fn speaks_another_language(kind: rustc_hir::intravisit::FnKind<'_>) -> bool {
 // is written in it. Read syntactically, those were the one thing this rule
 // cannot ask for: a function that already says how it fails, told to say it
 // again in a way that cannot.
-fn returns_result(cx: &LateContext<'_>, def_id: rustc_hir::def_id::LocalDefId) -> bool {
+fn declares_outcome(cx: &LateContext<'_>, def_id: rustc_hir::def_id::LocalDefId) -> bool {
     let returned = cx.tcx.fn_sig(def_id).skip_binder().output().skip_binder();
     let output = if cx.tcx.asyncness(def_id).is_async() {
         let Some(future) = cx.tcx.lang_items().future_trait() else {
@@ -123,11 +125,37 @@ fn returns_result(cx: &LateContext<'_>, def_id: rustc_hir::def_id::LocalDefId) -
         returned
     };
 
-    matches!(
-        output.kind(),
-        rustc_middle::ty::TyKind::Adt(held, _)
-            if cx.tcx.is_diagnostic_item(rustc_span::sym::Result, held.did())
-    )
+    match output.kind() {
+        ty::TyKind::Adt(held, _) => {
+            cx.tcx.is_diagnostic_item(rustc_span::sym::Result, held.did())
+                || is_effect(cx, held.did(), "console_core_effect", "async_effect")
+        }
+        ty::TyKind::Alias(alias) => {
+            let definition = match alias.kind {
+                ty::Opaque { def_id } => def_id,
+                ty::Projection { def_id } if cx.tcx.is_impl_trait_in_trait(def_id) => def_id,
+                _ => return false,
+            };
+            cx.tcx.explicit_item_self_bounds(definition).skip_binder().iter().any(|(clause, _)| {
+                match clause.kind().skip_binder() {
+                    ty::ClauseKind::Trait(bound) => is_effect(
+                        cx,
+                        bound.trait_ref.def_id,
+                        "console_core_state_machine",
+                        "portable",
+                    ),
+                    _ => false,
+                }
+            })
+        }
+        _ => false,
+    }
+}
+
+fn is_effect(cx: &LateContext<'_>, definition: DefId, owner: &str, module: &str) -> bool {
+    cx.tcx.crate_name(definition.krate).as_str() == owner
+        && cx.tcx.item_name(definition).as_str() == "Effect"
+        && cx.tcx.item_name(cx.tcx.parent(definition)).as_str() == module
 }
 
 impl<'tcx> LateLintPass<'tcx> for Explicit002InfallibleResult {
@@ -155,7 +183,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit002InfallibleResult {
         if clippy_utils::is_test_function(cx.tcx, def_id) {
             return;
         }
-        if returns_result(cx, def_id) {
+        if declares_outcome(cx, def_id) {
             return;
         }
         // A function that answers `!` never answers at all.

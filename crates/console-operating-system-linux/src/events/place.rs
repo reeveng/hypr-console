@@ -1,5 +1,6 @@
 //! Where the pool is, said once.
 
+use console_core_places::Locations;
 use std::path::PathBuf;
 
 use std::fmt;
@@ -20,13 +21,15 @@ impl fmt::Display for Sessionless {
 
 impl std::error::Error for Sessionless {}
 
-pub fn socket() -> Result<PathBuf, Sessionless> {
-  let Ok(ours) = console_core_places::application_runtime();
+use crate::Effect;
 
-  let ours_3 = match ours {
-    Some(ours_2) => ours_2,
-    None => return Err(Sessionless),
-  };
+#[must_use]
+pub fn socket<LocationService: Locations>() -> impl Effect<PathBuf, Sessionless, LocationService>
+{
+  |locations: &mut LocationService| {
+    let Ok(configured) = console_core_places::application_runtime().run(locations);
+    let runtime = configured.ok_or(Sessionless)?;
 
-  Ok(ours_3.join(SOCKET))
+    Ok(runtime.join(SOCKET))
+  }
 }

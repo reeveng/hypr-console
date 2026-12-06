@@ -1,0 +1,22 @@
+[package]
+name = "console-network-service"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.console]
+portable = true
+
+[dependencies]
+console-concurrency = { path = "../console-concurrency", default-features = false }
+console-core-effect.workspace = true
+console-core-iteration.workspace = true
+console-core-networking = { path = "../../forks/console-core-networking" }
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+
+[dev-dependencies]
+console-core-application-programming-interface-compatibility.workspace = true
+
+[lints]
+workspace = true

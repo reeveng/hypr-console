@@ -17,7 +17,15 @@
 //! standard's four penalties the one for a run that looks like a finder is
 //! left out: it only makes a good mask better, and any mask decodes.
 
-use std::collections::VecDeque;
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::collections::VecDeque;
+use alloc::format;
+use alloc::string::String;
+use alloc::{vec, vec::Vec};
 
 use console_core_geometry::Point;
 use console_core_never::Never;
@@ -53,8 +61,8 @@ const MAX_BITMAP_SIDE: u32 = 2048;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BitmapTooLarge;
 
-impl std::fmt::Display for BitmapTooLarge {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for BitmapTooLarge {
+  fn fmt(&self, to: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     write!(
       to,
       "the QR bitmap would exceed {MAX_BITMAP_SIDE} pixels on one side"
@@ -62,7 +70,7 @@ impl std::fmt::Display for BitmapTooLarge {
   }
 }
 
-impl std::error::Error for BitmapTooLarge {}
+impl core::error::Error for BitmapTooLarge {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bitmap {
@@ -365,7 +373,7 @@ fn divisor(degree: u32) -> Result<Vec<u8>, Never> {
       .iter()
       .skip(1)
       .copied()
-      .chain(std::iter::once(0))
+      .chain(core::iter::once(0))
       .collect();
 
     for (term, next) in made.iter_mut().zip(after) {
@@ -972,9 +980,9 @@ pub fn wifi(
   };
 
   Ok(
-    match ::core::primitive::bool::then_some(credential.is_empty(), ()) {
-      ::core::option::Option::Some(()) => format!("WIFI:T:nopass;S:{};;", escaped(name)),
-      ::core::option::Option::None => {
+    match credential.len() {
+      0 => format!("WIFI:T:nopass;S:{};;", escaped(name)),
+      1.. => {
         format!("WIFI:T:WPA;S:{};P:{};;", escaped(name), escaped(credential))
       }
     },
@@ -984,10 +992,12 @@ pub fn wifi(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use alloc::boxed::Box;
+  use alloc::string::ToString;
 
   #[test]
   fn a_drawn_code_has_its_quiet_border_and_each_square_is_the_scale_wide()
-  -> Result<(), Box<dyn std::error::Error>> {
+  -> Result<(), Box<dyn core::error::Error>> {
     let Ok(encoded) = encoded(b"hello");
     let code = encoded.ok_or("hello fits in the smallest code")?;
     let drawn = code.render(2)?;
@@ -1023,7 +1033,7 @@ mod tests {
   }
 
   #[test]
-  fn a_bitmap_past_the_raster_budget_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+  fn a_bitmap_past_the_raster_budget_is_refused() -> Result<(), Box<dyn core::error::Error>> {
     let Ok(found) = encoded(b"hello");
     let code = found.ok_or("hello fits in the smallest code")?;
 
@@ -1063,7 +1073,7 @@ mod tests {
   }
 
   #[test]
-  fn every_corner_but_one_holds_a_finder() -> Result<(), Box<dyn std::error::Error>> {
+  fn every_corner_but_one_holds_a_finder() -> Result<(), Box<dyn core::error::Error>> {
     let Ok(found) = encoded(b"WIFI:T:WPA;S:home;P:secret;;");
     let code = found.ok_or("no code")?;
     let far = code.size.saturating_sub(1);

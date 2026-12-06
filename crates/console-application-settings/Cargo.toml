@@ -72,6 +72,7 @@ console-core-arguments.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-color.workspace = true
 console-core-external-programs.workspace = true
+console-program-lifetime.workspace = true
 console-core-geometry.workspace = true
 console-core-internal-programs.workspace = true
 console-core-iteration.workspace = true

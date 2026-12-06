@@ -13,6 +13,9 @@
 //! which matters only to a decoder that dithers them back, and this one does
 //! not.
 
+#[cfg(not(any(feature = "std", test)))]
+use alloc::vec::Vec;
+
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::index;

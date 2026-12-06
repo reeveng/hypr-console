@@ -22,7 +22,9 @@ pub struct Thing {
 }
 
 pub fn things(folder: &Path) -> Result<Vec<Thing>, Never> {
-  let reading = match std::fs::read_dir(folder) {
+  let reading = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(folder),
+  ) {
     Ok(reading) => reading,
     Err(_unreadable) => return Ok(Vec::new()),
   };
@@ -43,7 +45,7 @@ pub fn things(folder: &Path) -> Result<Vec<Thing>, Never> {
   Ok(things)
 }
 
-fn about(entry: &std::fs::DirEntry) -> Result<Option<Thing>, Never> {
+fn about(entry: &console_core_atomic_writes::filesystem::DirectoryEntry) -> Result<Option<Thing>, Never> {
   let called = entry.file_name();
 
   match bool::then_some(called.as_encoded_bytes().starts_with(b"."), ()) {
@@ -123,8 +125,13 @@ mod tests {
     use std::fs::create_dir;
     use std::os::unix::fs::symlink;
 
-    let root = console_core_temporary_directories::fresh("music-library-entry-types")?;
-    console_core_atomic_writes::whole_with_folders(&root.join("track.flac"), &[])?;
+    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("music-library-entry-types"),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+      &root.join("track.flac"),
+      &[],
+    ))?;
     create_dir(root.join("albums"))?;
     symlink("track.flac", root.join("copy.flac"))?;
     symlink("missing.flac", root.join("broken.flac"))?;

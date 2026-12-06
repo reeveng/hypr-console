@@ -1,5 +1,8 @@
 // run-rustfix
+// rustfix-only-machine-applicable
 // edition:2021
+
+#![warn(explicit019_no_if)]
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};

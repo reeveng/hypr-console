@@ -49,7 +49,9 @@ pub fn start_session(at: &std::path::Path) -> std::io::Result<()> {
   use std::process::{Command, Stdio};
   use std::time::Duration;
 
-  let keyboard = match std::fs::read_to_string(at.with_file_name(KEYBOARD)) {
+  let keyboard = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(at.with_file_name(KEYBOARD)),
+  ) {
     Ok(unit) => unit,
     Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
       Some(()) => return Ok(()),
@@ -61,11 +63,13 @@ pub fn start_session(at: &std::path::Path) -> std::io::Result<()> {
     console_waiting::Schedule::asking_every(Duration::from_secs(8), Duration::from_millis(250));
   let previous = BTreeSet::new();
   let steady = 0_u32;
-  let Ok(_) = console_waiting::until_some_handed(
+  let Ok(_) = console_waiting::clock::LiveClock::run(console_waiting::until_some_handed(
     schedule,
     &mut (previous, steady),
     |(previous_2, steady_2)| {
-      let screens: BTreeSet<_> = match console_compositor::ask(console_compositor::EveryMonitor) {
+      let screens: BTreeSet<_> = match console_compositor::LocalCompositor::run(
+        console_compositor::ask(console_compositor::EveryMonitor),
+      ) {
         Ok(monitors) => monitors.into_iter().map(|monitor| monitor.named).collect(),
         Err(_compositor_starting) => BTreeSet::new(),
       };
@@ -80,13 +84,13 @@ pub fn start_session(at: &std::path::Path) -> std::io::Result<()> {
 
       Ok::<_, Never>((*steady_2 >= 6).then_some(()))
     },
-  );
+  ));
 
   let launch = |program: &str, arguments: &[&str]| {
     let mut child = Command::new(program);
     child.args(arguments).stdin(Stdio::null());
 
-    match console_program_lifetime::let_go(&mut child) {
+    match console_program_lifetime::Effect::run(console_program_lifetime::let_go(), &mut child) {
       Ok(_) => {}
       Err(fault) => console_core_logging::warn!("console-desktop: starting {program}: {fault}"),
     }

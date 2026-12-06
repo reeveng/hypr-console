@@ -103,12 +103,12 @@ impl<'a> Index<'a> {
   pub fn subr_bias(&self) -> i32 {
     let count = self.count();
 
-    match ::core::primitive::bool::then_some(count < 1240, ()) {
-      ::core::option::Option::Some(()) => 107,
-      ::core::option::Option::None => match ::core::primitive::bool::then_some(count < 33900, ())
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(count), &::core::convert::identity(1240)) {
+      ::core::cmp::Ordering::Less => 107,
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => match ::core::cmp::Ord::cmp(&::core::convert::identity(count), &::core::convert::identity(33900))
       {
-        ::core::option::Option::Some(()) => 1131,
-        ::core::option::Option::None => 32768,
+        ::core::cmp::Ordering::Less => 1131,
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => 32768,
       },
     }
   }
@@ -301,11 +301,11 @@ fn read_offset(request: OffsetRequest<'_>) -> Result<u64, Error> {
     data,
   } = request;
 
-  match ::core::primitive::bool::then_some(index > count, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(index), &::core::convert::identity(count)) {
+    ::core::cmp::Ordering::Greater => {
       Err(ReadError::OutOfBounds)?;
     }
-    ::core::option::Option::None => {}
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
   }
 
   let data_offset = ::core::primitive::u64::wrapping_mul(index, {

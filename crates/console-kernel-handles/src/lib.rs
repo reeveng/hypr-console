@@ -6,10 +6,10 @@
 //! stripped -- namespaces, seccomp, landlock, each bolted on after the fork --
 //! so confinement is a cost paid per process and turned off first on a
 //! handheld. Here a process is born empty. It holds one handle, the end of a
-//! channel its parent holds the other end of, and whatever it is ever given
-//! arrives down that channel. There is no path, no user id and no table of
-//! things everyone can open, so there is nothing to strip, and a cheap process
-//! and a confined one are the same process.
+//! channel its parent holds the other end of. Further handles come from a
+//! channel or an explicit grant through a process handle. There is no path,
+//! user id or table of things everyone can open. A cheap process and a confined
+//! one are the same process.
 //!
 //! The shape is Zircon's, because Fuchsia is the existence proof that a
 //! browser runs on it: a handle is a process's own number for a kernel object,
@@ -121,6 +121,7 @@
 //! the kernel links it as it is, and tested on the host like any other crate.
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 extern crate alloc;
 
@@ -131,9 +132,14 @@ mod rights;
 #[path = "../proofs/authority.rs"]
 mod authority_proofs;
 
+#[cfg(kani)]
+#[path = "../proofs/security_laws.rs"]
+mod security_laws;
+
 mod accounting;
 mod backing;
 mod message_handles;
+mod waiting_messages;
 
 #[cfg(test)]
 mod tests;
@@ -152,9 +158,10 @@ use core::marker::PhantomData;
 
 use accounting::{
   DeliveryCharges, DeliveryCost, DeliveryJobs, MessageSize, charge_within, delivery_charges,
-  message_cost, waiting_room,
+  message_cost, refund_charge, waiting_room,
 };
 use backing::{Backing, BackingLimits, Span};
+use waiting_messages::WaitingMessages;
 
 pub const MESSAGE_BYTES_LIMIT: u32 = 65_536;
 
@@ -183,6 +190,13 @@ pub struct ProcessId(u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct HandleValue(u64);
+
+impl HandleValue {
+  #[doc = "Returns the process-local number to pass across a syscall boundary."]
+  pub fn wire_number(self) -> Result<u64, Never> {
+    Ok(self.0)
+  }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct ObjectId(u64);
@@ -252,6 +266,25 @@ pub struct Message {
   pub handles: MessageHandles,
 }
 
+pub type ChannelPacket = [u8; 24];
+
+#[derive(Clone, Copy)]
+pub struct ChannelHandle {
+  pub process: ProcessId,
+  pub handle: HandleValue,
+}
+
+pub struct PacketRoute {
+  pub writer: ChannelHandle,
+  pub reader: ChannelHandle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirectPacket {
+  Admitted,
+  QueueRequired,
+}
+
 pub struct Boot {
   pub kernel: Kernel,
   pub root: ProcessId,
@@ -264,6 +297,12 @@ pub struct CreatedProcess {
   pub id: ProcessId,
   pub process: HandleValue,
   pub channel: HandleValue,
+}
+
+pub struct Share {
+  pub source: HandleValue,
+  pub target: HandleValue,
+  pub rights: Rights,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -346,17 +385,63 @@ struct Reclaimed {
 type Carried = BTreeMap<Slot, Handle>;
 
 struct QueuedMessage {
-  bytes: Vec<u8>,
+  bytes: QueuedBytes,
   handles: Carried,
   paid_by: ObjectId,
   cost: u64,
 }
 
+enum QueuedBytes {
+  Packet(ChannelPacket),
+  Buffer(Vec<u8>),
+}
+
+impl QueuedBytes {
+  fn from_slice(bytes: &[u8]) -> Result<Self, HandleError> {
+    match ChannelPacket::try_from(bytes) {
+      Ok(packet) => Ok(Self::Packet(packet)),
+      Err(_different_length) => copy_message_bytes(bytes).map(Self::Buffer),
+    }
+  }
+
+  fn prepare_delivery(&self, delivery: Delivery) -> Result<Option<Vec<u8>>, HandleError> {
+    match (self, delivery) {
+      (Self::Packet(packet), Delivery::Message) => copy_message_bytes(packet).map(Some),
+      (Self::Packet(_), Delivery::Packet) | (Self::Buffer(_), Delivery::Message) => Ok(None),
+      (Self::Buffer(_), Delivery::Packet) => Err(HandleError::BadState),
+    }
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit066_no_heap_after_init",
+  expect(
+    explicit066_no_heap_after_init,
+    reason = "ordinary channel buffers are bounded by MESSAGE_BYTES_LIMIT and allocation failure is returned before the queue changes"
+  )
+)]
+fn copy_message_bytes(bytes: &[u8]) -> Result<Vec<u8>, HandleError> {
+  let mut copy = Vec::new();
+  copy
+    .try_reserve_exact(bytes.len())
+    .map_err(|_| HandleError::NoResources)?;
+  copy.extend_from_slice(bytes);
+
+  Ok(copy)
+}
+
+enum Delivery {
+  Message,
+  Packet,
+}
+
 struct Endpoint {
   peer: Option<ObjectId>,
-  waiting: BTreeMap<MessageId, QueuedMessage>,
+  waiting: WaitingMessages,
   travelling_in: Option<ObjectId>,
 }
+
+const _: () = assert!(core::mem::size_of::<Endpoint>() <= 256 && OBJECT_COST.0 == 256);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum JobState {
@@ -511,6 +596,19 @@ fn authorize_duplicate(source: Rights, narrowed: Rights) -> Result<(), HandleErr
   match within {
     Contains::Yes => Ok(()),
     Contains::No => Err(HandleError::InvalidRights),
+  }
+}
+
+struct Sharing {
+  source: Handle,
+  target: Handle,
+}
+
+impl Sharing {
+  fn authorize(self, narrowed: Rights) -> Result<(), HandleError> {
+    require(self.target, Right::Grant)?;
+    require(self.source, Right::Transfer)?;
+    authorize_duplicate(self.source.rights, narrowed)
   }
 }
 
@@ -789,8 +887,13 @@ impl Kernel {
     let channel = self.install(by, near, speaking)?;
     let _bootstrap = self.install(id, far, speaking)?;
     let object = self.new_object(Object::Process(id), paying, OBJECT_COST.0)?;
-    let Ok(ending) = rights(&[Right::Destroy, Right::Duplicate, Right::Transfer]);
-    let process = self.install(by, object, ending)?;
+    let Ok(managing) = rights(&[
+      Right::Destroy,
+      Right::Grant,
+      Right::Duplicate,
+      Right::Transfer,
+    ]);
+    let process = self.install(by, object, managing)?;
 
     Ok(CreatedProcess {
       id,
@@ -841,13 +944,27 @@ impl Kernel {
 
     let peer = self.peer_with_room(handle.object)?;
 
-    self.check_rests_elsewhere(by, moving, peer)?;
+    match moving {
+      [] => {}
+      [_, ..] => self.check_rests_elsewhere(by, moving, peer)?,
+    }
 
     let message = self.new_message()?;
 
     self.charge(paid_by, cost)?;
 
-    let handles = self.lifted(by, moving)?;
+    let queued_bytes = match QueuedBytes::from_slice(bytes) {
+      Ok(queued) => queued,
+      Err(error) => {
+        self.uncharge(paid_by, cost)?;
+        return Err(error);
+      }
+    };
+
+    let handles = match moving {
+      [] => Carried::new(),
+      [_, ..] => self.lifted(by, moving)?,
+    };
 
     for (slot, moved) in &handles {
       let _was_held = self.located.insert(
@@ -862,10 +979,10 @@ impl Kernel {
     }
 
     let receiving = self.endpoint(peer)?;
-    let _fresh = receiving.waiting.insert(
+    let Ok(()) = receiving.waiting.push(
       message,
       QueuedMessage {
-        bytes: bytes.to_vec(),
+        bytes: queued_bytes,
         handles,
         paid_by,
         cost,
@@ -876,6 +993,87 @@ impl Kernel {
   }
 
   pub fn read(&mut self, by: ProcessId, through: HandleValue) -> Result<Message, HandleError> {
+    let arrived = self.take_message(by, through, Delivery::Message)?;
+    let bytes = match arrived.bytes {
+      QueuedBytes::Buffer(bytes) => bytes,
+      QueuedBytes::Packet(_) => return Err(HandleError::BadState),
+    };
+    let mut handles = MessageHandles::new();
+
+    for moved in arrived.handles.into_values() {
+      let value = self.hold(by, moved)?;
+      handles.try_push(value).map_err(|_| HandleError::BadState)?;
+    }
+
+    self.reap(arrived.paid_by)?;
+    Ok(Message { bytes, handles })
+  }
+
+  #[doc = "Receives a fixed-width packet. The oldest message remains queued if it has a different length or carries handles."]
+  pub fn read_packet(
+    &mut self,
+    by: ProcessId,
+    through: HandleValue,
+  ) -> Result<ChannelPacket, HandleError> {
+    let arrived = self.take_message(by, through, Delivery::Packet)?;
+    self.reap(arrived.paid_by)?;
+
+    match arrived.bytes {
+      QueuedBytes::Packet(bytes) => Ok(bytes),
+      QueuedBytes::Buffer(_) => Err(HandleError::BadState),
+    }
+  }
+
+  #[doc = "Checks a fixed-size packet sent directly to a waiting reader. The caller must complete delivery in the same serialized kernel turn."]
+  pub fn admit_direct_packet(
+    &mut self,
+    PacketRoute { writer, reader }: PacketRoute,
+  ) -> Result<DirectPacket, HandleError> {
+    let sending = self.process(writer.process)?;
+    let writer_job = sending.job;
+    let writing_handle = sending.get(writer.handle)?;
+    require(writing_handle, Right::Write)?;
+    let peer = self.peer_of(writing_handle.object)?;
+
+    let receiving = self.process(reader.process)?;
+    let reader_job = receiving.job;
+    let reading_handle = receiving.get(reader.handle)?;
+    require(reading_handle, Right::Read)?;
+
+    match (reading_handle.object == peer).then_some(()) {
+      Some(()) => {}
+      None => return Err(HandleError::BadHandle),
+    }
+
+    let endpoint = self.endpoint(peer)?;
+    let Ok(front) = endpoint.waiting.front();
+
+    match front {
+      Some(_) => return Ok(DirectPacket::QueueRequired),
+      None => {}
+    }
+
+    let Ok(length) = fixed_index(core::mem::size_of::<ChannelPacket>());
+    let cost = message_cost(MessageSize {
+      bytes: length,
+      handles: 0,
+    })?;
+    self.afford(writer_job, cost)?;
+
+    match (writer_job == reader_job).then_some(()) {
+      Some(()) => {}
+      None => self.afford(reader_job, 0)?,
+    }
+
+    Ok(DirectPacket::Admitted)
+  }
+
+  fn take_message(
+    &mut self,
+    by: ProcessId,
+    through: HandleValue,
+    delivery: Delivery,
+  ) -> Result<QueuedMessage, HandleError> {
     let reader = self.process(by)?;
     let receiving = reader.job;
     let handle = reader.get(through)?;
@@ -884,17 +1082,28 @@ impl Kernel {
 
     let endpoint = self.endpoint(handle.object)?;
 
-    let (paid_by, cost, carried, handle_count) =
-      match (endpoint.waiting.first_key_value(), endpoint.peer) {
-        (Some((_, arrived)), _) => (
+    let Ok(front) = endpoint.waiting.front();
+    let (paid_by, cost, carried, handle_count, prepared_bytes) = match (front, endpoint.peer) {
+      (Some(arrived), _) => {
+        match (&delivery, arrived.handles.is_empty()) {
+          (Delivery::Message, _) | (Delivery::Packet, true) => {}
+          (Delivery::Packet, false) => {
+            return Err(HandleError::BadState);
+          }
+        }
+
+        let prepared = arrived.bytes.prepare_delivery(delivery)?;
+        (
           arrived.paid_by,
           arrived.cost,
           handles_cost(&arrived.handles),
           u64::try_from(arrived.handles.len()),
-        ),
-        (None, Some(_)) => return Err(HandleError::ShouldWait),
-        (None, None) => return Err(HandleError::PeerClosed),
-      };
+          prepared,
+        )
+      }
+      (None, Some(_)) => return Err(HandleError::ShouldWait),
+      (None, None) => return Err(HandleError::PeerClosed),
+    };
 
     let sender_job = self.job(paid_by)?;
     let Ok(sender) = sender_job.budget();
@@ -943,25 +1152,15 @@ impl Kernel {
 
     let emptying = self.endpoint(handle.object)?;
 
-    let arrived = match emptying.waiting.pop_first() {
-      Some((_, arrived)) => arrived,
-      None => return Err(HandleError::BadState),
-    };
+    let Ok(arrived) = emptying.waiting.pop();
+    let mut message = arrived.ok_or(HandleError::BadState)?;
 
-    let mut handles = MessageHandles::new();
-
-    for moved in arrived.handles.into_values() {
-      let value = self.hold(by, moved)?;
-
-      handles.try_push(value).map_err(|_| HandleError::BadState)?;
+    match prepared_bytes {
+      Some(bytes) => message.bytes = QueuedBytes::Buffer(bytes),
+      None => {}
     }
 
-    self.reap(paid_by)?;
-
-    Ok(Message {
-      bytes: arrived.bytes,
-      handles,
-    })
+    Ok(message)
   }
 
   pub fn duplicate(
@@ -975,8 +1174,38 @@ impl Kernel {
 
     authorize_duplicate(handle.rights, narrowed)?;
 
-    let copy = self.install(by, handle.object, narrowed)?;
-    let copier = self.process(by)?;
+    self.derive(by, handle, narrowed)
+  }
+
+  #[doc = "Installs a derived handle in the process named by a local Grant handle."]
+  #[doc = "The recipient pays for the new handle and the source is retained."]
+  pub fn share(&mut self, by: ProcessId, share: Share) -> Result<HandleValue, HandleError> {
+    let holder = self.process(by)?;
+    let source = holder.get(share.source)?;
+    let target = holder.get(share.target)?;
+    Sharing { source, target }.authorize(share.rights)?;
+
+    let entry = self.entry(target.object)?;
+    let recipient = match entry.object {
+      Object::Process(process) => process,
+      Object::Endpoint(_)
+      | Object::Memory(_)
+      | Object::PhysicalFrame(_)
+      | Object::ExecutableResource
+      | Object::TaskObj(_) => return Err(HandleError::WrongType(ObjectType::Process)),
+    };
+
+    self.derive(recipient, source, share.rights)
+  }
+
+  fn derive(
+    &mut self,
+    recipient: ProcessId,
+    handle: Handle,
+    narrowed: Rights,
+  ) -> Result<HandleValue, HandleError> {
+    let copy = self.install(recipient, handle.object, narrowed)?;
+    let copier = self.process(recipient)?;
     let made = copier.get(copy)?;
 
     let _fresh = self.derived.entry(handle.id).or_default().insert(made.id);
@@ -1026,13 +1255,9 @@ impl Kernel {
     Ok(contents)
   }
 
-  #[doc = "Registers one boot-reserved physical data page as a handle object."]
-  #[doc = ""]
-  #[doc = "# Safety"]
-  #[doc = "The caller must own the whole page until every derived handle and CPU or device"]
-  #[doc = "mapping is gone. The page must be initialized before registration and must have"]
-  #[doc = "no other live registration or executable alias."]
-  pub unsafe fn register_frame(
+  #[doc = "Records a physical frame number and its handle rights in the portable table."]
+  #[doc = "The machine backend must verify that the recorded frame is a page it owns before mapping it."]
+  pub fn record_frame(
     &mut self,
     by: ProcessId,
     address: u64,
@@ -1045,6 +1270,15 @@ impl Kernel {
     ) {
       ::core::option::Option::Some(()) => {}
       ::core::option::Option::None => return Err(HandleError::BadState),
+    }
+
+    let already_recorded = self.objects.values().any(
+      |entry| matches!(entry.object, Object::PhysicalFrame(recorded) if recorded == address),
+    );
+
+    match ::core::primitive::bool::then_some(already_recorded, ()) {
+      ::core::option::Option::Some(()) => return Err(HandleError::BadState),
+      ::core::option::Option::None => {}
     }
 
     let owner = self.process(by)?;
@@ -1176,7 +1410,7 @@ impl Kernel {
     let one = self.new_object(
       Object::Endpoint(Endpoint {
         peer: None,
-        waiting: BTreeMap::new(),
+        waiting: WaitingMessages::EMPTY,
         travelling_in: None,
       }),
       paid_by,
@@ -1185,7 +1419,7 @@ impl Kernel {
     let other = self.new_object(
       Object::Endpoint(Endpoint {
         peer: Some(one),
-        waiting: BTreeMap::new(),
+        waiting: WaitingMessages::EMPTY,
         travelling_in: None,
       }),
       paid_by,
@@ -1198,17 +1432,17 @@ impl Kernel {
     Ok((one, other))
   }
 
-  fn peer_with_room(&mut self, of: ObjectId) -> Result<ObjectId, HandleError> {
+  fn peer_of(&mut self, of: ObjectId) -> Result<ObjectId, HandleError> {
     let endpoint = self.endpoint(of)?;
 
-    let peer = match endpoint.peer {
-      Some(peer) => peer,
-      None => return Err(HandleError::PeerClosed),
-    };
+    endpoint.peer.ok_or(HandleError::PeerClosed)
+  }
 
+  fn peer_with_room(&mut self, of: ObjectId) -> Result<ObjectId, HandleError> {
+    let peer = self.peer_of(of)?;
     let receiving = self.endpoint(peer)?;
 
-    let Ok(waiting) = fixed_index(receiving.waiting.len());
+    let Ok(waiting) = receiving.waiting.count();
     waiting_room(waiting)?;
 
     Ok(peer)
@@ -1232,8 +1466,8 @@ impl Kernel {
 
   fn uncharge(&mut self, job: ObjectId, amount: u64) -> Result<(), HandleError> {
     let held = self.job(job)?;
-
-    held.charged = held.charged.saturating_sub(amount);
+    let remaining = refund_charge(ByteCount(held.charged), amount)?;
+    held.charged = remaining;
 
     Ok(())
   }
@@ -1419,16 +1653,17 @@ impl Kernel {
     share: ByteCount,
     owed: ByteCount,
   ) -> Result<(), HandleError> {
-    let held = self.job(job)?;
-
-    held.share = owed.0;
+    let released = refund_charge(share, owed.0)?;
 
     match parent {
       Some(above) => {
-        self.uncharge(above, share.0.saturating_sub(owed.0))?;
+        self.uncharge(above, released)?;
       }
       None => {}
     }
+
+    let held = self.job(job)?;
+    held.share = owed.0;
 
     Ok(())
   }
@@ -1444,9 +1679,9 @@ impl Kernel {
 
     match parent {
       Some(above) => {
+        self.uncharge(above, share)?;
         let held = self.job(above)?;
         let _was_there = held.jobs.remove(&job);
-        held.charged = held.charged.saturating_sub(share);
         waiting.push(above);
       }
       None => {}
@@ -1613,7 +1848,8 @@ impl Kernel {
       } => {
         let receiving = self.endpoint(endpoint)?;
 
-        let queued = match receiving.waiting.get_mut(&message) {
+        let Ok(found) = receiving.waiting.get_mut(message);
+        let queued = match found {
           Some(queued) => queued,
           None => return Err(HandleError::BadState),
         };
@@ -1720,17 +1956,16 @@ impl Kernel {
   ) -> Result<HandleValue, HandleError> {
     let asking = self.process(into)?;
     let paying = asking.job;
-
-    self.charge(paying, HANDLE_COST.0)?;
-
+    let _next_local = next_id(asking.next_handle)?;
     let id = HandleId(self.next_handle);
     let next = next_id(self.next_handle)?;
+    let existing = self.entry(object)?;
+    let references = next_id(existing.references)?;
 
+    self.charge(paying, HANDLE_COST.0)?;
     self.next_handle = next;
 
     let entry = self.entry(object)?;
-    let references = next_id(entry.references)?;
-
     entry.references = references;
 
     self.hold(
@@ -1802,7 +2037,7 @@ impl Kernel {
         endpoint,
         Endpoint {
           peer: None,
-          waiting: BTreeMap::new(),
+          waiting: WaitingMessages::EMPTY,
           travelling_in: None,
         },
       ),
@@ -1822,7 +2057,9 @@ impl Kernel {
 
     let paid_by = self.discard(object)?;
 
-    for message in endpoint.waiting.into_values() {
+    let Ok(messages) = endpoint.waiting.into_messages();
+
+    for message in messages {
       self.uncharge(message.paid_by, message.cost)?;
 
       let sender = message.paid_by;
@@ -1877,11 +2114,11 @@ impl Kernel {
 
         siblings.extend(orphans);
 
-        match ::core::primitive::bool::then_some(siblings.is_empty(), ()) {
-          ::core::option::Option::Some(()) => {
+        match siblings.len() {
+          0 => {
             let _emptied = self.derived.remove(&above);
           }
-          ::core::option::Option::None => {}
+          1.. => {}
         }
       }
       None => {

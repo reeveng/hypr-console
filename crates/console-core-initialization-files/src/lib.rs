@@ -48,7 +48,14 @@
 //! would quietly shorten both. `desktop.conf` and `machines.conf` are this
 //! desktop's own and do put comments after a value, so they ask for it by name.
 
-use std::collections::BTreeMap;
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::collections::BTreeMap;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 
 use console_core_never::Never;
 
@@ -138,6 +145,8 @@ pub fn field<'a>(
 
 #[cfg(test)]
 mod tests {
+  use alloc::vec;
+
   use super::*;
 
   const SAID: &str = "\

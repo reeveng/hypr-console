@@ -38,10 +38,10 @@ impl PreparedFrame {
     paint: impl FnOnce(&mut [u8]) -> Result<(), Never>,
   ) -> io::Result<Self> {
     let dimensions = Dimensions::new(size)?;
-    let memory = Shared::of(dimensions.bytes)?;
+    let memory = crate::memory::LocalSharedMemory::run(Shared::of(dimensions.bytes))?;
     let mut pixels = memory.allocate_pixels()?;
     let Ok(()) = paint(&mut pixels);
-    memory.write_pixels(&pixels)?;
+    crate::memory::LocalSharedMemory::run(memory.write_pixels(&pixels))?;
 
     Ok(Self { size, memory })
   }
@@ -114,12 +114,14 @@ impl PaintScratch {
         self.0.clear();
         self.0.extend_from_slice(pixels);
       }
-      ScratchInput::Shared => memory.read_pixels_at(&mut self.0, 0)?,
+      ScratchInput::Shared => {
+        crate::memory::LocalSharedMemory::run(memory.read_pixels_at(&mut self.0, 0))?
+      }
     }
 
     let Ok(()) = paint(state, &mut self.0);
 
-    memory.write_pixels(&self.0)
+    crate::memory::LocalSharedMemory::run(memory.write_pixels(&self.0))
   }
 }
 
@@ -135,7 +137,7 @@ impl ShmBuffer {
   {
     let dimensions = Dimensions::new(size)?;
     let _length = i32::try_from(dimensions.bytes).map_err(|_| io::ErrorKind::InvalidInput)?;
-    let memory = Shared::of(dimensions.bytes)?;
+    let memory = crate::memory::LocalSharedMemory::run(Shared::of(dimensions.bytes))?;
 
     Self::from_memory(shm, hand, dimensions, format, memory)
   }
@@ -149,7 +151,7 @@ impl ShmBuffer {
     State: Dispatch<wl_shm_pool::WlShmPool, ()> + Dispatch<wl_buffer::WlBuffer, ()> + 'static,
   {
     let dimensions = Dimensions::new(prepared.size)?;
-    let memory = prepared.memory.duplicate()?;
+    let memory = crate::memory::LocalSharedMemory::run(prepared.memory.duplicate())?;
 
     Self::from_memory(shm, hand, dimensions, wl_shm::Format::Argb8888, memory)
   }
@@ -206,7 +208,7 @@ impl ShmBuffer {
   }
 
   pub(crate) fn keep_painted(&mut self, size: Size<u32>) -> io::Result<PreparedFrame> {
-    let memory = self.memory.duplicate()?;
+    let memory = crate::memory::LocalSharedMemory::run(self.memory.duplicate())?;
     self.pixels = None;
     self.scratch_contents = ScratchContents::Empty;
 
@@ -226,7 +228,9 @@ impl ShmBuffer {
 
         match self.scratch_contents {
           ScratchContents::Empty => {}
-          ScratchContents::Published => self.memory.read_pixels_at(&mut allocated, 0)?,
+          ScratchContents::Published => {
+            crate::memory::LocalSharedMemory::run(self.memory.read_pixels_at(&mut allocated, 0))?
+          }
         }
 
         empty.insert(allocated)
@@ -273,7 +277,7 @@ impl ShmBuffer {
       Some(pixels) => pixels,
       None => {
         self.memory.resize_pixels(&mut scratch.0)?;
-        self.memory.read_pixels_at(&mut scratch.0, 0)?;
+        crate::memory::LocalSharedMemory::run(self.memory.read_pixels_at(&mut scratch.0, 0))?;
 
         std::mem::take(&mut scratch.0)
       }
@@ -293,7 +297,7 @@ impl ShmBuffer {
 
   pub fn painted_buffer(&self) -> io::Result<&wl_buffer::WlBuffer> {
     match self.pixels.as_deref() {
-      Some(pixels) => self.memory.write_pixels(pixels)?,
+      Some(pixels) => crate::memory::LocalSharedMemory::run(self.memory.write_pixels(pixels))?,
       None => {}
     }
 
@@ -302,7 +306,7 @@ impl ShmBuffer {
   }
 
   pub fn write(&self, pixels: &[u8]) -> io::Result<()> {
-    self.memory.write_pixels(pixels)
+    crate::memory::LocalSharedMemory::run(self.memory.write_pixels(pixels))
   }
 
   #[must_use]
@@ -317,8 +321,8 @@ mod tests {
 
   #[test]
   fn one_workspace_paints_separate_buffers_without_mixing_their_pixels() -> io::Result<()> {
-    let large = Shared::of(64)?;
-    let small = Shared::of(32)?;
+    let large = crate::memory::LocalSharedMemory::run(Shared::of(64))?;
+    let small = crate::memory::LocalSharedMemory::run(Shared::of(32))?;
     let mut scratch = PaintScratch::default();
 
     scratch.paint(&large, ScratchInput::Blank, &mut (), |(), pixels| {
@@ -341,7 +345,7 @@ mod tests {
     })?;
     assert_eq!(scratch.0.as_ptr(), original);
     let mut saved = [0; 32];
-    small.read_pixels_at(&mut saved, 0)?;
+    crate::memory::LocalSharedMemory::run(small.read_pixels_at(&mut saved, 0))?;
     assert_eq!(saved, [35; 32]);
 
     Ok(())

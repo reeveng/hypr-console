@@ -53,6 +53,7 @@
 //! The `state-machines.md` note in Orbit is the rest of the argument.
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 #[cfg(feature = "alloc")]
 extern crate alloc;
@@ -65,6 +66,7 @@ use alloc::{collections::BTreeSet, vec, vec::Vec};
 mod dependency;
 #[cfg(feature = "alloc")]
 mod interleavings;
+pub mod portable;
 #[cfg(feature = "alloc")]
 mod schema;
 mod single;

@@ -20,8 +20,13 @@
 //! held is a span to stop for, which is all its own trait used to say, and a
 //! second trait for one method was a second answer to where a thread sleeps.
 
+use alloc::vec::Vec;
 use console_core_never::Never;
-use std::time::{Duration, Instant};
+#[cfg(feature = "std")]
+use console_core_time::{MonotonicClock, monotonic_time};
+use core::time::Duration;
+#[cfg(feature = "std")]
+use std::time::Instant;
 
 pub trait Clock {
   fn elapsed(&self) -> Result<Duration, Never>;
@@ -29,29 +34,61 @@ pub trait Clock {
   fn pause(&mut self, gap: Duration) -> Result<(), Never>;
 }
 
+#[cfg(feature = "std")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LiveClock {
   began: Instant,
 }
 
-impl LiveClock {
+#[cfg(feature = "std")]
+pub struct SystemMonotonicClock;
+
+#[cfg(feature = "std")]
+impl SystemMonotonicClock {
+  pub fn run<Value, Failure>(
+    effect: impl crate::Effect<Value, Failure, &'static Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut &Self)
+  }
+}
+
+#[cfg(feature = "std")]
+impl MonotonicClock for SystemMonotonicClock {
+  type Instant = Instant;
+
   #[cfg_attr(
     all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
     expect(
       explicit039_no_reading_the_clock,
-      reason = "starting a live clock reads the machine clock at the boundary before it is handed to a caller"
+      reason = "this provider reads the system monotonic clock for host drivers"
     )
   )]
-  pub fn started() -> Result<LiveClock, Never> {
-    Ok(LiveClock {
-      began: Instant::now(),
-    })
+  fn now(&self) -> Result<Instant, Never> {
+    Ok(Instant::now())
   }
 }
 
+#[cfg(feature = "std")]
+impl LiveClock {
+  pub fn run<Value, Failure>(
+    effect: impl crate::Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    let Ok(mut clock) = Self::started();
+
+    effect.run(&mut clock)
+  }
+
+  pub fn started() -> Result<LiveClock, Never> {
+    let Ok(began) = console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock);
+    Ok(LiveClock { began })
+  }
+}
+
+#[cfg(feature = "std")]
 impl Clock for LiveClock {
   fn elapsed(&self) -> Result<Duration, Never> {
-    Ok(self.began.elapsed())
+    let Ok(now) = console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock);
+    Ok(now.saturating_duration_since(self.began))
   }
 
   fn pause(&mut self, gap: Duration) -> Result<(), Never> {
@@ -97,6 +134,7 @@ impl Clock for TestClock {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use alloc::vec;
 
   #[test]
   fn a_test_clock_moves_only_when_it_is_paused_or_adjusted() {
@@ -115,6 +153,7 @@ mod tests {
     );
   }
 
+  #[cfg(feature = "std")]
   #[test]
   fn the_live_clock_pauses_for_as_long_as_it_was_asked() {
     let Ok(mut clock) = LiveClock::started();

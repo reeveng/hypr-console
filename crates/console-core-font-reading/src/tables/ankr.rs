@@ -2,7 +2,7 @@
 
 use super::aat::LookupU16;
 
-include!("../../generated/generated_ankr.rs");
+include!("../../../../generated/console-core-font-reading/generated_ankr.rs");
 
 impl<'a> Ankr<'a> {
   pub fn anchor_points(&self, glyph_id: GlyphId) -> Result<&'a [AnchorPoint], ReadError> {

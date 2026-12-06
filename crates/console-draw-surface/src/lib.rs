@@ -9,3 +9,4 @@ pub use console_wayland::surface::{
   Unlocked, Visible, Wanted, Window, fingers, layer_focus, on_the_device, retained, scale,
   standing,
 };
+pub use console_wayland::{Connections, Effect, LocalWayland};

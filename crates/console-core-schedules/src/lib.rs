@@ -38,6 +38,7 @@
 //! when the schedule itself has finished.
 
 #![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
 
 use console_core_never::Never;
 use core::time::Duration;

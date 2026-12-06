@@ -97,6 +97,126 @@ decorative.
 capability churn implies revocation churn. Its cost is budgeted like any other
 frequent operation, not treated as an exceptional path.
 
+## Kernel security laws
+
+For every admitted boot state and every sequence of requests, interrupts,
+and completions allowed by the threat model, the kernel's observable effects
+must be permitted by the specification. Untrusted inputs include arbitrary
+handle values and buffer ranges, and the delivery order of outstanding events.
+The specification supplies the authority and accounting rules independently of
+the Rust code that carries them out.
+
+```text
+Init(state)                                  => Invariant(state)
+Invariant(before) and Step(before, request) = (after, reply, effects)
+  => Invariant(after) and SpecAllows(before, request, after, reply, effects)
+```
+
+The first condition establishes the invariant. The second preserves it for
+each step. Together they establish the safety claim for arbitrary sequences
+within the proved state and transition model. Confidentiality compares two
+runs, and progress needs an explicit bound and scheduling assumptions.
+
+### Fault containment
+
+For every admitted state and every untrusted input or event allowed by the
+machine model, the kernel must complete a valid transition, reject the input
+without changing protected state, or contain the fault to the responsible
+execution context or device. A fault from a user instruction must leave the
+kernel able to schedule unrelated contexts. An external completion may
+arrive late, repeat, or contain arbitrary bits. Acceptance requires a live
+operation and the authority to complete it.
+
+The claim is relative to the machine model. Its proof obligations include
+the processor's privilege checks, interrupt entry and return, memory
+ownership, and the behavior promised by each device and driver interface.
+A kernel-wide claim requires evidence for all those parts and their
+composition. The native scheduling milestone supplies the evidence below.
+
+### Authority and delegation
+
+- **Local lookup.** A handle value resolves using only the kernel-established
+  caller's live table. Resolving a handle and checking its object type and
+  rights precede every effect on the object.
+- **Attenuation.** A successful `share` retains the source and adds one fresh
+  recipient-local handle to the same object. The source must have `Duplicate`
+  and `Transfer`, the target must be a live process named by a `Grant` handle,
+  and the new rights must be a subset of the source rights. The derivation
+  links the copy to the source even if the copy is later sent through a channel.
+  Executable replacement has its own authorization rule and seals writes on
+  all aliases before granting execute access.
+- **Revocation.** Once revocation takes effect, a strict descendant can no
+  longer authorize an operation, including a descendant in an undelivered
+  message. The source and unrelated authority remain usable. Any physical
+  resources awaiting teardown stay reserved and charged until teardown finishes.
+
+### Memory and device access
+
+- A CPU mapping reaches pages covered by a live grant and uses only its
+  permissions. User-provided ranges are checked in full before a copy commits.
+  Executable user pages are unwritable.
+- A DMA mapping names a specific authorized requester, physical range, access
+  mode, and lifetime. Reuse requires device access to stop and matching
+  invalidations for CPU and device translations. A reused page contains only
+  zeroes or the new owner's data. A stale completion cannot retire a new grant.
+
+### Accounting, cancellation, and progress
+
+- A transition that rejects a request before accepting it preserves handles,
+  queues, grants, charges, and allocation state. For requests already in
+  flight, errors and cancellation follow the operation's specified lifecycle.
+- Every live resource has one accountable owner. The sum of a job's own
+  charges and the shares it has delegated fits within its share. Receipt and
+  withdrawal settle an in-flight message once, with its charge moving or
+  returning in the same step. A refund deducts exactly its charge. A refund
+  greater than the recorded charge reports an accounting error and preserves
+  the balance. A peer can retain at most its configured window.
+- The scheduler supplies a bound on how long an admitted, continuously
+  runnable context waits. State the bound in dispatches and specify the
+  preemption and interrupt assumptions needed to turn it into elapsed time.
+  Charge work such as revocation slices to a declared budget.
+
+### Confidentiality
+
+Start two runs with equal state visible to a chosen process and arbitrary
+differences in state it lacks authority to read. Give the observer the same
+inputs in both runs and compare its observations. The traces must agree up to
+explicitly authorized disclosures. The first target includes returned data,
+errors, and handles in its observation model. Including elapsed time or cache
+state requires a hardware and scheduling model for those channels.
+
+### Correspondence with the running kernel
+
+Relate concrete boot state and each concrete transition to the specification.
+The trap entry must bind the call to the running context. The unsafe code and
+assembly must preserve the memory and control-flow assumptions used by the
+Rust proofs. Page-table and IOMMU claims depend on the modeled hardware and
+its translation-cache behavior. State which compiler, firmware, and device
+behavior the claim trusts. A claim about the generated binary requires
+evidence that it implements the verified code. The same correspondence rule
+applies when a verified fusion artifact changes the execution path (I9).
+
+Kani harnesses use symbolic inputs and bounded execution. Cover checks show
+which expected cases are reachable within those bounds. Existing evidence
+covers different parts of the laws, including
+[rights checks](crates/console-kernel-handles/proofs/authority.rs),
+[handle-table tests](crates/console-kernel-handles/src/tests.rs),
+[memory reuse](crates/console-kernel-handles/proofs/security_laws.rs),
+[accounting](crates/console-kernel-handles/proofs/accounting.rs),
+[CPU page tables](crates/console-kernel/proofs/frame_mappings.rs),
+[DMA table words](crates/console-kernel/proofs/amd_vi_tables.rs),
+[effect settlement](crates/console-kernel/proofs/events.rs),
+and the [round-robin selector](crates/console-kernel/proofs/scheduling.rs).
+The [frame-retirement and send protocols](crates/console-kernel/proofs/protocols.rs)
+check bounded models. Connecting those models to the native implementation is
+part of the correspondence proof.
+
+```sh
+cargo kani -p console-kernel-handles --lib
+cargo kani -p console-kernel --lib --harness interleaved_completions_and_cancellations_refund_only_the_live_reservation
+cargo test -p console-kernel-handles --lib --tests
+```
+
 ## Primitive machine model
 
 Four object kinds:
@@ -255,6 +375,33 @@ publishing its durable selector. The file-ID counter is part of the committed
 root. The I9 fusion model verifies the sender, receiver, channel, and grant
 generation against the capability graph. Its ordinary and fused paths must
 agree on effects and charges through receipt, cancellation, and peer exit.
+
+### Storage checks
+
+The storage service checks published version manifests and their references,
+then periodically reads each stored copy and verifies its bytes against a
+digest from the authorized manifest. A storage node holding ciphertext can
+verify the encrypted bytes it stores. The service tracks completed ranges per
+replica and version so checks can resume after sleep or interruption and cover
+every stored range over time. Read and compute budgets give foreground work
+precedence.
+
+A check of a replica reads that replica. The last successful check records
+which version and ranges were read. An archive restore test also opens the
+version through the ordinary recovery path with the required keys. A stale
+result cannot verify a replacement copy.
+
+If the service finds a damaged copy, it can read a verified copy that it has
+authority to use, write a replacement, verify it, and publish it atomically.
+Routine checks stay quiet. The Library can show when a copy was last verified
+or when recovery needs the person's attention. Apps keep the same document
+handles throughout checking and repair.
+
+A first test archives a document to two copies, damages one on disk, and runs
+the check. The service must restore the exact version from the good copy and
+verify the replacement. Restart during the check and during repair to exercise
+durable progress and publication. See the [backup checker](forks/rustic-core/UPSTREAM.md)
+and [range verifier](forks/bao-tree/UPSTREAM.md) staged under `forks/`.
 
 ### Cross-device effects
 
@@ -436,9 +583,168 @@ releases, child relinks, queued messages, and job reaping steps. To use this
 in the kernel, the revoked authority must become unavailable before the
 first yield, and cleanup must retain its position between slices.
 
+### Native scheduling and interprocess communication milestone
+
+`just kernel-task-scheduling` boots the single-core experiment under QEMU. The
+client, server, and independent worker each have a private address space and
+a fixed saved context. The round-robin selector admits three slots. A context
+that stays runnable gets a turn within three dispatches while all three are
+admitted. That relies on local controller timer delivery during user execution
+and on the kernel finishing each syscall or trap handler. The bound is in
+dispatches. The guest checks the interrupted instruction address and requires
+three worker turns while the server is in a loop without syscalls and the
+client is parked.
+
+The supervisor transfers channel endpoints through the processes' bootstrap
+capabilities. A request reserves one slot until a reply, cancellation, or
+endpoint owner exit settles it. A refund releases that slot at settlement.
+Taking the result consumes the receipt. The request identifier stays retired
+after settlement, including across a service restart. The fixed-size messages
+use the capability table's normal queue accounting. The guest checks that
+the parent's charge and object count return to their starting values after
+teardown. The state machine and its proofs are in
+[interprocess communication](crates/console-kernel/src/interprocess_communication.rs).
+
+The server can reply and wait for its next request through one system call.
+An accepted reply settles and refunds the live request before the server
+parks. A stale or cancelled reply leaves the server runnable. The client
+must take the receipt before it can reserve the next request. The channel
+keeps its oldest message inside the endpoint and still indexes additional
+messages for revocation in transit. A 24-byte packet without handles needs
+no queue-node or payload allocation when it is the only queued message.
+Packet reads use the same permission and budget checks as ordinary reads.
+For a plain blocking call, a peer already waiting can receive the packet
+directly in its saved registers. The kernel checks the live pair of
+capabilities, the empty queue, and whether the sender could afford the queued
+packet. It applies the same request and receipt transitions without retaining
+a queue charge. Round-robin still selects the next task. Document operations,
+asynchronous submissions, and any request with an older queued packet go
+through the queue.
+
+The scheduler acquires the processor-control restrictions once, alongside the
+timer effect. Global page translations, user segment-base writes, and extended
+vector state stay disabled throughout that scope. Each task turn still uses
+its own page root and restores the kernel page root on return. The kernel
+build uses baseline floating-point registers, and the guest checks that
+the effect restores the original processor controls before leaving scheduling.
+
+On one hardware-accelerated QEMU processor, the protected channel measured
+2.18 microseconds per round trip. The earlier combined reply-and-receive path
+measured 12.00 microseconds on the same host configuration. These are medians
+of 21 trial averages, with 20,000 verified echoes per trial and per-request
+logging disabled. The empty system-call control measured 0.79 microseconds
+on that path. The protected benchmark crosses two address spaces.
+
+`just kernel-ipc-benchmark` runs four cases on one KVM vCPU. Use
+`just kernel-ipc-benchmark tcg` for QEMU software emulation. The guest runs
+seven trials per case with 1,000 warm-up exchanges and 20,000 timed,
+verified echoes in each trial. The order reverses on alternating trials.
+Both channel cases cross two private address spaces. The handoff control
+uses the same syscall entry, round-robin scheduler, and context return
+without channel operations. Its shared address space holds separate
+stacks for the two tasks. Both control cases restore the kernel page root
+on each trap. The guest times each trial with the ACPI HPET clock and
+verifies which exchanges used direct delivery.
+
+On one KVM vCPU pinned to host logical CPU 2, the medians of the seven trial
+averages were 1.18 microseconds for the shared handoff, 1.19 for the private
+handoff, 1.72 for the queued channel, and 1.38 for direct delivery. The
+channel comparison uses the same executable and scheduler in both cases.
+Host load affects absolute times.
+
+Operation 9001 saves one eight-byte document. The storage service has a grant
+to a memory object containing both the document and its publication receipt.
+The supervisor retains the object across service exits. The first instance
+faults before publication. The next publishes and faults before replying.
+The client retries under the same operation identifier with fresh transport
+request numbers. The final instance reads the existing receipt and returns
+revision 1. The serial transcript names the operation and transport request
+throughout, and the client verifies that it can consume the successful reply
+only once. This store covers service-process restart within one boot. Its
+record resides in volatile memory. The disk-backed recovery and throughput
+experiments remain separate.
+
+```sh
+just kernel-task-scheduling
+cargo run -p console-kernel --example kernel-entry-audit -- target/kernel/task-scheduling/esp/EFI/BOOT/BOOTX64.EFI --scheduled
+cargo kani -p console-kernel --lib --harness interprocess_communication
+cargo kani -p console-kernel --lib --harness interrupts
+cargo kani -p console-kernel --lib --harness scheduling
+```
+
+Kani checks the production syscall decoder for arbitrary register values,
+the request state machine for all request phases and competing terminal
+events, and the publication record for arbitrary bytes. Its interrupt
+checks cover gate privilege, arbitrary trap vectors, the stack layout used
+by the assembly, and the writable register addresses selected for the local
+timer. The paging setup disables inherited fast system call entries so user
+code enters through the installed gate. Before the kernel resumes a task, it checks that the saved instruction
+and stack addresses are canonical user addresses and that the flags preserve
+user privilege and timer preemption. The binary audit checks the linked entry and return instructions
+against that layout. The guest exercises the installed interrupt and syscall entries,
+capability lookup and message charges, register restoration, and fresh
+service contexts. The execution test depends on the compiler, x86-64
+processor behavior as emulated by QEMU, and the firmware identity mapping.
+
 **E4 — Everything about devices and networking.** Only after E1 through E3.
 These are the questions the conversation reached for first and they cannot be
 answered before the model underneath them is priced.
+
+### Motor OS experiments
+
+Motor OS uses an interrupt wake that stays pending, bounded shared submission
+and completion rings, and separate admission limits for connection handshakes
+and connections waiting to be accepted. Its I/O owner halts the VM if it exits.
+[Motor OS architecture](https://motor-os.org/architecture.html)
+[Network admission](https://motor-os.org/networking.html#admission-limits)
+
+- `just kernel-storage` exercises MSI-X on a QEMU VirtIO block queue. One probe
+  latches completion before waiting. A second parks with an outstanding read,
+  runs the ring-3 userspace checks, and consumes the completion. The timing
+  run alternates polling and interrupts for 21 verified two-read batches per
+  mode and reports median and p95 latency. It also reports TSC cycles outside
+  the CPU halt windows as an approximation of time spent awake. Both modes
+  use the same throttled disk and had similar median and p95 latency in one
+  TCG run. The interrupt path spent almost all of the wait halted. The DMA
+  probe resets with a completion outstanding, confirms that the queue address
+  and bus-master enable bit are clear, and checks that the retired pages stay
+  untouched before the replacement driver reuses them. The driver and the DMA
+  probe run in the guest kernel.
+- `just kernel-ipc-benchmark tcg` adds shared-ring exchanges across private
+  address spaces. The two 64-entry rings occupy one mapped 4 KiB page. Each
+  endpoint checks the payload sequence. One handoff publishes a batch of 1, 4,
+  8, or 40 values, and one handoff returns it. The producer waits for the batch
+  to settle before it can publish again. One trial stalls the server with 40
+  values outstanding and requires timer preemption while the client is parked.
+  The results include the pinned page and the maximum live payload in one
+  direction. The comparison measures serialized round trips with cooperative
+  endpoints. In one TCG run, the medians of seven trial averages were 19.91
+  microseconds per value for the direct channel and 14.55, 3.67, 1.84, and 0.38
+  microseconds per value for ring batches of 1, 4, 8, and 40. The stalled
+  server was preempted seven times with a 320-byte batch outstanding. KVM is
+  selectable on hosts with `/dev/kvm`.
+- `just kernel-storage-recovery` writes operation 9001 and its receipt as a
+  checksummed sector on a dedicated scratch disk, then issues a VirtIO flush.
+  A fresh QEMU guest retries the operation and recovers revision 1. A third
+  boot after deliberate fixture corruption must reject the record. The
+  experiment covers guest restart after a successful flush. Host power loss
+  and physical-device recovery require separate tests.
+- The network admission model reserves a fixed byte charge for each
+  half-open handshake or connection awaiting accept. Each phase has a global
+  and per-listener cap. A full ready queue preserves the handshake charge
+  until retry or cancellation, and a generation check protects reused slots.
+  Host tests exercise the model ahead of a native socket backend.
+  [Network admission model](crates/console-kernel/src/network_admission.rs)
+- The native networking engine reads and emits Ethernet frames using the
+  smoltcp-derived protocol code in `forks/console-core-networking`. A single
+  network service owns its interface and socket buffers. Device and application
+  producers latch readiness independently, and the service waits for either
+  source or the next protocol deadline. Its host supplies the clock, the
+  network device and bounded application work. Ethernet tests exercise stream
+  connections with both Internet Protocol versions. Native driver and socket
+  capability adapters are still needed.
+  [Network service](crates/console-network-service/src/lib.rs)
+  [Engine provenance](forks/console-core-networking/UPSTREAM.md)
 
 ## Existing systems as evidence
 
@@ -523,6 +829,28 @@ including tiered memory such as CXL. Prefer placement that avoids transfers
 when a buffer can be shared directly. Keep sharing capability-scoped, make DMA
 access explicit, and charge buffers until all users release them (I3, I8, I10).
 Compare end-to-end latency and bytes moved, including any staging copies.
+
+**Learned compute routing.** A small fixed-point neural network could rank
+eligible CPU, GPU, and eventually NPU backends by predicted time to finish.
+Inputs could include workload size, queue depth, recent timings, cached
+pipelines, and transfer or readback cost. The scheduler checks capabilities,
+budgets, and deadline constraints before ranking and keeps its deterministic
+policy as a fallback. LinnOS used a small model to predict slow SSD requests
+in the Linux block layer and reported 4–6 microseconds of inference overhead
+per I/O. [LinnOS](https://www.usenix.org/conference/osdi20/presentation/hao)
+
+Train and test in userspace first. Compare a model with one eight-unit hidden
+layer against the current timing-based router and a simple estimate that adds
+queueing, transfer, and execution time. Measure end-to-end p99 completion
+latency under changing load, including the cost of collecting inputs and
+running inference. Consider bounded in-kernel inference if the userspace
+round trip materially reduces the gain. [Current compute router](#compute-effects)
+
+For IP routing, keep exact prefix lookup and consider the model only for
+choosing among valid next hops. Make that choice per flow or flowlet to limit
+packet reordering. Compare it with direct congestion feedback such as CONGA.
+[Linux routing lookup](https://docs.kernel.org/networking/fib_trie.html) ·
+[CONGA](https://people.csail.mit.edu/alizadeh/papers/conga-sigcomm14.pdf)
 
 **Persistent memory objects.** Explore a single-level store built on memory
 objects managed by the filesystem service. Durable structures could be read

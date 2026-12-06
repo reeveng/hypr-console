@@ -10,6 +10,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use console_concurrency::Cores;
+use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -197,14 +198,14 @@ fn read(
   bounds: Bounds,
   publish: impl Fn(History) -> Result<(), Never> + Sync,
 ) -> Result<History, Never> {
-  let Ok(profiles) = profiles::find(home, config);
+  let Ok(profiles) = console_core_atomic_writes::LocalFiles::run(profiles::find(home, config));
 
   match profiles.as_slice() {
     [] => return Ok(History::NoProfiles),
     [_, ..] => {}
   }
 
-  let sqlite = match Program::Sqlite3.provide() {
+  let sqlite = match LocalPrograms::run(Program::Sqlite3.provide()) {
     Ok(command) => command,
     Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
       Some(()) => return Ok(History::NoReader),
@@ -218,7 +219,8 @@ fn read(
   let Ok(profile_count) = fitted::<_, u32>(profiles.len());
   let collected = Mutex::new(Collection::default());
   let scanned = console_concurrency::for_each(cores, &profiles, |profile: &Profile| {
-    let outcome = reader::counts(sqlite.get_program(), profile, bounds);
+    let outcome =
+      reader::LocalHistory::run(reader::counts(sqlite.get_program(), profile, bounds));
     #[cfg_attr(
       dylint_lib = "explicit057_no_unbounded_wait",
       expect(

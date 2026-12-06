@@ -30,7 +30,9 @@
 use std::ffi::c_int;
 use std::fmt;
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::os::fd::OwnedFd;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering};
 
 use console_core_never::Never;
 
@@ -54,6 +56,58 @@ pub const STOPPING: [Signal; 3] = [Signal::HUP, Signal::INT, Signal::TERM];
 )]
 static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
 
+const RECORD_STOP: u8 = 0;
+const WAKE_READER: u8 = 1;
+const FORWARD_STOP: u8 = 2;
+
+#[cfg_attr(
+  dylint_lib = "explicit044_no_ambient_value",
+  expect(
+    explicit044_no_ambient_value,
+    reason = "a POSIX signal handler cannot capture the chosen process-wide disposition"
+  )
+)]
+#[cfg_attr(
+  dylint_lib = "explicit068_no_global_mutable_state",
+  expect(
+    explicit068_no_global_mutable_state,
+    reason = "a process has one active POSIX stop disposition"
+  )
+)]
+static ROUTE: AtomicU8 = AtomicU8::new(RECORD_STOP);
+
+#[cfg_attr(
+  dylint_lib = "explicit044_no_ambient_value",
+  expect(
+    explicit044_no_ambient_value,
+    reason = "the safe forwarding disposition publishes the chosen process to its signal handler"
+  )
+)]
+#[cfg_attr(
+  dylint_lib = "explicit068_no_global_mutable_state",
+  expect(
+    explicit068_no_global_mutable_state,
+    reason = "the safe forwarding disposition publishes one process ID to its signal handler"
+  )
+)]
+static RECEIVER: AtomicI32 = AtomicI32::new(0);
+
+#[cfg_attr(
+  dylint_lib = "explicit044_no_ambient_value",
+  expect(
+    explicit044_no_ambient_value,
+    reason = "the signal handler must have access to the already-open pipe without locking or allocating"
+  )
+)]
+#[cfg_attr(
+  dylint_lib = "explicit068_no_global_mutable_state",
+  expect(
+    explicit068_no_global_mutable_state,
+    reason = "the process keeps its wake descriptors open while they are visible to the signal handler"
+  )
+)]
+static PIPE: OnceLock<(OwnedFd, OwnedFd)> = OnceLock::new();
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
   Requested,
@@ -74,9 +128,63 @@ pub enum Stop {
     reason = "this is the existing POSIX signal boundary and the stop handler performs only async-signal-safe operations"
   )
 )]
-pub fn catch_stops() -> Result<(), SignalError> {
+fn install_stops() -> Result<(), SignalError> {
   // SAFETY: the handler uses an atomic, signal disposition, errno and kill.
   unsafe { install_handler(&STOPPING, on_stop) }
+}
+
+pub fn catch_stops() -> Result<(), SignalError> {
+  ROUTE.store(RECORD_STOP, Ordering::SeqCst);
+
+  install_stops()
+}
+
+pub fn forward_stops_to(process: i32) -> Result<(), SignalError> {
+  RECEIVER.store(process.max(0), Ordering::SeqCst);
+  ROUTE.store(FORWARD_STOP, Ordering::SeqCst);
+
+  install_stops()
+}
+
+pub fn clear_stop_receiver() -> Result<(), Never> {
+  RECEIVER.store(0, Ordering::SeqCst);
+
+  Ok(())
+}
+
+pub fn stop_pipe() -> io::Result<OwnedFd> {
+  match PIPE.get() {
+    Some(_) => {}
+    None => {
+      let ends = rustix::pipe::pipe_with(
+        rustix::pipe::PipeFlags::CLOEXEC | rustix::pipe::PipeFlags::NONBLOCK,
+      )?;
+      let _already_created = PIPE.set(ends);
+    }
+  }
+
+  let (reading, _) = PIPE
+    .get()
+    .ok_or_else(|| io::Error::other("the signal pipe was unavailable"))?;
+  let listening = reading.try_clone()?;
+
+  #[cfg_attr(
+    dylint_lib = "explicit063_fault_has_recovery",
+    expect(
+      explicit063_fault_has_recovery,
+      reason = "EAGAIN on this nonblocking pipe confirms there is no stale wake to clear"
+    )
+  )]
+  match rustix::io::read(reading, &mut [0u8; 1]) {
+    Ok(_) | Err(rustix::io::Errno::AGAIN) => {}
+    Err(fault) => return Err(io::Error::from(fault)),
+  }
+
+  STOP_REQUESTED.store(false, Ordering::SeqCst);
+  ROUTE.store(WAKE_READER, Ordering::SeqCst);
+  install_stops().map_err(io::Error::other)?;
+
+  Ok(listening)
 }
 
 pub fn stop_state() -> Result<Stop, Never> {
@@ -95,6 +203,30 @@ pub fn reset_stop() -> Result<(), Never> {
 }
 
 extern "C" fn on_stop(number: c_int) {
+  match ROUTE.load(Ordering::SeqCst) {
+    WAKE_READER => {
+      match (STOP_REQUESTED.swap(true, Ordering::SeqCst), PIPE.get()) {
+        (false, Some((_, writing))) => {
+          let _an_undelivered_wake = rustix::io::write(writing, &[1]);
+        }
+        (true, _) | (false, None) => {}
+      }
+
+      return;
+    }
+    FORWARD_STOP => {
+      match rustix::process::Pid::from_raw(RECEIVER.load(Ordering::SeqCst)) {
+        Some(process) => {
+          let _the_process_may_have_exited = rustix::process::kill_process(process, Signal::TERM);
+        }
+        None => {}
+      }
+
+      return;
+    }
+    _flag => {}
+  }
+
   match bool::then_some(STOP_REQUESTED.swap(true, Ordering::SeqCst), ()) {
     Some(()) => {}
     None => return,
@@ -133,9 +265,9 @@ enum Registration {
 
 impl From<bool> for Registration {
   fn from(refused: bool) -> Self {
-    match bool::then_some(refused, ()) {
-      Some(()) => Self::Failed,
-      None => Self::Installed,
+    match refused {
+      true => Self::Failed,
+      false => Self::Installed,
     }
   }
 }
@@ -244,9 +376,11 @@ mod tests {
     use std::os::unix::process::ExitStatusExt;
 
     let me = std::env::current_exe()?;
-    let child = std::process::Command::new(me)
-      .args(["--exact", "tests::request_stop_in_child", "--ignored"])
-      .output()?;
+    let child = console_program_lifetime::Effect::run(
+      console_program_lifetime::capture_output(),
+      std::process::Command::new(me)
+        .args(["--exact", "tests::request_stop_in_child", "--ignored"]),
+    )?;
 
     assert_eq!(
       child.status.signal(),

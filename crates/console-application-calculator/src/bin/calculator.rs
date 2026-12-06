@@ -3,13 +3,18 @@
 
 use std::process::ExitCode;
 
+use console_application_calculator::COMMAND;
+#[cfg(not(target_os = "linux"))]
+use console_application_calculator::configuration::Error;
+use console_application_calculator::configuration::{Format, Request};
 #[cfg(target_os = "linux")]
-use console_application_calculator::configuration::{self, APPLICATION, RECORD};
-use console_application_calculator::configuration::{Error, Format, Request};
-use console_application_calculator::{COMMAND, card_with_format};
+use console_application_calculator::linux::{card, settings};
 use console_core_arguments::{Command, Flag, Takes, read};
+#[cfg(not(target_os = "linux"))]
 use console_core_never::Never;
-use console_panel_user_interface::card::{Card, Panel, opened};
+#[cfg(not(target_os = "linux"))]
+use console_panel_user_interface::card::Card;
+use console_panel_user_interface::card::{Panel, opened};
 
 const NUMBER_FORMAT: Flag = Flag {
   spelling: "--number-format",
@@ -55,30 +60,12 @@ fn main() -> ExitCode {
   code
 }
 
-#[cfg(target_os = "linux")]
-fn settings(request: Request) -> Result<Format, Error> {
-  use console_operating_system_linux::configuration::{RecordLocation, for_user};
-
-  let mut file = for_user(RecordLocation {
-    application: APPLICATION,
-    record: RECORD,
-  })?;
-  configuration::run(&mut file, request)
-}
-
 #[cfg(not(target_os = "linux"))]
 fn settings(_request: Request) -> Result<Format, Error> {
   Err(Error::Unavailable)
 }
 
+#[cfg(not(target_os = "linux"))]
 fn card(_asked: &[String]) -> Result<Card, Never> {
-  let format = match settings(Request::Open) {
-    Ok(format) => format,
-    Err(fault) => {
-      eprintln!("Calculator could not load its number format: {fault}");
-      Format::default()
-    }
-  };
-
-  card_with_format(format)
+  console_application_calculator::card_with_format(Format::default())
 }

@@ -16,7 +16,8 @@ use console_lock_screen::idle::policy::{
   Effect, Idle, Input, Request, Session, Sleep, State, Timer,
 };
 use console_lock_screen::idle::{self, Action, Profile};
-use console_operating_system_linux::battery::power_source;
+use console_operating_system_linux::battery::{LocalBattery, power_source};
+use console_operating_system_linux::{run_shared, unix_datagram};
 use console_program_contract::EventGroup;
 
 mod actions;
@@ -36,14 +37,14 @@ static JOURNAL: LogDestination = LogDestination {
 };
 
 pub fn run() -> Result<()> {
-  console_core_logging::install(&JOURNAL)
+  console_core_logging::LocalLogging::run(console_core_logging::install(&JOURNAL))
     .map_err(|_installed| io::Error::other("a log destination is already installed"))?;
 
   let mut seat = Seat::connect()?;
   let (login, logind_idle) = Login::connect()?;
   let screen_saver = ScreenSaver::connect()?;
   let power = PowerWatch::start()?;
-  let Ok(source) = power_source();
+  let Ok(source) = LocalBattery::run(power_source());
   let Ok(config) = Configuration::read();
   seat.reset(&config.timers)?;
   let Ok(initial) = Idle::initial_transition(
@@ -129,7 +130,7 @@ impl Driver {
       Session::Unlocked => self.login.report(session)?,
     }
 
-    console_readiness::ready()?;
+    console_readiness::LocalServiceManager::run(console_readiness::ready())?;
     let finished = iterate((self, state), |(driver, current)| {
       Ok(match driver.next(current, power) {
         Ok(next) => Step::Again((driver, next)),
@@ -253,15 +254,21 @@ impl PowerWatch {
     )
   )]
   pub fn start() -> io::Result<Self> {
-    let (reader, writer) = UnixDatagram::pair()?;
-    reader.set_nonblocking(true)?;
-    writer.set_nonblocking(true)?;
-    let Ok(subscription) = subscription::connect(&[EventGroup::Battery]);
+    use console_operating_system_linux::unix_datagram::{
+      DatagramPair, LocalDatagrams, PairMode, pair,
+    };
+
+    let DatagramPair {
+      receiver: reader,
+      sender: writer,
+    } = LocalDatagrams::run(pair(PairMode::Nonblocking))?;
+    let Ok(subscription) =
+      subscription::LocalSubscriptions::run(subscription::connect(&[EventGroup::Battery]));
     let Ok((subscriptions, events)) = subscription.split();
     let worker = HostWorkers.start("idle-power".to_owned(), move || {
       for _event in events {
-        match writer.send(b"p") {
-          Ok(_written) => {}
+        match run_shared(unix_datagram::send(b"p"), &writer) {
+          Ok(()) => {}
           Err(fault) => match (fault.kind() == io::ErrorKind::WouldBlock).then_some(()) {
             Some(()) => continue,
             None => {
@@ -280,9 +287,9 @@ impl PowerWatch {
   }
 
   pub fn next(&self) -> io::Result<Option<Request>> {
-    match self.reader.recv(&mut [0]) {
+    match run_shared(unix_datagram::receive(&mut [0]), &self.reader) {
       Ok(_size) => {
-        let Ok(source) = power_source();
+        let Ok(source) = LocalBattery::run(power_source());
         Ok(Some(Request::Power(Profile::from(source))))
       }
       Err(fault) => match (fault.kind() == io::ErrorKind::WouldBlock).then_some(()) {

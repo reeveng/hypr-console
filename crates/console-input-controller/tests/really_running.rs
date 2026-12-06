@@ -5,6 +5,7 @@
 
 mod live;
 
+use console_operating_system_linux::input::{Device, LocalInput, run_shared};
 use std::time::Duration;
 
 use console_core_geometry::Point;
@@ -138,12 +139,12 @@ fn a_paddle_really_opens_the_menu() -> Result<(), Failure> {
 #[ignore = "run just test e2e-live in a disposable NixOS VM"]
 fn the_emulator_publishes_what_the_capture_says() -> Result<(), Failure> {
   let running = required()?;
-  let Ok(every) = console_operating_system_linux::input::Device::every();
+  let Ok(every) = LocalInput::run(Device::every());
   let pad = every
     .into_iter()
     .find(|device| device.name.as_deref() == Some("Microsoft X-Box One Elite 2 pad"))
     .ok_or("a pad")?;
-  let axes = pad.absolute()?;
+  let axes = run_shared(Device::absolute(), &pad)?;
   let (_, stick) = axes
     .into_iter()
     .find(|(code, _)| *code == AbsoluteAxisCode::ABS_RX)

@@ -66,4 +66,9 @@ fn ordinary() -> usize {
     both
 }
 
+fn presence(value: Option<()>) -> u8 {
+    let Some(()) = value else { return 0 };
+    1
+}
+
 fn main() {}

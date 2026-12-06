@@ -1,8 +1,11 @@
+#![forbid(unsafe_code)]
+
 use std::convert::Infallible;
 use std::error::Error;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
+use console_core_color::palette::LocalPalette;
 use console_core_color::palette::Wearing;
 use console_core_geometry::Size;
 use console_core_internal_programs::InternalProgram;
@@ -16,12 +19,12 @@ use console_panel_user_interface::ui::surface::{
   Surface, SurfaceError, Window,
 };
 
-#[path = "console-camera/source.rs"]
-mod source;
 #[path = "console-camera/view.rs"]
 mod view;
 
-use source::{Source, Stream};
+use console_operating_system_linux::Effect;
+use console_operating_system_linux::camera::{self, LocalCamera, Source, Stream};
+use console_operating_system_linux::screen_capture::{Local, PictureKind, save_picture};
 use view::{Action, Layout};
 
 struct Camera {
@@ -48,8 +51,12 @@ impl Camera {
     self.stream = None;
     self.frame = None;
     let Ok(selected) = self.selected_source();
-    let previous = selected.map(|source| source.path.clone());
-    self.sources = match source::discover() {
+    let previous = selected.map(|source| {
+      let Ok(path) = source.path();
+
+      path.to_path_buf()
+    });
+    self.sources = match camera::discover().run(&mut LocalCamera) {
       Ok(sources) => sources,
       Err(fault) => {
         self.sources.clear();
@@ -60,11 +67,11 @@ impl Camera {
         );
       }
     };
-    self.selected = match self
-      .sources
-      .iter()
-      .position(|source| Some(&source.path) == previous.as_ref())
-    {
+    self.selected = match self.sources.iter().position(|source| {
+      let Ok(path) = source.path();
+
+      Some(path) == previous.as_deref()
+    }) {
       Some(found) => match u32::try_from(found) {
         Ok(index) => index,
         Err(_too_many_devices) => 0,
@@ -88,7 +95,7 @@ impl Camera {
       }
     };
 
-    match Stream::open(source) {
+    match Stream::open(source).run(&mut LocalCamera) {
       Ok(stream) => {
         self.stream = Some(stream);
         Ok(())
@@ -103,7 +110,7 @@ impl Camera {
       None => return Ok(Refresh::Unchanged),
     };
 
-    match stream.frame(now) {
+    match Stream::frame(now).run(stream) {
       Ok(Some(frame)) => {
         match { ::core::primitive::bool::then_some(self.frame.is_none(), ()) } {
           ::core::option::Option::Some(()) => {
@@ -172,7 +179,11 @@ impl Camera {
       Some(frame) => frame,
       None => return Ok(()),
     };
-    self.message = match console_application_camera::save_photo(frame) {
+    let Ok(size) = frame.size();
+    let saved = console_application_camera::save_photo(size, &frame.bytes, |png| {
+      save_picture(PictureKind::Photo, png).run(&mut Local)
+    });
+    self.message = match saved {
       Ok(path) => match path.file_name().and_then(|name| name.to_str()) {
         Some(name) => format!("Saved to Pictures · {name}"),
         None => "Saved to Pictures".to_owned(),
@@ -197,10 +208,10 @@ fn main() -> ExitCode {
 }
 
 fn open() -> Result<(), Box<dyn Error>> {
-  let wearing = Wearing::worn()?;
-  let mut surface = Surface::connect()?;
+  let wearing = LocalPalette::run(Wearing::worn())?;
+  let mut surface = Surface::run(Surface::connect())?;
   let Ok(name) = InternalProgram::Camera.name();
-  surface.show_window_sized(
+  surface.perform(Surface::show_window_sized(
     &Window {
       app_id: name.to_owned(),
       title: "Camera".to_owned(),
@@ -209,7 +220,7 @@ fn open() -> Result<(), Box<dyn Error>> {
       width: 780,
       height: 560,
     },
-  )?;
+  ))?;
 
   let mut camera = Camera {
     sources: Vec::new(),
@@ -331,7 +342,7 @@ impl WindowState {
     }
 
     let wait = camera.stream.as_ref().map(|_| Duration::from_millis(33));
-    surface.wait(&[], wait)?;
+    surface.perform(Surface::wait(&[], wait))?;
     let Ok(events) = surface.pointer_events();
     let Ok(keys) = surface.keyboard_events();
 

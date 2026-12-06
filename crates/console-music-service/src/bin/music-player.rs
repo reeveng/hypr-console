@@ -20,12 +20,14 @@
 use console_bus::connection::{
   Bus, ConnectionError, Incoming, NameRequestResult, Receiver, Sender,
 };
+use console_bus::connection::{Effect, LocalBus};
 use console_bus::messages::{Kind, Message, Value, Whom};
 use console_core_arguments::{Command, Flag, Operands, Reason, Takes, ValidationError};
 use console_core_iteration::{Endless, Step};
 use console_core_never::Never;
 use console_music_service::bus::{Modified, PlayerState, changed, handle_message, moved};
-use console_music_service::sounding::{Completion, Progress, Sounding};
+use console_music_service::sounding::{Completion, LocalPlayback, Progress, Sounding};
+use console_operating_system_linux::{run_shared, unix_datagram};
 use std::io::ErrorKind;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixDatagram;
@@ -48,7 +50,7 @@ const CHECKPOINT_SECONDS: u8 = 10;
 
 impl Answering {
   fn turn(&mut self) -> Result<(), ConnectionError> {
-    let arrived = self.hearing.receive_with(self.wakeup.as_fd())?;
+    let arrived = Receiver::receive_with(self.wakeup.as_fd()).run(&mut self.hearing)?;
 
     match arrived {
       Incoming::Message(message) => self.answer(&message),
@@ -61,7 +63,7 @@ impl Answering {
 
     match turn.say {
       Some(say) => {
-        let _answered_serial = self.saying.say(&say)?;
+        let _answered_serial = Sender::say(&say).run(&mut &self.saying)?;
       }
       None => {}
     }
@@ -79,7 +81,7 @@ impl Answering {
   fn progress(&mut self) -> Result<(), ConnectionError> {
     let mut signal = [0];
 
-    match self.wakeup.recv(&mut signal) {
+    match run_shared(unix_datagram::receive(&mut signal), &self.wakeup) {
       Ok(_received) => {}
       Err(fault) => match bool::then_some(
         matches!(fault.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted),
@@ -128,8 +130,8 @@ fn wake(socket: &UnixDatagram, progress: Progress) -> Result<(), Never> {
   };
 
   let woken = console_core_iteration::iterate((), |()| {
-    Ok(match socket.send(&[signal]) {
-      Ok(_sent) => Step::Halt(()),
+    Ok(match run_shared(unix_datagram::send(&[signal]), socket) {
+      Ok(()) => Step::Halt(()),
       Err(fault) => match (
         fault.kind() == ErrorKind::Interrupted,
         fault.kind() == ErrorKind::WouldBlock,
@@ -274,7 +276,7 @@ fn tell_existing(bus: &mut Bus, request: OpenRequest<'_>) -> Result<(), Connecti
   });
   let Ok(value) = Value::word(location);
   let Ok(asked_2) = asked.carrying("s", vec![value]);
-  let answer = bus.call(&asked_2)?;
+  let answer = Bus::call(&asked_2).run(bus)?;
 
   match answer.kind {
     Kind::Answer => Ok(()),
@@ -323,8 +325,8 @@ fn answering(
     ordered,
   }: Starting,
 ) -> Result<(), ConnectionError> {
-  let mut bus = Bus::session()?;
-  let got = bus.request_name(answers::NAME)?;
+  let mut bus = Bus::session().run(&mut LocalBus)?;
+  let got = Bus::request_name(answers::NAME).run(&mut bus)?;
 
   match got {
     NameRequestResult::PrimaryOwner | NameRequestResult::AlreadyOwner => {}
@@ -344,12 +346,16 @@ fn answering(
     }
   }
 
-  let (wakeup, audio) = UnixDatagram::pair()?;
+  use console_operating_system_linux::unix_datagram::{
+    DatagramPair, LocalDatagrams, PairMode, pair,
+  };
 
-  audio.set_nonblocking(true)?;
-  wakeup.set_nonblocking(true)?;
+  let DatagramPair {
+    receiver: wakeup,
+    sender: audio,
+  } = LocalDatagrams::run(pair(PairMode::Nonblocking))?;
 
-  let Ok(sounding) = Sounding::new(move |progress| wake(&audio, progress));
+  let Ok(sounding) = LocalPlayback::run(Sounding::new(move |progress| wake(&audio, progress)));
   let Ok(mut player) = PlayerState::new(sounding, folder);
 
   match (ordered, song) {

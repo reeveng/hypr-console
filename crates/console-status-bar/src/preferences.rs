@@ -1,11 +1,13 @@
 //! Per-user placement and visibility for the desktop bar.
 
+use console_core_atomic_writes::LocalFiles;
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
 use console_core_places::Base;
+use console_core_places::LocalPlaces;
 use console_panel_user_interface::icons::Icon;
 use serde::{Deserialize, Serialize};
 
@@ -147,7 +149,7 @@ pub struct Preferences {
 }
 
 pub fn path() -> Result<Option<PathBuf>, Never> {
-  let Ok(configuration) = Base::Configuration.ours();
+  let Ok(configuration) = LocalPlaces::run(Base::Configuration.ours());
 
   Ok(configuration.map(|folder| folder.join("status-bar.json")))
 }
@@ -166,15 +168,20 @@ impl Preferences {
     use rustix::fs::{FlockOperation, flock};
 
     let folder = at.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    std::fs::create_dir_all(folder)?;
-    let directory = std::fs::File::open(folder)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      folder,
+    ))?;
+    let directory = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::open_read_only(folder),
+    )?;
     flock(&directory, FlockOperation::LockExclusive)?;
 
     let mut preferences = Self::load(at)?;
     change(&mut preferences);
     let text = serde_json::to_string_pretty(&preferences)?;
 
-    console_core_atomic_writes::whole(at, text.as_bytes()).map_err(io::Error::other)
+    LocalFiles::run(console_core_atomic_writes::whole(at, text.as_bytes()))
+      .map_err(io::Error::other)
   }
 
   pub fn visibility(&self, item: Item) -> Result<Visibility, Never> {

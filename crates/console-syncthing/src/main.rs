@@ -1,15 +1,18 @@
 //! Offers the shared Documents and Pictures to the devices paired with Syncthing.
 
+use console_core_places::LocalPlaces;
 use std::collections::HashSet;
-use std::fs;
 use std::io::{self, Error};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Output, Stdio};
 use std::time::Duration;
 
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_waiting::{Schedule, clock::LiveClock, until_some_handed_on_result};
+use console_program_lifetime::{Effect, capture_output, wait_for_exit};
+use console_waiting::clock::{Clock, LiveClock};
+use console_waiting::{Schedule, until_some_handed_result};
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -19,6 +22,40 @@ enum SharedFolder {
   Pictures,
 }
 
+trait SyncthingServices {
+  type Clock: Clock;
+
+  fn create_folders(&mut self, at: &Path) -> io::Result<()>;
+
+  fn wait(&mut self, command: &mut Command) -> io::Result<ExitStatus>;
+
+  fn capture(&mut self, command: &mut Command) -> io::Result<Output>;
+
+  fn clock(&mut self) -> Result<Self::Clock, Never>;
+}
+
+struct LocalSyncthing;
+
+impl SyncthingServices for LocalSyncthing {
+  type Clock = LiveClock;
+
+  fn create_folders(&mut self, at: &Path) -> io::Result<()> {
+    LocalFiles::run(filesystem::create_folders(at))
+  }
+
+  fn wait(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
+    wait_for_exit().run(command)
+  }
+
+  fn capture(&mut self, command: &mut Command) -> io::Result<Output> {
+    capture_output().run(command)
+  }
+
+  fn clock(&mut self) -> Result<Self::Clock, Never> {
+    LiveClock::started()
+  }
+}
+
 fn cli(arguments: &[&str]) -> Result<Command, Never> {
   let Ok(mut command) = Program::Syncthing.command();
   command.args(["cli", "config"]).args(arguments);
@@ -26,8 +63,8 @@ fn cli(arguments: &[&str]) -> Result<Command, Never> {
   Ok(command)
 }
 
-fn apply(command: &mut Command) -> io::Result<()> {
-  let status = command.status()?;
+fn apply(command: &mut Command, services: &mut impl SyncthingServices) -> io::Result<()> {
+  let status = services.wait(command)?;
 
   match status.success().then_some(()) {
     Some(()) => Ok(()),
@@ -35,9 +72,12 @@ fn apply(command: &mut Command) -> io::Result<()> {
   }
 }
 
-fn list(arguments: &[&str]) -> Result<Vec<String>, Failure> {
+fn list(
+  arguments: &[&str],
+  services: &mut impl SyncthingServices,
+) -> Result<Vec<String>, Failure> {
   let Ok(mut command) = cli(arguments);
-  let output = command.stderr(Stdio::inherit()).output()?;
+  let output = services.capture(command.stderr(Stdio::inherit()))?;
 
   match (!output.status.success()).then_some(()) {
     Some(()) => {
@@ -54,40 +94,48 @@ fn list(arguments: &[&str]) -> Result<Vec<String>, Failure> {
   Ok(printed.lines().map(str::to_owned).collect())
 }
 
-fn wait_for_syncthing() -> Result<(), Failure> {
-  let Ok(mut clock) = LiveClock::started();
+fn wait_for_syncthing(services: &mut impl SyncthingServices) -> Result<(), Failure> {
+  let Ok(mut clock) = services.clock();
   let Ok(schedule) = Schedule::asking_every(Duration::from_secs(60), Duration::from_secs(1));
   let Ok(mut probe) = Program::Syncthing.command();
   probe
     .args(["cli", "show", "system"])
     .stdout(Stdio::null())
     .stderr(Stdio::null());
-  let ready = until_some_handed_on_result(&mut clock, schedule, &mut probe, |command| {
-    let status = command.status()?;
+  let ready = console_waiting::Effect::run(
+    until_some_handed_result(schedule, &mut (probe, services), |(command, services_2)| {
+      let status = services_2.wait(command)?;
 
-    Ok::<_, io::Error>(status.success().then_some(()))
-  })?;
+      Ok::<_, io::Error>(status.success().then_some(()))
+    }),
+    &mut clock,
+  )?;
 
   ready.ok_or_else(|| Failure::from("Syncthing did not become ready"))
 }
 
-fn offer_folder(shared: &Path, choice: SharedFolder, devices: &[String]) -> Result<(), Failure> {
+fn offer_folder(
+  shared: &Path,
+  choice: SharedFolder,
+  devices: &[String],
+  services: &mut impl SyncthingServices,
+) -> Result<(), Failure> {
   let (id, label, folder) = match choice {
     SharedFolder::Documents => ("shared-documents", "Documents", shared.join("Documents")),
     SharedFolder::Pictures => ("shared-pictures", "Pictures", shared.join("Pictures")),
   };
-  fs::create_dir_all(&folder)?;
-  let folders = list(&["folders", "list"])?;
+  services.create_folders(&folder)?;
+  let folders = list(&["folders", "list"], services)?;
 
   match folders.iter().find(|existing| existing.as_str() == id) {
     Some(_) => {}
     None => {
       let Ok(mut add) = cli(&["folders", "add", "--id", id, "--label", label, "--path"]);
-      apply(add.arg(&folder))?;
+      apply(add.arg(&folder), services)?;
     }
   }
 
-  let paired = list(&["folders", id, "devices", "list"])?;
+  let paired = list(&["folders", id, "devices", "list"], services)?;
   let paired_devices: HashSet<_> = paired.into_iter().collect();
   let mut failures = 0u32;
 
@@ -97,7 +145,7 @@ fn offer_folder(shared: &Path, choice: SharedFolder, devices: &[String]) -> Resu
       None => {
         let Ok(mut share) = cli(&["folders", id, "devices", "add", "--device-id", device]);
 
-        match apply(&mut share) {
+        match apply(&mut share, services) {
           Err(fault) => {
             eprintln!("Could not offer {label} to {device}: {fault}");
             failures = failures.saturating_add(1);
@@ -116,14 +164,21 @@ fn offer_folder(shared: &Path, choice: SharedFolder, devices: &[String]) -> Resu
   }
 }
 
-fn run(shared: &Path) -> Result<(), Failure> {
-  wait_for_syncthing()?;
-  let devices = list(&["devices", "list"])?;
+#[must_use]
+fn configure<Dependency: SyncthingServices>(
+  shared: &Path,
+) -> impl Effect<(), Failure, Dependency> {
+  move |services: &mut Dependency| run(shared, services)
+}
+
+fn run(shared: &Path, services: &mut impl SyncthingServices) -> Result<(), Failure> {
+  wait_for_syncthing(services)?;
+  let devices = list(&["devices", "list"], services)?;
   let mut failed = false;
 
   let Ok(mut default_path) = cli(&["defaults", "folder", "path", "set"]);
 
-  match apply(default_path.arg(shared)) {
+  match apply(default_path.arg(shared), services) {
     Err(fault) => {
       eprintln!("Could not set the default folder path: {fault}");
       failed = true;
@@ -134,7 +189,7 @@ fn run(shared: &Path) -> Result<(), Failure> {
   for device in &devices {
     let Ok(mut accept) = cli(&["devices", device, "auto-accept-folders", "set", "true"]);
 
-    match apply(&mut accept) {
+    match apply(&mut accept, services) {
       Err(fault) => {
         eprintln!("Could not accept folders from {device}: {fault}");
         failed = true;
@@ -144,7 +199,7 @@ fn run(shared: &Path) -> Result<(), Failure> {
   }
 
   for folder in [SharedFolder::Documents, SharedFolder::Pictures] {
-    match offer_folder(shared, folder, &devices) {
+    match offer_folder(shared, folder, &devices, services) {
       Err(fault) => {
         eprintln!("Could not configure {folder:?}: {fault}");
         failed = true;
@@ -162,9 +217,9 @@ fn run(shared: &Path) -> Result<(), Failure> {
 }
 
 fn main() -> Result<(), Failure> {
-  let Ok(configured) = console_core_places::home();
+  let Ok(configured) = LocalPlaces::run(console_core_places::home());
   let home = configured
     .filter(|path| !path.as_os_str().is_empty())
     .ok_or("HOME is required for the shared folders")?;
-  run(&home.join("Shared"))
+  configure(&home.join("Shared")).run(&mut LocalSyncthing)
 }

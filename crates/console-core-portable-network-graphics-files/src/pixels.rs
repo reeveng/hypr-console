@@ -16,6 +16,8 @@
 //! every pixel's red, green and blue are the same. A screenshot of a page is
 //! often both, and is a third of the bytes before anything is deflated.
 
+use alloc::vec::Vec;
+
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -95,7 +97,7 @@ pub(crate) fn painted(
     let Ok(length) = filters::row_length(&read.header, pass.size.width);
     let Ok(taken) = index(u64::from(pass.size.height).saturating_mul(length.saturating_add(1)));
 
-    let (rows, after) = match std::mem::take(&mut rest).split_at_mut_checked(taken) {
+    let (rows, after) = match core::mem::take(&mut rest).split_at_mut_checked(taken) {
       Some(split) => split,
       None => return Err(PngError::Truncated),
     };

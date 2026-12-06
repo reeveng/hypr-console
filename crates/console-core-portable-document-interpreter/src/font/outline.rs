@@ -45,41 +45,41 @@ impl OutlinePen for OutlinePath {
 
   #[inline]
   fn line_to(&mut self, x: f32, y: f32) {
-    match ::core::primitive::bool::then_some(!self.0.elements().is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match self.0.elements().len() {
+      1.. => {
         self.0.line_to((x, y));
       }
-      ::core::option::Option::None => {}
+      0 => {}
     }
   }
 
   #[inline]
   fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
-    match ::core::primitive::bool::then_some(!self.0.elements().is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match self.0.elements().len() {
+      1.. => {
         self.0.quad_to((cx, cy), (x, y));
       }
-      ::core::option::Option::None => {}
+      0 => {}
     }
   }
 
   #[inline]
   fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
-    match ::core::primitive::bool::then_some(!self.0.elements().is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match self.0.elements().len() {
+      1.. => {
         self.0.curve_to((cx0, cy0), (cx1, cy1), (x, y));
       }
-      ::core::option::Option::None => {}
+      0 => {}
     }
   }
 
   #[inline]
   fn close(&mut self) {
-    match ::core::primitive::bool::then_some(!self.0.elements().is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match self.0.elements().len() {
+      1.. => {
         self.0.close_path();
       }
-      ::core::option::Option::None => {}
+      0 => {}
     }
   }
 }

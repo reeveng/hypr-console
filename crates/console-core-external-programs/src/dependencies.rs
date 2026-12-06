@@ -3,11 +3,11 @@
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
 use std::path::Path;
-use std::process::{ExitCode, Stdio};
+use std::process::{Command, ExitCode, ExitStatus, Stdio};
 
 use console_core_never::Never;
 
-use super::{EVERY, Installed, Origin, Program, provide};
+use super::{EVERY, Effect, Installed, LocalPrograms, Origin, Program, Programs, provide};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Profile {
@@ -193,11 +193,35 @@ enum OnUnavailable {
   Fail,
 }
 
-pub fn run(
+pub trait DependencyProbe: Programs {
+  fn wait(&mut self, command: &mut Command) -> io::Result<ExitStatus>;
+}
+
+impl DependencyProbe for LocalPrograms {
+  fn wait(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
+    console_core_processes::Effect::run(
+      console_core_processes::wait_for_exit(),
+      command,
+    )
+  }
+}
+
+#[must_use]
+pub fn run<'request, Dependency: DependencyProbe>(
+  invocation: Invocation,
+  arguments: &'request [OsString],
+  output: &'request mut impl Write,
+  errors: &'request mut impl Write,
+) -> impl Effect<ExitCode, io::Error, Dependency> + 'request {
+  move |programs: &mut Dependency| inspect(invocation, arguments, output, errors, programs)
+}
+
+fn inspect(
   invocation: Invocation,
   arguments: &[OsString],
   output: &mut impl Write,
   errors: &mut impl Write,
+  programs: &mut impl DependencyProbe,
 ) -> io::Result<ExitCode> {
   let (mode, requested) = match arguments
     .split_first()
@@ -208,20 +232,26 @@ pub fn run(
   };
 
   match requested {
-    [] => profiles(invocation, mode, [Profile::Desktop], output),
+    [] => profiles(invocation, mode, [Profile::Desktop], output, programs),
     [argument] => match argument.to_str() {
       Some("-h" | "--help") => {
         invocation.usage(output)?;
         Ok(ExitCode::SUCCESS)
       }
-      Some("all") => profiles(invocation, mode, PROFILES.iter().map(|&(p, _)| p), output),
+      Some("all") => profiles(
+        invocation,
+        mode,
+        PROFILES.iter().map(|&(profile, _)| profile),
+        output,
+        programs,
+      ),
       Some(name) => {
         let selected = PROFILES
           .iter()
           .find(|&&(candidate, _)| candidate.name() == Ok(name));
 
         match selected {
-          Some(&(profile, _)) => profiles(invocation, mode, [profile], output),
+          Some(&(profile, _)) => profiles(invocation, mode, [profile], output, programs),
           None => usage_error(invocation, errors),
         }
       }
@@ -240,6 +270,7 @@ pub fn run(
         mode,
         names.iter().map(|name| (kind, name.as_os_str(), None)),
         output,
+        programs,
       )
     }
   }
@@ -255,6 +286,7 @@ fn profiles(
   mode: OnUnavailable,
   selection: impl IntoIterator<Item = Profile>,
   output: &mut impl Write,
+  probe: &mut impl DependencyProbe,
 ) -> io::Result<ExitCode> {
   let selected: Vec<_> = selection.into_iter().collect();
   let programs = EVERY.iter().filter_map(|program| {
@@ -281,7 +313,7 @@ fn profiles(
         .map(move |&(kind, name)| (kind, OsStr::new(name), Some(Source::Profile(*profile))))
     });
 
-  report(invocation, mode, programs.chain(extra), output)
+  report(invocation, mode, programs.chain(extra), output, probe)
 }
 
 enum Source {
@@ -294,6 +326,7 @@ fn report<'a>(
   mode: OnUnavailable,
   checks: impl IntoIterator<Item = (Kind, &'a OsStr, Option<Source>)>,
   output: &mut impl Write,
+  programs: &mut impl DependencyProbe,
 ) -> io::Result<ExitCode> {
   let mut missing = 0_u64;
   let mut unchecked = 0_u64;
@@ -320,7 +353,7 @@ fn report<'a>(
       None => std::borrow::Cow::Owned(format!("{name:?}")),
     };
 
-    match check(kind, name) {
+    match check(kind, name, programs) {
       Ok(Installed::Yes) => writeln!(output, "present  {label} {name_for_display}{source}")?,
       Ok(Installed::No) => {
         writeln!(output, "missing  {label} {name_for_display}{source}")?;
@@ -360,20 +393,19 @@ fn report<'a>(
   })
 }
 
-fn check(kind: Kind, name: &OsStr) -> io::Result<Installed> {
+fn check(kind: Kind, name: &OsStr, programs: &mut impl DependencyProbe) -> io::Result<Installed> {
   match kind {
-    Executable => presence(provide(name)),
-    Kind::Path => presence(std::fs::metadata(Path::new(name))),
+    Executable => presence(provide(name).run(programs)),
+    Kind::Path => presence(programs.metadata(Path::new(name))),
     PkgConfig => {
-      let mut command = Program::PkgConfig.provide()?;
-      let status = command
+      let mut command = Program::PkgConfig.provide().run(programs)?;
+      command
         .args(["--exists", "--"])
         .arg(name)
-        .stdin(Stdio::null())
-        .status()
-        .map_err(|error| {
-          io::Error::new(error.kind(), format!("cannot run pkg-config: {error}"))
-        })?;
+        .stdin(Stdio::null());
+      let status = programs.wait(&mut command).map_err(|error| {
+        io::Error::new(error.kind(), format!("cannot run pkg-config: {error}"))
+      })?;
 
       match status.code() {
         Some(0) => Ok(Installed::Yes),

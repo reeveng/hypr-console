@@ -110,13 +110,13 @@ pub(crate) fn decode(
             *numeric_target = u8::wrapping_add(*numeric_target, numeric_amount);
           };
 
-          match ::core::primitive::bool::then_some(self.bit_count == 8, ()) {
-            ::core::option::Option::Some(()) => {
+          match self.bit_count {
+            8 => {
               self.output.push(self.buffer);
               self.buffer = 0;
               self.bit_count = 0;
             }
-            ::core::option::Option::None => {}
+            _ => {}
           }
 
           Ok(())

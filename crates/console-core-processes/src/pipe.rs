@@ -1,0 +1,348 @@
+//! Child pipes that give control back when the other end stops responding.
+
+use std::io::{self, Read};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::time::{Duration, Instant};
+
+use console_core_number_conversion::index;
+use console_core_time::MonotonicClock;
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+use rustix::io::{Errno, read, write};
+
+use crate::Effect;
+
+pub trait PipeService {
+  fn configure_nonblocking(&mut self, endpoint: BorrowedFd<'_>) -> io::Result<()>;
+
+  fn write(&mut self, endpoint: BorrowedFd<'_>, bytes: &[u8]) -> rustix::io::Result<u32>;
+
+  fn read(&mut self, endpoint: BorrowedFd<'_>, bytes: &mut [u8]) -> rustix::io::Result<u32>;
+
+  fn wait(&mut self, watched: &mut [PollFd<'_>], duration: Duration) -> io::Result<()>;
+}
+
+pub struct LocalPipes;
+
+impl LocalPipes {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl PipeService for LocalPipes {
+  fn configure_nonblocking(&mut self, endpoint: BorrowedFd<'_>) -> io::Result<()> {
+    let flags = fcntl_getfl(endpoint)?;
+    fcntl_setfl(endpoint, flags | OFlags::NONBLOCK)?;
+    Ok(())
+  }
+
+  fn write(&mut self, endpoint: BorrowedFd<'_>, bytes: &[u8]) -> rustix::io::Result<u32> {
+    let written = write(endpoint, bytes).map(u32::try_from)?;
+
+    written.map_err(|_too_large| Errno::OVERFLOW)
+  }
+
+  fn read(&mut self, endpoint: BorrowedFd<'_>, bytes: &mut [u8]) -> rustix::io::Result<u32> {
+    let received = read(endpoint, bytes).map(u32::try_from)?;
+
+    received.map_err(|_too_large| Errno::OVERFLOW)
+  }
+
+  fn wait(&mut self, watched: &mut [PollFd<'_>], duration: Duration) -> io::Result<()> {
+    wait_ready(watched, duration)
+  }
+}
+
+pub struct TimedPipe(OwnedFd);
+
+impl TimedPipe {
+  #[must_use]
+  pub fn new<Dependency: PipeService>(
+    writer: OwnedFd,
+  ) -> impl Effect<Self, io::Error, Dependency> {
+    move |pipes: &mut Dependency| {
+      pipes.configure_nonblocking(writer.as_fd())?;
+
+      Ok(Self(writer))
+    }
+  }
+
+  #[must_use]
+  pub fn write_some<Dependency: PipeService>(
+    &self,
+    bytes: &[u8],
+    duration: Duration,
+  ) -> impl Effect<u32, io::Error, Dependency> {
+    move |pipes: &mut Dependency| {
+      let endpoint = self.0.as_fd();
+      let written = match pipes.write(endpoint, bytes) {
+        Ok(written) => written,
+        Err(Errno::AGAIN) => {
+          let mut watched = [PollFd::new(&self.0, PollFlags::OUT)];
+          pipes.wait(&mut watched, duration)?;
+          pipes.write(endpoint, bytes)?
+        }
+        Err(fault) => return Err(io::Error::from(fault)),
+      };
+
+      Ok(written)
+    }
+  }
+}
+
+fn wait_ready(watched: &mut [PollFd<'_>], wait: Duration) -> io::Result<()> {
+  let timeout = Timespec::try_from(wait).map_err(io::Error::other)?;
+
+  match poll(watched, Some(&timeout)) {
+    Ok(0) => Err(io::Error::from(io::ErrorKind::TimedOut)),
+    Ok(_) => Ok(()),
+    Err(fault) => Err(io::Error::from(fault)),
+  }
+}
+
+pub struct TimedReadPipe(OwnedFd);
+
+pub struct TimedReader {
+  pipe: TimedReadPipe,
+  opened: Instant,
+  patience: Duration,
+}
+
+impl TimedReader {
+  pub fn new(descriptor: OwnedFd, patience: Duration) -> io::Result<Self> {
+    let pipe = LocalPipes::run(TimedReadPipe::new(descriptor))?;
+    let Ok(opened) = crate::commands::monotonic_now();
+    Ok(Self { pipe, opened, patience })
+  }
+}
+
+impl Read for TimedReader {
+  #[cfg_attr(
+    dylint_lib = "explicit051_no_machine_width",
+    expect(explicit051_no_machine_width, reason = "std::io::Read requires usize in its trait signature")
+  )]
+  fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+    let Ok(now) = crate::commands::monotonic_now();
+    let remaining = self.patience.saturating_sub(now.saturating_duration_since(self.opened));
+
+    match remaining {
+      Duration::ZERO => Err(io::Error::from(io::ErrorKind::TimedOut)),
+      _remaining => {
+        let count = LocalPipes::run(self.pipe.read_some(bytes, remaining))?;
+        let Ok(length) = index(count);
+        Ok(length)
+      }
+    }
+  }
+}
+
+impl AsFd for TimedReadPipe {
+  fn as_fd(&self) -> BorrowedFd<'_> {
+    self.0.as_fd()
+  }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PipeReady {
+  Readable,
+  Pending,
+}
+
+impl TimedReadPipe {
+  #[must_use]
+  pub fn new<Dependency: PipeService>(
+    reader: OwnedFd,
+  ) -> impl Effect<Self, io::Error, Dependency> {
+    move |pipes: &mut Dependency| {
+      pipes.configure_nonblocking(reader.as_fd())?;
+
+      Ok(Self(reader))
+    }
+  }
+
+  #[must_use]
+  pub fn read_some<Dependency: PipeService>(
+    &self,
+    bytes: &mut [u8],
+    duration: Duration,
+  ) -> impl Effect<u32, io::Error, Dependency> {
+    move |pipes: &mut Dependency| {
+      let endpoint = self.0.as_fd();
+      let received = match pipes.read(endpoint, bytes) {
+        Ok(received) => received,
+        Err(Errno::AGAIN) => {
+          let mut watched = [PollFd::new(&self.0, PollFlags::IN)];
+          pipes.wait(&mut watched, duration)?;
+          pipes.read(endpoint, bytes)?
+        }
+        Err(fault) => return Err(io::Error::from(fault)),
+      };
+
+      Ok(received)
+    }
+  }
+
+  #[must_use]
+  pub fn read_until<'buffer, Dependency: PipeService>(
+    &self,
+    bytes: &'buffer mut [u8],
+    deadline: Instant,
+    clock: &impl MonotonicClock<Instant = Instant>,
+  ) -> impl Effect<&'buffer mut [u8], io::Error, Dependency> {
+    let request = (self, bytes, deadline, clock);
+    move |pipes: &mut Dependency| {
+      let (pipe, buffer, cutoff, time) = request;
+      pipe.read_until_with(buffer, cutoff, time, pipes)
+    }
+  }
+
+  fn read_until_with<'buffer>(
+    &self,
+    bytes: &'buffer mut [u8],
+    deadline: Instant,
+    clock: &impl MonotonicClock<Instant = Instant>,
+    pipes: &mut impl PipeService,
+  ) -> io::Result<&'buffer mut [u8]> {
+    let capacity = u32::try_from(bytes.len()).map_err(io::Error::other)?;
+    let mut received = 0_u32;
+
+    for _ in 0..capacity {
+      let Ok(start) = index(received);
+      let buffer = bytes.get_mut(start..).ok_or(io::ErrorKind::InvalidData)?;
+
+      match buffer {
+        [] => break,
+        [_, ..] => {}
+      }
+
+      let Ok(now) = clock.now();
+      let wait = deadline
+        .checked_duration_since(now)
+        .ok_or(io::ErrorKind::TimedOut)?;
+      let read = self.read_some(buffer, wait).run(pipes)?;
+
+      match read {
+        0 => break,
+        _ => received = received.saturating_add(read),
+      }
+    }
+
+    let Ok(end) = index(received);
+    bytes
+      .get_mut(..end)
+      .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
+  }
+
+  #[must_use]
+  pub fn wait_readable<Dependency: PipeService>(
+    &self,
+    duration: Duration,
+  ) -> impl Effect<(), io::Error, Dependency> {
+    move |pipes: &mut Dependency| pipes.wait(&mut [PollFd::new(&self.0, PollFlags::IN)], duration)
+  }
+
+  #[must_use]
+  pub fn ready_with<Dependency: PipeService>(
+    &self,
+    second: &Self,
+    duration: Duration,
+  ) -> impl Effect<[PipeReady; 2], io::Error, Dependency> {
+    move |pipes: &mut Dependency| {
+      let mut descriptors = [
+        PollFd::new(&self.0, PollFlags::IN),
+        PollFd::new(&second.0, PollFlags::IN),
+      ];
+
+      pipes.wait(&mut descriptors, duration)?;
+
+      Ok(descriptors.map(
+        |descriptor| match descriptor.revents().bits() {
+          0 => PipeReady::Pending,
+          _events => PipeReady::Readable,
+        },
+      ))
+    }
+  }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+  use super::*;
+  use rustix::pipe::{PipeFlags, pipe_with};
+
+  const WAIT: Duration = Duration::from_millis(20);
+
+  #[test]
+  fn the_reader_distinguishes_timeout_data_and_eof() -> io::Result<()> {
+    let (output_read, _still_writing) = pipe_with(PipeFlags::CLOEXEC)?;
+    let (error_read, error_writer) = pipe_with(PipeFlags::CLOEXEC)?;
+    let output = LocalPipes::run(TimedReadPipe::new(output_read))?;
+    let errors = LocalPipes::run(TimedReadPipe::new(error_read))?;
+    let mut buffer = [0; 2];
+
+    assert!(
+      matches!(LocalPipes::run(output.read_some(&mut buffer, WAIT)), Err(fault) if fault.kind() == io::ErrorKind::TimedOut)
+    );
+    let count = write(&error_writer, b"hi").map(u32::try_from)?;
+    let written = count.map_err(io::Error::other)?;
+    assert_eq!(written, 2);
+    let ready = LocalPipes::run(output.ready_with(&errors, WAIT))?;
+    assert_eq!(ready, [PipeReady::Pending, PipeReady::Readable]);
+    let heard = LocalPipes::run(errors.read_some(&mut buffer, WAIT))?;
+    assert_eq!(heard, 2);
+    assert_eq!(&buffer, b"hi");
+
+    drop(error_writer);
+    let ended = LocalPipes::run(errors.read_some(&mut buffer, WAIT))?;
+    assert_eq!(ended, 0);
+
+    Ok(())
+  }
+
+  #[test]
+  fn a_full_child_pipe_returns_control_and_resumes_in_order() -> io::Result<()> {
+    let (reader, output) = pipe_with(PipeFlags::CLOEXEC)?;
+    let size = rustix::pipe::fcntl_getpipe_size(&output).map(u32::try_from)?;
+    let capacity = size.map_err(io::Error::other)?;
+    let output_2 = LocalPipes::run(TimedPipe::new(output))?;
+    let bytes = (0..capacity).map(|_| b'a').collect::<Vec<_>>();
+    let written = LocalPipes::run(output_2.write_some(&bytes, WAIT))?;
+
+    assert_eq!(written, capacity);
+    assert_eq!(write(&output_2.0, b"b"), Err(Errno::AGAIN));
+    assert!(matches!(
+      LocalPipes::run(output_2.write_some(b"b", WAIT)),
+      Err(fault) if fault.kind() == io::ErrorKind::TimedOut
+    ));
+
+    let mut drained = bytes.iter().map(|_| 0).collect::<Vec<_>>();
+    let count = rustix::io::read(&reader, drained.as_mut_slice()).map(u32::try_from)?;
+    let counted = count.map_err(io::Error::other)?;
+
+    assert_eq!(counted, capacity);
+    assert_eq!(drained, bytes);
+
+    let resumed = LocalPipes::run(output_2.write_some(b"bc", WAIT))?;
+
+    assert_eq!(resumed, 2);
+
+    let mut last = [0; 2];
+    let _bytes_read = rustix::io::read(&reader, &mut last)?;
+
+    assert_eq!(&last, b"bc");
+
+    drop(reader);
+    let mut broken = [PollFd::new(&output_2.0, PollFlags::empty())];
+    wait_ready(&mut broken, Duration::from_secs(2))?;
+
+    assert!(matches!(
+      LocalPipes::run(output_2.write_some(b"z", WAIT)),
+      Err(fault) if fault.kind() == io::ErrorKind::BrokenPipe
+    ));
+
+    Ok(())
+  }
+}

@@ -116,13 +116,13 @@ impl fmt::Display for Error {
       Error::Bluez { message, .. } | Error::Bus { message, .. } => message,
     };
 
-    match ::core::primitive::bool::then_some(message.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match message.len() {
+      0 => {
         let Ok(name) = self.name();
 
         write!(to, "{name}")
       }
-      ::core::option::Option::None => write!(to, "{message}"),
+      1.. => write!(to, "{message}"),
     }
   }
 }

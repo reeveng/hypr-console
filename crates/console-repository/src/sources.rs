@@ -15,7 +15,9 @@
 
 use std::path::{Path, PathBuf};
 
-use console_core_directory_listing::Descend;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, LocalFiles};
+use console_core_directory_listing::{Descend, Directories, LocalDirectories};
 use console_core_never::Never;
 
 use crate::RelativePath;
@@ -31,32 +33,73 @@ pub enum Spelled {
   No,
 }
 
-pub fn under(at: &Path) -> Result<Vec<PathBuf>, Never> {
-  let Ok(listing) = console_core_directory_listing::recursive(at, |_| Descend::Into);
-  let mut found: Vec<PathBuf> = listing
-    .filter_map(|entry| match entry {
-      Ok(path) => {
-        let directory = std::fs::metadata(&path).is_ok_and(|metadata| metadata.is_dir());
-        let extension = path.extension().and_then(|ending| ending.to_str());
+pub struct LocalSources;
 
-        match (directory, extension) {
-          (false, Some("rs")) => Some(path),
-          (true, _) | (false, Some(_) | None) => None,
-        }
-      }
-      Err(_nothing_there) => None,
-    })
-    .collect();
+impl LocalSources {
+  pub fn run<Value, Error>(
+    effect: impl Effect<Value, Error, (LocalFiles, LocalDirectories)>,
+  ) -> Result<Value, Error> {
+    effect.run(&mut (LocalFiles, LocalDirectories))
+  }
+}
+
+#[must_use]
+pub fn under<Files: FileSystem, DirectoryService: Directories>(
+  at: &Path,
+) -> impl Effect<Vec<PathBuf>, Never, (Files, DirectoryService)> {
+  move |(files, directories): &mut (Files, DirectoryService)| collect(at, files, directories)
+}
+
+fn collect(
+  at: &Path,
+  files: &mut impl FileSystem,
+  mut directories: &impl Directories,
+) -> Result<Vec<PathBuf>, Never> {
+  let Ok(listing) = console_core_directory_listing::recursive(at, |path| {
+    match path.file_name().and_then(std::ffi::OsStr::to_str) {
+      Some("target" | ".git") => Descend::Past,
+      Some(_) | None => Descend::Into,
+    }
+  })
+  .run(&mut directories);
+  let mut found = Vec::new();
+
+  for path in listing.filter_map(Result::ok) {
+    let directory = filesystem::metadata(&path)
+      .run(files)
+      .is_ok_and(|metadata| metadata.is_dir());
+    let extension = path.extension().and_then(|ending| ending.to_str());
+
+    match (directory.then_some(()), extension) {
+      (None, Some("rs")) => found.push(path),
+      (Some(()), _) | (None, Some(_) | None) => {}
+    }
+  }
 
   found.sort();
 
   Ok(found)
 }
 
-pub fn of_every_crate(root: &Path, leaving_out: &[&Path]) -> Result<Vec<PathBuf>, Never> {
+#[must_use]
+pub fn of_every_crate<'request, Files: FileSystem, DirectoryService: Directories>(
+  root: &'request Path,
+  leaving_out: &'request [&'request Path],
+) -> impl Effect<Vec<PathBuf>, Never, (Files, DirectoryService)> + 'request {
+  move |(files, directories): &mut (Files, DirectoryService)| {
+    collect_crates(root, leaving_out, files, directories)
+  }
+}
+
+fn collect_crates(
+  root: &Path,
+  leaving_out: &[&Path],
+  files: &mut impl FileSystem,
+  directories: &impl Directories,
+) -> Result<Vec<PathBuf>, Never> {
   let mut found = Vec::new();
 
-  let crates = match std::fs::read_dir(root.join("crates")) {
+  let crates = match filesystem::read_directory(root.join("crates")).run(files) {
     Ok(crates) => crates,
     Err(_nothing_there) => return Ok(found),
   };
@@ -67,7 +110,7 @@ pub fn of_every_crate(root: &Path, leaving_out: &[&Path]) -> Result<Vec<PathBuf>
         Ok(relative) => relative,
         Err(_directory_outside_crate) => continue 'directories,
       };
-      let Ok(inside) = under(&crate_.join(relative));
+      let Ok(inside) = collect(&crate_.join(relative), files, directories);
 
       found.extend(inside);
     }
@@ -129,7 +172,7 @@ mod tests {
   #[test]
   fn the_walk_finds_this_file() {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let Ok(found) = under(&here.join("src"));
+    let Ok(found) = LocalSources::run(under(&here.join("src")));
 
     assert!(found.contains(&here.join("src/sources.rs")));
   }

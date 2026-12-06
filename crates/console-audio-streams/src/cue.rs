@@ -8,10 +8,10 @@ use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
 use console_program_contract::Effect;
-use console_program_lifetime::{Detached, let_go, threads};
+use console_program_lifetime::{Detached, LocalChildren};
 
-use crate::Pcm;
 use crate::pipewire;
+use crate::{AudioRecorder, LocalAudio, Pcm};
 
 pub struct VolumePreview<'a> {
   pub target: &'a str,
@@ -41,10 +41,109 @@ impl fmt::Display for CueError {
   }
 }
 
-pub fn play_cue(
+pub trait CuePlayback: AudioRecorder {
+  fn write_samples(&mut self, input: std::process::ChildStdin, samples: &[u8]) -> io::Result<()>;
+
+  fn wait(&mut self, child: &mut Detached) -> io::Result<std::process::ExitStatus>;
+
+  fn reap_in_background(&mut self, child: Detached) -> Result<(), Never>;
+}
+
+impl CuePlayback for LocalAudio {
+  fn write_samples(
+    &mut self,
+    mut input: std::process::ChildStdin,
+    samples: &[u8],
+  ) -> io::Result<()> {
+    input.write_all(samples)
+  }
+
+  fn wait(&mut self, child: &mut Detached) -> io::Result<std::process::ExitStatus> {
+    LocalChildren::run(child.wait())
+  }
+
+  fn reap_in_background(&mut self, child: Detached) -> Result<(), Never> {
+    reap(child)
+  }
+}
+
+#[cfg(target_os = "linux")]
+fn reap(child: Detached) -> Result<(), Never> {
+  console_operating_system_linux::program_runtime::commands::reap_in_background(child)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn reap(child: Detached) -> Result<(), Never> {
+  use std::sync::OnceLock;
+  use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
+  use std::time::Duration;
+
+  use console_program_lifetime::Still;
+  use console_program_lifetime::threads::{LocalThreads, let_go, spawn};
+
+  static REAPER: OnceLock<Option<SyncSender<Detached>>> = OnceLock::new();
+  let worker = REAPER.get_or_init(|| {
+    let (send, receive) = sync_channel::<Detached>(64);
+    let started = LocalThreads::run(spawn(std::thread::Builder::new(), move || {
+      let mut children = Vec::new();
+
+      loop {
+        let arrival = match children.is_empty() {
+          true => receive.recv().map_err(|_| RecvTimeoutError::Disconnected),
+          false => receive.recv_timeout(Duration::from_millis(100)),
+        };
+        match arrival {
+          Ok(child) => children.push(child),
+          Err(RecvTimeoutError::Timeout) => {}
+          Err(RecvTimeoutError::Disconnected) => return,
+        }
+        children.retain_mut(|child| {
+          let Ok(still) = LocalChildren::run(child.still());
+          still == Still::Running
+        });
+      }
+    }));
+
+    match started {
+      Ok(worker) => {
+        let Ok(()) = let_go(worker);
+        Some(send)
+      }
+      Err(fault) => {
+        console_core_logging::warn!("could not start cue reaper: {fault}");
+        None
+      }
+    }
+  });
+  let mut remaining = match worker {
+    Some(worker) => match worker.send(child) {
+      Ok(()) => return Ok(()),
+      Err(stopped) => stopped.0,
+    },
+    None => child,
+  };
+  match LocalChildren::run(remaining.wait()) {
+    Ok(_) => {}
+    Err(fault) => console_core_logging::warn!("could not reap cue playback: {fault}"),
+  }
+
+  Ok(())
+}
+
+#[must_use]
+pub fn play_cue<Dependency: CuePlayback>(
   format: Pcm,
   samples: &[u8],
   preview: Option<VolumePreview<'_>>,
+) -> impl crate::Effect<(), CueError, Dependency> {
+  move |audio: &mut Dependency| play_with(format, samples, preview, audio)
+}
+
+fn play_with(
+  format: Pcm,
+  samples: &[u8],
+  preview: Option<VolumePreview<'_>>,
+  audio: &mut impl CuePlayback,
 ) -> Result<(), CueError> {
   let (preview_target, mut lock, completion) = match preview {
     Some(reservation) => (
@@ -63,25 +162,30 @@ pub fn play_cue(
     None,
   );
 
-  match Cue::run_effects(first, 3, &mut lock, |reservation, effect| match effect {
-    Effect::Custom(operation) => {
-      let Ok(reply) = perform(reservation, operation, completion);
+  match Cue::run_effects(
+    first,
+    3,
+    &mut (&mut lock, audio),
+    |(reservation, audio_2), effect| match effect {
+      Effect::Custom(operation) => {
+        let Ok(reply) = perform(reservation, operation, completion, *audio_2);
 
-      reply
-    }
-    Effect::Run(_)
-    | Effect::Stream(_)
-    | Effect::Fork(_)
-    | Effect::Interrupt(_)
-    | Effect::Prompt(_)
-    | Effect::Spawn(_)
-    | Effect::Subscribe(_)
-    | Effect::Unsubscribe(_)
-    | Effect::Write(_)
-    | Effect::Notify(_)
-    | Effect::Print(_)
-    | Effect::Stop(_) => Reply::InvalidEffect,
-  }) {
+        reply
+      }
+      Effect::Run(_)
+      | Effect::Stream(_)
+      | Effect::Fork(_)
+      | Effect::Interrupt(_)
+      | Effect::Prompt(_)
+      | Effect::Spawn(_)
+      | Effect::Subscribe(_)
+      | Effect::Unsubscribe(_)
+      | Effect::Write(_)
+      | Effect::Notify(_)
+      | Effect::Print(_)
+      | Effect::Stop(_) => Reply::InvalidEffect,
+    },
+  ) {
     Ok(Phase::Done(result)) => result,
     Ok(Phase::Starting(_) | Phase::Writing | Phase::Reaping(_)) | Err(_) => {
       Err(CueError::Incomplete)
@@ -191,6 +295,7 @@ fn perform(
   reservation: &mut Option<File>,
   operation: Operation<'_>,
   completion: Completion,
+  audio: &mut impl CuePlayback,
 ) -> Result<Reply, Never> {
   Ok(match operation {
     Operation::Start {
@@ -199,12 +304,12 @@ fn perform(
     } => {
       let Ok(mut command) = pipewire::cue(format, preview_target, reservation.take());
 
-      Reply::Started(let_go(&mut command))
+      Reply::Started(audio.start_independent(&mut command))
     }
     Operation::Write { mut child, samples } => {
       let Ok(input) = child.take_stdin();
       let result = match input {
-        Some(mut stdin) => stdin.write_all(samples).map_err(CueError::Write),
+        Some(input_2) => audio.write_samples(input_2, samples).map_err(CueError::Write),
         None => Err(CueError::MissingInput),
       };
 
@@ -212,14 +317,11 @@ fn perform(
     }
     Operation::Reap(mut child) => match completion {
       Completion::Background => {
-        let Ok(()) = threads::let_go(std::thread::spawn(move || match child.wait() {
-          Ok(_) => {}
-          Err(fault) => console_core_logging::warn!("could not reap cue playback: {fault}"),
-        }));
+        let Ok(()) = audio.reap_in_background(child);
 
         Reply::Reaped(Ok(()))
       }
-      Completion::Wait => Reply::Reaped(match child.wait() {
+      Completion::Wait => Reply::Reaped(match audio.wait(&mut child) {
         Ok(status) => match status.success().then_some(()) {
           Some(()) => Ok(()),
           None => Err(CueError::Exit(status)),

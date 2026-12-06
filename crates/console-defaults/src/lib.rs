@@ -16,10 +16,11 @@
 //! says it may be written by hand is one somebody did.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::Stored;
+use console_core_atomic_writes::{Effect, LocalFiles, Stored};
 use console_core_never::Never;
+use console_core_places::{Base, LocalPlaces};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unread {
@@ -36,7 +37,7 @@ impl fmt::Display for Unread {
 impl std::error::Error for Unread {}
 
 fn read_file(at: &std::path::Path) -> Result<String, Unread> {
-  let Ok(held) = console_core_atomic_writes::read(at);
+  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(at));
 
   match held {
     Stored::Text(said) => Ok(said),
@@ -50,10 +51,43 @@ fn read_file(at: &std::path::Path) -> Result<String, Unread> {
 
 pub const NAMED: &str = "defaults";
 
-pub fn where_() -> Result<Option<PathBuf>, Never> {
-  let ours = console_core_places::Base::Configuration.ours()?;
+pub trait Store {
+  fn path(&mut self) -> Result<Option<PathBuf>, Never>;
 
-  Ok(ours.map(|ours_2| ours_2.join(NAMED)))
+  fn read(&mut self, at: &Path) -> Result<String, Unread>;
+
+  fn set(&mut self, at: &Path, setting: Setting<'_>) -> Result<(), Never>;
+}
+
+pub struct LocalDefaults;
+
+impl LocalDefaults {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl Store for LocalDefaults {
+  fn path(&mut self) -> Result<Option<PathBuf>, Never> {
+    let Ok(ours) = LocalPlaces::run(Base::Configuration.ours());
+
+    Ok(ours.map(|directory| directory.join(NAMED)))
+  }
+
+  fn read(&mut self, at: &Path) -> Result<String, Unread> {
+    read_file(at)
+  }
+
+  fn set(&mut self, at: &Path, setting: Setting<'_>) -> Result<(), Never> {
+    update_file(at, setting)
+  }
+}
+
+#[must_use]
+pub fn where_<SettingsStore: Store>() -> impl Effect<Option<PathBuf>, Never, SettingsStore> {
+  SettingsStore::path
 }
 
 pub fn under(home: &std::path::Path) -> Result<PathBuf, Never> {
@@ -96,32 +130,47 @@ pub struct Choice<T: 'static> {
   pub known: fn(&str) -> Result<Option<&'static T>, Never>,
 }
 
-pub fn current_value<T>(choice: Choice<T>) -> Result<String, Never> {
-  let told = setting(choice.setting)?;
+#[must_use]
+pub fn current_value<Item, SettingsStore: Store>(
+  choice: Choice<Item>,
+) -> impl Effect<String, Never, SettingsStore> {
+  move |store: &mut SettingsStore| {
+    let Ok(told) = setting(choice.setting).run(store);
 
-  let said = match told {
-    Some(said) => said,
-    None => String::new(),
-  };
-  let known = (choice.known)(&said)?;
+    let said = match told {
+      Some(said) => said,
+      None => String::new(),
+    };
+    let Ok(known) = (choice.known)(&said);
 
-  Ok(match known {
-    Some(_) => said,
-    None => choice.unless_told.to_string(),
-  })
+    Ok(match known {
+      Some(_) => said,
+      None => choice.unless_told.to_string(),
+    })
+  }
 }
 
-pub fn setting(key: &str) -> Result<Option<String>, Never> {
-  let at = where_()?;
+#[must_use]
+pub fn setting<SettingsStore: Store>(
+  key: &str,
+) -> impl Effect<Option<String>, Never, SettingsStore> {
+  move |store: &mut SettingsStore| read_setting(store, key)
+}
 
-  let said = match at.as_deref().map(read_file) {
-    Some(Ok(said)) => said,
-    Some(Err(fault)) => {
+fn read_setting<S: Store>(store: &mut S, key: &str) -> Result<Option<String>, Never> {
+  let Ok(at) = store.path();
+
+  let path = match at.as_deref() {
+    Some(path) => path,
+    None => return Ok(None),
+  };
+  let said = match store.read(path) {
+    Ok(said) => said,
+    Err(fault) => {
       eprintln!("console-defaults: {fault}; answering {key} as never chosen");
 
       return Ok(None);
     }
-    None => return Ok(None),
   };
 
   let settings = read(&said)?;
@@ -134,23 +183,34 @@ pub fn setting(key: &str) -> Result<Option<String>, Never> {
   )
 }
 
-pub fn set(setting: Setting<'_>) -> Result<(), Never> {
-  let keeping = where_()?;
+#[must_use]
+pub fn set<SettingsStore: Store>(setting: Setting<'_>) -> impl Effect<(), Never, SettingsStore> {
+  move |store: &mut SettingsStore| {
+    let Ok(keeping) = store.path();
 
-  match keeping {
-    Some(at) => set_in(&at, setting),
-    None => {
-      eprintln!(
-        "console-defaults: no home to keep {} in; leaving it as it is",
-        setting.key
-      );
+    match keeping {
+      Some(at) => store.set(&at, setting),
+      None => {
+        eprintln!(
+          "console-defaults: no home to keep {} in; leaving it as it is",
+          setting.key
+        );
 
-      Ok(())
+        Ok(())
+      }
     }
   }
 }
 
-pub fn set_in(at: &std::path::Path, setting: Setting<'_>) -> Result<(), Never> {
+#[must_use]
+pub fn set_in<SettingsStore: Store>(
+  at: &Path,
+  setting: Setting<'_>,
+) -> impl Effect<(), Never, SettingsStore> {
+  move |store: &mut SettingsStore| store.set(at, setting)
+}
+
+fn update_file(at: &Path, setting: Setting<'_>) -> Result<(), Never> {
   let parent = match at.parent() {
     Some(parent) => parent,
     None => {
@@ -163,7 +223,9 @@ pub fn set_in(at: &std::path::Path, setting: Setting<'_>) -> Result<(), Never> {
     }
   };
 
-  match std::fs::create_dir_all(parent) {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_folders(parent),
+  ) {
     Ok(()) => {}
     Err(fault) => {
       eprintln!(
@@ -175,7 +237,10 @@ pub fn set_in(at: &std::path::Path, setting: Setting<'_>) -> Result<(), Never> {
     }
   }
 
-  let alone = match std::fs::File::open(parent).and_then(|directory| {
+  let alone = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::open_read_only(parent),
+  )
+  .and_then(|directory| {
     rustix::fs::flock(&directory, rustix::fs::FlockOperation::LockExclusive)
       .map(|()| directory)
       .map_err(std::io::Error::from)
@@ -202,7 +267,7 @@ pub fn set_in(at: &std::path::Path, setting: Setting<'_>) -> Result<(), Never> {
 
   let written = with_setting(&said, setting)?;
 
-  match console_core_atomic_writes::whole(at, written.as_bytes()) {
+  match LocalFiles::run(console_core_atomic_writes::whole(at, written.as_bytes())) {
     Ok(()) => {}
     Err(fault) => eprintln!("console-defaults: {}: {fault}", at.display()),
   }
@@ -282,19 +347,21 @@ mod tests {
 
   #[test]
   fn two_settings_written_at_once_are_both_kept() -> Result<(), Box<dyn std::error::Error>> {
-    let here = console_core_temporary_directories::fresh("defaults-two")?;
+    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("defaults-two"),
+    )?;
     let at = here.join(NAMED);
 
     std::thread::scope(|scope| {
       let write = |key| {
         for round in 0..50 {
-          let Ok(()) = set_in(
+          let Ok(()) = LocalDefaults::run(set_in(
             &at,
             Setting {
               key,
               value: &round.to_string(),
             },
-          );
+          ));
         }
       };
 
@@ -304,7 +371,7 @@ mod tests {
       scope.spawn(move || write("four"));
     });
 
-    let said = std::fs::read_to_string(&at)?;
+    let said = LocalFiles::run(console_core_atomic_writes::read_text(&at))?;
     let Ok(mut settings) = read(&said);
     settings.sort();
 

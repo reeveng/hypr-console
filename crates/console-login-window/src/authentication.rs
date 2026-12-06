@@ -3,8 +3,11 @@ use std::path::PathBuf;
 
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
+use console_operating_system_linux::Effect;
 use rustix::fs::{FileType, Mode, OFlags, ResolveFlags, fstat, open, openat, openat2};
 use rustix::io::Errno;
+
+use crate::system::LoginResources;
 
 pub const PAM_DIRECTORY: &str = "/etc/console-auth";
 
@@ -28,6 +31,20 @@ pub(crate) enum PamService {
   LongPassword,
 }
 
+pub(crate) trait AuthenticationFiles {
+  fn configured_type(&mut self, name: &str) -> rustix::io::Result<FileType>;
+}
+
+pub(crate) struct LocalAuthenticationFiles;
+
+impl LocalAuthenticationFiles {
+  pub(crate) fn run<Value, Error>(
+    effect: impl Effect<Value, Error, Self>,
+  ) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
+}
+
 impl PamService {
   pub(crate) fn name(self) -> Result<&'static str, Never> {
     Ok(match self {
@@ -37,26 +54,31 @@ impl PamService {
     })
   }
 
-  pub(crate) fn availability(self) -> Result<Availability, Never> {
-    Ok(match self.configured_type() {
-      Ok(FileType::RegularFile) => Availability::Available,
-      Ok(_) => Availability::Unavailable,
-      Err(Errno::NOENT) => Availability::Unavailable,
-      Err(fault) => {
-        let Ok(name) = self.name();
-        console_core_logging::warn!("cannot open PAM service {name}: {fault}");
-        Availability::Unavailable
-      }
-    })
+  #[must_use]
+  pub(crate) fn availability<Dependency: AuthenticationFiles>(
+    self,
+  ) -> impl Effect<Availability, Never, Dependency> {
+    move |files: &mut Dependency| {
+      let Ok(name) = self.name();
+      Ok(match files.configured_type(name) {
+        Ok(FileType::RegularFile) => Availability::Available,
+        Ok(_) | Err(Errno::NOENT) => Availability::Unavailable,
+        Err(fault) => {
+          console_core_logging::warn!("cannot open PAM service {name}: {fault}");
+          Availability::Unavailable
+        }
+      })
+    }
   }
+}
 
-  fn configured_type(self) -> rustix::io::Result<FileType> {
+impl AuthenticationFiles for LocalAuthenticationFiles {
+  fn configured_type(&mut self, name: &str) -> rustix::io::Result<FileType> {
     let rules = open(
       PAM_DIRECTORY,
       OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
       Mode::empty(),
     )?;
-    let Ok(name) = self.name();
     let flags = OFlags::PATH | OFlags::CLOEXEC;
     let opened = openat2(
       &rules,
@@ -76,12 +98,15 @@ impl PamService {
   }
 }
 
-pub fn worker_path() -> io::Result<PathBuf> {
+#[must_use]
+pub fn worker_path<Dependency: LoginResources>() -> impl Effect<PathBuf, io::Error, Dependency> {
   const WORKER: &str = {
     let Ok(name) = InternalProgram::LoginWindow.name();
     name
   };
-  let here = std::env::current_exe()?;
-  let folder = here.parent().ok_or(io::ErrorKind::NotFound)?;
-  Ok(folder.join(WORKER))
+  |system: &mut Dependency| {
+    let here = system.executable()?;
+    let folder = here.parent().ok_or(io::ErrorKind::NotFound)?;
+    Ok(folder.join(WORKER))
+  }
 }

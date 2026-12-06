@@ -14,6 +14,7 @@
 use std::cmp::Ordering;
 use std::io::{self, IoSliceMut, Read, Seek};
 
+use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -33,9 +34,9 @@ enum RingContents {
 
 impl From<bool> for RingContents {
   fn from(empty: bool) -> Self {
-    match bool::then_some(empty, ()) {
-      Some(()) => Self::Empty,
-      None => Self::Buffered,
+    match empty {
+      true => Self::Empty,
+      false => Self::Buffered,
     }
   }
 }
@@ -337,15 +338,8 @@ impl MediaSource for MediaSourceStream {
   }
 }
 
-impl io::Read for MediaSourceStream {
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    allow(
-      explicit051_no_machine_width,
-      reason = "std::io::Read requires a usize byte count; the stream's positions are held as u64"
-    )
-  )]
-  fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+impl MediaSourceStream {
+  fn read_into(&mut self, buf: &mut [u8]) -> io::Result<u64> {
     let stepped = iterate((&mut *self, buf, 0_u64), |(stream, rest, filled)| {
       Ok(match rest {
         [] => Step::Halt(Ok(filled)),
@@ -371,7 +365,13 @@ impl io::Read for MediaSourceStream {
       })
     });
 
-    let filled = finished(stepped)?;
+    finished(stepped)
+  }
+}
+
+impl io::Read for MediaSourceStream {
+  fn read(&mut self, buf: &mut [u8]) -> io::Result<NativeSize> {
+    let filled = self.read_into(buf)?;
     let Ok(count) = index(filled);
 
     Ok(count)
@@ -431,7 +431,7 @@ impl ReadBytes for MediaSourceStream {
   }
 
   fn read_buf(&mut self, buf: &mut [u8]) -> io::Result<u64> {
-    let count = counted(io::Read::read(self, buf))?;
+    let count = self.read_into(buf)?;
 
     match (count, buf) {
       (0, [_, ..]) => end_of_stream(),
@@ -443,7 +443,7 @@ impl ReadBytes for MediaSourceStream {
     let stepped = iterate((&mut *self, buf), |(stream, rest)| {
       Ok(match rest {
         [] => Step::Halt(Ok(())),
-        [_, ..] => match counted(io::Read::read(stream, rest)) {
+        [_, ..] => match stream.read_into(rest) {
           Ok(0) => Step::Halt(end_of_stream()),
           Ok(count) => {
             let Ok(at) = index(count);

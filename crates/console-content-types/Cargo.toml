@@ -9,8 +9,12 @@ license.workspace = true
 name = "console_content_types"
 path = "src/lib.rs"
 
+[features]
+default = ["std"]
+std = ["dep:console-core-atomic-writes"]
+
 [dependencies]
-console-core-atomic-writes.workspace = true
+console-core-atomic-writes = { workspace = true, optional = true }
 console-core-never.workspace = true
 console-core-iteration.workspace = true
 

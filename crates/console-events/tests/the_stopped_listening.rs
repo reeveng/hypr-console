@@ -29,7 +29,8 @@ fn a_program_that_asks_again_is_told_what_is_true_now_rather_than_waiting_for_a_
   let at = socket("stopped-listening")?;
   let handed = serve_at(&at)?;
 
-  let Ok(subscriber) = connect_at(&at, &[EventGroup::Sound]);
+  let Ok(subscriber) =
+    console_events::subscription::LocalSubscriptions::run(connect_at(&at, &[EventGroup::Sound]));
   let Ok(heard) = subscriber.received();
   let saying = handed
     .recv_timeout(BEFORE_LONG)

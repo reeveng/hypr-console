@@ -33,6 +33,7 @@ use console_core_finite_numbers::FiniteF64;
 use console_core_fonts::{Font, Weight};
 use console_core_geometry::Size;
 use console_core_never::Never;
+use console_defaults::LocalDefaults;
 use console_panel_user_interface::ui::painting::Run;
 
 use crate::pages::Style;
@@ -134,10 +135,10 @@ impl Typeface {
   pub fn choose(self) -> Result<(), Never> {
     let Ok(value) = self.word();
 
-    console_defaults::set(console_defaults::Setting {
+    LocalDefaults::run(console_defaults::set(console_defaults::Setting {
       key: TYPEFACE,
       value,
-    })
+    }))
   }
 }
 
@@ -182,10 +183,10 @@ impl TextSize {
   }
 
   pub fn choose(self) -> Result<(), Never> {
-    console_defaults::set(console_defaults::Setting {
+    LocalDefaults::run(console_defaults::set(console_defaults::Setting {
       key: TEXT_SIZE,
       value: &self.0.to_string(),
-    })
+    }))
   }
 }
 
@@ -287,10 +288,10 @@ impl Appearance {
 
   #[must_use]
   pub fn current() -> Result<Appearance, Never> {
-    let background = console_defaults::setting(BACKGROUND)?;
-    let text = console_defaults::setting(TEXT)?;
-    let typeface = console_defaults::setting(TYPEFACE)?;
-    let text_size = console_defaults::setting(TEXT_SIZE)?;
+    let background = LocalDefaults::run(console_defaults::setting(BACKGROUND))?;
+    let text = LocalDefaults::run(console_defaults::setting(TEXT))?;
+    let typeface = LocalDefaults::run(console_defaults::setting(TYPEFACE))?;
+    let text_size = LocalDefaults::run(console_defaults::setting(TEXT_SIZE))?;
 
     Appearance::read(Settings {
       background: background.as_deref(),
@@ -367,7 +368,10 @@ impl ColorRole {
     };
     let Ok(value) = serialize(paint);
 
-    console_defaults::set(console_defaults::Setting { key, value: &value })
+    LocalDefaults::run(console_defaults::set(console_defaults::Setting {
+      key,
+      value: &value,
+    }))
   }
 }
 

@@ -249,9 +249,9 @@ pub const OFFERED: [&str; 7] = ["tab", "shut", "more", "step", "else", "press", 
 )]
 pub fn where_to() -> Result<Option<String>, Never> {
   Ok(match std::env::var("CONSOLE_PANEL_TELLS") {
-    Ok(said) => match ::core::primitive::bool::then_some(said.is_empty(), ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(said),
+    Ok(said) => match said.len() {
+      0 => None,
+      1.. => Some(said),
     },
     Err(std::env::VarError::NotPresent) => None,
     Err(fault) => {

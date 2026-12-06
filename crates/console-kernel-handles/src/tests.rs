@@ -29,6 +29,194 @@ fn bootstrap(kernel: &mut Kernel, process: ProcessId) -> Result<HandleValue, Han
 }
 
 #[test]
+fn direct_packets_respect_fifo_and_charge_nothing_after_delivery() -> Result<(), HandleError> {
+  let Boot {
+    mut kernel,
+    root,
+    root_job,
+    ..
+  } = Kernel::boot(MACHINE)?;
+  let child_job =
+    kernel.create_job(root, root_job, ByteCount(HANDLE_COST.0.saturating_mul(2)))?;
+  let child = kernel.create_process(root, child_job)?;
+  let receive = bootstrap(&mut kernel, child.id)?;
+  let parent = ChannelHandle {
+    process: root,
+    handle: child.channel,
+  };
+  let child_end = ChannelHandle {
+    process: child.id,
+    handle: receive,
+  };
+  let parent_budget = kernel.budget(root, root_job)?;
+  let child_budget = kernel.budget(root, child_job)?;
+  let bytes = [42; 24];
+  let to_child = || PacketRoute {
+    writer: parent,
+    reader: child_end,
+  };
+
+  kernel.write(root, child.channel, &bytes, &[])?;
+  let queued = kernel.admit_direct_packet(to_child())?;
+  assert_eq!(queued, DirectPacket::QueueRequired);
+  let received = kernel.read_packet(child.id, receive)?;
+  assert_eq!(received, bytes);
+  let admitted = kernel.admit_direct_packet(to_child())?;
+  assert_eq!(admitted, DirectPacket::Admitted);
+  assert_eq!(
+    kernel.admit_direct_packet(PacketRoute {
+      writer: child_end,
+      reader: parent
+    }),
+    Err(HandleError::OverBudget)
+  );
+  assert_eq!(
+    kernel.write(child.id, receive, &bytes, &[]),
+    Err(HandleError::OverBudget)
+  );
+  assert_eq!(
+    kernel.read_packet(child.id, receive),
+    Err(HandleError::ShouldWait)
+  );
+  let parent_after = kernel.budget(root, root_job)?;
+  assert_eq!(parent_after, parent_budget);
+  let child_after = kernel.budget(root, child_job)?;
+  assert_eq!(child_after, child_budget);
+
+  Ok(())
+}
+
+#[test]
+fn direct_packets_require_the_live_peer_and_both_rights() -> Result<(), HandleError> {
+  let Boot {
+    mut kernel,
+    root,
+    root_job,
+    ..
+  } = Kernel::boot(MACHINE)?;
+  let child = kernel.create_process(root, root_job)?;
+  let (near, far) = kernel.create_channel(root)?;
+  let Ok(write_only) = rights(&[Right::Write]);
+  let Ok(read_only) = rights(&[Right::Read]);
+  let process = kernel.process(root)?;
+  let endpoint = process.get(far)?;
+  let far_write = kernel.derive(child.id, endpoint, write_only)?;
+  let far_read = kernel.derive(child.id, endpoint, read_only)?;
+  let writer = ChannelHandle {
+    process: root,
+    handle: near,
+  };
+  let held = |handle| ChannelHandle {
+    process: child.id,
+    handle,
+  };
+  let to_child = |handle| PacketRoute {
+    writer,
+    reader: held(handle),
+  };
+  let unrelated = bootstrap(&mut kernel, child.id)?;
+
+  assert_eq!(
+    kernel.admit_direct_packet(to_child(unrelated)),
+    Err(HandleError::BadHandle)
+  );
+  assert_eq!(
+    kernel.admit_direct_packet(to_child(far_write)),
+    Err(HandleError::AccessDenied(Right::Read))
+  );
+  assert_eq!(
+    kernel.admit_direct_packet(PacketRoute {
+      writer: held(far_read),
+      reader: writer
+    }),
+    Err(HandleError::AccessDenied(Right::Write))
+  );
+  kernel.revoke(root, far)?;
+  assert_eq!(
+    kernel.admit_direct_packet(to_child(far_read)),
+    Err(HandleError::BadHandle)
+  );
+  kernel.close(root, far)?;
+  assert_eq!(
+    kernel.admit_direct_packet(to_child(far_read)),
+    Err(HandleError::PeerClosed)
+  );
+
+  Ok(())
+}
+
+#[test]
+fn a_fixed_packet_read_preserves_order_capabilities_and_charges() -> Result<(), HandleError> {
+  let Boot {
+    mut kernel,
+    root,
+    root_job,
+    ..
+  } = Kernel::boot(MACHINE)?;
+  let receiver_job = kernel.create_job(root, root_job, SHARE)?;
+  let receiver = kernel.create_process(root, receiver_job)?;
+  let receive = bootstrap(&mut kernel, receiver.id)?;
+  let memory = kernel.create_memory(root, PAGE)?;
+  let original_rights = kernel.handle_rights(root, memory)?;
+  let starting_sender_charge = kernel.budget(root, root_job)?;
+  let starting_receiver_charge = kernel.budget(root, receiver_job)?;
+  let carried = [13; 24];
+  let next = [14; 24];
+
+  kernel.write(root, receiver.channel, b"ordinary", &[])?;
+  kernel.write(root, receiver.channel, &carried, &[memory])?;
+  kernel.write(root, receiver.channel, &next, &[])?;
+  let queued = kernel.budget(root, root_job)?;
+  assert_eq!(
+    kernel.read_packet(receiver.id, receive),
+    Err(HandleError::BadState)
+  );
+  let after_failed_read = kernel.budget(root, root_job)?;
+  assert_eq!(after_failed_read, queued);
+  let ordinary = kernel.read(receiver.id, receive)?;
+  assert_eq!(ordinary.bytes, b"ordinary");
+
+  let queued_with_handle = kernel.budget(root, root_job)?;
+  assert_eq!(
+    kernel.read_packet(receiver.id, receive),
+    Err(HandleError::BadState)
+  );
+  let after_handle_read = kernel.budget(root, root_job)?;
+  assert_eq!(after_handle_read, queued_with_handle);
+  let receiver_before_delivery = kernel.budget(root, receiver_job)?;
+  assert_eq!(receiver_before_delivery, starting_receiver_charge);
+  let received = kernel.read(receiver.id, receive)?;
+  assert_eq!(received.bytes, carried);
+  let received_memory = first(&received.handles)?;
+  let received_rights = kernel.handle_rights(receiver.id, received_memory)?;
+  assert_eq!(received_rights, original_rights);
+
+  kernel.close(root, receiver.channel)?;
+  let final_packet = kernel.read_packet(receiver.id, receive)?;
+  assert_eq!(final_packet, next);
+  assert_eq!(
+    kernel.read_packet(receiver.id, receive),
+    Err(HandleError::PeerClosed)
+  );
+  let sender_after_close = kernel.budget(root, root_job)?;
+  let returned_charge = HANDLE_COST
+    .0
+    .saturating_mul(2)
+    .saturating_add(OBJECT_COST.0);
+  let expected_sender_charge = starting_sender_charge
+    .charged
+    .0
+    .checked_sub(returned_charge)
+    .ok_or(HandleError::BadState)?;
+  assert_eq!(sender_after_close.charged.0, expected_sender_charge);
+  kernel.close(receiver.id, received_memory)?;
+  let receiver_after_close = kernel.budget(root, receiver_job)?;
+  assert_eq!(receiver_after_close, starting_receiver_charge);
+
+  Ok(())
+}
+
+#[test]
 fn a_process_is_born_holding_one_channel_end_and_nothing_else() -> Result<(), HandleError> {
   let Boot {
     mut kernel,
@@ -119,6 +307,187 @@ fn a_duplicate_can_carry_fewer_rights_and_never_more() -> Result<(), HandleError
 }
 
 #[test]
+fn sharing_installs_only_the_given_rights_and_revocation_refunds_the_recipient()
+-> Result<(), HandleError> {
+  let Boot {
+    mut kernel,
+    root,
+    root_job,
+    ..
+  } = Kernel::boot(MACHINE)?;
+  let job = kernel.create_job(root, root_job, SHARE)?;
+  let child = kernel.create_process(root, job)?;
+  let source = kernel.create_memory(root, PAGE)?;
+  let Ok(read) = Rights::from_rights(&[Right::Read]);
+  let recipient = kernel.budget(root, job)?;
+  let observer = kernel.create_process(root, root_job)?;
+  let sender = kernel.budget(root, root_job)?;
+  let received = kernel.share(
+    root,
+    Share {
+      source,
+      target: child.process,
+      rights: read,
+    },
+  )?;
+
+  assert_eq!(kernel.handle_rights(child.id, received), Ok(read));
+  assert_eq!(
+    kernel.handle_rights(observer.id, received),
+    Err(HandleError::BadHandle)
+  );
+  assert_eq!(
+    kernel.write_memory(child.id, received),
+    Err(HandleError::AccessDenied(Right::Write))
+  );
+  assert_eq!(kernel.budget(root, root_job), Ok(sender));
+  let charged = kernel.budget(root, job)?;
+  assert_eq!(
+    charged.charged.0.checked_sub(recipient.charged.0),
+    Some(HANDLE_COST.0)
+  );
+
+  kernel.revoke(root, source)?;
+  assert_eq!(
+    kernel.handle_rights(child.id, received),
+    Err(HandleError::BadHandle)
+  );
+  assert_eq!(kernel.budget(root, job), Ok(recipient));
+  let _written = kernel.write_memory(root, source)?;
+
+  Ok(())
+}
+
+#[test]
+fn a_rejected_share_leaves_the_handle_tables_and_budgets_untouched() -> Result<(), HandleError> {
+  let Boot {
+    mut kernel,
+    root,
+    root_job,
+    ..
+  } = Kernel::boot(MACHINE)?;
+  let job = kernel.create_job(root, root_job, HANDLE_COST)?;
+  let child = kernel.create_process(root, job)?;
+  let source = kernel.create_memory(root, PAGE)?;
+  let Ok(read) = Rights::from_rights(&[Right::Read]);
+  let Ok(destroy) = Rights::from_rights(&[Right::Destroy]);
+  let cannot_grant = kernel.duplicate(root, child.process, destroy)?;
+  let sender = kernel.budget(root, root_job)?;
+  let recipient = kernel.budget(root, job)?;
+  let held = kernel.handles(root)?;
+  let before = kernel.handles(child.id)?;
+  let request = |target, rights| Share {
+    source,
+    target,
+    rights,
+  };
+
+  assert_eq!(
+    kernel.share(root, request(cannot_grant, read)),
+    Err(HandleError::AccessDenied(Right::Grant))
+  );
+  assert_eq!(
+    kernel.share(root, request(child.process, destroy)),
+    Err(HandleError::InvalidRights)
+  );
+  assert_eq!(
+    kernel.share(root, request(child.process, read)),
+    Err(HandleError::OverBudget)
+  );
+
+  let receiving = kernel.process(child.id)?;
+  receiving.next_handle = u64::MAX;
+  assert_eq!(
+    kernel.share(root, request(child.process, read)),
+    Err(HandleError::NoResources)
+  );
+  assert_eq!(kernel.handles(root), Ok(held));
+  assert_eq!(kernel.handles(child.id), Ok(before));
+  assert_eq!(kernel.budget(root, root_job), Ok(sender));
+  assert_eq!(kernel.budget(root, job), Ok(recipient));
+
+  kernel.kill(root, child.process)?;
+  assert_eq!(
+    kernel.share(root, request(child.process, read)),
+    Err(HandleError::ProcessNotFound)
+  );
+
+  Ok(())
+}
+
+#[test]
+fn revocation_follows_a_shared_frame_through_a_second_transfer() -> Result<(), HandleError> {
+  for receipt in [Receipt::BeforeRevocation, Receipt::AfterRevocation] {
+    let Boot {
+      mut kernel,
+      root,
+      root_job,
+      ..
+    } = Kernel::boot_with_memory_backing(MACHINE, ByteCount(0), 0)?;
+    let borrower = kernel.create_process(root, root_job)?;
+    let endpoint = bootstrap(&mut kernel, borrower.id)?;
+    let frame = kernel.record_frame(root, PAGE.0)?;
+    let Ok(forwardable) = Rights::from_rights(&[Right::Read, Right::Duplicate, Right::Transfer]);
+    let Ok(readable) = Rights::from_rights(&[Right::Read]);
+    let branch = kernel.duplicate(root, frame, forwardable)?;
+    let sibling = kernel.duplicate(root, frame, readable)?;
+    let held = kernel.share(
+      root,
+      Share {
+        source: branch,
+        target: borrower.process,
+        rights: forwardable,
+      },
+    )?;
+    let outgoing = kernel.duplicate(borrower.id, held, forwardable)?;
+    kernel.write(borrower.id, endpoint, b"frame", &[outgoing])?;
+
+    let arrived = match receipt {
+      Receipt::BeforeRevocation => {
+        let message = kernel.read(root, borrower.channel)?;
+        assert_eq!(message.bytes, b"frame");
+        let handle = first(&message.handles)?;
+        let received = kernel.authorize_mapping(root, handle, MappingAccess::Read)?;
+        assert_eq!(received.address(), PAGE.0);
+
+        Some(handle)
+      }
+      Receipt::AfterRevocation => None,
+    };
+
+    kernel.revoke(root, branch)?;
+    assert_eq!(
+      kernel.handle_rights(borrower.id, held),
+      Err(HandleError::BadHandle)
+    );
+
+    match arrived {
+      Some(handle) => assert_eq!(
+        kernel.handle_rights(root, handle),
+        Err(HandleError::BadHandle)
+      ),
+      None => {
+        let message = kernel.read(root, borrower.channel)?;
+        assert_eq!(message.bytes, b"frame");
+        assert!(message.handles.is_empty());
+      }
+    }
+
+    for handle in [frame, branch, sibling] {
+      let surviving = kernel.authorize_mapping(root, handle, MappingAccess::Read)?;
+      assert_eq!(surviving.address(), PAGE.0);
+    }
+  }
+
+  Ok(())
+}
+
+enum Receipt {
+  BeforeRevocation,
+  AfterRevocation,
+}
+
+#[test]
 fn a_reader_out_of_handle_numbers_leaves_the_message_and_its_charge_pending()
 -> Result<(), HandleError> {
   let Boot {
@@ -153,16 +522,22 @@ fn a_reader_out_of_handle_numbers_leaves_the_message_and_its_charge_pending()
 }
 
 #[test]
-fn a_handle_value_means_nothing_in_another_process() -> Result<(), HandleError> {
+fn a_colliding_handle_number_resolves_only_in_the_callers_table() -> Result<(), HandleError> {
   let Boot {
     mut kernel,
     root,
     root_job,
-    ..
+    executable_resource,
   } = Kernel::boot(MACHINE)?;
   let child = kernel.create_process(root, root_job)?;
   let memory = kernel.create_memory(root, PAGE)?;
+  let endpoint = bootstrap(&mut kernel, child.id)?;
+  let Ok(root_rights) = Rights::from_rights(&[Right::Duplicate, Right::Transfer]);
+  let Ok(child_rights) = Rights::from_rights(&[Right::Read, Right::Write, Right::Transfer]);
 
+  assert_eq!(endpoint, executable_resource);
+  assert_eq!(kernel.handle_rights(root, endpoint), Ok(root_rights));
+  assert_eq!(kernel.handle_rights(child.id, endpoint), Ok(child_rights));
   assert_eq!(
     kernel.handle_rights(child.id, memory),
     Err(HandleError::BadHandle)
@@ -724,7 +1099,7 @@ fn a_memory_span_returns_to_the_boot_reserve_after_its_last_handle_closes()
     root,
     root_job,
     ..
-  } = Kernel::boot_with_memory_backing(MACHINE, ByteCount(8), 2)?;
+  } = Kernel::boot_with_memory_backing(MACHINE, ByteCount(12), 2)?;
   let left = kernel.create_memory(root, ByteCount(4))?;
   let right = kernel.create_memory(root, ByteCount(4))?;
   let rights = kernel.handle_rights(root, left)?;
@@ -752,9 +1127,33 @@ fn a_memory_span_returns_to_the_boot_reserve_after_its_last_handle_closes()
   assert_eq!(kept_contents, &[0x7f; 4]);
   kernel.close(root, reused)?;
   kernel.close(root, right)?;
-  let whole = kernel.create_memory(root, ByteCount(8))?;
+  let whole = kernel.create_memory(root, ByteCount(12))?;
   let whole_contents = kernel.read_memory(root, whole)?;
-  assert_eq!(whole_contents, &[0; 8]);
+  assert_eq!(whole_contents, &[0; 12]);
+
+  Ok(())
+}
+
+#[test]
+fn a_physical_frame_has_one_registration_until_the_last_handle_closes() -> Result<(), HandleError>
+{
+  let Boot {
+    mut kernel, root, ..
+  } = Kernel::boot_with_memory_backing(MACHINE, ByteCount(0), 0)?;
+  let frame_address = 4096;
+  let frame = kernel.record_frame(root, frame_address)?;
+  let rights = kernel.handle_rights(root, frame)?;
+  let copy = kernel.duplicate(root, frame, rights)?;
+  kernel.close(root, frame)?;
+  assert_eq!(
+    kernel.record_frame(root, frame_address),
+    Err(HandleError::BadState)
+  );
+
+  kernel.close(root, copy)?;
+  let registered_again = kernel.record_frame(root, frame_address)?;
+  let mapping = kernel.authorize_mapping(root, registered_again, MappingAccess::Read)?;
+  assert_eq!(mapping.address(), frame_address);
 
   Ok(())
 }
@@ -934,7 +1333,9 @@ fn everywhere(kernel: &Kernel) -> Result<BTreeMap<HandleId, Location>, Never> {
   for (endpoint, entry) in &kernel.objects {
     match &entry.object {
       Object::Endpoint(held) => {
-        for (message, queued) in &held.waiting {
+        let Ok(entries) = held.waiting.entries();
+
+        for (message, queued) in entries {
           for (slot, handle) in &queued.handles {
             let _fresh = found.insert(
               handle.id,

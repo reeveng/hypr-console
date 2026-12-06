@@ -1,5 +1,8 @@
 // run-rustfix
+// rustfix-only-machine-applicable
 // edition:2021
+
+#![warn(explicit019_no_if)]
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,14 +21,8 @@ const FAILED: Result<bool, Observe> = Err(Observe);
 
 fn main() {
     let state = RefCell::new(true);
-    match {
-        let _explicit_decision = ::core::primitive::bool::then_some(*state.borrow(), ());
-        _explicit_decision
-    } {
-        ::core::option::Option::Some(()) => {
-            *state.borrow_mut() = false;
-        },
-        ::core::option::Option::None => {},
+    if *state.borrow() {
+        *state.borrow_mut() = false;
     }
     assert!(!*state.borrow());
 

@@ -1,21 +1,26 @@
 mod fixture;
 pub mod pool;
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::cell::Cell;
+use std::io::{BufReader, Read, Write};
 use std::os::fd::AsFd;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc::{TrySendError, sync_channel};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use console_compositor::workspace_snapshot::{QueryPlan, capture_at_with_clock};
+use console_core_bounded_reads::{Effect, Line, LineEnding};
+use console_core_never::Never;
+use console_core_time::{MonotonicClock, monotonic_time};
 use console_events::ipc::{Reply, Trace};
 use console_events::serving::{self, REQUEST_BYTES};
 use console_events::sources::Subscribed;
 use console_operating_system_linux::latch;
 use console_program_lifetime::threads::{Cause, Exit, Fiber};
-use console_waiting::clock::TestClock;
+use console_waiting::clock::{SystemMonotonicClock, TestClock};
 use pool::{BEFORE_LONG, Failure, change, serve_at, socket, up};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
@@ -30,7 +35,10 @@ fn the_managed_stop_command_waits_for_relay_cleanup() -> Result<(), Failure> {
   let control = application.join("stop");
   let socket = application.join("events.sock");
 
-  let already_gone = Command::new(binary).args(["--stop", ""]).status()?;
+  let already_gone = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    Command::new(binary).args(["--stop", ""]),
+  )?;
   assert!(already_gone.success());
   let mut relay = fixture::Process::start(
     Command::new(binary)
@@ -39,8 +47,14 @@ fn the_managed_stop_command_waits_for_relay_cleanup() -> Result<(), Failure> {
       .env("INVOCATION_ID", invocation),
     &socket,
   )?;
-  let mut client = console_events::ipc::Client::at(&socket, Trace::Quiet)?;
-  let ready = client.call(console_events::ipc::Request::Ping, BEFORE_LONG)?;
+  let mut client = console_events::ipc::LocalEvents::run(console_events::ipc::Client::at(
+    &socket,
+    Trace::Quiet,
+  ))?;
+  let ready = console_events::ipc::Effect::run(
+    console_events::ipc::Client::call(console_events::ipc::Request::Ping, BEFORE_LONG),
+    &mut client,
+  )?;
   assert_eq!(ready, Reply::Pong);
   let Ok(pid) = relay.pid();
   #[cfg_attr(
@@ -56,11 +70,13 @@ fn the_managed_stop_command_waits_for_relay_cleanup() -> Result<(), Failure> {
   let parent = std::fs::metadata(&control)?;
   let mode = parent.permissions().mode();
   assert_eq!(mode & 0o777, 0o700);
-  let stopped = Command::new(binary)
-    .args(["--stop", &pid.to_string()])
-    .env("XDG_RUNTIME_DIR", directory)
-    .env("INVOCATION_ID", invocation)
-    .status()?;
+  let stopped = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    Command::new(binary)
+      .args(["--stop", &pid.to_string()])
+      .env("XDG_RUNTIME_DIR", directory)
+      .env("INVOCATION_ID", invocation),
+  )?;
   assert!(stopped.success());
   let exited = relay.try_wait()?;
   assert!(exited.is_some_and(|status| status.success()));
@@ -85,13 +101,18 @@ fn version_zero_subscribers_keep_their_wire_format_on_the_new_server() -> Result
   let Ok(said) = change("sink 1 at 40%");
   saying.send(said)?;
 
-  let mut old_2 = BufReader::new(old);
-  let mut line = String::new();
-  old_2.read_line(&mut line)?;
-  assert_eq!(line, "publish sound sink 1 at 40%\n");
+  let mut reading = BufReader::new(old);
+  let limit = u32::try_from(REQUEST_BYTES)?;
+  let Ok(mut frame) = Line::new(limit, LineEnding::Required);
+  let arrived = frame.read().run(&mut reading)?;
+  assert_eq!(arrived, Some(b"publish sound sink 1 at 40%".as_slice()));
 
-  let mut new = console_events::ipc::Client::at(&at, Trace::Quiet)?;
-  let reply = new.call(console_events::ipc::Request::Ping, BEFORE_LONG)?;
+  let mut new =
+    console_events::ipc::LocalEvents::run(console_events::ipc::Client::at(&at, Trace::Quiet))?;
+  let reply = console_events::ipc::Effect::run(
+    console_events::ipc::Client::call(console_events::ipc::Request::Ping, BEFORE_LONG),
+    &mut new,
+  )?;
   assert_eq!(reply, Reply::Pong);
 
   std::fs::remove_file(&at)?;
@@ -108,17 +129,14 @@ fn fragmented_and_pipelined_requests_are_answered_in_order() -> Result<(), Failu
   client.write_all(b"ipc 1 1 1")?;
   client.write_all(b" -\nipc 4 1 2 -\nipc 1 1 3 -\n")?;
 
-  let mut client_2 = BufReader::new(client);
-  let mut line = String::new();
+  let mut reading = BufReader::new(client);
+  let limit = u32::try_from(REQUEST_BYTES)?;
+  let Ok(mut frame) = Line::new(limit, LineEnding::Required);
 
-  for expected in [
-    "ipc 1 101 1 -\n",
-    "ipc 1 103 2 \"unsupported_version\"\n",
-    "ipc 1 101 3 -\n",
-  ] {
-    client_2.read_line(&mut line)?;
-    assert_eq!(line, expected);
-    line.clear();
+  for expected in ["ipc 1 101 1 -", "ipc 1 103 2 \"unsupported_version\"", "ipc 1 101 3 -"] {
+    let arrived = frame.read().run(&mut reading)?;
+    assert_eq!(arrived, Some(expected.as_bytes()));
+    let Ok(()) = frame.clear();
   }
 
   std::fs::remove_file(&at)?;
@@ -149,8 +167,12 @@ fn an_oversized_unterminated_request_only_closes_its_own_connection() -> Result<
     .map(console_core_number_conversion::fixed_index)?;
   assert_eq!(read, Ok(0));
 
-  let mut new = console_events::ipc::Client::at(&at, Trace::Quiet)?;
-  let call = new.call(console_events::ipc::Request::Ping, BEFORE_LONG)?;
+  let mut new =
+    console_events::ipc::LocalEvents::run(console_events::ipc::Client::at(&at, Trace::Quiet))?;
+  let call = console_events::ipc::Effect::run(
+    console_events::ipc::Client::call(console_events::ipc::Request::Ping, BEFORE_LONG),
+    &mut new,
+  )?;
   assert_eq!(call, Reply::Pong);
 
   std::fs::remove_file(&at)?;
@@ -165,8 +187,12 @@ fn a_partial_request_expires_without_stalling_healthy_peers() -> Result<(), Fail
   let mut partial = UnixStream::connect(&at)?;
   partial.set_read_timeout(Some(BEFORE_LONG))?;
   partial.write_all(b"ipc 1 1 1 ")?;
-  let mut healthy = console_events::ipc::Client::at(&at, Trace::Quiet)?;
-  let reply = healthy.call(console_events::ipc::Request::Ping, BEFORE_LONG)?;
+  let mut healthy =
+    console_events::ipc::LocalEvents::run(console_events::ipc::Client::at(&at, Trace::Quiet))?;
+  let reply = console_events::ipc::Effect::run(
+    console_events::ipc::Client::call(console_events::ipc::Request::Ping, BEFORE_LONG),
+    &mut healthy,
+  )?;
   assert_eq!(reply, Reply::Pong);
   #[cfg_attr(
     dylint_lib = "explicit057_no_unbounded_wait",
@@ -190,24 +216,28 @@ fn a_partial_request_expires_without_stalling_healthy_peers() -> Result<(), Fail
 fn stopping_with_a_full_queue_closes_publishers_and_releases_the_socket() -> Result<(), Failure> {
   let at = socket("scoped-restart")?;
   let endpoint = at.clone();
-  let stop = latch::pipe()?;
+  let stop = latch::LocalWakeups::run(latch::pipe())?;
   let (handing, handed) = sync_channel(1);
   let deadline = Timespec::try_from(BEFORE_LONG).map_err(std::io::Error::other)?;
-  let scope = Fiber::start(stop.saying, move || {
-    serving::serve_until(
-      &endpoint,
-      |_, publisher| {
-        assert!(matches!(handing.try_send(publisher), Ok(())));
-        let mut watched = [PollFd::new(&stop.waiting, PollFlags::IN)];
-        assert_eq!(poll(&mut watched, Some(&deadline)), Ok(1));
+  let scope =
+    console_program_lifetime::threads::LocalThreads::run(Fiber::start(stop.saying, move || {
+      match serving::LocalSocket::run(serving::serve_until(
+        &endpoint,
+        |_, publisher| {
+          assert!(matches!(handing.try_send(publisher), Ok(())));
+          let mut watched = [PollFd::new(&stop.waiting, PollFlags::IN)];
+          assert_eq!(poll(&mut watched, Some(&deadline)), Ok(1));
 
-        Ok(Subscribed::Yes)
-      },
-      Trace::Quiet,
-      &TestClock::default(),
-      stop.waiting.as_fd(),
-    )
-  })?;
+          Ok(Subscribed::Yes)
+        },
+        Trace::Quiet,
+        &TestClock::default(),
+        stop.waiting.as_fd(),
+      )) {
+        Ok(()) => Exit::Success(()),
+        Err(cause) => Exit::Failure(cause),
+      }
+    }))?;
   up(&at)?;
   let mut subscriber = UnixStream::connect(&at)?;
   subscriber.write_all(b"subscribe sound\n")?;
@@ -231,20 +261,28 @@ fn stopping_with_a_full_queue_closes_publishers_and_releases_the_socket() -> Res
     matches!(std::fs::symlink_metadata(&at), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
   );
 
-  let new_stop = latch::pipe()?;
+  let new_stop = latch::LocalWakeups::run(latch::pipe())?;
   let restart_at = at.clone();
-  let restarted = Fiber::start(new_stop.saying, move || {
-    serving::serve_until(
+  let restarted = console_program_lifetime::threads::LocalThreads::run(Fiber::start(
+    new_stop.saying,
+    move || match serving::LocalSocket::run(serving::serve_until(
       &restart_at,
       |_, _| Ok(Subscribed::No),
       Trace::Quiet,
       &TestClock::default(),
       new_stop.waiting.as_fd(),
-    )
-  })?;
+    )) {
+      Ok(()) => Exit::Success(()),
+      Err(cause) => Exit::Failure(cause),
+    },
+  ))?;
   up(&at)?;
-  let mut client = console_events::ipc::Client::at(&at, Trace::Quiet)?;
-  let reply = client.call(console_events::ipc::Request::Ping, BEFORE_LONG)?;
+  let mut client =
+    console_events::ipc::LocalEvents::run(console_events::ipc::Client::at(&at, Trace::Quiet))?;
+  let reply = console_events::ipc::Effect::run(
+    console_events::ipc::Client::call(console_events::ipc::Request::Ping, BEFORE_LONG),
+    &mut client,
+  )?;
   assert_eq!(reply, Reply::Pong);
   assert!(matches!(
     restarted.interrupt(),
@@ -257,12 +295,14 @@ fn stopping_with_a_full_queue_closes_publishers_and_releases_the_socket() -> Res
 #[test]
 fn a_workspace_watch_gets_stale_then_a_fresh_generation_after_reconnect() -> Result<(), Failure> {
   let binary = Path::new(env!("CARGO_BIN_EXE_console-events"));
-  let relay = fixture::Fixture::start(binary)?;
+  let relay = fixture::Fixture::start(binary, "ipc")?;
   let Ok(pid) = relay.process.pid();
   assert_ne!(pid, 0);
-  let (opened, _timing) = console_compositor::workspace_snapshot::capture_at(
-    &relay.requests,
-    console_compositor::workspace_snapshot::QueryPlan::Batch,
+  let (opened, _timing) = console_compositor::LocalCompositor::run(
+    console_compositor::workspace_snapshot::capture_at(
+      &relay.requests,
+      console_compositor::workspace_snapshot::QueryPlan::Batch,
+    ),
   )?;
   assert_eq!(opened.front.map(|front| front.id), Some(1));
   let (mut client, upstream, previous) = relay.watch()?;
@@ -271,20 +311,84 @@ fn a_workspace_watch_gets_stale_then_a_fresh_generation_after_reconnect() -> Res
   let deadline = Instant::now()
     .checked_add(BEFORE_LONG)
     .ok_or("clock overflow")?;
-  let loss = client.next_workspace(Some(deadline))?;
+  let loss = console_events::ipc::Effect::run(
+    console_events::ipc::Client::next_workspace(Some(deadline)),
+    &mut client,
+  )?;
   assert_eq!(loss, console_events::ipc::Workspace::Stale);
 
   let _reconnected = relay.source()?;
   let generation = fixture::fresh(&mut client, 2, previous)?;
   assert!(generation > previous);
-  let mut reader = console_events::ipc::Client::at(&relay.socket, Trace::Quiet)?;
+  let mut reader = console_events::ipc::LocalEvents::run(console_events::ipc::Client::at(
+    &relay.socket,
+    Trace::Quiet,
+  ))?;
   let request = console_events::ipc::Request::GetWorkspace { max_age_ms: 5_000 };
-  let current = reader.call(request, BEFORE_LONG)?;
+  let current = console_events::ipc::Effect::run(
+    console_events::ipc::Client::call(request, BEFORE_LONG),
+    &mut reader,
+  )?;
   assert!(matches!(
     current,
     Reply::Workspace(console_events::ipc::Workspace::Fresh { generation: source, revision: 1, .. })
       if source == generation
   ));
+
+  Ok(())
+}
+
+struct SnapshotClock {
+  epoch: Instant,
+  samples: Cell<(Duration, Duration)>,
+}
+
+impl MonotonicClock for SnapshotClock {
+  type Instant = Instant;
+
+  fn now(&self) -> Result<Instant, Never> {
+    let (elapsed, gap) = self.samples.get();
+    self.samples.set((
+      elapsed.saturating_add(gap),
+      gap.saturating_add(Duration::from_millis(1)),
+    ));
+
+    Ok(match self.epoch.checked_add(elapsed) {
+      Some(sample) => sample,
+      None => self.epoch,
+    })
+  }
+}
+
+#[test]
+fn workspace_snapshot_plans_measure_socket_and_decode_time_separately() -> Result<(), Failure> {
+  let binary = Path::new(env!("CARGO_BIN_EXE_console-events"));
+  let relay = fixture::Fixture::start(binary, "snapshot")?;
+  let Ok(epoch) = console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock);
+  let clock = || SnapshotClock {
+    epoch,
+    samples: Cell::new((Duration::ZERO, Duration::from_millis(1))),
+  };
+
+  let (batched, batch) = console_compositor::LocalCompositor::run(capture_at_with_clock(
+    &relay.requests,
+    QueryPlan::Batch,
+    &clock(),
+  ))?;
+  let (separated, separate) = console_compositor::LocalCompositor::run(capture_at_with_clock(
+    &relay.requests,
+    QueryPlan::Separate,
+    &clock(),
+  ))?;
+
+  assert_eq!(batched, separated);
+  assert_eq!(batch.requests, 1);
+  assert_eq!(batch.socket, Duration::from_millis(1));
+  assert_eq!(batch.decode, Duration::from_millis(3));
+  assert_eq!(separate.requests, 4);
+  assert_eq!(separate.socket, Duration::from_millis(28));
+  assert_eq!(separate.decode, Duration::from_millis(36));
+  assert_eq!(batch.bytes, separate.bytes.saturating_add(9));
 
   Ok(())
 }

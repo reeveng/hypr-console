@@ -34,11 +34,10 @@ use std::sync::mpsc::{SyncSender, TrySendError};
 
 use console_core_never::Never;
 use console_program_contract::EventGroup;
-use console_program_lifetime::threads;
 
 use crate::bus;
 use crate::sources::{APPLICATION, NOTIFICATIONS};
-use crate::subscription::{self, Received, Subscriber};
+use crate::subscription::{self, Delivery, Endpoint, Received, Subscriptions};
 use crate::wifi::SCAN_COMPLETE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,20 +52,53 @@ pub fn always(_every_line_is_a_reason: &str) -> Result<Worth, Never> {
   Ok(Worth::Querying)
 }
 
-pub fn layers(say: SyncSender<()>) -> Result<(), Never> {
-  let Ok(subscriber) = subscription::connect(&[EventGroup::Compositor]);
+pub fn layers(say: SyncSender<()>) -> Result<Subscriptions, Never> {
+  about(&EventGroup::Compositor, surfaces, say)
+}
 
-  forward(subscriber, surfaces, say)
+pub fn layers_with(
+  refresh: impl Fn() -> Delivery + Send + Sync + 'static,
+) -> Result<Subscriptions, Never> {
+  about_with(&EventGroup::Compositor, surfaces, refresh)
 }
 
 pub fn about(
   event_group: &EventGroup,
   worth: Worthwhile,
   say: SyncSender<()>,
-) -> Result<(), Never> {
-  let Ok(subscriber) = subscription::connect(std::slice::from_ref(event_group));
+) -> Result<Subscriptions, Never> {
+  about_with(event_group, worth, move || match say.try_send(()) {
+    Ok(()) | Err(TrySendError::Full(())) => Delivery::Sent,
+    Err(TrySendError::Disconnected(())) => Delivery::Closed,
+  })
+}
 
-  forward(subscriber, worth, say)
+#[doc = "Deliver each refresh request directly to a nonblocking recipient."]
+pub fn about_with(
+  event_group: &EventGroup,
+  worth: Worthwhile,
+  refresh: impl Fn() -> Delivery + Send + Sync + 'static,
+) -> Result<Subscriptions, Never> {
+  let receive = move |event| {
+    let asking = match event {
+      Received::Connected => Worth::Querying,
+      Received::Event(change) => {
+        let Ok(asking) = worth(&change.text);
+        asking
+      }
+    };
+
+    match asking {
+      Worth::Querying => refresh(),
+      Worth::Ignoring => Delivery::Sent,
+    }
+  };
+
+  subscription::LocalSubscriptions::run(subscription::connect_with(
+    Endpoint::Default,
+    std::slice::from_ref(event_group),
+    receive,
+  ))
 }
 
 pub fn sound(line: &str) -> Result<Worth, Never> {
@@ -122,41 +154,6 @@ fn surfaces(line: &str) -> Result<Worth, Never> {
     console_onscreen::Worth::Querying => Worth::Querying,
     console_onscreen::Worth::Ignoring => Worth::Ignoring,
   })
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit055_no_unbounded_loop",
-  expect(
-    explicit055_no_unbounded_loop,
-    reason = "the relay is owned by a subscription and stops when the event channel closes or delivering a refresh reports disconnection"
-  )
-)]
-fn forward(subscriber: Subscriber, worth: Worthwhile, say: SyncSender<()>) -> Result<(), Never> {
-  let Ok(()) = threads::let_go(std::thread::spawn(move || {
-    let Ok(received) = subscriber.received();
-
-    for event in received.iter() {
-      let asking = match &event {
-        Received::Connected => Worth::Querying,
-        Received::Event(change) => {
-          let Ok(asking) = worth(&change.text);
-
-          asking
-        }
-      };
-
-      match asking {
-        Worth::Querying => match say.try_send(()) {
-          Ok(()) => {}
-          Err(TrySendError::Full(())) => continue,
-          Err(TrySendError::Disconnected(())) => return,
-        },
-        Worth::Ignoring => {}
-      }
-    }
-  }));
-
-  Ok(())
 }
 
 #[cfg(test)]

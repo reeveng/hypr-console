@@ -3,7 +3,7 @@
 | Dependency | Implementation to replace |
 | --- | --- |
 | `xdg-open`, `xdg-mime`, `xdg-settings` | `console-default-applications`. Installed Syncthing and indexed bookmarks enter through `console-open`. Opening the browser and launching a specific desktop entry are separate operations. |
-| `gio` | `console-gio`. It launches desktop entries for `console-applications` and supplies recoverable trash operations. |
+| `gio` | `console-operating-system-linux::gio` implements the launch and recoverable trash services defined by `console-applications::service`. |
 | Hyprland IPC and launch | `console-compositor`. The installed Wayland session and NixOS bootstrap call `console-compositor start`. The idle unit and Hypridle call its display power commands. |
 | Wayland client protocols | `console-wayland`. The optional Hyprland thumbnail and color transform bindings live in `console-compositor`. |
 | Night Light | `console-night-light` builds `console-warm` and sends per-output color transforms to Hyprland. |
@@ -86,3 +86,19 @@ machine when it runs.
 - `console-core-external-programs::shell` builds quoted command text for SSH and other interfaces that take a command line. `console-session::reaching`, `console-device`, and device stage checks use it. Hyprland binding generation uses it when the compositor takes a command string.
 - The boot-started, boot-complete, and recovery units ask the Rust `console` command to distinguish the installed root from a snapshot boot. `nix/nixos-module.nix` uses a shell script to initialize and clean up the login session. `nix/runtime.nix` supplies Bash for the NixOS runtime environment.
 - `console-awake` retains a shell heartbeat for older remote Console installations. Wallpaper tooling can read the shipped `palette.sh` with `sh`. Test stages and build recipes also use shell commands to prepare and inspect their environments.
+
+## AMD graphics baseline
+
+Run these checks on the laptop and Legion Go from the normal Linux session,
+where the account running Console can open the DRM render node.
+
+| Record | Check |
+| --- | --- |
+| Machine, kernel and AMD driver | Record the device model, `uname -r`, and the display adapter and active kernel driver from `lspci -k`. |
+| Firmware and Vulkan driver | Record the installed AMD firmware package version or NixOS generation. Save the GPU name and driver version from `vulkaninfo --summary`. |
+| Compute correctness and timing | Run `just kernel-gpu-checksums`, `just system-gpu-compute`, and `just compute-benchmark`. Record the power profile and whether AC power is connected. |
+| Resume | Suspend and resume through the normal desktop controls. Repeat Vulkan enumeration and both parity checks, and record any new AMDGPU errors from the kernel journal. |
+
+Keep the pre-update and post-update records together. If Vulkan enumeration
+fails, record the error and whether a render node is present under
+`/dev/dri` before comparing timings.

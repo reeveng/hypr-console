@@ -37,16 +37,68 @@
 
 use std::path::PathBuf;
 
+use console_core_atomic_writes::{Effect, filesystem};
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_places::Base;
+use console_operating_system_linux::program_runtime::commands::{Linux, Timing};
+use console_program_runtime::commands::Platform;
 
+use crate::notes::{LocalNotes, PanelStorage};
 use crate::running;
 
-fn beside(note: &str) -> Result<Option<PathBuf>, Never> {
-  let ours = Base::Cache.ours()?;
+pub trait ObservationServices {
+  type Storage: PanelStorage;
+  type Commands: Platform;
 
-  let Ok(whose) = crate::whose::argv0();
+  fn storage(&mut self) -> &mut Self::Storage;
+
+  fn commands(&mut self) -> &mut Self::Commands;
+
+  fn owner(&mut self) -> Result<String, Never>;
+}
+
+pub struct LocalObservations {
+  storage: LocalNotes,
+  commands: Linux,
+}
+
+impl LocalObservations {
+  pub fn new() -> Result<Self, Never> {
+    let Ok(storage) = LocalNotes::new();
+    let Ok(commands) = Linux::new(Timing::Background);
+    Ok(Self { storage, commands })
+  }
+
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    let Ok(mut observations) = Self::new();
+    effect.run(&mut observations)
+  }
+}
+
+impl ObservationServices for LocalObservations {
+  type Storage = LocalNotes;
+  type Commands = Linux;
+
+  fn storage(&mut self) -> &mut Self::Storage {
+    &mut self.storage
+  }
+
+  fn commands(&mut self) -> &mut Self::Commands {
+    &mut self.commands
+  }
+
+  fn owner(&mut self) -> Result<String, Never> {
+    crate::whose::argv0()
+  }
+}
+
+fn beside(
+  note: &str,
+  observations: &mut impl ObservationServices,
+) -> Result<Option<PathBuf>, Never> {
+  let Ok(ours) = Base::Cache.ours().run(observations.storage().places());
+  let Ok(whose) = observations.owner();
   let Ok(filed) = filed(note);
 
   let name = format!("{whose}.{filed}");
@@ -63,30 +115,37 @@ fn filed(note: &str) -> Result<String, Never> {
   let filed: String = note
     .chars()
     .map(
-      |letter| match ::core::primitive::bool::then_some(letter.is_ascii_alphanumeric(), ()) {
-        ::core::option::Option::Some(()) => letter.to_ascii_lowercase(),
-        ::core::option::Option::None => '-',
+      |letter| match letter {
+        'a'..='z' | 'A'..='Z' | '0'..='9' => letter.to_ascii_lowercase(),
+        _ => '-',
       },
     )
     .collect();
 
   Ok(
-    match ::core::primitive::bool::then_some(filed.is_empty(), ()) {
-      ::core::option::Option::Some(()) => "asked".to_string(),
-      ::core::option::Option::None => filed,
+    match filed.len() {
+      0 => "asked".to_string(),
+      1.. => filed,
     },
   )
 }
 
-pub fn kept(note: &str) -> Result<Vec<u8>, Never> {
-  let Ok(beside) = beside(note);
+#[must_use]
+pub fn kept<Dependency: ObservationServices>(
+  note: &str,
+) -> impl Effect<Vec<u8>, Never, Dependency> {
+  move |observations: &mut Dependency| read_note(note, observations)
+}
+
+fn read_note(note: &str, observations: &mut impl ObservationServices) -> Result<Vec<u8>, Never> {
+  let Ok(beside) = beside(note, observations);
 
   let path = match beside {
     Some(path) => path,
     None => return Ok(Vec::new()),
   };
 
-  let said = match std::fs::read(path) {
+  let said = match filesystem::read(path).run(observations.storage().files()) {
     Ok(said) => said,
     Err(_unreadable) => return Ok(Vec::new()),
   };
@@ -94,31 +153,54 @@ pub fn kept(note: &str) -> Result<Vec<u8>, Never> {
   Ok(said)
 }
 
-pub fn last(note: &str) -> Result<String, Never> {
-  let Ok(kept) = kept(note);
+#[must_use]
+pub fn last<Dependency: ObservationServices>(
+  note: &str,
+) -> impl Effect<String, Never, Dependency> {
+  move |observations: &mut Dependency| {
+    let Ok(kept) = kept(note).run(observations);
 
-  Ok(match String::from_utf8(kept) {
-    Ok(said) => said,
-    Err(_not_text) => String::new(),
-  })
+    Ok(match String::from_utf8(kept) {
+      Ok(said) => said,
+      Err(_not_text) => String::new(),
+    })
+  }
 }
 
-pub fn run_and_note(note: &str, program: Program, rest: &[&str]) -> Result<String, Never> {
-  let Ok(said) = running::run_output(program, rest);
-  let Ok(()) = keep(note, said.as_bytes());
-
-  Ok(said)
+#[must_use]
+pub fn run_and_note<'note, Dependency: ObservationServices>(
+  note: &'note str,
+  program: Program,
+  rest: &'note [&'note str],
+) -> impl Effect<String, Never, Dependency> + 'note {
+  move |observations: &mut Dependency| {
+    let Ok(said) = running::run_output(program, rest).run(observations.commands());
+    let Ok(()) = keep(note, said.as_bytes()).run(observations);
+    Ok(said)
+  }
 }
 
-pub fn keep(note: &str, said: &[u8]) -> Result<(), Never> {
-  let Ok(kept) = kept(note);
+#[must_use]
+pub fn keep<'note, Dependency: ObservationServices>(
+  note: &'note str,
+  said: &'note [u8],
+) -> impl Effect<(), Never, Dependency> + 'note {
+  move |observations: &mut Dependency| write_note(note, said, observations)
+}
+
+fn write_note(
+  note: &str,
+  said: &[u8],
+  observations: &mut impl ObservationServices,
+) -> Result<(), Never> {
+  let Ok(kept) = kept(note).run(observations);
 
   match ::core::primitive::bool::then_some(kept == said, ()) {
     ::core::option::Option::Some(()) => return Ok(()),
     ::core::option::Option::None => {}
   }
 
-  let Ok(beside) = beside(note);
+  let Ok(beside) = beside(note, observations);
 
   let path = match beside {
     Some(path) => path,
@@ -130,7 +212,9 @@ pub fn keep(note: &str, said: &[u8]) -> Result<(), Never> {
     None => return Ok(()),
   };
 
-  match std::fs::create_dir_all(holding) {
+  let files = observations.storage().files();
+
+  match filesystem::create_folders(holding).run(files) {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!(
@@ -142,7 +226,7 @@ pub fn keep(note: &str, said: &[u8]) -> Result<(), Never> {
     }
   }
 
-  match console_core_atomic_writes::whole(&path, said) {
+  match console_core_atomic_writes::whole(&path, said).run(files) {
     Ok(()) => {}
     Err(fault) => console_core_logging::warn!(
       "console: {}: keeping what a tab last said: {fault}",
@@ -179,7 +263,7 @@ mod tests {
   #[test]
   fn a_question_no_one_has_asked_says_nothing() {
     assert_eq!(
-      last("a question nothing on this machine has ever asked"),
+      LocalObservations::run(last("a question nothing on this machine has ever asked")),
       Ok(String::new())
     );
   }

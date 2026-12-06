@@ -4,10 +4,16 @@
 
 use std::path::{Path, PathBuf};
 
+use console_applications::DesktopFiles;
 use console_applications::entry::{DesktopEntry, Worth};
-use console_core_external_programs::Installed;
+use console_core_atomic_writes::{Effect, filesystem};
+pub use console_core_external_programs::LocalPrograms;
+use console_core_external_programs::{Installed, Programs};
 use console_core_never::Never;
-use console_defaults::Setting;
+pub use console_defaults::LocalDefaults;
+use console_defaults::{Setting, Store};
+
+use crate::DesktopPreferences;
 
 const KRITA: &str = "org.kde.krita.desktop";
 const KATE: &str = "org.kde.kate.desktop";
@@ -78,15 +84,18 @@ impl Kind {
     })
   }
 
-  pub fn preferred<'a>(
+  #[must_use]
+  pub fn preferred<'applications, SettingsStore: Store>(
     self,
     mime: &str,
-    applications: &'a [Application],
-  ) -> Result<Option<&'a Application>, Never> {
-    let key = self.key()?;
-    let saved = console_defaults::setting(key)?;
+    applications: &'applications [Application],
+  ) -> impl Effect<Option<&'applications Application>, Never, SettingsStore> {
+    move |settings: &mut SettingsStore| {
+      let key = self.key()?;
+      let saved = console_defaults::setting(key).run(settings)?;
 
-    self.preferred_from(mime, applications, saved.as_deref())
+      self.preferred_from(mime, applications, saved.as_deref())
+    }
   }
 
   fn preferred_from<'a>(
@@ -106,8 +115,12 @@ impl Kind {
     }))
   }
 
-  pub fn choose(self, application: &str) -> Result<(), Never> {
-    let key = self.key()?;
+  #[must_use]
+  pub fn choose<SettingsStore: Store>(
+    self,
+    application: &str,
+  ) -> impl Effect<(), Never, SettingsStore> {
+    let Ok(key) = self.key();
 
     console_defaults::set(Setting {
       key,
@@ -128,7 +141,19 @@ pub struct Application {
 }
 
 impl Application {
-  pub fn read(path: &Path, held: &str) -> Result<Option<Self>, Never> {
+  #[must_use]
+  pub fn read<Dependency: Programs>(
+    path: &Path,
+    held: &str,
+  ) -> impl Effect<Option<Self>, Never, Dependency> {
+    move |programs: &mut Dependency| Self::read_desktop(path, held, programs)
+  }
+
+  fn read_desktop(
+    path: &Path,
+    held: &str,
+    programs: &mut impl Programs,
+  ) -> Result<Option<Self>, Never> {
     let id = match path.file_name().and_then(|name| name.to_str()) {
       Some(id) => id,
       None => return Ok(None),
@@ -147,17 +172,22 @@ impl Application {
       None => return Ok(None),
     };
     let opens = entry.opens()?;
-    let launchable = entry.command.is_some_and(|command| !command.is_empty())
-      && entry.try_exec.is_none_or(|program| {
-        let Ok(installed) = console_core_external_programs::installed(program);
+    let launchable = match entry.command.filter(|command| !command.is_empty()) {
+      None => Installed::No,
+      Some(_) => match entry.try_exec {
+        Some(program) => {
+          let Ok(available) = console_core_external_programs::installed(program).run(programs);
 
-        installed == Installed::Yes
-      });
+          available
+        }
+        None => Installed::Yes,
+      },
+    };
     let mut window_classes = Vec::new();
 
     match {
       ::core::primitive::bool::then_some(
-        launchable
+        launchable == Installed::Yes
           && !entry
             .terminal
             .is_some_and(|value| value.eq_ignore_ascii_case("true")),
@@ -196,7 +226,7 @@ impl Application {
         Some(categories) => categories.to_string(),
         None => String::new(),
       },
-      launchable,
+      launchable: launchable == Installed::Yes,
       window_classes,
     }))
   }
@@ -253,34 +283,50 @@ impl Application {
   }
 }
 
-pub fn installed() -> Result<Vec<Application>, Never> {
-  let roots = console_core_places::applications()?;
-  let paths = console_applications::entry::files(&roots)?;
-  let mut apps: Vec<Application> = paths
-    .iter()
-    .filter_map(|path| {
-      let held = match std::fs::read_to_string(path) {
-        Ok(held) => held,
-        Err(_unreadable_desktop_entry) => return None,
-      };
-      let Ok(app) = Application::read(path, &held);
+#[must_use]
+pub fn installed<Services: DesktopPreferences>() -> impl Effect<Vec<Application>, Never, Services>
+{
+  |services: &mut Services| installed_with(services)
+}
 
-      app
-    })
-    .collect();
+fn installed_with(services: &mut impl DesktopPreferences) -> Result<Vec<Application>, Never> {
+  let roots = console_core_places::applications().run(services.places())?;
+  let paths = console_applications::entry::files(&roots).run(services.desktop_files())?;
+  let mut apps = Vec::new();
+
+  for path in &paths {
+    let (files, _directories) = services.desktop_files().files_and_directories();
+    let held = match filesystem::read_text(path).run(files) {
+      Ok(held) => held,
+      Err(_unreadable_desktop_entry) => continue,
+    };
+    let Ok(app) = Application::read(path, &held).run(services.programs());
+
+    apps.extend(app);
+  }
 
   apps.sort_by_key(|app| app.says.to_lowercase());
 
   Ok(apps)
 }
 
-pub fn choices(mime: &str) -> Result<Vec<Application>, Never> {
+#[must_use]
+pub fn choices<Services: DesktopPreferences>(
+  mime: &str,
+) -> impl Effect<Vec<Application>, Never, Services> {
+  move |services: &mut Services| choices_with(mime, services)
+}
+
+fn choices_with(
+  mime: &str,
+  services: &mut impl DesktopPreferences,
+) -> Result<Vec<Application>, Never> {
   let editor_kind = Kind::of(mime)?;
   let kind = match editor_kind {
     Some(kind) => kind,
     None => return Ok(Vec::new()),
   };
-  let applications = installed()?;
+  let applications = installed().run(services)?;
 
   Ok(
     applications
@@ -305,7 +351,7 @@ mod tests {
 
   fn app((id, fields): (&str, &str)) -> Result<Application, FixtureError> {
     let held = format!("[Desktop Entry]\nType=Application\nName={id}\nExec=editor %f\n{fields}");
-    let Ok(app) = Application::read(Path::new(id), &held);
+    let Ok(app) = LocalPrograms::run(Application::read(Path::new(id), &held));
 
     app.ok_or(FixtureError::NotAnApplication)
   }

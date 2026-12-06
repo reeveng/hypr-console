@@ -9,7 +9,7 @@ use console_core_geometry::Point;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_film_decoding::{Picture, Seconds};
+use console_film_decoding::{Effect, Picture, Pictures, Seconds};
 use console_operating_system_linux::program_runtime::compute::Vulkan;
 use console_panel_user_interface::ui::painting::{Frame, over_picture};
 use console_panel_user_interface::ui::surface::standing::DmaBufSupport;
@@ -38,8 +38,10 @@ impl Backend<'_> {
         let Ok(bitmap) = picture.color_pixels_at(part.size, cores);
         let Ok(pixels) = bitmap.into_strided();
         let mut painted = Ok(());
-        let visible =
-          surface.draw_layer_with(part, &mut painted, |result, bytes, device, _| {
+        let visible = surface.perform(Surface::draw_layer_with(
+          part,
+          &mut painted,
+          |result, bytes, device, _| {
             let Ok(image) = console_panel_user_interface::ui::shapes::Picture::rectangular(
               Point::default(),
               part.size,
@@ -55,7 +57,8 @@ impl Backend<'_> {
               &[],
             );
             Ok(())
-          })?;
+          },
+        ))?;
         painted?;
         visible
       }
@@ -92,7 +95,7 @@ fn deadline(now: Instant, delay: Duration) -> Result<Instant, Failure> {
 fn wait_until(surface: &mut Surface, until: Instant) -> Result<(), Failure> {
   let waited = iterate(surface, |surface_2| {
     match until.checked_duration_since(Instant::now()) {
-      Some(left) => match surface_2.wait(&[], Some(left)) {
+      Some(left) => match surface_2.perform(Surface::wait(&[], Some(left))) {
         Ok(()) => Ok(Step::Again(surface_2)),
         Err(fault) => Ok(Step::Halt(Err(Failure::from(fault)))),
       },
@@ -157,17 +160,20 @@ fn run(
   part: Part,
   backend: Backend<'_>,
 ) -> Result<(), Failure> {
-  let opened = console_film_decoding::open(clip)?;
+  let opened = console_film_decoding::LocalFilmFiles::run(console_film_decoding::open(clip))?;
   let film = opened.ok_or("unsupported clip")?;
   let Ok(timing) = film.facts();
   let facts = timing.ok_or("clip has no timing")?;
   let frame = Duration::try_from_secs_f64(1.0 / facts.rate.0)?;
-  let Ok(cores) = console_operating_system_linux::cpu::cores();
+  let Ok(cores) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::cpu::cores(),
+    &mut console_operating_system_linux::cpu::LocalTopology,
+  );
   let video = film.pictures(Seconds(0.0), &cores)?;
   let mut pictures = video.ok_or("clip has no video")?;
 
   for _ in 0..24_u8 {
-    let next = pictures.next_picture()?;
+    let next = Pictures::next_picture().run(&mut pictures)?;
     let picture = next.ok_or("clip is too short to warm up")?;
     backend.submit(surface, part, &picture, cores)?;
     let until = deadline(Instant::now(), frame)?;
@@ -177,7 +183,7 @@ fn run(
   let settle = deadline(Instant::now(), frame.saturating_mul(4))?;
   wait_until(surface, settle)?;
   let Ok(before) = surface.presentations();
-  let next = pictures.next_picture()?;
+  let next = Pictures::next_picture().run(&mut pictures)?;
   let first_picture = next.ok_or("empty measurement")?;
   let Ok(first) = first_picture.at();
   let presentation = Presentation {
@@ -194,7 +200,7 @@ fn run(
   let measured = iterate(
     (&mut *surface, pictures, measurement),
     |(surface_2, mut pictures_2, mut measurement_2)| -> Result<_, Never> {
-      let picture = match pictures_2.next_picture() {
+      let picture = match Pictures::next_picture().run(&mut pictures_2) {
         Ok(Some(picture)) => picture,
         Ok(None) => return Ok(Step::Halt(Ok(measurement_2))),
         Err(fault) => return Ok(Step::Halt(Err(Failure::from(fault)))),
@@ -273,12 +279,13 @@ fn main() -> Result<(), Failure> {
     _ => return Err(Failure::from(USAGE)),
   };
   let clip_path = Path::new(clip);
-  let opened = console_film_decoding::open(clip_path)?;
+  let opened =
+    console_film_decoding::LocalFilmFiles::run(console_film_decoding::open(clip_path))?;
   let film = opened.ok_or("unsupported clip")?;
   let Ok(timing) = film.facts();
   let facts = timing.ok_or("clip has no video facts")?;
-  let mut surface = Surface::connect()?;
-  surface.show(&Wanted {
+  let mut surface = Surface::run(Surface::connect())?;
+  surface.perform(Surface::show(&Wanted {
     namespace: String::from("org.console.VideoBenchmark"),
     anchor: Anchor::Whole,
     size: facts.size,
@@ -286,11 +293,11 @@ fn main() -> Result<(), Failure> {
     keyboard: Keyboard::Declines,
     room: Room::Over,
     under: Under::None,
-  })?;
-  surface.draw(|pixels, _, _| {
+  }))?;
+  surface.perform(Surface::draw(|pixels, _, _| {
     pixels.fill(0);
     Ok(())
-  })?;
+  }))?;
   let Ok(logical) = surface.logical();
   let room = logical.ok_or("benchmark window did not configure")?;
   let size = facts.size;

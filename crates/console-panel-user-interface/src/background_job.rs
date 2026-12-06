@@ -11,8 +11,7 @@ use console_operating_system_linux::program_runtime::background_job::{
   BackgroundJobs, changed, changes,
 };
 use console_program_contract::background_job::{Action, Activity, Name};
-use console_program_lifetime::threads;
-use console_program_runtime::background_job::{Platform, action};
+use console_program_runtime::background_job;
 
 use crate::frames::{Notice, tell};
 use crate::page::Page;
@@ -33,9 +32,11 @@ pub fn watch(page: Page) -> Result<Page, Never> {
 }
 
 pub fn activity(job: Name) -> Result<Activity, Never> {
-  Ok(match BackgroundJobs.activity(job) {
-    Ok(activity) => activity,
-    Err(fault) => {
+  let effect = background_job::activity(job);
+
+  Ok(match Runtime::default().run(effect, BackgroundJobs) {
+    Exit::Success(activity) => activity,
+    Exit::Failure(fault) => {
       console_core_logging::warn!("checking background job {job:?}: {fault}");
 
       Activity::Idle
@@ -58,22 +59,20 @@ pub(crate) fn submit(submission: Submission) -> Result<(), Never> {
     application,
     failure,
   } = submission;
-  let Ok(effect) = action(request);
-  let started = std::thread::Builder::new()
-    .name(String::from("background-job"))
-    .spawn(move || {
-      match Runtime::default().run(effect, BackgroundJobs) {
-        Exit::Success(()) => {}
-        Exit::Failure(fault) => {
-          let Ok(()) = report(application, failure, &fault);
-        }
+  let effect = background_job::action(request);
+  let started = crate::background_work::PROCESS_JOBS.background.submit(move || {
+    match Runtime::default().run(effect, BackgroundJobs) {
+      Exit::Success(()) => {}
+      Exit::Failure(fault) => {
+        let Ok(()) = report(application, failure, &fault);
       }
+    }
 
-      let Ok(()) = tell(Notice::Rows);
-    });
+    let Ok(()) = tell(Notice::Rows);
+  });
 
   match started {
-    Ok(worker) => threads::let_go(worker),
+    Ok(()) => Ok(()),
     Err(fault) => report(application, failure, &fault),
   }
 }
@@ -85,5 +84,9 @@ fn report(
 ) -> Result<(), Never> {
   console_core_logging::warn!("{failure}: {fault}");
 
-  console_notifications::notify(application, failure, None)
+  console_notifications::LocalNotifications::run(console_notifications::notify(
+    application,
+    failure,
+    None,
+  ))
 }

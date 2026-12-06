@@ -7,10 +7,13 @@ use std::time::{Duration, SystemTime};
 
 use console_core_never::Never;
 use console_core_places::Base;
+use console_core_places::LocalPlaces;
+use console_core_places::Locations;
 use console_music_service::tags::Album;
-use console_waiting::{Schedule, clock::LiveClock, until_some_handed_on_result};
+use console_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
 use serde::{Deserialize, Serialize};
 
+use crate::album_art::ArtworkProcesses;
 use crate::looking::{FileRevision, Song};
 use crate::review::{Audio, FoundTrack};
 
@@ -128,7 +131,19 @@ fn tagged(song: &Song) -> Result<Tags, Never> {
   })
 }
 
-pub fn local(cache: &Path, songs: &[Song], audio: &[Option<Audio>]) -> Result<(), Never> {
+#[must_use]
+pub fn local<'request, Dependency: Writer>(
+  cache: &'request Path,
+  songs: &'request [Song],
+  audio: &'request [Option<Audio>],
+) -> impl Effect<(), Never, Dependency> + 'request {
+  move |files: &mut Dependency| {
+    let Ok(suggestions) = local_suggestions(songs, audio);
+    crate::review::record(&cache.join("metadata-suggestions-v1.json"), &suggestions).run(files)
+  }
+}
+
+fn local_suggestions(songs: &[Song], audio: &[Option<Audio>]) -> Result<Vec<Proposal>, Never> {
   let mut by_audio = BTreeMap::<u64, BTreeSet<Tags>>::new();
   let mut by_name = BTreeMap::<(String, String), BTreeSet<Tags>>::new();
 
@@ -188,28 +203,40 @@ pub fn local(cache: &Path, songs: &[Song], audio: &[Option<Audio>]) -> Result<()
     }
   }
 
-  let Ok(()) = crate::review::record(&cache.join("metadata-suggestions-v1.json"), &suggestions);
-
-  Ok(())
+  Ok(suggestions)
 }
 
-pub fn local_results() -> Result<Vec<Proposal>, Never> {
-  let Ok(cache) = Base::Cache.ours();
+pub struct LocalMetadata;
 
-  let proposals = match cache {
-    Some(root) => {
-      let Ok(proposals) =
-        crate::review::read_json(&root.join("music").join("metadata-suggestions-v1.json"));
+impl LocalMetadata {
+  pub fn run<Value, Error>(
+    effect: impl Effect<Value, Error, (LocalPlaces, console_core_atomic_writes::LocalFiles)>,
+  ) -> Result<Value, Error> {
+    effect.run(&mut (LocalPlaces, console_core_atomic_writes::LocalFiles))
+  }
+}
 
-      proposals
-    }
-    None => None,
-  };
+#[must_use]
+pub fn local_results<Places: Locations, Files: Reader>()
+-> impl Effect<Vec<Proposal>, Never, (Places, Files)> {
+  |(places, files): &mut (Places, Files)| {
+    let Ok(cache) = Base::Cache.ours().run(places);
 
-  Ok(match proposals {
-    Some(proposals_2) => proposals_2,
-    None => Vec::new(),
-  })
+    let proposals = match cache {
+      Some(root) => {
+        let Ok(proposals) =
+          crate::review::read_json(&root.join("music").join("metadata-suggestions-v1.json"))
+            .run(files);
+
+        proposals
+      }
+      None => None,
+    };
+    Ok(match proposals {
+      Some(proposals_2) => proposals_2,
+      None => Vec::new(),
+    })
+  }
 }
 
 enum Store {
@@ -225,12 +252,16 @@ impl AsRef<Path> for RecordName {
   }
 }
 
-fn stored_path(path: &str, store: Store) -> Result<Option<PathBuf>, Never> {
+fn stored_path(
+  path: &str,
+  store: Store,
+  places: &mut impl Locations,
+) -> Result<Option<PathBuf>, Never> {
   let base = match store {
     Store::Online => Base::Cache,
     Store::Accepted => Base::State,
   };
-  let Ok(root) = base.ours();
+  let Ok(root) = base.ours().run(places);
   let Ok(key) = crate::review::hash_key(path);
   let name = RecordName(format!("{key:016x}.json"));
 
@@ -244,29 +275,42 @@ fn stored_path(path: &str, store: Store) -> Result<Option<PathBuf>, Never> {
   }))
 }
 
-fn lock(cache: &Path) -> io::Result<std::fs::File> {
-  std::fs::create_dir_all(cache)?;
-  let guard = console_core_atomic_writes::open_lock_file(&cache.join("metadata.lock"))?;
-  guard.lock()?;
+fn lock(cache: &Path, files: &mut (impl FileSystem + Writer)) -> io::Result<std::fs::File> {
+  filesystem::create_folders(cache).run(files)?;
+  let guard = open_lock_file(&cache.join("metadata.lock")).run(files)?;
+  run_shared(filesystem::lock(), &guard)?;
 
   Ok(guard)
 }
 
-pub(crate) fn forget(cache: &Path, removed: &BTreeSet<String>) -> io::Result<()> {
-  let _guard = lock(cache)?;
+#[must_use]
+pub(crate) fn forget<'request, Places: Locations, Files: FileSystem + Reader + Writer>(
+  cache: &'request Path,
+  removed: &'request BTreeSet<String>,
+) -> impl Effect<(), io::Error, (Places, Files)> + 'request {
+  move |(places, files): &mut (Places, Files)| forget_removed(cache, removed, places, files)
+}
+
+fn forget_removed(
+  cache: &Path,
+  removed: &BTreeSet<String>,
+  places: &mut impl Locations,
+  files: &mut (impl FileSystem + Reader + Writer),
+) -> io::Result<()> {
+  let _guard = lock(cache, files)?;
 
   for path in removed {
-    let Ok(online) = stored_path(path, Store::Online);
-    let Ok(accepted) = stored_path(path, Store::Accepted);
+    let Ok(online) = stored_path(path, Store::Online, places);
+    let Ok(accepted) = stored_path(path, Store::Accepted, places);
 
     match online {
-      Some(at) => match crate::review::read_json::<Vec<Proposal>>(&at) {
+      Some(at) => match crate::review::read_json::<Vec<Proposal>, _>(&at).run(files) {
         Ok(Some(saved)) => match saved
           .iter()
           .all(|proposal| proposal.file.path == *path)
           .then_some(())
         {
-          Some(()) => crate::review::remove(&at)?,
+          Some(()) => crate::review::remove(&at).run(files)?,
           None => {}
         },
         Ok(None) => {}
@@ -275,9 +319,9 @@ pub(crate) fn forget(cache: &Path, removed: &BTreeSet<String>) -> io::Result<()>
     }
 
     match accepted {
-      Some(at) => match crate::review::read_json::<Proposal>(&at) {
+      Some(at) => match crate::review::read_json::<Proposal, _>(&at).run(files) {
         Ok(Some(saved)) => match (saved.file.path == *path).then_some(()) {
-          Some(()) => crate::review::remove(&at)?,
+          Some(()) => crate::review::remove(&at).run(files)?,
           None => {}
         },
         Ok(None) => {}
@@ -288,51 +332,66 @@ pub(crate) fn forget(cache: &Path, removed: &BTreeSet<String>) -> io::Result<()>
 
   let at = cache.join("metadata-suggestions-v1.json");
 
-  match crate::review::read_json::<Vec<Proposal>>(&at) {
+  match crate::review::read_json::<Vec<Proposal>, _>(&at).run(files) {
     Ok(Some(mut proposals)) => {
       proposals.retain(|proposal| !removed.contains(&proposal.file.path));
-      crate::review::write_json(&at, &proposals)
+      crate::review::write_json(&at, &proposals).run(files)
     }
     Ok(None) => Ok(()),
   }
 }
 
-pub fn online_results(file: &FoundTrack) -> Result<Option<Vec<Proposal>>, Never> {
-  let Ok(path) = stored_path(&file.path, Store::Online);
-  let candidates = match path {
-    Some(at) => crate::review::read_json::<Vec<Proposal>>(&at)?,
-    None => None,
-  };
+#[must_use]
+pub fn online_results<Places: Locations, Files: Reader>(
+  file: &FoundTrack,
+) -> impl Effect<Option<Vec<Proposal>>, Never, (Places, Files)> {
+  move |(places, files): &mut (Places, Files)| {
+    let Ok(path) = stored_path(&file.path, Store::Online, places);
+    let candidates = match path {
+      Some(at) => crate::review::read_json::<Vec<Proposal>, _>(&at).run(files)?,
+      None => None,
+    };
 
-  Ok(candidates.map(|found| {
-    found
-      .into_iter()
-      .filter(|item| item.file == *file)
-      .collect()
-  }))
+    Ok(candidates.map(|found| {
+      found
+        .into_iter()
+        .filter(|item| item.file == *file)
+        .collect()
+    }))
+  }
 }
 
-pub fn apply(choice: &Proposal) -> io::Result<()> {
-  let Ok(cache) = Base::Cache.ours();
+#[must_use]
+pub fn apply<Places: Locations, Files: FileSystem + Writer>(
+  choice: &Proposal,
+) -> impl Effect<(), io::Error, (Places, Files)> {
+  move |(places, files): &mut (Places, Files)| save_choice(choice, places, files)
+}
+
+fn save_choice(
+  choice: &Proposal,
+  places: &mut impl Locations,
+  files: &mut (impl FileSystem + Writer),
+) -> io::Result<()> {
+  let Ok(cache) = Base::Cache.ours().run(places);
   let _guard = match cache {
     Some(root) => {
-      let opened = lock(&root.join("music"))?;
+      let opened = lock(&root.join("music"), files)?;
       Some(opened)
     }
     None => None,
   };
-  validate(&choice.file)?;
-  let Ok(at) = stored_path(&choice.file.path, Store::Accepted);
+  validate(&choice.file, files)?;
+  let Ok(at) = stored_path(&choice.file.path, Store::Accepted, places);
   let destination = at.ok_or_else(|| io::Error::other("metadata state directory unavailable"))?;
-  let bytes = serde_json::to_vec(choice).map_err(io::Error::other)?;
 
-  console_core_atomic_writes::whole_with_folders(&destination, &bytes).map_err(io::Error::other)
+  crate::review::write_json(&destination, choice).run(files)
 }
 
-fn validate(file: &FoundTrack) -> io::Result<()> {
+fn validate(file: &FoundTrack, files: &mut impl FileSystem) -> io::Result<()> {
   let Ok(decoded) = console_core_file_uniform_resource_locators::path(&file.path);
   let path = decoded.ok_or_else(|| io::Error::other("invalid recording path"))?;
-  let Ok(now) = FileRevision::of(&path);
+  let Ok(now) = FileRevision::of(&path).run(files);
 
   match (now.is_some() && now == file.revision).then_some(()) {
     Some(()) => Ok(()),
@@ -340,7 +399,18 @@ fn validate(file: &FoundTrack) -> io::Result<()> {
   }
 }
 
-pub fn apply_saved(songs: &mut [Song]) -> Result<(), Never> {
+#[must_use]
+pub fn apply_saved<Places: Locations, Files: Reader>(
+  songs: &mut [Song],
+) -> impl Effect<(), Never, (Places, Files)> {
+  move |(places, files): &mut (Places, Files)| apply_overlays(songs, places, files)
+}
+
+fn apply_overlays(
+  songs: &mut [Song],
+  places: &mut impl Locations,
+  files: &mut impl Reader,
+) -> Result<(), Never> {
   for song in songs {
     match missing(song) {
       Ok(Some(())) => {}
@@ -348,9 +418,9 @@ pub fn apply_saved(songs: &mut [Song]) -> Result<(), Never> {
     }
 
     let Ok(query) = query(song);
-    let Ok(location) = stored_path(&query.file.path, Store::Accepted);
+    let Ok(location) = stored_path(&query.file.path, Store::Accepted, places);
     let stored = match location {
-      Some(at) => crate::review::read_json::<Proposal>(&at)?,
+      Some(at) => crate::review::read_json::<Proposal, _>(&at).run(files)?,
       None => None,
     };
     let tags = match stored {
@@ -514,30 +584,50 @@ fn proposals(response: Response, search: &Search) -> Result<Vec<Proposal>, Never
 
 fn request_slot(
   cache: &Path,
-  mut observe: impl FnMut() -> SystemTime,
+  observe: impl FnMut() -> SystemTime,
+  files: &mut (impl FileSystem + Writer),
 ) -> io::Result<std::fs::File> {
   let Ok(mut clock) = LiveClock::started();
   let Ok(patience) = Schedule::asking_every(Duration::from_secs(45), Duration::from_millis(150));
-  let available = until_some_handed_on_result(&mut clock, patience, &mut observe, |now| {
-    use crate::album_art::RequestSlot;
+  let available = console_waiting::Effect::run(
+    until_some_handed_result(patience, &mut (observe, files), |(now, files_2)| {
+      use crate::album_art::RequestSlot;
 
-    let slot = crate::album_art::requests(cache, now())?;
+      let slot = crate::album_art::requests(cache, now()).run(*files_2)?;
 
-    Ok::<_, io::Error>(match slot {
-      RequestSlot::Granted(lock) => Some(lock),
-      RequestSlot::Busy | RequestSlot::CoolingDown => None,
-    })
-  })?;
+      Ok::<_, io::Error>(match slot {
+        RequestSlot::Granted(lock) => Some(lock),
+        RequestSlot::Busy | RequestSlot::CoolingDown => None,
+      })
+    }),
+    &mut clock,
+  )?;
 
   available.ok_or_else(|| io::Error::other("MusicBrainz request limit did not clear in time"))
 }
 
-pub fn search(search: &Search, observe: impl FnMut() -> SystemTime) -> io::Result<()> {
-  let Ok(destination) = stored_path(&search.file.path, Store::Online);
+#[must_use]
+pub fn search<Places: Locations, Files: FileSystem + Writer, Processes: ArtworkProcesses>(
+  search: &Search,
+  observe: impl FnMut() -> SystemTime,
+) -> impl Effect<(), io::Error, (Places, Files, Processes)> {
+  move |(places, files, processes): &mut (Places, Files, Processes)| {
+    lookup(search, observe, places, files, processes)
+  }
+}
+
+fn lookup(
+  search: &Search,
+  observe: impl FnMut() -> SystemTime,
+  places: &mut impl Locations,
+  files: &mut (impl FileSystem + Writer),
+  processes: &mut impl ArtworkProcesses,
+) -> io::Result<()> {
+  let Ok(destination) = stored_path(&search.file.path, Store::Online, places);
   let at = destination.ok_or_else(|| io::Error::other("metadata cache is unavailable"))?;
-  let Ok(cache) = Base::Cache.ours();
+  let Ok(cache) = Base::Cache.ours().run(places);
   let root = cache.ok_or_else(|| io::Error::other("music cache is unavailable"))?;
-  let _guard = request_slot(&root.join("music").join("album-art-v2"), observe)?;
+  let _guard = request_slot(&root.join("music").join("album-art-v2"), observe, files)?;
   let quote = |value: &str| value.replace('\\', "\\\\").replace('"', "\\\"");
   let title = quote(&search.title);
   let artist = quote(&search.artist);
@@ -554,7 +644,8 @@ pub fn search(search: &Search, observe: impl FnMut() -> SystemTime) -> io::Resul
     "--data-urlencode",
     "limit=20",
     "https://musicbrainz.org/ws/2/recording/",
-  ])?;
+  ])
+  .run(processes)?;
   let proposals: Vec<_> = match response {
     Some(bytes) => {
       let response_2: Response = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
@@ -565,10 +656,12 @@ pub fn search(search: &Search, observe: impl FnMut() -> SystemTime) -> io::Resul
     None => Vec::new(),
   };
   let bytes = serde_json::to_vec(&proposals).map_err(io::Error::other)?;
-  let _metadata = lock(&root.join("music"))?;
-  validate(&search.file)?;
+  let _metadata = lock(&root.join("music"), files)?;
+  validate(&search.file, files)?;
 
-  console_core_atomic_writes::whole_with_folders(&at, &bytes).map_err(io::Error::other)
+  console_core_atomic_writes::whole_with_folders(&at, &bytes)
+    .run(files)
+    .map_err(io::Error::other)
 }
 
 #[cfg(test)]
@@ -578,11 +671,14 @@ mod tests {
   #[test]
   fn a_following_lookup_waits_for_the_shared_rate_limit() -> Result<(), Box<dyn std::error::Error>>
   {
-    let cache = console_core_temporary_directories::fresh("musicbrainz-search-permits")?;
-    let first = request_slot(&cache, SystemTime::now)?;
+    let cache = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("musicbrainz-search-permits"),
+    )?;
+    let mut files = console_core_atomic_writes::LocalFiles;
+    let first = request_slot(&cache, SystemTime::now, &mut files)?;
     drop(first);
 
-    let next = request_slot(&cache, SystemTime::now)?;
+    let next = request_slot(&cache, SystemTime::now, &mut files)?;
     drop(next);
 
     Ok(())
@@ -620,3 +716,7 @@ mod tests {
     assert_eq!(selected.map(|tag| tag.album), Some(String::new()));
   }
 }
+
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, Reader, Writer, open_lock_file};
+use console_core_state_machine::portable::run_shared;

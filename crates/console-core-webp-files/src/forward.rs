@@ -307,8 +307,8 @@ mod tests {
 
   #[test]
   fn a_block_turned_and_turned_back_is_within_a_level_of_itself() {
-    let differences: [[i32; 4]; 4] = std::array::from_fn(|row| {
-      std::array::from_fn(|column| {
+    let differences: [[i32; 4]; 4] = core::array::from_fn(|row| {
+      core::array::from_fn(|column| {
         let (Ok(row_2), Ok(column_2)) = (
           i32::try_from(row).map_or(Ok::<i32, Never>(0), Ok),
           i32::try_from(column).map_or(Ok::<i32, Never>(0), Ok),
@@ -340,7 +340,7 @@ mod tests {
 
   #[test]
   fn the_averages_turned_and_turned_back_are_themselves() {
-    let averages: [i32; 16] = std::array::from_fn(|at| {
+    let averages: [i32; 16] = core::array::from_fn(|at| {
       i32::try_from(at).map_or(0, |at_2| at_2.wrapping_mul(37).wrapping_sub(200))
     });
     let Ok(coefficients) = walsh(averages);

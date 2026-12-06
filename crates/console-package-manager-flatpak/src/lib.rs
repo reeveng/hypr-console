@@ -5,13 +5,17 @@
 use std::io;
 use std::process::{Command, Stdio};
 
-use console_core_external_programs::{Installed, Program, installed};
+pub use console_core_external_programs::{Effect, LocalPrograms};
+use console_core_external_programs::{Installed, Program, Programs, installed};
 use console_core_never::Never;
 
-pub fn availability() -> Result<Installed, Never> {
-  let Ok(name) = Program::Flatpak.name();
+#[must_use]
+pub fn availability<ProgramService: Programs>() -> impl Effect<Installed, Never, ProgramService> {
+  move |programs: &mut ProgramService| {
+    let Ok(name) = Program::Flatpak.name();
 
-  installed(name)
+    installed(name).run(programs)
+  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -50,30 +54,33 @@ pub enum Listing {
   Available,
 }
 
-pub fn applications(
+#[must_use]
+pub fn applications<ProgramService: Programs>(
   installation: Installation,
   listing: Listing,
-) -> io::Result<Vec<Application>> {
-  let columns = "--columns=application:f,branch:f,name:f,version:f,origin:f";
-  let arguments: &[&str] = match listing {
-    Listing::Installed => &["list", "--app", columns],
-    Listing::Available => &["remote-ls", "--app", "--cached", columns],
-  };
-  let mut flatpak = Program::Flatpak.provide()?;
-  let Ok(scope) = installation.option();
-  flatpak.args(arguments).arg(scope);
-  let output = invoke(flatpak)?;
+) -> impl Effect<Vec<Application>, io::Error, ProgramService> {
+  move |programs: &mut ProgramService| {
+    let columns = "--columns=application:f,branch:f,name:f,version:f,origin:f";
+    let arguments: &[&str] = match listing {
+      Listing::Installed => &["list", "--app", columns],
+      Listing::Available => &["remote-ls", "--app", "--cached", columns],
+    };
+    let mut flatpak = Program::Flatpak.provide().run(programs)?;
+    let Ok(scope) = installation.option();
+    flatpak.args(arguments).arg(scope);
+    let output = invoke(flatpak, programs)?;
 
-  Ok(
-    output
-      .lines()
-      .filter_map(|line| {
-        let Ok(parsed) = application(line, installation);
+    Ok(
+      output
+        .lines()
+        .filter_map(|line| {
+          let Ok(parsed) = application(line, installation);
 
-        parsed
-      })
-      .collect(),
-  )
+          parsed
+        })
+        .collect(),
+    )
+  }
 }
 
 #[must_use]
@@ -112,8 +119,8 @@ fn application(line: &str, installation: Installation) -> Result<Option<Applicat
   )
 }
 
-fn invoke(mut command: Command) -> io::Result<String> {
-  let output = command.env("LC_ALL", "C").stdin(Stdio::null()).output()?;
+fn invoke(mut command: Command, programs: &mut impl Programs) -> io::Result<String> {
+  let output = programs.capture(command.env("LC_ALL", "C").stdin(Stdio::null()))?;
 
   match output.status.success().then_some(()) {
     Some(()) => String::from_utf8(output.stdout).map_err(io::Error::other),
@@ -132,85 +139,106 @@ fn invoke(mut command: Command) -> io::Result<String> {
 }
 
 impl Reference {
-  pub fn estimate(&self) -> io::Result<Option<PackageSizes>> {
-    let mut flatpak = Program::Flatpak.provide()?;
-    let Ok(scope) = self.installation.option();
-    flatpak.args([
-      "remote-ls",
-      scope,
-      "--app",
-      "--cached",
-      "--columns=ref:f,installed-size:f,download-size:f",
-      "--",
-      &self.remote,
-    ]);
-    let lines = invoke(flatpak)?;
-    let prefix = format!("app/{}/", self.id);
-    let suffix = format!("/{}", self.branch);
-    Ok(lines.lines().find_map(|line| {
-      let mut columns = line.split('\t');
-      let reference = columns.next()?;
-      let size_column = columns.next()?;
-      let download_column = columns.next()?;
-      let installed = size_column.trim();
-      let download = download_column.trim();
+  #[must_use]
+  pub fn estimate<ProgramService: Programs>(
+    &self,
+  ) -> impl Effect<Option<PackageSizes>, io::Error, ProgramService> {
+    move |programs: &mut ProgramService| {
+      let mut flatpak = Program::Flatpak.provide().run(programs)?;
+      let Ok(scope) = self.installation.option();
+      flatpak.args([
+        "remote-ls",
+        scope,
+        "--app",
+        "--cached",
+        "--columns=ref:f,installed-size:f,download-size:f",
+        "--",
+        &self.remote,
+      ]);
+      let lines = invoke(flatpak, programs)?;
+      let prefix = format!("app/{}/", self.id);
+      let suffix = format!("/{}", self.branch);
+      Ok(lines.lines().find_map(|line| {
+        let mut columns = line.split('\t');
+        let reference = columns.next()?;
+        let size_column = columns.next()?;
+        let download_column = columns.next()?;
+        let installed = size_column.trim();
+        let download = download_column.trim();
 
-      (reference.starts_with(&prefix) && reference.ends_with(&suffix) && !installed.is_empty())
-        .then(|| PackageSizes {
-          installed: installed.to_owned(),
-          download: (!download.is_empty()).then(|| download.to_owned()),
-        })
-    }))
-  }
-
-  pub fn installed_size(&self) -> io::Result<String> {
-    let mut flatpak = Program::Flatpak.provide()?;
-    let Ok(scope) = self.installation.option();
-    flatpak.args(["info", scope, "--show-size", "--", &self.id, &self.branch]);
-    let text = invoke(flatpak)?;
-
-    match text.trim() {
-      "" => Err(io::Error::other(
-        "Flatpak did not report the installed size",
-      )),
-      size => Ok(size.to_owned()),
+        (reference.starts_with(&prefix) && reference.ends_with(&suffix) && !installed.is_empty())
+          .then(|| PackageSizes {
+            installed: installed.to_owned(),
+            download: (!download.is_empty()).then(|| download.to_owned()),
+          })
+      }))
     }
   }
 
-  pub fn install(&self) -> io::Result<()> {
-    let mut flatpak = Program::Flatpak.provide()?;
-    let Ok(scope) = self.installation.option();
-    let app = format!("app/{}//{}", self.id, self.branch);
-    flatpak.args([
-      "install",
-      scope,
-      "--noninteractive",
-      "--",
-      &self.remote,
-      &app,
-    ]);
-    let _diagnostics = invoke(flatpak)?;
+  #[must_use]
+  pub fn installed_size<ProgramService: Programs>(
+    &self,
+  ) -> impl Effect<String, io::Error, ProgramService> {
+    move |programs: &mut ProgramService| {
+      let mut flatpak = Program::Flatpak.provide().run(programs)?;
+      let Ok(scope) = self.installation.option();
+      flatpak.args(["info", scope, "--show-size", "--", &self.id, &self.branch]);
+      let text = invoke(flatpak, programs)?;
 
-    Ok(())
+      match text.trim() {
+        "" => Err(io::Error::other(
+          "Flatpak did not report the installed size",
+        )),
+        size => Ok(size.to_owned()),
+      }
+    }
   }
 
-  pub fn remove(&self) -> io::Result<()> {
-    let mut flatpak = Program::Flatpak.provide()?;
-    let Ok(scope) = self.installation.option();
-    let app = format!("app/{}//{}", self.id, self.branch);
-    flatpak.args(["uninstall", scope, "--noninteractive", "--", &app]);
-    let _diagnostics = invoke(flatpak)?;
+  #[must_use]
+  pub fn install<ProgramService: Programs>(&self) -> impl Effect<(), io::Error, ProgramService> {
+    move |programs: &mut ProgramService| {
+      let mut flatpak = Program::Flatpak.provide().run(programs)?;
+      let Ok(scope) = self.installation.option();
+      let app = format!("app/{}//{}", self.id, self.branch);
+      flatpak.args([
+        "install",
+        scope,
+        "--noninteractive",
+        "--",
+        &self.remote,
+        &app,
+      ]);
+      let _diagnostics = invoke(flatpak, programs)?;
 
-    Ok(())
+      Ok(())
+    }
   }
 
-  pub fn launch(&self) -> io::Result<Command> {
-    let mut flatpak = Program::Flatpak.provide()?;
-    let Ok(scope) = self.installation.option();
-    let branch = format!("--branch={}", self.branch);
-    flatpak.args(["run", scope, &branch, "--", &self.id]);
+  #[must_use]
+  pub fn remove<ProgramService: Programs>(&self) -> impl Effect<(), io::Error, ProgramService> {
+    move |programs: &mut ProgramService| {
+      let mut flatpak = Program::Flatpak.provide().run(programs)?;
+      let Ok(scope) = self.installation.option();
+      let app = format!("app/{}//{}", self.id, self.branch);
+      flatpak.args(["uninstall", scope, "--noninteractive", "--", &app]);
+      let _diagnostics = invoke(flatpak, programs)?;
 
-    Ok(flatpak)
+      Ok(())
+    }
+  }
+
+  #[must_use]
+  pub fn launch<ProgramService: Programs>(
+    &self,
+  ) -> impl Effect<Command, io::Error, ProgramService> {
+    move |programs: &mut ProgramService| {
+      let mut flatpak = Program::Flatpak.provide().run(programs)?;
+      let Ok(scope) = self.installation.option();
+      let branch = format!("--branch={}", self.branch);
+      flatpak.args(["run", scope, &branch, "--", &self.id]);
+
+      Ok(flatpak)
+    }
   }
 }
 

@@ -59,9 +59,9 @@ pub enum DecodeQuality {
 
 impl From<bool> for DecodeQuality {
   fn from(draft: bool) -> Self {
-    match draft.then_some(()) {
-      Some(()) => Self::Draft,
-      None => Self::Full,
+    match draft {
+      true => Self::Draft,
+      false => Self::Full,
     }
   }
 }

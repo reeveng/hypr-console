@@ -1,10 +1,15 @@
 //! Big-endian scalar buffers with named locations for fixture patching.
 
+use alloc::borrow::ToOwned;
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec::Vec;
+
+use alloc::collections::BTreeMap;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use core::cmp::Ordering;
 use font_types::Scalar;
-use std::cmp::Ordering;
-use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BufferError {
@@ -13,13 +18,13 @@ pub enum BufferError {
   InsufficientSpace { available: u64, required: u64 },
 }
 
-impl std::fmt::Display for BufferError {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for BufferError {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     write!(f, "{self:?}")
   }
 }
 
-impl std::error::Error for BufferError {}
+impl core::error::Error for BufferError {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Emptiness {
@@ -30,7 +35,7 @@ pub enum Emptiness {
 #[derive(Debug, Clone, Default)]
 pub struct BeBuffer {
   data: Vec<u8>,
-  tagged_locations: HashMap<String, u64>,
+  tagged_locations: BTreeMap<String, u64>,
 }
 
 impl BeBuffer {
@@ -112,7 +117,7 @@ impl<T: Scalar> Extend<T> for BeBuffer {
   }
 }
 
-impl std::ops::Deref for BeBuffer {
+impl core::ops::Deref for BeBuffer {
   type Target = [u8];
 
   fn deref(&self) -> &Self::Target {

@@ -329,9 +329,9 @@ fn pred_nxn(
       }
     }
     2 => {
-      let shift = match ::core::primitive::bool::then_some(n == 4, ()) {
-        ::core::option::Option::Some(()) => 2,
-        ::core::option::Option::None => 3,
+      let shift = match n {
+        4 => 2,
+        _ => 3,
       };
       let st: i32 = (0..n)
         .map(|x| {

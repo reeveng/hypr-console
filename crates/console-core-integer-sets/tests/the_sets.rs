@@ -15,6 +15,40 @@ use console_core_integer_sets::{
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 
+struct CheckFailed(String);
+
+impl std::fmt::Debug for CheckFailed {
+  fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    out.write_str(&self.0)
+  }
+}
+
+#[track_caller]
+fn check(condition: Option<()>) -> Result<(), CheckFailed> {
+  let at = std::panic::Location::caller();
+
+  condition.ok_or_else(|| CheckFailed(format!("{at}: model predicate was false")))
+}
+
+#[track_caller]
+fn compare<T: std::fmt::Debug + PartialEq>(values: (&T, &T)) -> Result<(), CheckFailed> {
+  compare_with_context(values, format_args!(""))
+}
+
+#[track_caller]
+fn compare_with_context<T: std::fmt::Debug + PartialEq>(
+  (observed, expected): (&T, &T),
+  context: std::fmt::Arguments<'_>,
+) -> Result<(), CheckFailed> {
+  let at = std::panic::Location::caller();
+
+  (observed == expected).then_some(()).ok_or_else(|| {
+    CheckFailed(format!(
+      "{at}: expected {expected:?}, got {observed:?} {context}"
+    ))
+  })
+}
+
 struct Seeded(u64);
 
 impl Seeded {
@@ -304,7 +338,7 @@ fn random_u16_set(seeded: &mut Seeded) -> Result<(IntSet<u16>, BTreeSet<u16>), N
   Ok((set, model))
 }
 
-fn check_u16_whole(set: &IntSet<u16>, model: &BTreeSet<u16>) -> Result<(), Never> {
+fn check_u16_whole(set: &IntSet<u16>, model: &BTreeSet<u16>) -> Result<(), CheckFailed> {
   let Ok(values) = set.iter();
   let Ok(backwards) = set.iter();
   let Ok(ranges) = set.iter_ranges();
@@ -317,26 +351,26 @@ fn check_u16_whole(set: &IntSet<u16>, model: &BTreeSet<u16>) -> Result<(), Never
     None => Membership::Exclusive,
   };
 
-  assert_eq!(set.len(), count_of(model));
-  assert_eq!(set.is_empty(), emptiness_of(model));
-  assert_eq!(set.first(), Ok(model.first().copied()));
-  assert_eq!(set.last(), Ok(model.last().copied()));
-  assert!(values.eq(model.iter().copied()));
-  assert!(backwards.rev().eq(model.iter().rev().copied()));
-  assert_eq!(Ok(ranges.collect::<Vec<_>>()), u16_ranges(model));
-  assert_eq!(Ok(excluded.collect::<Vec<_>>()), u16_ranges(&complement));
-  assert_eq!(shape, membership);
+  compare((&set.len(), &count_of(model)))?;
+  compare((&set.is_empty(), &emptiness_of(model)))?;
+  compare((&set.first(), &Ok(model.first().copied())))?;
+  compare((&set.last(), &Ok(model.last().copied())))?;
+  check((values.eq(model.iter().copied())).then_some(()))?;
+  check((backwards.rev().eq(model.iter().rev().copied())).then_some(()))?;
+  compare((&Ok(ranges.collect::<Vec<_>>()), &u16_ranges(model)))?;
+  compare((&Ok(excluded.collect::<Vec<_>>()), &u16_ranges(&complement)))?;
+  compare((&shape, &membership))?;
 
   match members {
-    Some(explicit_members) => assert!(explicit_members.eq(model.iter().copied())),
+    Some(explicit_members) => check((explicit_members.eq(model.iter().copied())).then_some(()))?,
     None => {}
   }
 
   let rebuilt: IntSet<u16> = model.iter().copied().collect();
 
-  assert_eq!(*set, rebuilt);
-  assert_eq!(hashed(set), hashed(&rebuilt));
-  assert_eq!(set.cmp(&rebuilt), Ordering::Equal);
+  compare((&*set, &rebuilt))?;
+  compare((&hashed(set), &hashed(&rebuilt)))?;
+  compare((&set.cmp(&rebuilt), &Ordering::Equal))?;
 
   Ok(())
 }
@@ -345,7 +379,7 @@ fn check_u16_ranges(
   set: &IntSet<u16>,
   model: &BTreeSet<u16>,
   seeded: &mut Seeded,
-) -> Result<(), Never> {
+) -> Result<(), CheckFailed> {
   let Ok(start) = seeded.u16();
   let Ok(width) = seeded.u16_below(3000);
   let end = start.saturating_add(width);
@@ -356,37 +390,45 @@ fn check_u16_ranges(
   let Ok(through) = set.range(..=end);
   let Ok(after) = set.iter_after(start);
 
-  assert_eq!(within.collect::<Vec<_>>(), expected);
-  assert_eq!(set.intersects_range(start..=end), overlap_with(&expected));
-  assert_eq!(
-    before_end.collect::<Vec<_>>(),
-    model.range(start..end).copied().collect::<Vec<_>>()
-  );
-  assert!(from.take(50).eq(model.range(start..).take(50).copied()));
-  assert!(through.take(50).eq(model.range(..=end).take(50).copied()));
-  assert!(
-    after.take(50).eq(
+  compare((&within.collect::<Vec<_>>(), &expected))?;
+  compare((&set.intersects_range(start..=end), &overlap_with(&expected)))?;
+  compare((
+    &before_end.collect::<Vec<_>>(),
+    &model.range(start..end).copied().collect::<Vec<_>>(),
+  ))?;
+  check((from.take(50).eq(model.range(start..).take(50).copied())).then_some(()))?;
+  check((through.take(50).eq(model.range(..=end).take(50).copied())).then_some(()))?;
+  check(
+    (after.take(50).eq(
       model
         .range((Bound::Excluded(start), Bound::Unbounded))
         .take(50)
-        .copied()
-    )
-  );
+        .copied(),
+    ))
+    .then_some(()),
+  )?;
 
   Ok(())
 }
 
-fn check_u16(set: &IntSet<u16>, model: &BTreeSet<u16>, seeded: &mut Seeded) -> Result<(), Never> {
-  let Ok(()) = check_u16_whole(set, model);
+fn check_u16(
+  set: &IntSet<u16>,
+  model: &BTreeSet<u16>,
+  seeded: &mut Seeded,
+) -> Result<(), CheckFailed> {
+  check_u16_whole(set, model)?;
 
   for _sample in 0..64 {
     let Ok(value) = seeded.u16();
 
-    assert_eq!(set.contains(value), presence_in(model, &value), "{value}");
+    compare_with_context(
+      (&set.contains(value), &presence_in(model, &value)),
+      format_args!("{value}"),
+    )?;
   }
 
   for _range in 0..12 {
-    let Ok(()) = check_u16_ranges(set, model, seeded);
+    check_u16_ranges(set, model, seeded)?;
   }
 
   Ok(())
@@ -440,17 +482,17 @@ impl U16Walk {
     Ok(())
   }
 
-  fn combined(&mut self) -> Result<(), Never> {
+  fn combined(&mut self) -> Result<(), CheckFailed> {
     let Ok((other, other_model)) = random_u16_set(&mut self.seeded);
     let Ok(theirs) = other.membership();
     let Ok(kind) = self.seeded.below(3);
 
-    assert_eq!(
-      self.set.intersects_set(&other),
-      overlap_of(&self.model, &other_model)
-    );
-    assert_eq!(self.set.cmp(&other), self.model.cmp(&other_model));
-    assert_eq!(self.set == other, self.model == other_model);
+    compare((
+      &self.set.intersects_set(&other),
+      &overlap_of(&self.model, &other_model),
+    ))?;
+    compare((&self.set.cmp(&other), &self.model.cmp(&other_model)))?;
+    compare((&(self.set == other), &(self.model == other_model)))?;
 
     let combination = match kind {
       0 => {
@@ -482,25 +524,25 @@ impl U16Walk {
     Ok(())
   }
 
-  fn step(&mut self) -> Result<(), Never> {
+  fn step(&mut self) -> Result<(), CheckFailed> {
     let Ok(kind) = self.seeded.below(10);
 
     match kind {
       0 => {
         let Ok(value) = self.seeded.u16();
 
-        assert_eq!(
-          self.set.insert(value),
-          inserted_into(&mut self.model, value)
-        );
+        compare((
+          &self.set.insert(value),
+          &inserted_into(&mut self.model, value),
+        ))?;
       }
       1 => {
         let Ok(value) = self.seeded.u16();
 
-        assert_eq!(
-          self.set.remove(value),
-          removed_from(&mut self.model, &value)
-        );
+        compare((
+          &self.set.remove(value),
+          &removed_from(&mut self.model, &value),
+        ))?;
       }
       2 => {
         let Ok(()) = self.ranges();
@@ -517,7 +559,7 @@ impl U16Walk {
         let Ok(()) = self.several();
       }
       5..=7 => {
-        let Ok(()) = self.combined();
+        self.combined()?;
       }
       8 => {
         let Ok(()) = self.set.clear();
@@ -528,23 +570,23 @@ impl U16Walk {
       _copy => {
         let copy = self.set.clone();
 
-        assert_eq!(copy, self.set);
+        compare((&copy, &self.set))?;
       }
     }
 
-    assert_eq!(self.set.membership(), Ok(self.membership));
+    compare((&self.set.membership(), &Ok(self.membership)))?;
 
     check_u16(&self.set, &self.model, &mut self.seeded)
   }
 }
 
 #[test]
-fn a_u16_set_answers_what_a_btree_answers() {
+fn a_u16_set_answers_what_a_btree_answers() -> Result<(), CheckFailed> {
   for seed in 0..24 {
     let mut seeded = Seeded(seed);
     let Ok((set, model)) = random_u16_set(&mut seeded);
     let Ok(membership) = set.membership();
-    let Ok(()) = check_u16(&set, &model, &mut seeded);
+    check_u16(&set, &model, &mut seeded)?;
     let mut walk = U16Walk {
       seeded,
       set,
@@ -553,48 +595,57 @@ fn a_u16_set_answers_what_a_btree_answers() {
     };
 
     for _step in 0..30 {
-      let Ok(()) = walk.step();
+      walk.step()?;
     }
   }
+
+  Ok(())
 }
 
-fn check_u32(set: &U32Set, model: &BTreeSet<u32>, seeded: &mut Seeded) -> Result<(), Never> {
+fn check_u32(
+  set: &U32Set,
+  model: &BTreeSet<u32>,
+  seeded: &mut Seeded,
+) -> Result<(), CheckFailed> {
   let Ok(values) = set.iter();
   let Ok(backwards) = set.iter();
   let Ok(ranges) = set.iter_ranges();
 
-  assert_eq!(set.len(), count_of(model));
-  assert_eq!(set.is_empty(), emptiness_of(model));
-  assert!(values.eq(model.iter().copied()));
-  assert!(backwards.rev().eq(model.iter().rev().copied()));
-  assert_eq!(
-    Ok(ranges.collect::<Vec<_>>()),
-    ranges_of(model.iter().copied())
-  );
+  compare((&set.len(), &count_of(model)))?;
+  compare((&set.is_empty(), &emptiness_of(model)))?;
+  check((values.eq(model.iter().copied())).then_some(()))?;
+  check((backwards.rev().eq(model.iter().rev().copied())).then_some(()))?;
+  compare((
+    &Ok(ranges.collect::<Vec<_>>()),
+    &ranges_of(model.iter().copied()),
+  ))?;
 
   for _sample in 0..64 {
     let Ok(value) = seeded.u32();
 
-    assert_eq!(set.contains(value), presence_in(model, &value), "{value}");
+    compare_with_context(
+      (&set.contains(value), &presence_in(model, &value)),
+      format_args!("{value}"),
+    )?;
   }
 
   for _start in 0..8 {
     let Ok(from) = seeded.u32();
     let Ok(tail) = set.iter_from(from);
 
-    assert!(tail.eq(model.range(from..).copied()));
+    check((tail.eq(model.range(from..).copied())).then_some(()))?;
   }
 
   let rebuilt: U32Set = model.iter().copied().collect();
 
-  assert_eq!(*set, rebuilt);
-  assert_eq!(hashed(set), hashed(&rebuilt));
-  assert_eq!(set.cmp(&rebuilt), Ordering::Equal);
+  compare((&*set, &rebuilt))?;
+  compare((&hashed(set), &hashed(&rebuilt)))?;
+  compare((&set.cmp(&rebuilt), &Ordering::Equal))?;
 
   Ok(())
 }
 
-fn random_u32_set(seeded: &mut Seeded) -> Result<(U32Set, BTreeSet<u32>), Never> {
+fn random_u32_set(seeded: &mut Seeded) -> Result<(U32Set, BTreeSet<u32>), CheckFailed> {
   let Ok(mut set) = U32Set::empty();
   let mut model = BTreeSet::new();
   let Ok(ranges) = seeded.below(5);
@@ -639,7 +690,7 @@ fn random_u32_set(seeded: &mut Seeded) -> Result<(U32Set, BTreeSet<u32>), Never>
   for _removal in 0..removals {
     let Ok(value) = seeded.u32();
 
-    assert_eq!(set.remove(value), removed_from(&mut model, &value));
+    compare((&set.remove(value), &removed_from(&mut model, &value)))?;
   }
 
   Ok((set, model))
@@ -677,16 +728,16 @@ impl U32Walk {
     Ok(())
   }
 
-  fn combined(&mut self) -> Result<(), Never> {
-    let Ok((other, other_model)) = random_u32_set(&mut self.seeded);
+  fn combined(&mut self) -> Result<(), CheckFailed> {
+    let (other, other_model) = random_u32_set(&mut self.seeded)?;
     let Ok(kind) = self.seeded.below(4);
 
-    assert_eq!(
-      self.set.intersects_set(&other),
-      overlap_of(&self.model, &other_model)
-    );
-    assert_eq!(self.set.cmp(&other), self.model.cmp(&other_model));
-    assert_eq!(self.set == other, self.model == other_model);
+    compare((
+      &self.set.intersects_set(&other),
+      &overlap_of(&self.model, &other_model),
+    ))?;
+    compare((&self.set.cmp(&other), &self.model.cmp(&other_model)))?;
+    compare((&(self.set == other), &(self.model == other_model)))?;
 
     match kind {
       0 => {
@@ -714,25 +765,25 @@ impl U32Walk {
     Ok(())
   }
 
-  fn step(&mut self) -> Result<(), Never> {
+  fn step(&mut self) -> Result<(), CheckFailed> {
     let Ok(kind) = self.seeded.below(9);
 
     match kind {
       0 => {
         let Ok(value) = self.seeded.u32();
 
-        assert_eq!(
-          self.set.insert(value),
-          inserted_into(&mut self.model, value)
-        );
+        compare((
+          &self.set.insert(value),
+          &inserted_into(&mut self.model, value),
+        ))?;
       }
       1 => {
         let Ok(value) = self.seeded.u32();
 
-        assert_eq!(
-          self.set.remove(value),
-          removed_from(&mut self.model, &value)
-        );
+        compare((
+          &self.set.remove(value),
+          &removed_from(&mut self.model, &value),
+        ))?;
       }
       2 => {
         let Ok(()) = self.ranges();
@@ -741,7 +792,7 @@ impl U32Walk {
         let Ok(()) = self.removals();
       }
       4..=6 => {
-        let Ok(()) = self.combined();
+        self.combined()?;
       }
       7 => {
         let Ok(()) = self.set.clear();
@@ -751,7 +802,7 @@ impl U32Walk {
       _copy => {
         let copy = self.set.clone();
 
-        assert_eq!(copy, self.set);
+        compare((&copy, &self.set))?;
       }
     }
 
@@ -760,17 +811,19 @@ impl U32Walk {
 }
 
 #[test]
-fn a_u32_set_answers_what_a_btree_answers() {
+fn a_u32_set_answers_what_a_btree_answers() -> Result<(), CheckFailed> {
   for seed in 100..140 {
     let mut seeded = Seeded(seed);
-    let Ok((set, model)) = random_u32_set(&mut seeded);
-    let Ok(()) = check_u32(&set, &model, &mut seeded);
+    let (set, model) = random_u32_set(&mut seeded)?;
+    check_u32(&set, &model, &mut seeded)?;
     let mut walk = U32Walk { seeded, set, model };
 
     for _step in 0..40 {
-      let Ok(()) = walk.step();
+      walk.step()?;
     }
   }
+
+  Ok(())
 }
 
 fn excluded_ranges(exceptions: &BTreeSet<u32>) -> Result<Vec<RangeInclusive<u32>>, Never> {
@@ -811,7 +864,7 @@ struct Exceptions {
 }
 
 impl Exceptions {
-  fn step(&mut self) -> Result<(), Never> {
+  fn step(&mut self) -> Result<(), CheckFailed> {
     let Ok(kind) = self.seeded.below(4);
 
     match kind {
@@ -819,13 +872,13 @@ impl Exceptions {
         let Ok(value) = self.seeded.u32();
         let Ok(excepted) = inserted_into(&mut self.excepted, value);
 
-        assert_eq!(self.set.remove(value), opposite(excepted));
+        compare((&self.set.remove(value), &opposite(excepted)))?;
       }
       1 => {
         let Ok(value) = self.seeded.u32();
         let Ok(excepted) = removed_from(&mut self.excepted, &value);
 
-        assert_eq!(self.set.insert(value), opposite(excepted));
+        compare((&self.set.insert(value), &opposite(excepted)))?;
       }
       2 => {
         let Ok(start) = self.seeded.u32();
@@ -848,7 +901,7 @@ impl Exceptions {
     self.check()
   }
 
-  fn check_whole(&self) -> Result<(), Never> {
+  fn check_whole(&self) -> Result<(), CheckFailed> {
     let members = || (0..=u32::MAX).filter(|value| !self.excepted.contains(value));
     let members_back = || {
       (0..=u32::MAX)
@@ -861,28 +914,28 @@ impl Exceptions {
     let Ok(ranges) = self.set.iter_ranges();
     let Ok(excluded) = self.set.iter_excluded_ranges();
 
-    assert_eq!(self.set.membership(), Ok(Membership::Exclusive));
-    assert_eq!(
-      self.set.len(),
-      Ok(4_294_967_296u64.saturating_sub(excepted))
-    );
-    assert_eq!(self.set.first(), Ok(members().next()));
-    assert_eq!(self.set.last(), Ok(members_back().next()));
-    assert!(values.take(40).eq(members().take(40)));
-    assert!(backwards.rev().take(40).eq(members_back().take(40)));
-    assert_eq!(
-      Ok(ranges.collect::<Vec<_>>()),
-      excluded_ranges(&self.excepted)
-    );
-    assert_eq!(
-      Ok(excluded.collect::<Vec<_>>()),
-      ranges_of(self.excepted.iter().copied())
-    );
+    compare((&self.set.membership(), &Ok(Membership::Exclusive)))?;
+    compare((
+      &self.set.len(),
+      &Ok(4_294_967_296u64.saturating_sub(excepted)),
+    ))?;
+    compare((&self.set.first(), &Ok(members().next())))?;
+    compare((&self.set.last(), &Ok(members_back().next())))?;
+    check((values.take(40).eq(members().take(40))).then_some(()))?;
+    check((backwards.rev().take(40).eq(members_back().take(40))).then_some(()))?;
+    compare((
+      &Ok(ranges.collect::<Vec<_>>()),
+      &excluded_ranges(&self.excepted),
+    ))?;
+    compare((
+      &Ok(excluded.collect::<Vec<_>>()),
+      &ranges_of(self.excepted.iter().copied()),
+    ))?;
 
     Ok(())
   }
 
-  fn check_ranges(&mut self) -> Result<(), Never> {
+  fn check_ranges(&mut self) -> Result<(), CheckFailed> {
     let Ok(start) = self.seeded.u32();
     let Ok(width) = self.seeded.u32_below(3000);
     let end = start.saturating_add(width);
@@ -895,28 +948,31 @@ impl Exceptions {
       .skip(1)
       .filter(|value| !self.excepted.contains(value));
 
-    assert_eq!(within.collect::<Vec<_>>(), expected);
-    assert_eq!(
-      self.set.intersects_range(start..=end),
-      overlap_with(&expected)
-    );
-    assert!(after.take(20).eq(later.take(20)));
+    compare((&within.collect::<Vec<_>>(), &expected))?;
+    compare((
+      &self.set.intersects_range(start..=end),
+      &overlap_with(&expected),
+    ))?;
+    check((after.take(20).eq(later.take(20))).then_some(()))?;
 
     Ok(())
   }
 
-  fn check(&mut self) -> Result<(), Never> {
-    let Ok(()) = self.check_whole();
+  fn check(&mut self) -> Result<(), CheckFailed> {
+    self.check_whole()?;
 
     for _sample in 0..32 {
       let Ok(value) = self.seeded.u32();
       let Ok(excepted) = presence_in(&self.excepted, &value);
 
-      assert_eq!(self.set.contains(value), opposite(excepted), "{value}");
+      compare_with_context(
+        (&self.set.contains(value), &opposite(excepted)),
+        format_args!("{value}"),
+      )?;
     }
 
     for _range in 0..6 {
-      let Ok(()) = self.check_ranges();
+      self.check_ranges()?;
     }
 
     let mut flipped = self.set.clone();
@@ -925,15 +981,15 @@ impl Exceptions {
 
     inclusive.extend(self.excepted.iter().copied());
 
-    assert_eq!(flipped, inclusive);
-    assert_eq!(hashed(&flipped), hashed(&inclusive));
+    compare((&flipped, &inclusive))?;
+    compare((&hashed(&flipped), &hashed(&inclusive)))?;
 
     Ok(())
   }
 }
 
 #[test]
-fn an_inverted_u32_set_answers_from_its_exceptions() {
+fn an_inverted_u32_set_answers_from_its_exceptions() -> Result<(), CheckFailed> {
   for seed in 200..230 {
     let Ok(set) = IntSet::<u32>::all();
     let mut walk = Exceptions {
@@ -943,9 +999,11 @@ fn an_inverted_u32_set_answers_from_its_exceptions() {
     };
 
     for _step in 0..30 {
-      let Ok(()) = walk.step();
+      walk.step()?;
     }
   }
+
+  Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1029,25 +1087,25 @@ impl EvenWalk {
     Ok(start..=(start.saturating_add(width) & !1))
   }
 
-  fn step(&mut self) -> Result<(), Never> {
+  fn step(&mut self) -> Result<(), CheckFailed> {
     let Ok(kind) = self.seeded.below(6);
 
     match kind {
       0 => {
         let Ok(value) = even(&mut self.seeded);
 
-        assert_eq!(
-          self.set.insert(Even(value)),
-          inserted_into(&mut self.model, value)
-        );
+        compare((
+          &self.set.insert(Even(value)),
+          &inserted_into(&mut self.model, value),
+        ))?;
       }
       1 => {
         let Ok(value) = even(&mut self.seeded);
 
-        assert_eq!(
-          self.set.remove(Even(value)),
-          removed_from(&mut self.model, &value)
-        );
+        compare((
+          &self.set.remove(Even(value)),
+          &removed_from(&mut self.model, &value),
+        ))?;
       }
       2 => {
         let Ok(span) = self.span();
@@ -1075,7 +1133,7 @@ impl EvenWalk {
     self.check()
   }
 
-  fn check_ranges(&mut self) -> Result<(), Never> {
+  fn check_ranges(&mut self) -> Result<(), CheckFailed> {
     let Ok(start) = even(&mut self.seeded);
     let Ok(width) = self.seeded.u16_below(3000);
     let end = start.saturating_add(width) & !1;
@@ -1091,56 +1149,57 @@ impl EvenWalk {
       .range((Bound::Excluded(start), Bound::Unbounded))
       .map(|value| Even(*value));
 
-    assert_eq!(within.collect::<Vec<_>>(), expected);
-    assert_eq!(
-      self.set.intersects_range(Even(start)..=Even(end)),
-      overlap_with(&expected)
-    );
-    assert!(after.take(30).eq(later.take(30)));
+    compare((&within.collect::<Vec<_>>(), &expected))?;
+    compare((
+      &self.set.intersects_range(Even(start)..=Even(end)),
+      &overlap_with(&expected),
+    ))?;
+    check((after.take(30).eq(later.take(30))).then_some(()))?;
 
     Ok(())
   }
 
-  fn check(&mut self) -> Result<(), Never> {
+  fn check(&mut self) -> Result<(), CheckFailed> {
     let Ok(values) = self.set.iter();
     let Ok(backwards) = self.set.iter();
     let Ok(ranges) = self.set.iter_ranges();
     let Ok(excluded) = self.set.iter_excluded_ranges();
     let gaps: BTreeSet<u16> = self.every.difference(&self.model).copied().collect();
 
-    assert_eq!(self.set.len(), count_of(&self.model));
-    assert_eq!(
-      self.set.first(),
-      Ok(self.model.first().map(|value| Even(*value)))
-    );
-    assert_eq!(
-      self.set.last(),
-      Ok(self.model.last().map(|value| Even(*value)))
-    );
-    assert!(values.eq(self.model.iter().map(|value| Even(*value))));
-    assert!(
-      backwards
+    compare((&self.set.len(), &count_of(&self.model)))?;
+    compare((
+      &self.set.first(),
+      &Ok(self.model.first().map(|value| Even(*value))),
+    ))?;
+    compare((
+      &self.set.last(),
+      &Ok(self.model.last().map(|value| Even(*value))),
+    ))?;
+    check((values.eq(self.model.iter().map(|value| Even(*value)))).then_some(()))?;
+    check(
+      (backwards
         .rev()
-        .eq(self.model.iter().rev().map(|value| Even(*value)))
-    );
-    assert_eq!(Ok(ranges.collect::<Vec<_>>()), even_ranges(&self.model));
-    assert_eq!(Ok(excluded.collect::<Vec<_>>()), even_ranges(&gaps));
+        .eq(self.model.iter().rev().map(|value| Even(*value))))
+      .then_some(()),
+    )?;
+    compare((&Ok(ranges.collect::<Vec<_>>()), &even_ranges(&self.model)))?;
+    compare((&Ok(excluded.collect::<Vec<_>>()), &even_ranges(&gaps)))?;
 
     for _range in 0..6 {
-      let Ok(()) = self.check_ranges();
+      self.check_ranges()?;
     }
 
     let rebuilt: IntSet<Even> = self.model.iter().map(|value| Even(*value)).collect();
 
-    assert_eq!(self.set, rebuilt);
-    assert_eq!(hashed(&self.set), hashed(&rebuilt));
+    compare((&self.set, &rebuilt))?;
+    compare((&hashed(&self.set), &hashed(&rebuilt)))?;
 
     Ok(())
   }
 }
 
 #[test]
-fn a_set_over_a_domain_with_gaps_answers_what_a_btree_answers() {
+fn a_set_over_a_domain_with_gaps_answers_what_a_btree_answers() -> Result<(), CheckFailed> {
   let every: BTreeSet<u16> = (0..=u16::MAX).step_by(2).collect();
 
   for seed in 300..320 {
@@ -1153,9 +1212,11 @@ fn a_set_over_a_domain_with_gaps_answers_what_a_btree_answers() {
     };
 
     for _step in 0..30 {
-      let Ok(()) = walk.step();
+      walk.step()?;
     }
   }
+
+  Ok(())
 }
 
 fn digest(bytes: &[u8], into: &mut u64) -> Result<(), Never> {

@@ -20,6 +20,8 @@
 //! the end are zeros, and a block that took one of them is the stream cut
 //! short, whatever it made of them.
 
+use alloc::vec::Vec;
+
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -480,10 +482,15 @@ fn block(bits: &mut Bits<'_>, output: &mut Output) -> Result<Block, DeflateError
   })
 }
 
+#[cfg(kani)]
+#[path = "../proofs/output_budget.rs"]
+mod output_budget;
+
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::error::Error;
+  use alloc::boxed::Box;
+  use core::error::Error;
 
   #[test]
   fn a_stored_block_is_its_own_bytes() {
@@ -551,10 +558,11 @@ mod tests {
 
   #[test]
   fn a_block_that_carries_its_own_codes_comes_back() -> Result<(), Box<dyn Error>> {
+    const FIXTURE_BYTES: u32 = 16_192;
+
     let packed = include_bytes!("../tests/words.deflate");
     let expected = include_bytes!("../tests/words.txt");
-    let size = u32::try_from(expected.len())?;
-    let inflated = inflate(packed, size)?;
+    let inflated = inflate(packed, FIXTURE_BYTES)?;
 
     assert_eq!(inflated.as_slice(), expected.as_slice());
 

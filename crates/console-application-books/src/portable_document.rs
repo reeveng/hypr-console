@@ -84,11 +84,19 @@ pub enum Scale {
   DotsPerInch(u32),
 }
 
-pub fn opened(at: &Path) -> Result<Document, DocumentError> {
-  let bytes = std::fs::read(at).map_err(DocumentError::Unread)?;
-  let pdf = Pdf::new(bytes)?;
+#[must_use]
+pub fn opened<Dependency: console_core_atomic_writes::filesystem::FileSystem>(
+  at: &Path,
+) -> impl console_core_atomic_writes::Effect<Document, DocumentError, Dependency> {
+  use console_core_atomic_writes::Effect;
 
-  Ok(Document { pdf })
+  move |files: &mut Dependency| {
+    let bytes = console_core_atomic_writes::filesystem::read(at)
+      .run(files)
+      .map_err(DocumentError::Unread)?;
+    let pdf = Pdf::new(bytes)?;
+    Ok(Document { pdf })
+  }
 }
 
 impl Document {
@@ -404,9 +412,9 @@ mod tests {
     let at = folder.join("page.pdf");
     let Ok(bytes) = a_page_saying(said);
 
-    console_core_atomic_writes::whole(&at, &bytes)?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(&at, &bytes))?;
 
-    let document = opened(&at)?;
+    let document = console_core_atomic_writes::LocalFiles::run(opened(&at))?;
 
     Ok(document)
   }
@@ -414,7 +422,9 @@ mod tests {
   #[test]
   fn a_page_is_counted_and_drawn_at_the_height_asked_with_its_words_dark_on_white()
   -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::fresh("books-page-drawn")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("books-page-drawn"),
+    )?;
     let document = opened_saying("Hello world", &folder)?;
     let Ok(count) = document.page_count();
     let drawn = document.drawn(0, Scale::Tall(100))?;
@@ -451,12 +461,17 @@ mod tests {
   #[test]
   fn a_text_layer_is_read_as_its_paragraphs_and_each_word_as_its_share_of_the_page()
   -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::fresh("books-a-page")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("books-a-page"),
+    )?;
     let at = folder.join("a-page.pdf");
 
-    console_core_atomic_writes::whole(&at, include_bytes!("../tests/a-page.pdf"))?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &at,
+      include_bytes!("../tests/a-page.pdf"),
+    ))?;
 
-    let document = opened(&at)?;
+    let document = console_core_atomic_writes::LocalFiles::run(opened(&at))?;
     let Ok(paragraphs) = document.text(0);
     let texts: Vec<&str> = paragraphs
       .iter()
@@ -487,7 +502,9 @@ mod tests {
   #[test]
   fn the_words_on_a_page_are_read_with_the_share_of_the_page_each_covers()
   -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::fresh("books-page-read")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("books-page-read"),
+    )?;
     let document = opened_saying("Hello world", &folder)?;
     let Ok(paragraphs) = document.text(0);
     let paragraph = paragraphs.first().ok_or("no paragraph")?;
@@ -512,14 +529,22 @@ mod tests {
 
   #[test]
   fn a_file_that_is_not_a_document_is_said_to_be_one() -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::fresh("books-not-a-document")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("books-not-a-document"),
+    )?;
     let at = folder.join("page.pdf");
 
-    console_core_atomic_writes::whole(&at, b"<html>not a document</html>")?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &at,
+      b"<html>not a document</html>",
+    ))?;
 
-    assert!(matches!(opened(&at), Err(DocumentError::Unparsed)));
     assert!(matches!(
-      opened(&folder.join("none.pdf")),
+      console_core_atomic_writes::LocalFiles::run(opened(&at)),
+      Err(DocumentError::Unparsed)
+    ));
+    assert!(matches!(
+      console_core_atomic_writes::LocalFiles::run(opened(&folder.join("none.pdf"))),
       Err(DocumentError::Unread(_))
     ));
 

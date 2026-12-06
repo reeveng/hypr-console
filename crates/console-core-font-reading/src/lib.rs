@@ -22,8 +22,9 @@
 //! [table][table-directory], and that submodule contains items for each table,
 //! record, flagset or enum described in the relevant portion of the spec.
 //!
-//! The majority of the code in the tables module is auto-generated. For more
-//! information on our use of codegen, see the [codegen tour].
+//! The majority of the code in the tables module is auto-generated. The
+//! checked-in output lives in the repository's `generated/console-core-font-reading/`.
+//! For more information on codegen, see the [codegen tour].
 //!
 //! # Related projects
 //!

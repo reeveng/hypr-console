@@ -55,7 +55,9 @@ impl Sensor {
   pub fn now(&self) -> Result<Option<Lit>, Never> {
     let Ok(at) = self.reading();
 
-    let said = match std::fs::read_to_string(at) {
+    let said = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(at),
+    ) {
       Err(_the_sensor_would_not_say) => return Ok(None),
       Ok(said) => said,
     };
@@ -72,23 +74,29 @@ pub fn read(at: &Path) -> Result<Option<Sensor>, Never> {
   };
   let Ok(reading) = sensor.reading();
 
-  Ok(match std::fs::metadata(&reading) {
-    Ok(_metadata) => Some(sensor),
-    Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => None,
-      None => {
-        console_core_logging::warn!(
-          "could not check light sensor {}: {fault}",
-          reading.display()
-        );
-        None
-      }
+  Ok(
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&reading),
+    ) {
+      Ok(_metadata) => Some(sensor),
+      Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
+        Some(()) => None,
+        None => {
+          console_core_logging::warn!(
+            "could not check light sensor {}: {fault}",
+            reading.display()
+          );
+          None
+        }
+      },
     },
-  })
+  )
 }
 
 pub fn find_sensor(under: &Path) -> Result<Option<Sensor>, Never> {
-  let held = match std::fs::read_dir(under) {
+  let held = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(under),
+  ) {
     Err(_no_sensors_on_this_machine) => return Ok(None),
     Ok(held) => held,
   };

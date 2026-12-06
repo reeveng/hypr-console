@@ -26,6 +26,8 @@ mod catalog;
 mod faces;
 #[cfg(feature = "fs")]
 mod files;
+#[cfg(feature = "fs")]
+pub use files::{FontSources, LocalFontSources};
 mod language;
 mod matching;
 #[cfg(feature = "fs")]
@@ -50,9 +52,9 @@ pub enum Emptiness {
 
 impl From<bool> for Emptiness {
   fn from(empty: bool) -> Self {
-    match bool::then_some(empty, ()) {
-      Some(()) => Self::Empty,
-      None => Self::NonEmpty,
+    match empty {
+      true => Self::Empty,
+      false => Self::NonEmpty,
     }
   }
 }
@@ -371,7 +373,9 @@ impl Source {
   {
     match self {
       #[cfg(feature = "fs")]
-      Source::File(path) => files::with_file_data(path, p),
+      Source::File(path) => {
+        console_core_atomic_writes::LocalFiles::run(files::with_file_data(path, p))
+      }
       Source::Binary(data) => Ok(Some(p(data.as_ref().as_ref()))),
       #[cfg(all(feature = "fs", feature = "memmap"))]
       Source::SharedFile(_, data) => Ok(Some(p(data.as_ref().as_ref()))),

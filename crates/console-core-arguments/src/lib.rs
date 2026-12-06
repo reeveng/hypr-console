@@ -47,18 +47,33 @@
 //! whole point, and every program here has always written the value as the
 //! next word.
 
-use std::collections::BTreeMap;
-use std::fmt;
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
+
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::{String, ToString};
+#[cfg(test)]
+use alloc::vec;
+use alloc::vec::Vec;
+use core::fmt;
+use core::str::FromStr;
+#[cfg(feature = "std")]
 use std::process::{ExitCode, Termination};
-use std::str::FromStr;
 
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
 const LONG: &str = "--";
 
+#[cfg(feature = "std")]
 const HELPED: u8 = 0;
 
+#[cfg(feature = "std")]
 const MISUSED: u8 = 2;
 
 const NO_ROWS: u32 = 0;
@@ -112,7 +127,7 @@ pub enum NoSubcommand {}
 
 impl Subcommand for NoSubcommand {
   fn variants() -> Result<impl Iterator<Item = Self>, Never> {
-    Ok(std::iter::empty())
+    Ok(core::iter::empty())
   }
 
   fn spelling(self) -> Result<&'static str, Never> {
@@ -313,9 +328,9 @@ impl<S: Subcommand> Reading<'_, S> {
     match self.command.operands {
       Operands::None => Err(Reason::ExtraArgument(word.to_string())),
       Operands::Optional(_name) => {
-        match ::core::primitive::bool::then_some(read.line.operands.is_empty(), ()) {
-          ::core::option::Option::Some(()) => self.keep(read, word),
-          ::core::option::Option::None => Err(Reason::ExtraArgument(word.to_string())),
+        match read.line.operands.len() {
+          0 => self.keep(read, word),
+          1.. => Err(Reason::ExtraArgument(word.to_string())),
         }
       }
       Operands::Named(names) => {
@@ -339,9 +354,9 @@ impl<S: Subcommand> Reading<'_, S> {
         let missing: Vec<&'static str> =
           names.iter().skip(line.operands.len()).copied().collect();
 
-        match ::core::primitive::bool::then_some(missing.is_empty(), ()) {
-          ::core::option::Option::Some(()) => Ok(line),
-          ::core::option::Option::None => Err(Reason::MissingOperands(missing)),
+        match missing.len() {
+          0 => Ok(line),
+          1.. => Err(Reason::MissingOperands(missing)),
         }
       }
       Operands::None | Operands::Optional(_) | Operands::Any(_) | Operands::Verbatim(_) => {
@@ -502,11 +517,12 @@ impl<S: Copy> CommandLine<S> {
   }
 }
 
+#[cfg(feature = "std")]
 impl ValidationError {
   pub fn print(&self) -> Result<u8, Never> {
     Ok(match self.reason {
       Reason::HelpRequest => {
-        println!("{}", self.usage);
+        std::println!("{}", self.usage);
 
         HELPED
       }
@@ -518,7 +534,7 @@ impl ValidationError {
       | Reason::MissingFlag(_)
       | Reason::MissingOperands(_)
       | Reason::InvalidValue { .. } => {
-        eprintln!("{self}\n\n{}", self.usage);
+        std::eprintln!("{self}\n\n{}", self.usage);
 
         MISUSED
       }
@@ -559,8 +575,9 @@ impl fmt::Display for ValidationError {
   }
 }
 
-impl std::error::Error for ValidationError {}
+impl core::error::Error for ValidationError {}
 
+#[cfg(feature = "std")]
 pub fn run_main<T, R: Termination, F: fmt::Display>(
   command: &Command,
   words: &[String],
@@ -578,7 +595,7 @@ pub fn run_main<T, R: Termination, F: fmt::Display>(
     Ok(asked) => match program(asked) {
       Ok(ended) => ended.report(),
       Err(fault) => {
-        eprintln!("{}: {fault}", command.name);
+        std::eprintln!("{}: {fault}", command.name);
 
         ExitCode::FAILURE
       }
@@ -633,9 +650,9 @@ fn spelling(flag: Flag) -> Result<String, Never> {
 }
 
 fn synopsis(command: &Command, subcommands: &[(String, &'static str)]) -> Result<String, Never> {
-  let subcommand = match ::core::primitive::bool::then_some(subcommands.is_empty(), ()) {
-    ::core::option::Option::Some(()) => String::new(),
-    ::core::option::Option::None => " [SUBCOMMAND]".to_string(),
+  let subcommand = match subcommands.len() {
+    0 => String::new(),
+    1.. => " [SUBCOMMAND]".to_string(),
   };
   let flags: String = command
     .flags
@@ -682,9 +699,9 @@ fn section(heading: &str, rows: &[(String, &'static str)], widest: u32) -> Resul
     .collect();
 
   Ok(
-    match ::core::primitive::bool::then_some(lines.is_empty(), ()) {
-      ::core::option::Option::Some(()) => String::new(),
-      ::core::option::Option::None => format!("{heading}:\n{}", lines.join("\n")),
+    match lines.len() {
+      0 => String::new(),
+      1.. => format!("{heading}:\n{}", lines.join("\n")),
     },
   )
 }

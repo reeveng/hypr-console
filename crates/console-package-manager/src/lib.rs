@@ -8,8 +8,8 @@ pub mod user {
   //! Search and transactions for an application profile using Nix.
 
   pub use console_package_manager_nix::{
-    Activation, Estimate, Installable, Profile, ProfileEntry, SearchMatch, availability,
-    installed_size, search,
+    Activation, Estimate, Installable, LocalNix, NixService, Profile, ProfileEntry, SearchMatch,
+    availability, installed_size, search,
   };
 }
 
@@ -20,8 +20,8 @@ pub mod system {
   pub use console_package_manager_pacman::applications;
 
   pub use console_package_manager_pacman::{
-    Ownership, PacmanOutput, Removal, explicit, install_with, installed, mark_explicit, owner,
-    remove, unmet_dependencies,
+    LocalPacman, Ownership, PacmanOutput, PacmanService, Removal, explicit, install_with,
+    installed, mark_explicit, owner, remove, unmet_dependencies,
   };
 
   pub type InstallOutput = PacmanOutput;
@@ -31,7 +31,9 @@ pub mod system {
 pub mod tools {
   //! Versioned developer tools for a project using mise.
 
-  pub use console_package_manager_mise::{Operation, applications, command};
+  pub use console_package_manager_mise::{
+    LocalTools, Operation, ToolService, applications, command,
+  };
 }
 
 #[cfg(feature = "flatpak")]

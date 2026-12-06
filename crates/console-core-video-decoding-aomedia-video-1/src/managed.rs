@@ -531,8 +531,8 @@ impl Decoder {
   }
 
   pub fn decode(&mut self, data: &[u8]) -> Result<Option<Frame>> {
-    let mut rav1d_data = match ::core::primitive::bool::then_some(!data.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    let mut rav1d_data = match data.len() {
+      1.. => {
         let owned = data.to_vec().into_boxed_slice();
         let Ok(cbox) = crate::src::c_box::CBox::from_box(owned);
         let carc = CArc::wrap(cbox).map_err(|_| Error::OutOfMemory)?;
@@ -541,7 +541,7 @@ impl Decoder {
           m: Default::default(),
         }
       }
-      ::core::option::Option::None => Rav1dData {
+      0 => Rav1dData {
         data: None,
         m: Default::default(),
       },

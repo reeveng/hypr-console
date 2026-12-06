@@ -183,6 +183,8 @@ impl<T: PartialEq, const N: usize> PartialEq for FixedVec<T, N> {
   }
 }
 
+impl<T: Eq, const N: usize> Eq for FixedVec<T, N> {}
+
 impl<T, const N: usize> Deref for FixedVec<T, N> {
   type Target = [T];
 

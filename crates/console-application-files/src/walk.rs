@@ -34,9 +34,9 @@ impl Walk {
 
   pub fn at_top(&self) -> Result<Top, Never> {
     Ok(
-      match ::core::primitive::bool::then_some(self.marks.is_empty(), ()) {
-        ::core::option::Option::Some(()) => Top::Yes,
-        ::core::option::Option::None => Top::No,
+      match self.marks.len() {
+        0 => Top::Yes,
+        1.. => Top::No,
       },
     )
   }

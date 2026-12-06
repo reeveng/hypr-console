@@ -9,6 +9,7 @@ use std::io::{self, IoSlice, IoSliceMut, Write};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
+pub use console_core_state_machine::portable::Effect;
 use console_core_web_engine::FrameLayout;
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, fcntl_get_seals, fstat, memfd_create};
 use rustix::net::{
@@ -29,6 +30,87 @@ pub struct Packet {
   pub frame: Option<OwnedFd>,
 }
 
+pub trait RendererChannel {
+  fn send(
+    &mut self,
+    socket: BorrowedFd<'_>,
+    line: &str,
+    frame: Option<&OwnedFd>,
+  ) -> io::Result<()>;
+
+  fn receive(&mut self, socket: BorrowedFd<'_>) -> io::Result<Packet>;
+}
+
+pub trait FrameStorage {
+  fn seal(&mut self, pixels: &[u8]) -> io::Result<OwnedFd>;
+
+  fn validate(&mut self, frame: &OwnedFd, layout: FrameLayout) -> io::Result<()>;
+}
+
+pub struct LocalRenderer;
+
+impl LocalRenderer {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl RendererChannel for LocalRenderer {
+  fn send(
+    &mut self,
+    socket: BorrowedFd<'_>,
+    line: &str,
+    frame: Option<&OwnedFd>,
+  ) -> io::Result<()> {
+    send_packet(socket, line, frame)
+  }
+
+  fn receive(&mut self, socket: BorrowedFd<'_>) -> io::Result<Packet> {
+    receive_packet(socket)
+  }
+}
+
+impl FrameStorage for LocalRenderer {
+  fn seal(&mut self, pixels: &[u8]) -> io::Result<OwnedFd> {
+    seal_pixels(pixels)
+  }
+
+  fn validate(&mut self, frame: &OwnedFd, layout: FrameLayout) -> io::Result<()> {
+    validate_frame(frame, layout)
+  }
+}
+
+#[must_use]
+pub fn send<Channel: RendererChannel>(
+  socket: BorrowedFd<'_>,
+  line: &str,
+  frame: Option<&OwnedFd>,
+) -> impl Effect<(), io::Error, Channel> {
+  move |channel: &mut Channel| channel.send(socket, line, frame)
+}
+
+#[must_use]
+pub fn receive<Channel: RendererChannel>(
+  socket: BorrowedFd<'_>,
+) -> impl Effect<Packet, io::Error, Channel> {
+  move |channel: &mut Channel| channel.receive(socket)
+}
+
+#[must_use]
+pub fn sealed<Storage: FrameStorage>(pixels: &[u8]) -> impl Effect<OwnedFd, io::Error, Storage> {
+  move |storage: &mut Storage| storage.seal(pixels)
+}
+
+#[must_use]
+pub fn validate<Storage: FrameStorage>(
+  frame: &OwnedFd,
+  layout: FrameLayout,
+) -> impl Effect<(), io::Error, Storage> {
+  move |storage: &mut Storage| storage.validate(frame, layout)
+}
+
 enum Attachment {
   Ready,
   Failed,
@@ -36,9 +118,9 @@ enum Attachment {
 
 impl From<bool> for Attachment {
   fn from(attached: bool) -> Self {
-    match bool::then_some(attached, ()) {
-      Some(()) => Self::Ready,
-      None => Self::Failed,
+    match attached {
+      true => Self::Ready,
+      false => Self::Failed,
     }
   }
 }
@@ -50,14 +132,14 @@ enum PacketExtent {
 
 impl From<bool> for PacketExtent {
   fn from(truncated: bool) -> Self {
-    match bool::then_some(truncated, ()) {
-      Some(()) => Self::Truncated,
-      None => Self::Complete,
+    match truncated {
+      true => Self::Truncated,
+      false => Self::Complete,
     }
   }
 }
 
-pub fn send(socket: BorrowedFd<'_>, line: &str, frame: Option<&OwnedFd>) -> io::Result<()> {
+fn send_packet(socket: BorrowedFd<'_>, line: &str, frame: Option<&OwnedFd>) -> io::Result<()> {
   let payload = line.as_bytes();
 
   match (payload, payload.len().cmp(&size_of::<PacketBytes>())) {
@@ -89,7 +171,7 @@ pub fn send(socket: BorrowedFd<'_>, line: &str, frame: Option<&OwnedFd>) -> io::
   Ok(())
 }
 
-pub fn receive(socket: BorrowedFd<'_>) -> io::Result<Packet> {
+fn receive_packet(socket: BorrowedFd<'_>) -> io::Result<Packet> {
   let mut bytes: PacketBytes = [0; _];
   let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
   let mut control = RecvAncillaryBuffer::new(&mut space);
@@ -149,7 +231,7 @@ pub fn receive(socket: BorrowedFd<'_>) -> io::Result<Packet> {
   })
 }
 
-pub fn sealed(pixels: &[u8]) -> io::Result<OwnedFd> {
+fn seal_pixels(pixels: &[u8]) -> io::Result<OwnedFd> {
   let fd = memfd_create(
     "console-browser-frame",
     MemfdFlags::ALLOW_SEALING | MemfdFlags::CLOEXEC,
@@ -170,14 +252,14 @@ enum FrameValidity {
 
 impl From<bool> for FrameValidity {
   fn from(valid: bool) -> Self {
-    match bool::then_some(valid, ()) {
-      Some(()) => Self::Valid,
-      None => Self::Invalid,
+    match valid {
+      true => Self::Valid,
+      false => Self::Invalid,
     }
   }
 }
 
-pub fn validate(frame: &OwnedFd, layout: FrameLayout) -> io::Result<()> {
+fn validate_frame(frame: &OwnedFd, layout: FrameLayout) -> io::Result<()> {
   let seals = fcntl_get_seals(frame)?;
   let validity = match FrameValidity::from(seals.contains(SEALED)) {
     FrameValidity::Invalid => FrameValidity::Invalid,
@@ -220,14 +302,14 @@ mod tests {
       height: 1,
     })
     .map_err(|_invalid_layout| invalid("one pixel fits"))?;
-    let immutable = sealed(&[1, 2, 3, 255])?;
+    let immutable = LocalRenderer::run(sealed(&[1, 2, 3, 255]))?;
 
-    validate(&immutable, layout)?;
+    LocalRenderer::run(validate(&immutable, layout))?;
 
-    let wrong_size = sealed(&[0; 8])?;
+    let wrong_size = LocalRenderer::run(sealed(&[0; 8]))?;
 
     assert_eq!(
-      validate(&wrong_size, layout).map_err(|fault| fault.kind()),
+      LocalRenderer::run(validate(&wrong_size, layout)).map_err(|fault| fault.kind()),
       Err(io::ErrorKind::InvalidData)
     );
     let writable = memfd_create(
@@ -237,7 +319,7 @@ mod tests {
 
     rustix::fs::ftruncate(&writable, layout.bytes)?;
     assert_eq!(
-      validate(&writable, layout).map_err(|fault| fault.kind()),
+      LocalRenderer::run(validate(&writable, layout)).map_err(|fault| fault.kind()),
       Err(io::ErrorKind::InvalidData)
     );
 

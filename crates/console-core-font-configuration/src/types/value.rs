@@ -12,9 +12,9 @@ pub enum Bool {
 
 impl From<bool> for Bool {
   fn from(value: bool) -> Self {
-    match bool::then_some(value, ()) {
-      Some(()) => Self::True,
-      None => Self::False,
+    match value {
+      true => Self::True,
+      false => Self::False,
     }
   }
 }

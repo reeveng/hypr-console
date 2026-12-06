@@ -203,7 +203,9 @@ mod tests {
 
   #[test]
   fn resuming_a_recorded_restore_does_not_try_activation_again() -> Result<(), UpdateError> {
-    let releases = console_core_temporary_directories::private("console-update-restore")?;
+    let releases = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("console-update-restore"),
+    )?;
     let mut change = Switch {
       slot: "release-1-2".to_string(),
       before: Some("a".repeat(40)),
@@ -221,7 +223,9 @@ mod tests {
     )?;
     assert!(matches!(report, Report::RestoreRecorded));
 
-    let raw = std::fs::read_to_string(releases.join(PENDING))?;
+    let raw = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(releases.join(PENDING)),
+    )?;
     let pending = Switch::read(&raw)?;
     let Ok(first) = ReleaseSwitch::initialize(&pending.direction, None);
     assert_eq!(first.effect, Some(SwitchEffect::Restore));
@@ -237,7 +241,9 @@ mod tests {
     let Ok(done) = ReleaseSwitch::handle(cleanup.state, Report::Finalized);
     assert!(matches!(done.state, State::Finished(Ok(()))));
 
-    std::fs::remove_dir_all(releases)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(releases),
+    )?;
 
     Ok(())
   }

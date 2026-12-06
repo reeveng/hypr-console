@@ -111,12 +111,12 @@ impl ConversionDepth {
   pub(crate) fn enter() -> Result<Self, ConversionLimit> {
     let depth = CONVERSION_DEPTH.get();
 
-    match (depth < MAX_CONVERSION_DEPTH).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(depth), &::core::convert::identity(MAX_CONVERSION_DEPTH)) {
+      ::core::cmp::Ordering::Less => {
         CONVERSION_DEPTH.set(depth.saturating_add(1));
         Ok(Self)
       }
-      None => Err(ConversionLimit),
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => Err(ConversionLimit),
     }
   }
 }
@@ -133,12 +133,12 @@ impl DocumentDepth {
       .try_with(|depth| {
         let current = depth.get();
 
-        match (current < MAX_NESTED_DOCUMENTS).then_some(()) {
-          Some(()) => {
+        match ::core::cmp::Ord::cmp(&::core::convert::identity(current), &::core::convert::identity(MAX_NESTED_DOCUMENTS)) {
+          ::core::cmp::Ordering::Less => {
             depth.set(current.saturating_add(1));
             Ok(Self)
           }
-          None => Err(Error::ElementsLimitReached),
+          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => Err(Error::ElementsLimitReached),
         }
       })
       .map_err(|_closed_thread_context| Error::ElementsLimitReached)?
@@ -274,11 +274,13 @@ pub fn decompress_svgz(data: &[u8]) -> Result<Vec<u8>, Error> {
 
   let decoder = flate2::read::GzDecoder::new(data);
 
-  console_core_bounded_reads::bytes(decoder, SVG_BYTES).map_err(|fault| match fault {
-    console_core_bounded_reads::ReadError::TooLong { .. } => Error::SvgzLimitReached,
-    console_core_bounded_reads::ReadError::Io(_)
-    | console_core_bounded_reads::ReadError::NotUtf8(_) => Error::MalformedGZip,
-  })
+  console_core_bounded_reads::run(decoder, console_core_bounded_reads::bytes(SVG_BYTES)).map_err(
+    |fault| match fault {
+      console_core_bounded_reads::ReadError::TooLong { .. } => Error::SvgzLimitReached,
+      console_core_bounded_reads::ReadError::Io(_)
+      | console_core_bounded_reads::ReadError::NotUtf8(_) => Error::MalformedGZip,
+    },
+  )
 }
 
 #[cfg_attr(

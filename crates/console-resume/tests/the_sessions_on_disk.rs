@@ -11,6 +11,7 @@
 //! reaches by typing, and each of them once ran through an `unwrap` on a
 //! directory that might not be there.
 
+use console_core_atomic_writes::LocalFiles;
 use std::error::Error;
 use std::fs::create_dir_all;
 use std::path::{Path, PathBuf};
@@ -20,7 +21,9 @@ use console_core_never::Never;
 use console_resume::session::{Duplicates, Really, Restore, Restoring, Sessions};
 
 fn scratch(test: &str) -> Result<PathBuf, Box<dyn Error>> {
-  let at = console_core_temporary_directories::fresh(&format!("resume-{test}"))?;
+  let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh(&format!("resume-{test}")),
+  )?;
 
   Ok(at)
 }
@@ -94,7 +97,10 @@ fn a_file_lying_among_the_sessions_is_not_one_of_them() -> Result<(), Box<dyn Er
   let at = scratch("a_file_lying_among_the_sessions_is_not_one_of_them")?;
 
   create_dir_all(at.join("monday"))?;
-  console_core_atomic_writes::whole(&at.join("notes.txt"), b"not a session")?;
+  LocalFiles::run(console_core_atomic_writes::whole(
+    &at.join("notes.txt"),
+    b"not a session",
+  ))?;
 
   let Ok(sessions) = sessions(&at);
   let Ok(named) = named(&sessions);

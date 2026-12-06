@@ -342,9 +342,9 @@ fn initial(
   deployment: &Deployment,
 ) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
   let Ok(opening) =
-    match ::core::primitive::bool::then_some(deployment.host.trim().is_empty(), ()) {
-      ::core::option::Option::Some(()) => Transition::without_effects(Deploying::Nowhere),
-      ::core::option::Option::None => Transition::without_effects(Deploying::At(
+    match deployment.host.trim().as_bytes() {
+      [] => Transition::without_effects(Deploying::Nowhere),
+      [_, ..] => Transition::without_effects(Deploying::At(
         Step::Rooting,
         Going {
           host: deployment.host.clone(),
@@ -444,9 +444,9 @@ fn at(
       let Ok(marking) = Command::external(Program::Git, &["rev-parse", "HEAD"]);
 
       let mut effects =
-        match ::core::primitive::bool::then_some(answer.output.trim().is_empty(), ()) {
-          ::core::option::Option::Some(()) => Vec::new(),
-          ::core::option::Option::None => vec![Effect::Print(format!(
+        match answer.output.trim().as_bytes() {
+          [] => Vec::new(),
+          [_, ..] => vec![Effect::Print(format!(
             "not committed here, so not sent -- what is sent is the history:\n{}",
             answer.output.trim_end()
           ))],
@@ -627,8 +627,8 @@ fn at(
     },
 
     (Step::Behind, Event::Replied(answer)) => {
-      match ::core::primitive::bool::then_some(answer.output.trim().is_empty(), ()) {
-        ::core::option::Option::Some(()) => {
+      match answer.output.trim().as_bytes() {
+        [] => {
           let Ok(runs) = git_log(&going.tree, "FETCH_HEAD..HEAD");
 
           Transition::new(
@@ -640,7 +640,7 @@ fn at(
             ],
           )
         }
-        ::core::option::Option::None => Transition::new(
+        [_, ..] => Transition::new(
           Deploying::At(step, going.clone()),
           vec![
             Effect::Print(answer.output.trim_end().to_string()),
@@ -754,8 +754,8 @@ fn at(
     (Step::Wondering(which), Event::Chosen(chose)) => on_choice(which, *chose, going),
 
     (Step::Settling, Event::Replied(answer)) => {
-      match ::core::primitive::bool::then_some(answer.output.trim().is_empty(), ()) {
-        ::core::option::Option::Some(()) => {
+      match answer.output.trim().as_bytes() {
+        [] => {
           let Ok(moved) = within(&going.tree, Program::Git, &["rev-parse", "HEAD"]);
 
           Transition::new(
@@ -763,7 +763,7 @@ fn at(
             vec![Effect::Run(moved)],
           )
         }
-        ::core::option::Option::None => Transition::new(
+        [_, ..] => Transition::new(
           Deploying::At(step, going.clone()),
           vec![
             Effect::Print(format!(

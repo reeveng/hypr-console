@@ -41,6 +41,9 @@ use reading::{Failure, Section, read, root, section};
 
 const THE_ENGINE: &str = "console";
 
+#[doc = "Installed notification panel command retained after it moved to the panel service."]
+const NOTIFICATION_PANEL: (&str, &str) = ("notifications-panel", "console-panel-service");
+
 const FAMILIES: [&str; 6] = [
   "application",
   "core",
@@ -54,7 +57,9 @@ fn built_by() -> Result<BTreeMap<String, String>, Failure> {
   let Ok(root) = root();
   let mut held = BTreeMap::new();
 
-  let entries = std::fs::read_dir(root.join("crates"))?;
+  let entries = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(root.join("crates")),
+  )?;
 
   for entry in entries {
     let entry_2 = entry?;
@@ -64,7 +69,9 @@ fn built_by() -> Result<BTreeMap<String, String>, Failure> {
       None => continue,
     };
 
-    let said = match std::fs::read_to_string(at.join("Cargo.toml")) {
+    let said = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(at.join("Cargo.toml")),
+    ) {
       Ok(said) => said,
       Err(_nothing_there) => continue,
     };
@@ -152,7 +159,7 @@ fn a_part_is_named_for_the_crate_it_came_out_of() -> Result<(), Failure> {
         .map_or(named_4.as_str(), |(opening, _)| opening);
       let Ok(subject) = subject(crate_);
 
-      !subject.contains(opening)
+      !subject.contains(opening) && (named_4.as_str(), crate_.as_str()) != NOTIFICATION_PANEL
     })
     .map(|(named_5, crate_)| format!("{named}, out of {crate_}", named = named_5))
     .collect();

@@ -136,13 +136,6 @@ fn blocked_layer(
 }
 
 #[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the returned recipe carries its typed exit when the runtime drives it"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
   expect(
     explicit081_no_shared_ownership,

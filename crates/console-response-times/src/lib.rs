@@ -86,13 +86,20 @@ pub mod measuring;
 pub mod summary;
 pub mod writing;
 
+use std::ffi::OsString;
 use std::fmt;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use console_core_atomic_writes::{LocalFiles, filesystem};
+pub use console_core_external_programs::Effect;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use console_core_places::Locations;
+use console_core_time::MonotonicClock;
+use console_waiting::clock::SystemMonotonicClock;
 use rustix::param::clock_ticks_per_second;
 use rustix::time::{ClockId, DynamicClockId, clock_gettime, clock_gettime_dynamic};
 
@@ -100,7 +107,7 @@ const NOT_SAID: f64 = 0.0;
 
 const LOADAVG: &str = "/proc/loadavg";
 
-pub use writing::flush;
+pub use writing::{LocalJournal, flush};
 
 pub const PRESSED: &str = "CONSOLE_PRESSED";
 
@@ -122,17 +129,20 @@ fn env_var(name: &str) -> Result<Option<String>, Never> {
     Ok(said) => Ok(Some(said)),
     Err(std::env::VarError::NotPresent) => Ok(None),
     Err(fault) => {
-      eprintln!("console-response-times: {name}: {fault}");
+      console_core_logging::warn!("console-response-times: {name}: {fault}");
 
       Ok(None)
     }
   }
 }
 
-pub fn where_() -> Result<Option<PathBuf>, Never> {
-  let ours = console_core_places::Base::State.ours()?;
+#[must_use]
+pub fn where_<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
+  |locations: &mut Dependency| {
+    let Ok(ours) = console_core_places::Base::State.ours().run(locations);
 
-  Ok(ours.map(|ours_2| ours_2.join("waited.jsonl")))
+    Ok(ours.map(|path| path.join("waited.jsonl")))
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,19 +167,17 @@ pub struct Waiting {
   before: Duration,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit039_no_reading_the_clock",
-  allow(
-    explicit039_no_reading_the_clock,
-    reason = "this is the stopwatch: the reading is the measurement rather than a decision made from it, and handing the instant in would put the clock in every panel that asks how long it took"
-  )
-)]
 impl Waiting {
-  pub fn on(wait: Wait<'_>) -> Result<Self, Never> {
-    let now = Instant::now();
+  #[must_use]
+  pub fn on<Dependency: TimingSources>(wait: Wait<'_>) -> impl Effect<Self, Never, Dependency> {
+    move |services: &mut Dependency| Self::on_with(wait, services)
+  }
 
-    let Ok(since) = since_exec();
-    let Ok(stamped) = since_press();
+  fn on_with(wait: Wait<'_>, services: &mut impl TimingSources) -> Result<Self, Never> {
+    let Ok(now) = services.now();
+
+    let Ok(since) = since_exec().run(services);
+    let Ok(stamped) = since_press(services);
 
     let exec = match since {
       Some(exec) => exec,
@@ -190,7 +198,7 @@ impl Waiting {
     marks.push(("exec".to_string(), exec));
     let mut notes = Vec::new();
 
-    let Ok(came) = came_from();
+    let Ok(came) = came_from(services);
 
     match came {
       Some(from) => notes.push(("from".to_string(), line::Value::Word(from))),
@@ -208,17 +216,28 @@ impl Waiting {
     })
   }
 
-  pub fn start(
+  #[must_use]
+  pub fn start<'timing, Dependency: TimingSources>(
+    wait: Wait<'timing>,
+    pressed: Option<&'timing str>,
+    from: &'timing str,
+    exec: Duration,
+  ) -> impl Effect<Self, Never, Dependency> {
+    move |services: &mut Dependency| Self::start_with(wait, pressed, from, exec, services)
+  }
+
+  fn start_with(
     wait: Wait<'_>,
     pressed: Option<&str>,
     from: &str,
     exec: Duration,
+    services: &mut impl TimingSources,
   ) -> Result<Self, Never> {
-    let now = Instant::now();
+    let Ok(now) = services.now();
 
     let stamped = match pressed {
       Some(raw) => {
-        let Ok(waited) = waited_since(raw);
+        let Ok(waited) = waited_since(raw).run(services);
 
         waited
       }
@@ -240,9 +259,9 @@ impl Waiting {
     marks.push(("exec".to_string(), exec));
     let mut notes = Vec::new();
 
-    match ::core::primitive::bool::then_some(from.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match from.len() {
+      0 => {}
+      1.. => {
         notes.push(("from".to_string(), line::Value::Word(from.to_string())))
       }
     }
@@ -258,28 +277,37 @@ impl Waiting {
     })
   }
 
-  pub fn here(wait: Wait<'_>) -> Result<Self, Never> {
-    let now = Instant::now();
+  #[must_use]
+  pub fn here<Dependency: TimingSources>(wait: Wait<'_>) -> impl Effect<Self, Never, Dependency> {
+    move |services: &mut Dependency| {
+      let Ok(now) = services.now();
 
-    Ok(Waiting {
-      who: wait.who.to_string(),
-      what: wait.what.to_string(),
-      started: now,
-      last: now,
-      marks: Vec::new(),
-      notes: Vec::new(),
-      before: Duration::ZERO,
-    })
+      Ok(Waiting {
+        who: wait.who.to_string(),
+        what: wait.what.to_string(),
+        started: now,
+        last: now,
+        marks: Vec::new(),
+        notes: Vec::new(),
+        before: Duration::ZERO,
+      })
+    }
   }
 
-  pub fn mark(&mut self, doing: &str) -> Result<(), Never> {
-    let now = Instant::now();
-    self
-      .marks
-      .push((doing.to_string(), now.saturating_duration_since(self.last)));
-    self.last = now;
+  #[must_use]
+  pub fn mark<'timing, Dependency: TimingSources>(
+    &'timing mut self,
+    doing: &'timing str,
+  ) -> impl Effect<(), Never, Dependency> {
+    move |services: &mut Dependency| {
+      let Ok(now) = services.now();
+      self
+        .marks
+        .push((doing.to_string(), now.saturating_duration_since(self.last)));
+      self.last = now;
 
-    Ok(())
+      Ok(())
+    }
   }
 
   pub fn taking(&mut self, doing: &str, took: Duration) -> Result<(), Never> {
@@ -329,33 +357,48 @@ impl Waiting {
     Ok(())
   }
 
-  pub fn so_far(&self) -> Result<Duration, Never> {
-    Ok(self.before.saturating_add(self.started.elapsed()))
-  }
-
-  pub fn done_if_felt(self) -> Result<(), Never> {
-    let Ok(so_far) = self.so_far();
-
-    match ::core::primitive::bool::then_some(so_far >= FELT, ()) {
-      ::core::option::Option::Some(()) => {
-        let Ok(()) = self.finish();
-      }
-      ::core::option::Option::None => {}
+  #[must_use]
+  pub fn so_far<Dependency: TimingSources>(&self) -> impl Effect<Duration, Never, Dependency> {
+    move |services: &mut Dependency| {
+      let Ok(now) = services.now();
+      Ok(
+        self
+          .before
+          .saturating_add(now.saturating_duration_since(self.started)),
+      )
     }
-
-    Ok(())
   }
 
-  pub fn finish(self) -> Result<(), Never> {
-    let Ok(waited) = self.so_far();
+  #[must_use]
+  pub fn done_if_felt<Dependency: TimingSources + writing::Journal>(
+    self,
+  ) -> impl Effect<(), Never, Dependency> {
+    move |services: &mut Dependency| {
+      let Ok(so_far) = self.so_far().run(services);
 
-    written_down(Record {
-      who: self.who,
-      what: self.what,
-      waited,
-      marks: self.marks,
-      notes: self.notes,
-    })
+      match (so_far >= FELT).then_some(()) {
+        Some(()) => self.finish().run(services),
+        None => Ok(()),
+      }
+    }
+  }
+
+  #[must_use]
+  pub fn finish<Dependency: TimingSources + writing::Journal>(
+    self,
+  ) -> impl Effect<(), Never, Dependency> {
+    move |services: &mut Dependency| {
+      let Ok(waited) = self.so_far().run(services);
+
+      written_down(Record {
+        who: self.who,
+        what: self.what,
+        waited,
+        marks: self.marks,
+        notes: self.notes,
+      })
+      .run(services)
+    }
   }
 }
 
@@ -367,17 +410,99 @@ pub(crate) struct Record {
   pub notes: Vec<(String, line::Value)>,
 }
 
-pub(crate) fn written_down(kept: Record) -> Result<(), Never> {
-  let load = match load() {
+pub trait TimingSources: MonotonicClock<Instant = Instant> {
+  fn read_text(&mut self, at: &Path) -> io::Result<String>;
+
+  fn unix_seconds(&mut self) -> Result<u64, Never>;
+
+  fn since_boot(&mut self) -> Result<Option<Duration>, Never>;
+
+  fn ticks_per_second(&mut self) -> Result<u64, Never>;
+
+  fn monotonic(&mut self) -> Result<Option<Duration>, Never>;
+
+  fn environment(&mut self, name: &str) -> Result<Option<String>, Never>;
+
+  fn first_argument(&mut self) -> Result<Option<OsString>, Never>;
+}
+
+pub struct LocalTiming;
+
+impl LocalTiming {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
+}
+
+impl MonotonicClock for LocalTiming {
+  type Instant = Instant;
+
+  fn now(&self) -> Result<Instant, Never> {
+    SystemMonotonicClock.now()
+  }
+}
+
+impl TimingSources for LocalTiming {
+  fn read_text(&mut self, at: &Path) -> io::Result<String> {
+    LocalFiles::run(filesystem::read_text(at))
+  }
+
+  fn unix_seconds(&mut self) -> Result<u64, Never> {
+    unix_now()
+  }
+
+  fn since_boot(&mut self) -> Result<Option<Duration>, Never> {
+    since_boot()
+  }
+
+  fn ticks_per_second(&mut self) -> Result<u64, Never> {
+    Ok(clock_ticks_per_second())
+  }
+
+  fn monotonic(&mut self) -> Result<Option<Duration>, Never> {
+    lasted(clock_gettime(ClockId::Monotonic), "monotonic")
+  }
+
+  fn environment(&mut self, name: &str) -> Result<Option<String>, Never> {
+    env_var(name)
+  }
+
+  fn first_argument(&mut self) -> Result<Option<OsString>, Never> {
+    Ok(std::env::args_os().next())
+  }
+}
+
+impl writing::Journal for LocalTiming {
+  fn append(&mut self, said: &str) -> Result<(), Never> {
+    LocalJournal::run(writing::line(said))
+  }
+
+  fn flush(&mut self) -> Result<(), Never> {
+    LocalJournal::run(writing::flush())
+  }
+}
+
+#[must_use]
+pub(crate) fn written_down<Dependency: TimingSources + writing::Journal>(
+  kept: Record,
+) -> impl Effect<(), Never, Dependency> {
+  move |services: &mut Dependency| record_with(kept, services)
+}
+
+fn record_with(
+  kept: Record,
+  services: &mut (impl TimingSources + writing::Journal),
+) -> Result<(), Never> {
+  let load = match load().run(services) {
     Ok(load) => load,
     Err(fault) => {
-      eprintln!("console-response-times: {fault}");
+      console_core_logging::warn!("console-response-times: {fault}");
       0.0
     }
   };
 
-  let Ok(at) = unix_now();
-  let Ok(up) = uptime();
+  let Ok(at) = services.unix_seconds();
+  let Ok(up) = uptime().run(services);
 
   let entry = line::Entry {
     at,
@@ -394,9 +519,7 @@ pub(crate) fn written_down(kept: Record) -> Result<(), Never> {
   };
 
   let Ok(said) = line::serialize(&entry);
-  let Ok(()) = writing::line(&said);
-
-  Ok(())
+  writing::line(&said).run(services)
 }
 
 #[cfg_attr(
@@ -404,13 +527,6 @@ pub(crate) fn written_down(kept: Record) -> Result<(), Never> {
   allow(
     explicit039_no_reading_the_clock,
     reason = "the wall clock is what `at` on a written line means -- when this happened, so a week of them can be read in order -- and no instant handed in would say that"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit077_no_ambient_randomness",
-  allow(
-    explicit077_no_ambient_randomness,
-    reason = "the wall clock is what `at` on a written line means, and it is read once here at the edge rather than taken from a caller"
   )
 )]
 fn unix_now() -> Result<u64, Never> {
@@ -421,8 +537,13 @@ fn unix_now() -> Result<u64, Never> {
   )
 }
 
-pub fn uptime() -> Result<Option<Duration>, Never> {
-  let said = match std::fs::read_to_string("/proc/uptime") {
+#[must_use]
+pub fn uptime<Dependency: TimingSources>() -> impl Effect<Option<Duration>, Never, Dependency> {
+  |services: &mut Dependency| uptime_with(services)
+}
+
+fn uptime_with(services: &mut impl TimingSources) -> Result<Option<Duration>, Never> {
+  let said = match services.read_text(Path::new("/proc/uptime")) {
     Ok(said) => said,
     Err(_unreadable) => return Ok(None),
   };
@@ -437,7 +558,10 @@ pub fn uptime() -> Result<Option<Duration>, Never> {
     Err(_not_a_number) => return Ok(None),
   };
 
-  Ok(Some(Duration::from_secs_f64(seconds)))
+  Ok(match Duration::try_from_secs_f64(seconds) {
+    Ok(uptime) => Some(uptime),
+    Err(_invalid_uptime) => None,
+  })
 }
 
 #[derive(Debug)]
@@ -459,8 +583,15 @@ impl fmt::Display for Unloaded {
 
 impl std::error::Error for Unloaded {}
 
-pub fn load() -> Result<f64, Unloaded> {
-  let said = std::fs::read_to_string(LOADAVG).map_err(Unloaded::Read)?;
+#[must_use]
+pub fn load<Dependency: TimingSources>() -> impl Effect<f64, Unloaded, Dependency> {
+  |services: &mut Dependency| load_with(services)
+}
+
+fn load_with(services: &mut impl TimingSources) -> Result<f64, Unloaded> {
+  let said = services
+    .read_text(Path::new(LOADAVG))
+    .map_err(Unloaded::Read)?;
 
   let first = match said.split_whitespace().next() {
     Some(first) => first,
@@ -472,8 +603,14 @@ pub fn load() -> Result<f64, Unloaded> {
     .map_err(|fault| Unloaded::NotANumber(first.to_string(), fault))
 }
 
-pub fn since_exec() -> Result<Option<Duration>, Never> {
-  let said = match std::fs::read_to_string("/proc/self/stat") {
+#[must_use]
+pub fn since_exec<Dependency: TimingSources>() -> impl Effect<Option<Duration>, Never, Dependency>
+{
+  |services: &mut Dependency| since_exec_with(services)
+}
+
+fn since_exec_with(services: &mut impl TimingSources) -> Result<Option<Duration>, Never> {
+  let said = match services.read_text(Path::new("/proc/self/stat")) {
     Ok(said) => said,
     Err(_unreadable) => return Ok(None),
   };
@@ -485,25 +622,30 @@ pub fn since_exec() -> Result<Option<Duration>, Never> {
     None => return Ok(None),
   };
 
-  let ticks = clock_ticks_per_second();
+  let Ok(ticks) = services.ticks_per_second();
 
-  match ::core::primitive::bool::then_some(ticks == 0, ()) {
-    ::core::option::Option::Some(()) => return Ok(None),
-    ::core::option::Option::None => {}
+  match ticks {
+    0 => return Ok(None),
+    _ => {}
   }
 
   let ticks_f = match i32::try_from(ticks) {
     Ok(ticks_2) => f64::from(ticks_2),
     Err(fault) => {
-      eprintln!("console-response-times: the clock ticks {ticks} times a second: {fault}");
+      console_core_logging::warn!(
+        "console-response-times: the clock ticks {ticks} times a second: {fault}"
+      );
 
       return Ok(None);
     }
   };
 
-  let began = Duration::from_secs_f64(started / ticks_f);
+  let began = match Duration::try_from_secs_f64(started / ticks_f) {
+    Ok(began) => began,
+    Err(_invalid_start_time) => return Ok(None),
+  };
 
-  let Ok(boot) = since_boot();
+  let Ok(boot) = services.since_boot();
 
   let up = match boot {
     Some(up) => up,
@@ -557,39 +699,55 @@ pub fn started_at(stat: &str) -> Result<Option<f64>, Never> {
   }
 }
 
-fn since_press() -> Result<Option<Duration>, Never> {
-  let Ok(said) = env_var(PRESSED);
+fn since_press(services: &mut impl TimingSources) -> Result<Option<Duration>, Never> {
+  let Ok(said) = services.environment(PRESSED);
 
   let raw = match said {
     Some(raw) => raw,
     None => return Ok(None),
   };
 
-  waited_since(&raw)
+  waited_since(&raw).run(services)
 }
 
-pub fn press_said() -> Result<Option<String>, Never> {
-  let Ok(said) = env_var(PRESSED);
+#[must_use]
+pub fn press_said<Dependency: TimingSources>() -> impl Effect<Option<String>, Never, Dependency> {
+  |services: &mut Dependency| {
+    let Ok(said) = services.environment(PRESSED);
 
-  Ok(said.filter(|said_2| !said_2.trim().is_empty()))
+    Ok(said.filter(|said_2| !said_2.trim().is_empty()))
+  }
 }
 
-pub fn from_said() -> Result<String, Never> {
-  let Ok(came) = came_from();
+#[must_use]
+pub fn from_said<Dependency: TimingSources>() -> impl Effect<String, Never, Dependency> {
+  |services: &mut Dependency| {
+    let Ok(came) = came_from(services);
 
-  Ok(match came {
-    Some(came_2) => came_2,
-    None => String::new(),
-  })
+    Ok(match came {
+      Some(origin) => origin,
+      None => String::new(),
+    })
+  }
 }
 
-pub fn waited_since(raw: &str) -> Result<Option<Duration>, Never> {
+#[must_use]
+pub fn waited_since<Dependency: TimingSources>(
+  raw: &str,
+) -> impl Effect<Option<Duration>, Never, Dependency> {
+  move |services: &mut Dependency| waited_since_with(raw, services)
+}
+
+fn waited_since_with(
+  raw: &str,
+  services: &mut impl TimingSources,
+) -> Result<Option<Duration>, Never> {
   let stamped: u64 = match raw.trim().parse() {
     Ok(stamped) => stamped,
     Err(_not_a_number) => return Ok(None),
   };
 
-  let Ok(clock) = monotonic_now();
+  let Ok(clock) = services.monotonic();
 
   let now = match clock {
     Some(now) => now,
@@ -613,66 +771,85 @@ pub fn fresh(waited: Duration) -> Result<Option<Duration>, Never> {
   )
 }
 
-fn came_from() -> Result<Option<String>, Never> {
-  let Ok(said) = env_var(FROM);
+fn came_from(services: &mut impl TimingSources) -> Result<Option<String>, Never> {
+  let Ok(said) = services.environment(FROM);
 
   Ok(said.filter(|said_2| !said_2.is_empty()))
 }
 
-pub fn monotonic_now() -> Result<Option<Duration>, Never> {
-  lasted(clock_gettime(ClockId::Monotonic), "monotonic")
+#[must_use]
+pub fn monotonic_now<Dependency: TimingSources>()
+-> impl Effect<Option<Duration>, Never, Dependency> {
+  |services: &mut Dependency| services.monotonic()
 }
 
-pub fn press_stamp() -> Result<Option<(&'static str, String)>, Never> {
-  let Ok(clock) = monotonic_now();
+#[must_use]
+pub fn press_stamp<Dependency: TimingSources>()
+-> impl Effect<Option<(&'static str, String)>, Never, Dependency> {
+  |services: &mut Dependency| {
+    let Ok(clock) = services.monotonic();
 
-  let now = match clock {
-    Some(now) => now,
-    None => return Ok(None),
-  };
-
-  Ok(Some((PRESSED, now.as_nanos().to_string())))
+    Ok(clock.map(|now| (PRESSED, now.as_nanos().to_string())))
+  }
 }
 
-pub fn this_program() -> Result<Option<String>, Never> {
-  let argv0 = match std::env::args_os().next() {
-    Some(argv0) => argv0,
-    None => return Ok(None),
-  };
+#[must_use]
+pub fn this_program<Dependency: TimingSources>() -> impl Effect<Option<String>, Never, Dependency>
+{
+  |services: &mut Dependency| {
+    let Ok(argument) = services.first_argument();
+    let at = match argument {
+      Some(word) => PathBuf::from(word),
+      None => return Ok(None),
+    };
 
-  let at = PathBuf::from(argv0);
-
-  Ok(
-    at.file_name()
-      .and_then(std::ffi::OsStr::to_str)
-      .map(str::to_string),
-  )
+    Ok(
+      at.file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .map(str::to_string),
+    )
+  }
 }
 
-pub fn pressed_here(starting: &mut Command) -> Result<(), Never> {
-  let Ok(told) = this_program();
+#[must_use]
+pub fn pressed_here<Dependency: TimingSources>(
+  starting: &mut Command,
+) -> impl Effect<(), Never, Dependency> {
+  move |services: &mut Dependency| {
+    let Ok(told) = this_program().run(services);
 
-  let named = match told {
-    Some(named) => named,
-    None => String::new(),
-  };
+    let named = match told.as_deref() {
+      Some(named) => named,
+      None => "",
+    };
 
-  let Ok(()) = pressed(starting, &named);
-
-  Ok(())
+    pressed(starting, named).run(services)
+  }
 }
 
-pub fn pressed(starting: &mut Command, from: &str) -> Result<(), Never> {
-  match ::core::primitive::bool::then_some(from.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+#[must_use]
+pub fn pressed<'timing, Dependency: TimingSources>(
+  starting: &'timing mut Command,
+  from: &'timing str,
+) -> impl Effect<(), Never, Dependency> {
+  move |services: &mut Dependency| press_with(starting, from, services)
+}
+
+fn press_with(
+  starting: &mut Command,
+  from: &str,
+  services: &mut impl TimingSources,
+) -> Result<(), Never> {
+  match from.len() {
+    0 => {
       let _ = starting.env_remove(FROM);
     }
-    ::core::option::Option::None => {
+    1.. => {
       let _ = starting.env(FROM, from);
     }
   }
 
-  let Ok(stamp) = press_stamp();
+  let Ok(stamp) = press_stamp().run(services);
 
   match stamp {
     Some((name, stamped)) => {
@@ -715,9 +892,9 @@ mod tests {
 
   #[test]
   fn the_machine_says_how_long_it_has_been_up_and_how_old_this_is() {
-    let Ok(up) = uptime();
-    let Ok(exec) = since_exec();
-    let Ok(now) = monotonic_now();
+    let Ok(up) = LocalTiming::run(uptime());
+    let Ok(exec) = LocalTiming::run(since_exec());
+    let Ok(now) = LocalTiming::run(monotonic_now());
 
     assert!(up.is_some_and(|elapsed| elapsed > Duration::ZERO));
     assert!(exec.is_some());
@@ -753,10 +930,10 @@ mod tests {
     match std::env::var(PRESSED) {
       Ok(_) => {}
       Err(_nobody_pressed) => {
-        let Ok(waiting) = Waiting::on(Wait {
+        let Ok(waiting) = LocalTiming::run(Waiting::on(Wait {
           who: "a test",
           what: "opening",
-        });
+        }));
 
         let named: Vec<&str> = waiting
           .marks
@@ -793,7 +970,7 @@ mod tests {
   fn a_start_that_is_a_press_hands_on_the_moment_and_where_it_came_from()
   -> Result<(), Box<dyn Error>> {
     let Ok(mut starting) = Program::True.command();
-    let Ok(()) = pressed(&mut starting, "pad");
+    let Ok(()) = LocalTiming::run(pressed(&mut starting, "pad"));
     let Ok(handed) = handed(&starting);
     let from = handed
       .iter()
@@ -813,7 +990,7 @@ mod tests {
   #[test]
   fn a_start_that_is_not_a_press_takes_both_marks_off_whatever_it_starts() {
     let Ok(mut starting) = Program::True.command();
-    let Ok(()) = pressed(&mut starting, "pad");
+    let Ok(()) = LocalTiming::run(pressed(&mut starting, "pad"));
     let Ok(()) = not_a_press(&mut starting);
     let Ok(handed) = handed(&starting);
 
@@ -829,13 +1006,13 @@ mod tests {
 
   #[test]
   fn a_press_stamp_reads_back_as_a_moment_that_has_already_gone() -> Result<(), Box<dyn Error>> {
-    let Ok(stamp) = press_stamp();
+    let Ok(stamp) = LocalTiming::run(press_stamp());
     let (word, stamped) = stamp.ok_or("this machine has no monotonic clock")?;
 
     assert_eq!(word, PRESSED);
 
     let then: u128 = stamped.parse()?;
-    let Ok(reading) = monotonic_now();
+    let Ok(reading) = LocalTiming::run(monotonic_now());
     let clock = reading.ok_or("this machine has no monotonic clock")?;
     let now = clock.as_nanos();
 
@@ -845,7 +1022,7 @@ mod tests {
 
   #[test]
   fn a_stretch_that_was_already_inside_the_exec_is_moved_out_of_it() {
-    let now = Instant::now();
+    let Ok(now) = SystemMonotonicClock.now();
     let mut waiting = Waiting {
       who: "a test".to_string(),
       what: "opening".to_string(),
@@ -882,10 +1059,10 @@ mod tests {
 
   #[test]
   fn a_stretch_before_a_waiting_that_counts_nothing_before_it_is_added() {
-    let Ok(mut waiting) = Waiting::here(Wait {
+    let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
       who: "a test",
       what: "opening",
-    });
+    }));
 
     let Ok(()) = waiting.taking("looking", Duration::from_millis(5));
 
@@ -894,7 +1071,7 @@ mod tests {
 
   #[test]
   fn a_waiting_that_is_dropped_writes_nothing() -> Result<(), Box<dyn Error>> {
-    let Ok(store) = where_();
+    let Ok(store) = console_core_places::LocalPlaces::run(where_());
     let store_2 = store.ok_or("no home to keep the times under")?;
 
     let before = match store_2.metadata() {
@@ -903,12 +1080,12 @@ mod tests {
     };
 
     {
-      let Ok(mut waiting) = Waiting::here(Wait {
+      let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
         who: "a test",
         what: "nothing",
-      });
+      }));
 
-      let Ok(()) = waiting.mark("thinking about it");
+      let Ok(()) = LocalTiming::run(waiting.mark("thinking about it"));
     }
 
     let after = match store_2.metadata() {

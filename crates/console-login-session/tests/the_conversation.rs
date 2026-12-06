@@ -1,3 +1,4 @@
+use console_core_atomic_writes::LocalFiles;
 use std::error::Error;
 use std::ffi::OsStr;
 use std::fs;
@@ -33,12 +34,15 @@ fn rules(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     check.display()
   );
 
-  console_core_atomic_writes::whole_with_permissions(
+  LocalFiles::run(console_core_atomic_writes::whole_with_permissions(
     &check,
     script.as_bytes(),
     fs::Permissions::from_mode(0o755),
-  )?;
-  console_core_atomic_writes::whole(&folder.join(SERVICE), stack.as_bytes())?;
+  ))?;
+  LocalFiles::run(console_core_atomic_writes::whole(
+    &folder.join(SERVICE),
+    stack.as_bytes(),
+  ))?;
 
   Ok(folder)
 }
@@ -122,14 +126,14 @@ fn a_secretless_check_cannot_answer_a_password_prompt() -> Result<(), Box<dyn Er
 fn console_pam_denies_missing_and_incomplete_services() -> Result<(), Box<dyn Error>> {
   let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("console-pam-fallback");
   fs::create_dir_all(&folder)?;
-  console_core_atomic_writes::whole(
+  LocalFiles::run(console_core_atomic_writes::whole(
     &folder.join("other"),
     include_bytes!("../../../files/etc/console-auth/other"),
-  )?;
-  console_core_atomic_writes::whole(
+  ))?;
+  LocalFiles::run(console_core_atomic_writes::whole(
     &folder.join("incomplete"),
     b"account required pam_permit.so\n",
-  )?;
+  ))?;
 
   let person = person()?;
 
@@ -194,7 +198,10 @@ fn greeter_rules() -> Result<PathBuf, Box<dyn Error>> {
                  session required pam_permit.so\n";
 
   fs::create_dir_all(&folder)?;
-  console_core_atomic_writes::whole(&folder.join(SERVICE), stack.as_bytes())?;
+  LocalFiles::run(console_core_atomic_writes::whole(
+    &folder.join(SERVICE),
+    stack.as_bytes(),
+  ))?;
 
   Ok(folder)
 }

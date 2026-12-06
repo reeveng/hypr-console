@@ -119,13 +119,13 @@ pub(crate) fn convert(
     None => state.opt.text_rendering,
   };
 
-  let id = match ::core::primitive::bool::then_some(state.parent_markers.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  let id = match state.parent_markers.len() {
+    0 => {
       let Ok(element_id) = text_node.element_id();
 
       element_id.to_string()
     }
-    ::core::option::Option::None => String::new(),
+    1.. => String::new(),
   };
 
   let Ok(rect) = FloatRectangle::from_xywh(0.0, 0.0, 0.0, 0.0);
@@ -684,11 +684,11 @@ fn resolve_font_families(
     }
   };
 
-  match ::core::primitive::bool::then_some(families.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match families.len() {
+    0 => {
       families.push(FontFamily::Named(state.opt.font_family.clone()))
     }
-    ::core::option::Option::None => {}
+    1.. => {}
   }
 
   Ok(families)

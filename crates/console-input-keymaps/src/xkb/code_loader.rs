@@ -1,6 +1,7 @@
 use crate::xkb::code::Code;
 use crate::xkb::interner::Interned;
 use crate::xkb::interner::Interner;
+use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use hashbrown::HashMap;
@@ -94,12 +95,13 @@ impl CodeLoader {
     })
   }
 
-  pub(crate) fn load(
-    &mut self,
+  pub(crate) fn load<'request>(
+    &'request mut self,
     interner: &Interner,
     ty: CodeType,
     path: Interned,
-  ) -> Result<CodeIter<'_>, Never> {
+    files: &'request mut dyn FileSystem,
+  ) -> Result<CodeIter<'request>, Never> {
     let key = Key { ty, path };
     let entry = self.cache.entry(key).or_default();
     let Ok(name) = interner.get(path);
@@ -125,13 +127,18 @@ impl CodeLoader {
       }
     };
 
-    Ok(CodeIter { entry, ty: walk })
+    Ok(CodeIter {
+      entry,
+      ty: walk,
+      files,
+    })
   }
 }
 
 pub(crate) struct CodeIter<'a> {
   entry: &'a mut Vec<Option<CodeFromPath>>,
   ty: CodeIterTy<'a>,
+  files: &'a mut dyn FileSystem,
 }
 
 enum CodeIterTy<'a> {
@@ -184,13 +191,13 @@ impl Iterator for CodeIter<'_> {
           Cached::Found(code) => Some(Ok((code.path, code.code))),
           Cached::Absent => None,
           Cached::Unread => {
-            let Ok(outcome) = read(self.entry, wanted);
+            let Ok(outcome) = read(self.entry, wanted, self.files);
             outcome
           }
         }
       }
       CodeIterTy::Relative(relative) => {
-        let Ok(found) = relative.next(self.entry);
+        let Ok(found) = relative.next(self.entry, self.files);
         found
       }
       CodeIterTy::Rejected { path } => {
@@ -208,7 +215,11 @@ impl Iterator for CodeIter<'_> {
 }
 
 impl Relative<'_> {
-  fn next(&mut self, entry: &mut Vec<Option<CodeFromPath>>) -> Result<Option<Loaded>, Never> {
+  fn next(
+    &mut self,
+    entry: &mut Vec<Option<CodeFromPath>>,
+    files: &mut dyn FileSystem,
+  ) -> Result<Option<Loaded>, Never> {
     for directory in self.directories.by_ref() {
       let Ok(remembered) = cached(entry, self.at);
       self.at = self.at.saturating_add(1);
@@ -220,7 +231,7 @@ impl Relative<'_> {
           self.full_path.clone_from(directory);
           let Ok(()) = self.ty.push_sub_dir(self.full_path);
           self.full_path.push(&self.path);
-          let Ok(outcome) = read(entry, self.full_path.as_path());
+          let Ok(outcome) = read(entry, self.full_path.as_path(), files);
 
           match outcome {
             Some(found) => return Ok(Some(found)),
@@ -244,16 +255,20 @@ fn cached(entry: &[Option<CodeFromPath>], position: u32) -> Result<Cached, Never
   })
 }
 
-fn read(entry: &mut Vec<Option<CodeFromPath>>, path: &Path) -> Result<Option<Loaded>, Never> {
-  let bytes = match std::fs::read(path) {
+fn read(
+  entry: &mut Vec<Option<CodeFromPath>>,
+  path: &Path,
+  files: &mut dyn FileSystem,
+) -> Result<Option<Loaded>, Never> {
+  let bytes = match files.read(path) {
     Ok(read_bytes) => read_bytes,
     Err(err) => {
-      match ::core::primitive::bool::then_some(err.kind() == io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => {
+      match err.kind().cmp(&io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => {
           entry.push(None);
           return Ok(None);
         }
-        ::core::option::Option::None => {
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           return Ok(Some(Err(CodeLoaderError {
             path: path.display().to_string(),
             err,

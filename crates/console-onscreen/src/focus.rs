@@ -1,5 +1,10 @@
 //! Explicit focus requests for desktop layers that are passive when idle.
 
+use console_core_places::LocalPlaces;
+use console_operating_system_linux::{
+  run_shared,
+  unix_datagram::{self, LocalDatagrams},
+};
 use std::io;
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
@@ -61,8 +66,8 @@ impl Layer {
   }
 
   fn path(self) -> io::Result<PathBuf> {
-    let Ok(runtime) = console_core_places::application_runtime();
-    let Ok(instance) = console_compositor::instance();
+    let Ok(runtime) = LocalPlaces::run(console_core_places::application_runtime());
+    let Ok(instance) = console_core_places::LocalPlaces::run(console_compositor::instance());
     let signature = instance
       .as_deref()
       .ok_or_else(|| io::Error::other("layer focus requires a compositor session"))?;
@@ -77,16 +82,18 @@ impl Layer {
 
     match at.parent() {
       Some(parent) => {
-        std::fs::create_dir_all(parent)?;
+        console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::create_folders(parent),
+        )?;
       }
       None => {}
     }
 
-    let socket = match UnixDatagram::bind(&at) {
+    let socket = match LocalDatagrams::run(unix_datagram::bind(&at)) {
       Ok(socket) => socket,
       Err(bind_fault) => bind_after_stale_socket(&at, bind_fault)?,
     };
-    socket.set_nonblocking(true)?;
+    run_shared(unix_datagram::nonblocking(), &socket)?;
 
     Ok(socket)
   }
@@ -106,10 +113,10 @@ impl Layer {
   }
 
   fn send(self, message: u8) -> io::Result<()> {
-    let socket = UnixDatagram::unbound()?;
-    socket.set_nonblocking(true)?;
+    let socket = LocalDatagrams::run(unix_datagram::unbound())?;
+    run_shared(unix_datagram::nonblocking(), &socket)?;
     let at = self.path()?;
-    let _sent = socket.send_to(&[message], at)?;
+    run_shared(unix_datagram::send_to(&[message], at), &socket)?;
 
     Ok(())
   }
@@ -121,18 +128,20 @@ fn bind_after_stale_socket(at: &Path, bind_fault: io::Error) -> io::Result<UnixD
     None => return Err(bind_fault),
   }
 
-  let probe = UnixDatagram::unbound()?;
-  let probe_fault = match probe.connect(at) {
+  let probe = LocalDatagrams::run(unix_datagram::unbound())?;
+  let probe_fault = match run_shared(unix_datagram::connect(at), &probe) {
     Ok(()) => return Err(bind_fault),
     Err(fault) => fault,
   };
 
   match (probe_fault.kind() == io::ErrorKind::ConnectionRefused).then_some(()) {
-    Some(()) => std::fs::remove_file(at)?,
+    Some(()) => console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(at),
+    )?,
     None => return Err(bind_fault),
   }
 
-  UnixDatagram::bind(at)
+  LocalDatagrams::run(unix_datagram::bind(at))
 }
 
 pub fn heard(socket: &UnixDatagram) -> io::Result<Option<Request>> {
@@ -140,7 +149,7 @@ pub fn heard(socket: &UnixDatagram) -> io::Result<Option<Request>> {
   let mut last = None;
 
   for _ in 0..32 {
-    match socket.recv(&mut message) {
+    match run_shared(unix_datagram::receive(&mut message), socket) {
       Ok(1) => match message {
         [0, _] => last = Some(Request::Release),
         [1, _] => last = Some(Request::Take),

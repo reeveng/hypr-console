@@ -95,7 +95,7 @@ fn placement(window: &Window) -> Result<Placement, Never> {
 fn apply(operations: &[Operation<'_>]) -> Result<(), Never> {
   let Ok(script) = console_compositor::Script::operations(operations);
 
-  match script.run() {
+  match console_compositor::LocalCompositor::run(script.run()) {
     Ok(DispatchResult::Success) => {}
     Ok(DispatchResult::Failure(why)) => {
       console_core_logging::warn!("console-resume: tile split: {why}");
@@ -139,11 +139,12 @@ pub(super) fn restore(saved: &[Window], bound: &BTreeMap<String, String>) -> Res
     None => {}
   }
 
-  let (locations, open) =
-    match console_compositor::ask_together(WorkspaceLocations, console_compositor::Clients) {
-      Ok(observed) => observed,
-      Err(_layout_unavailable) => return Ok(()),
-    };
+  let (locations, open) = match console_compositor::LocalCompositor::run(
+    console_compositor::ask_together(WorkspaceLocations, console_compositor::Clients),
+  ) {
+    Ok(observed) => observed,
+    Err(_layout_unavailable) => return Ok(()),
+  };
   let windows = Windows {
     saved,
     open: &open,

@@ -12,6 +12,7 @@ use std::{
   collections::{HashMap, HashSet},
   ops::ControlFlow,
 };
+use super::bool_enum_conversion;
 
 pub(super) type Edits = Vec<(Span, String)>;
 
@@ -47,7 +48,7 @@ fn unit_enum(
   cx: &LateContext<'_>,
   module: LocalModDefId,
   [name, yes, no]: &[String; 3],
-) -> Option<Span> {
+) -> Option<(LocalDefId, Span)> {
   if yes == no
     || [name, yes, no].into_iter().any(|word| {
       !word.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
@@ -95,7 +96,7 @@ fn unit_enum(
   {
     return None;
   }
-  Some(item.span)
+  Some((id, item.span))
 }
 
 #[derive(Default)]
@@ -320,7 +321,10 @@ pub(super) fn plan(
   if explicit_return.is_some() {
     return None;
   }
-  let enum_span = unit_enum(cx, module, outcomes)?;
+  let (enum_id, enum_span) = unit_enum(cx, module, outcomes)?;
+  if !bool_enum_conversion::has_outcomes(cx, enum_id, yes, no) {
+    return None;
+  }
   let (module_node, outer_span, _) = cx.tcx.hir_get_module(module);
   let source = module_node.spans.inner_span;
   if outer_span.from_expansion()
@@ -334,14 +338,8 @@ pub(super) fn plan(
   let uses = uses.get_or_insert_with(|| Uses::collect(cx));
   let enum_path = format!("self::{name}");
   let original = map.span_to_snippet(tail).ok()?;
-  let indent = " ".repeat(map.lookup_char_pos(tail.lo()).col.0);
-  let body_indent = map.lookup_char_pos(item.span.lo()).col.0;
-  let step = " ".repeat(indent.len().saturating_sub(body_indent).clamp(2, 4));
   let replacement = format!(
-    "match ::core::primitive::bool::then_some({original}, ()) {{\n\
-     {indent}{step}::core::option::Option::Some(()) => {enum_path}::{yes},\n\
-     {indent}{step}::core::option::Option::None => {enum_path}::{no},\n\
-     {indent}}}"
+    "<{enum_path} as ::core::convert::From<::core::primitive::bool>>::from({original})"
   );
   let mut edits = vec![(result.span, enum_path.clone()), (tail, replacement)];
   let mut mentions = HashSet::from([ident.span.lo()]);

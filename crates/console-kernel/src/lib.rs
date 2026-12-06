@@ -16,12 +16,17 @@
 
 extern crate alloc;
 
+pub mod amd_vi_tables;
 pub mod compute;
+pub mod document_store;
 pub mod events;
 pub mod frame_mappings;
+pub mod heap;
+pub mod interprocess_communication;
 pub mod interrupts;
 pub mod locking;
 pub mod memory;
+pub mod network_admission;
 pub mod scheduling;
 pub mod screen;
 pub mod usb_keyboard;

@@ -12,18 +12,24 @@
 //! Requests and replies are newline-delimited. Arguments preserve spaces,
 //! backslashes, and newlines through the wire escaping below.
 
+use console_response_times::LocalTiming;
 use std::io::{self, BufReader, Write};
-use std::os::fd::{AsRawFd, BorrowedFd};
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
 use console_core_bounded_reads::{Line, LineEnding, LinePart};
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
-use console_operating_system_linux::unix_stream::{Within, connect, receive_line};
+pub use console_core_places::LocalPlaces;
+use console_core_places::Locations;
+use console_operating_system_linux::Effect;
+use console_operating_system_linux::unix_stream::{
+  Connector, LocalSocket, MonotonicClock, SystemMonotonicClock, Transfer, Within, connect,
+  connect_nonblocking, receive_line_until,
+};
 
 pub const SOCKET: &str = "panels.sock";
 
@@ -44,6 +50,70 @@ const DISMISS: &str = "dismiss";
 pub use crate::completion::{ACCEPTED, DRAWN, FAILED, GONE};
 
 const NOTHING: &str = "-";
+
+pub trait HandoffServices {
+  type Places: Locations;
+  type Sockets: Connector;
+  type TimeSource: MonotonicClock<Instant = Instant>;
+
+  fn places(&mut self) -> &mut Self::Places;
+
+  fn sockets(&mut self) -> &mut Self::Sockets;
+
+  fn clock(&self) -> &Self::TimeSource;
+
+  fn send(&mut self, socket: &UnixStream, packet: &[u8]) -> io::Result<u64>;
+
+  fn duplicate(&mut self, socket: &UnixStream) -> io::Result<UnixStream>;
+}
+
+pub struct LocalHandoff {
+  places: LocalPlaces,
+  sockets: LocalSocket,
+  clock: SystemMonotonicClock,
+}
+
+impl LocalHandoff {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self {
+      places: LocalPlaces,
+      sockets: LocalSocket,
+      clock: SystemMonotonicClock,
+    })
+  }
+}
+
+impl HandoffServices for LocalHandoff {
+  type Places = LocalPlaces;
+  type Sockets = LocalSocket;
+  type TimeSource = SystemMonotonicClock;
+
+  fn places(&mut self) -> &mut Self::Places {
+    &mut self.places
+  }
+
+  fn sockets(&mut self) -> &mut Self::Sockets {
+    &mut self.sockets
+  }
+
+  fn clock(&self) -> &Self::TimeSource {
+    &self.clock
+  }
+
+  fn send(&mut self, socket: &UnixStream, packet: &[u8]) -> io::Result<u64> {
+    let measured = rustix::net::send(socket, packet, rustix::net::SendFlags::NOSIGNAL)
+      .map(fixed_index)?;
+    let Ok(count) = measured;
+
+    Ok(count)
+  }
+
+  fn duplicate(&mut self, socket: &UnixStream) -> io::Result<UnixStream> {
+    socket.try_clone()
+  }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
@@ -68,9 +138,9 @@ pub fn read_host(line: &str) -> Result<Option<HostRequest>, Never> {
 
       Ok(request.map(HostRequest::Resident))
     }
-    None => match (line == DISMISS).then_some(()) {
-      Some(()) => Ok(Some(HostRequest::Dismiss)),
-      None => {
+    None => match ::core::cmp::Ord::cmp(&::core::convert::identity(line), &::core::convert::identity(DISMISS)) {
+      ::core::cmp::Ordering::Equal => Ok(Some(HostRequest::Dismiss)),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         let Ok(request) = read(line);
 
         Ok(request.map(HostRequest::StandIn))
@@ -79,8 +149,20 @@ pub fn read_host(line: &str) -> Result<Option<HostRequest>, Never> {
   }
 }
 
-pub fn open_resident((who, from): (&str, &str), arguments: &[String]) -> std::io::Result<()> {
-  let Ok(pressed) = console_response_times::press_stamp();
+#[must_use]
+pub fn open_resident<Dependency: HandoffServices>(
+  identity: (&str, &str),
+  arguments: &[String],
+) -> impl Effect<(), io::Error, Dependency> {
+  move |services: &mut Dependency| open_on_host(identity, arguments, services)
+}
+
+fn open_on_host(
+  (who, from): (&str, &str),
+  arguments: &[String],
+  services: &mut impl HandoffServices,
+) -> io::Result<()> {
+  let Ok(pressed) = LocalTiming::run(console_response_times::press_stamp());
   let Ok(tells) = crate::description::where_to();
   let Ok(said) = serialize(&Request {
     who: who.to_owned(),
@@ -91,48 +173,35 @@ pub fn open_resident((who, from): (&str, &str), arguments: &[String]) -> std::io
     arguments: arguments.to_vec(),
   });
 
-  send_to_host(&format!("{RESIDENT}{said}\n"))
+  send_to_host(&format!("{RESIDENT}{said}\n"), services)
 }
 
-pub(crate) fn dismiss_resident() -> std::io::Result<()> {
-  send_to_host(concat!("dismiss", "\n"))
+#[must_use]
+pub(crate) fn dismiss_resident<Dependency: HandoffServices>()
+-> impl Effect<(), io::Error, Dependency> {
+  |services: &mut Dependency| send_to_host(concat!("dismiss", "\n"), services)
 }
 
-fn send_to_host(packet: &str) -> std::io::Result<()> {
-  use rustix::net::{
-    AddressFamily, SendFlags, SocketAddrUnix, SocketFlags, SocketType, connect, send, socket_with,
-  };
-
+fn send_to_host(packet: &str, services: &mut impl HandoffServices) -> io::Result<()> {
   check_request(packet)?;
-  let Ok(path) = resident_where();
+  let Ok(path) = resident_where().run(services.places());
   let at = path.ok_or(std::io::ErrorKind::NotFound)?;
-  let socket = socket_with(
-    AddressFamily::UNIX,
-    SocketType::STREAM,
-    SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
-    None,
-  )?;
-  let address = SocketAddrUnix::new(at)?;
-  connect(&socket, &address)?;
-  let written = send(&socket, packet.as_bytes(), SendFlags::NOSIGNAL).map(|bytes| {
-    let Ok(count) = console_core_number_conversion::fitted::<_, u64>(bytes);
-
-    count
-  })?;
+  let socket = connect_nonblocking(&at).run(services.sockets())?;
+  let written = services.send(&socket, packet.as_bytes())?;
   let Ok(length) = console_core_number_conversion::fitted::<_, u64>(packet.len());
 
-  match (written == length).then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(std::io::Error::from(std::io::ErrorKind::WriteZero)),
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(written), &::core::convert::identity(length)) {
+    ::core::cmp::Ordering::Equal => Ok(()),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(std::io::Error::from(std::io::ErrorKind::WriteZero)),
   }
 }
 
 fn check_request(frame: &str) -> io::Result<()> {
   let Ok(length) = fixed_index(frame.len());
 
-  match (length <= u64::from(REQUEST_BYTES)).then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(io::Error::new(
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(length), &::core::convert::identity(u64::from(REQUEST_BYTES))) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ok(()),
+    ::core::cmp::Ordering::Greater => Err(io::Error::new(
       io::ErrorKind::InvalidInput,
       "panel request exceeds its byte limit",
     )),
@@ -145,16 +214,23 @@ pub enum DrawnBy {
   Here,
 }
 
-pub fn where_() -> Result<Option<PathBuf>, Never> {
-  let ours = console_core_places::application_runtime()?;
-
-  Ok(ours.map(|ours_2| ours_2.join(SOCKET)))
+#[must_use]
+pub fn where_<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
+  |places: &mut Dependency| {
+    console_core_places::application_runtime()
+      .run(places)
+      .map(|location| location.map(|directory| directory.join(SOCKET)))
+  }
 }
 
-pub fn resident_where() -> Result<Option<PathBuf>, Never> {
-  let ours = console_core_places::application_runtime()?;
-
-  Ok(ours.map(|directory| directory.join(RESIDENT_SOCKET)))
+#[must_use]
+pub fn resident_where<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency>
+{
+  |places: &mut Dependency| {
+    console_core_places::application_runtime()
+      .run(places)
+      .map(|location| location.map(|directory| directory.join(RESIDENT_SOCKET)))
+  }
 }
 
 pub fn serialize(asked: &Request) -> Result<String, Never> {
@@ -244,22 +320,22 @@ pub fn read(line: &str) -> Result<Option<Request>, Never> {
     })
     .collect();
 
-  match ::core::primitive::bool::then_some(who_2.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Ok(None),
-    ::core::option::Option::None => {}
+  match who_2.len() {
+    0 => return Ok(None),
+    1.. => {}
   }
 
   Ok(Some(Request {
     who: who_2,
     from: from_2,
-    pressed: match ::core::primitive::bool::then_some(stamp.is_empty(), ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(stamp),
+    pressed: match stamp.len() {
+      0 => None,
+      1.. => Some(stamp),
     },
     exec: exec_2,
-    tells: match ::core::primitive::bool::then_some(tells_2.is_empty(), ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(tells_2),
+    tells: match tells_2.len() {
+      0 => None,
+      1.. => Some(tells_2),
     },
     arguments,
   }))
@@ -284,16 +360,16 @@ fn escaped(said: &str) -> Result<String, Never> {
     }
   }
 
-  match ::core::primitive::bool::then_some(written.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Ok(NOTHING.to_string()),
-    ::core::option::Option::None => Ok(written),
+  match written.len() {
+    0 => Ok(NOTHING.to_string()),
+    1.. => Ok(written),
   }
 }
 
 fn plain(said: &str) -> Result<String, Never> {
-  match ::core::primitive::bool::then_some(said == NOTHING, ()) {
-    ::core::option::Option::Some(()) => return Ok(String::new()),
-    ::core::option::Option::None => {}
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(said), &::core::convert::identity(NOTHING)) {
+    ::core::cmp::Ordering::Equal => return Ok(String::new()),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
   }
 
   let written = console_core_iteration::iterate(
@@ -327,43 +403,23 @@ fn plain(said: &str) -> Result<String, Never> {
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  allow(
-    explicit044_no_ambient_value,
-    reason = "a signal handler is handed nothing and may allocate nothing: the descriptor it writes `close` down has to be a number it can read with one load"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "the POSIX signal callback has no captured state and receives the current borrowed handoff descriptor through this atomic"
-  )
-)]
-static TELLING: AtomicI32 = AtomicI32::new(-1);
+#[must_use]
+pub fn stood_in<Dependency: HandoffServices>(
+  who: &str,
+  arguments: &[String],
+) -> impl Effect<DrawnBy, Never, Dependency> {
+  move |services: &mut Dependency| stand_in(who, arguments, services)
+}
 
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "serializes a lock-free signal write and lets the socket owner await its completion before closing the descriptor"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  expect(
-    explicit044_no_ambient_value,
-    reason = "a POSIX callback must signal completion without a captured value while the process owner still holds the socket"
-  )
-)]
-static WRITING: AtomicBool = AtomicBool::new(false);
-
-pub fn stood_in(who: &str, arguments: &[String]) -> Result<DrawnBy, Never> {
-  let Ok(where_) = where_();
+fn stand_in(
+  who: &str,
+  arguments: &[String],
+  services: &mut impl HandoffServices,
+) -> Result<DrawnBy, Never> {
+  let Ok(where_) = where_().run(services.places());
 
   let Ok(drawn) = match where_ {
-    Some(at) => stood_in_at(&at, who, arguments),
+    Some(at) => stood_in_at(&at, who, arguments).run(services),
     None => {
       console_core_logging::warn!(
         "{who}: XDG_RUNTIME_DIR names nothing, so there is no host to ask"
@@ -383,28 +439,50 @@ pub fn stood_in(who: &str, arguments: &[String]) -> Result<DrawnBy, Never> {
   Ok(drawn)
 }
 
-pub fn stood_in_at(at: &Path, who: &str, arguments: &[String]) -> Result<DrawnBy, Never> {
-  let Ok(completion) = crate::completion::where_to();
+#[must_use]
+pub fn stood_in_at<Dependency: HandoffServices>(
+  at: &Path,
+  who: &str,
+  arguments: &[String],
+) -> impl Effect<DrawnBy, Never, Dependency> {
+  move |services: &mut Dependency| {
+    let Ok(completion) = crate::completion::where_to().run(services.places());
 
-  request(at, who, arguments, |progress| {
-    match crate::completion::record(completion.as_deref(), progress) {
-      Ok(()) => {}
-      Err(fault) => {
-        console_core_logging::warn!("{who}: the completion could not be recorded: {fault}")
+    request(at, who, arguments, |progress| {
+      match crate::completion::LocalFiles::run(crate::completion::record(
+        completion.as_deref(),
+        progress,
+      )) {
+        Ok(()) => {}
+        Err(fault) => {
+          console_core_logging::warn!("{who}: the completion could not be recorded: {fault}")
+        }
       }
-    }
 
-    Ok(())
-  })
+      Ok(())
+    })
+    .run(services)
+  }
 }
 
-pub fn request(
+#[must_use]
+pub fn request<Dependency: HandoffServices>(
   at: &Path,
   who: &str,
   arguments: &[String],
   report: impl FnMut(crate::completion::Progress) -> Result<(), Never>,
+) -> impl Effect<DrawnBy, Never, Dependency> {
+  move |services: &mut Dependency| request_with(at, who, arguments, report, services)
+}
+
+fn request_with(
+  at: &Path,
+  who: &str,
+  arguments: &[String],
+  report: impl FnMut(crate::completion::Progress) -> Result<(), Never>,
+  services: &mut impl HandoffServices,
 ) -> Result<DrawnBy, Never> {
-  let asking = match connect(at) {
+  let asking = match connect(at).run(services.sockets()) {
     Ok(asking) => asking,
     Err(fault) => {
       console_core_logging::warn!(
@@ -419,7 +497,7 @@ pub fn request(
   let Ok(asked) = asking_for(who, arguments);
   let Ok(said) = serialize(&asked);
 
-  let writing = match asking.try_clone() {
+  let writing = match services.duplicate(&asking) {
     Ok(writing) => writing,
     Err(fault) => {
       console_core_logging::warn!("{who}: {fault}, so this panel draws itself");
@@ -428,20 +506,11 @@ pub fn request(
     }
   };
 
-  #[cfg_attr(
-    dylint_lib = "explicit090_no_raw_descriptor",
-    expect(
-      explicit090_no_raw_descriptor,
-      reason = "the signal handler can only receive the number; the socket owner remains alive until publication is withdrawn and the in-flight write finishes"
-    )
-  )]
-  TELLING.store(writing.as_raw_fd(), Ordering::SeqCst);
-
-  let Ok(()) = answers_being_asked_to_stop();
+  let Ok(stopping) = crate::asked::signal_pipe();
 
   let frame = format!("{said}\n");
   let sent = check_request(&frame)
-    .and_then(|()| Within::new(&writing, FRAME_TIME))
+    .and_then(|()| Within::new(&writing, FRAME_TIME).run(&mut services.clock()))
     .and_then(|mut stream| stream.write_all(frame.as_bytes()));
 
   match sent {
@@ -455,30 +524,33 @@ pub fn request(
     }
   }
 
-  #[cfg_attr(
-    all(not(test), dylint_lib = "explicit039_no_reading_the_clock"),
-    expect(
-      explicit039_no_reading_the_clock,
-      reason = "sending the request is the socket boundary that starts the acknowledgement timeout"
-    )
-  )]
-  let deadline = Instant::now().checked_add(ACK_TIME);
-  let Ok(drawn) = read_reply(who, asking, deadline, report);
+  let Ok(now) = services.clock().now();
+  let deadline = now.checked_add(ACK_TIME);
+  let Ok(drawn) = read_reply(who, asking, deadline, stopping, report, services.clock());
   let Ok(()) = no_longer_answering();
 
   Ok(drawn)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HostReply {
+  Waiting,
+  Accepted,
+  Visible,
+  Closing,
 }
 
 fn read_reply(
   who: &str,
   asking: UnixStream,
   mut deadline: Option<Instant>,
+  mut stopping: Option<OwnedFd>,
   mut report: impl FnMut(crate::completion::Progress) -> Result<(), Never>,
+  clock: &impl MonotonicClock<Instant = Instant>,
 ) -> Result<DrawnBy, Never> {
   let mut reading = BufReader::new(asking);
   let Ok(mut frame) = Line::new(REPLY_BYTES, LineEnding::Required);
-  let mut drawn = DrawnBy::Here;
-  let mut accepted = false;
+  let mut host = HostReply::Waiting;
 
   #[cfg_attr(
     dylint_lib = "explicit054_no_loop",
@@ -488,9 +560,36 @@ fn read_reply(
     )
   )]
   loop {
-    match receive_line(&mut reading, &mut frame, deadline, FRAME_TIME) {
-      Ok(LinePart::Complete) => {}
-      Ok(LinePart::Partial | LinePart::End) => break,
+    match receive_line_until(
+      &mut frame,
+      deadline,
+      FRAME_TIME,
+      stopping.as_ref().map(AsFd::as_fd),
+    )
+    .run(&mut reading)
+    {
+      Ok(Transfer::Complete(LinePart::Complete)) => {}
+      Ok(Transfer::Complete(LinePart::Partial | LinePart::End)) => break,
+      Ok(Transfer::Interrupted) => {
+        stopping = None;
+        host = HostReply::Closing;
+
+        let Ok(now) = clock.now();
+        let close_deadline = now.checked_add(FRAME_TIME);
+        deadline = close_deadline;
+
+        let closed = Within::new(reading.get_ref(), FRAME_TIME)
+          .run(&mut &*clock)
+          .and_then(|mut stream| stream.write_all(b"close\n"));
+
+        match closed {
+          Ok(()) => continue,
+          Err(fault) => {
+            console_core_logging::warn!("{who}: closing the hosted panel: {fault}");
+            break;
+          }
+        }
+      }
       Err(fault) => {
         console_core_logging::debug!("{who}: reading panel progress: {fault}");
 
@@ -515,7 +614,7 @@ fn read_reply(
     };
 
     match ::core::primitive::bool::then_some(
-      progress_3 == crate::completion::Progress::Visible && !accepted,
+      progress_3 == crate::completion::Progress::Visible && host == HostReply::Waiting,
       (),
     ) {
       ::core::option::Option::Some(()) => {
@@ -531,30 +630,41 @@ fn read_reply(
     let Ok(()) = report(progress_3);
 
     match progress_3 {
-      crate::completion::Progress::Accepted => {
-        accepted = true;
-        deadline = None;
-      }
+      crate::completion::Progress::Accepted => match host {
+        HostReply::Waiting => {
+          host = HostReply::Accepted;
+          deadline = None;
+        }
+        HostReply::Accepted | HostReply::Visible | HostReply::Closing => {}
+      },
       crate::completion::Progress::Visible => {
         let Ok(()) = crate::picker::mark_drawn();
 
-        drawn = DrawnBy::ByTheHost;
+        match host {
+          HostReply::Waiting | HostReply::Accepted => host = HostReply::Visible,
+          HostReply::Visible | HostReply::Closing => {}
+        }
       }
       crate::completion::Progress::Gone => {
         let Ok(()) = crate::picker::gone();
 
-        return Ok(match ::core::primitive::bool::then_some(accepted, ()) {
-          ::core::option::Option::Some(()) => DrawnBy::ByTheHost,
-          ::core::option::Option::None => DrawnBy::Here,
+        return Ok(match host {
+          HostReply::Waiting => DrawnBy::Here,
+          HostReply::Accepted | HostReply::Visible | HostReply::Closing => DrawnBy::ByTheHost,
         });
       }
-      crate::completion::Progress::Failed => return Ok(DrawnBy::Here),
+      crate::completion::Progress::Failed => {
+        return Ok(match host {
+          HostReply::Waiting | HostReply::Accepted | HostReply::Visible => DrawnBy::Here,
+          HostReply::Closing => DrawnBy::ByTheHost,
+        });
+      }
     }
   }
 
-  Ok(match drawn {
-    DrawnBy::ByTheHost => DrawnBy::ByTheHost,
-    DrawnBy::Here => {
+  Ok(match host {
+    HostReply::Visible | HostReply::Closing => DrawnBy::ByTheHost,
+    HostReply::Waiting | HostReply::Accepted => {
       console_core_logging::warn!(
         "{who}: the host went away before it drew anything, so this panel does"
       );
@@ -565,9 +675,9 @@ fn read_reply(
 }
 
 fn asking_for(who: &str, arguments: &[String]) -> Result<Request, Never> {
-  let Ok(pressed) = console_response_times::press_said();
-  let Ok(from) = console_response_times::from_said();
-  let Ok(exec) = console_response_times::since_exec();
+  let Ok(pressed) = LocalTiming::run(console_response_times::press_said());
+  let Ok(from) = LocalTiming::run(console_response_times::from_said());
+  let Ok(exec) = console_response_times::LocalTiming::run(console_response_times::since_exec());
   let Ok(tells) = crate::description::where_to();
 
   Ok(Request {
@@ -583,48 +693,7 @@ fn asking_for(who: &str, arguments: &[String]) -> Result<Request, Never> {
   })
 }
 
-fn answers_being_asked_to_stop() -> Result<(), Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit095_no_unsafe_in_a_handler",
-    expect(
-      explicit095_no_unsafe_in_a_handler,
-      reason = "BorrowedFd::borrow_raw creates a stack-only wrapper; the writer release waits until the nonblocking send finishes"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit058_contain_unsafe",
-    expect(
-      explicit058_contain_unsafe,
-      reason = "the glibc signal registration requires an externally implemented handler; this handler acquires only atomics and sends one nonblocking message"
-    )
-  )]
-  let answering = {
-    // SAFETY: on_signal uses atomics and one nonblocking send on the process-owned socket.
-    unsafe { console_signals::install_handler(&console_signals::STOPPING, on_signal) }
-  };
-
-  match answering {
-    Ok(()) => {}
-    Err(fault) => console_core_logging::warn!("console-panel: {fault}"),
-  }
-
-  Ok(())
-}
-
 fn no_longer_answering() -> Result<(), Never> {
-  TELLING.store(-1, Ordering::SeqCst);
-
-  #[cfg_attr(
-    dylint_lib = "explicit053_no_while",
-    expect(
-      explicit053_no_while,
-      reason = "the only writer clears this atomic after a single nonblocking syscall; the socket owner must finish any in-flight raw descriptor borrow before closing the descriptor"
-    )
-  )]
-  while WRITING.load(Ordering::SeqCst) {
-    core::hint::spin_loop();
-  }
-
   for which in console_signals::STOPPING {
     match console_signals::restore_default(which) {
       Ok(()) => {}
@@ -633,34 +702,6 @@ fn no_longer_answering() -> Result<(), Never> {
   }
 
   Ok(())
-}
-
-extern "C" fn on_signal(_number: core::ffi::c_int) {
-  match WRITING.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst) {
-    Ok(_) => {}
-    Err(_another_signal_is_sending) => return,
-  }
-
-  let fd = TELLING.load(Ordering::SeqCst);
-
-  match ::core::primitive::bool::then_some(fd >= 0, ()) {
-    ::core::option::Option::Some(()) => {
-      #[cfg_attr(
-        dylint_lib = "explicit058_contain_unsafe",
-        expect(
-          explicit058_contain_unsafe,
-          reason = "the POSIX signal handler borrows the descriptor already owned by request; withdrawal waits for WRITING before returning ownership"
-        )
-      )]
-      // SAFETY: request keeps the socket open until the current WRITING operation clears its flag.
-      let held = unsafe { BorrowedFd::borrow_raw(fd) };
-      let flags = rustix::net::SendFlags::DONTWAIT | rustix::net::SendFlags::NOSIGNAL;
-      let _a_gone_host_no_longer_needs_the_close = rustix::net::send(held, b"close\n", flags);
-    }
-    ::core::option::Option::None => {}
-  }
-
-  WRITING.store(false, Ordering::SeqCst);
 }
 
 #[cfg(test)]
@@ -774,7 +815,7 @@ mod tests {
 
   #[test]
   fn the_socket_is_beside_the_pools() {
-    let Ok(where_) = where_();
+    let Ok(where_) = LocalPlaces::run(where_());
 
     match where_ {
       Some(at) => {

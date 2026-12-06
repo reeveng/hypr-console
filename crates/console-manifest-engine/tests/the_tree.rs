@@ -11,6 +11,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
 use console_core_directory_listing::Descend;
 use console_core_external_programs::Program;
@@ -22,9 +23,11 @@ use console_manifest_engine::modes;
 use reading::{Failure, Section, read, root, section};
 
 fn console(arguments: &[&str]) -> Result<Output, Failure> {
-  let done = Command::new(env!("CARGO_BIN_EXE_console"))
-    .args(arguments)
-    .output()?;
+  let done = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    Command::new(env!("CARGO_BIN_EXE_console"))
+      .args(arguments),
+  )?;
 
   Ok(done)
 }
@@ -57,14 +60,15 @@ fn doctor_is_listed_in_help_and_checks_paths_without_a_manifest() -> Result<(), 
 }
 
 fn walked(from: &Path) -> Result<Vec<PathBuf>, Failure> {
-  let Ok(listing) =
+  let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
     console_core_directory_listing::recursive(
       from,
       |at| match ::core::primitive::bool::then_some(at.ends_with("__pycache__"), ()) {
         ::core::option::Option::Some(()) => Descend::Past,
         ::core::option::Option::None => Descend::Into,
       },
-    );
+    ),
+  );
   let mut found = Vec::new();
 
   for entry in listing {
@@ -78,10 +82,10 @@ fn walked(from: &Path) -> Result<Vec<PathBuf>, Failure> {
         }
       }
       Err(unlisted) => {
-        match ::core::primitive::bool::then_some(unlisted.fault.kind() == ErrorKind::NotFound, ())
+        match unlisted.fault.kind().cmp(&ErrorKind::NotFound)
         {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => return Err(Failure::from(unlisted)),
+          ::core::cmp::Ordering::Equal => {}
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Failure::from(unlisted)),
         }
       }
     }
@@ -99,7 +103,9 @@ enum EntryKind {
 }
 
 fn entry_kind(path: &Path) -> Result<EntryKind, Failure> {
-  match std::fs::metadata(path) {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata(path),
+  ) {
     Ok(metadata) => Ok(match metadata.is_dir().then_some(()) {
       Some(()) => EntryKind::Directory,
       None => EntryKind::File,
@@ -200,13 +206,15 @@ fn crate_tables() -> Result<Vec<(PathBuf, toml::Table)>, Failure> {
   let Ok(root) = root();
   let mut every = Vec::new();
 
-  let entries = std::fs::read_dir(root.join("crates"))?;
+  let entries = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(root.join("crates")),
+  )?;
 
   for entry in entries {
     let entry_2 = entry?;
     let at = entry_2.path();
 
-    match console_core_atomic_writes::read(&at.join("Cargo.toml")) {
+    match LocalFiles::run(console_core_atomic_writes::read(&at.join("Cargo.toml"))) {
       Ok(Stored::Text(held)) => {
         let table = held.parse::<toml::Table>()?;
 
@@ -312,14 +320,14 @@ fn the_keyboard_follows_nothing_because_it_takes_the_devices_itself() -> Result<
 fn the_way_to_game_mode_shuts_steam_down_before_the_compositor() -> Result<(), Failure> {
   let held = read("crates/console-session-cachyos/src/lib.rs")?;
   let (_, game) = held
-    .split_once("fn game()")
+    .split_once("fn game(")
     .ok_or("nothing switches to Game Mode")?;
   let (before_leaving, _) = game
-    .split_once("console_compositor::exit")
+    .split_once("services.leave_desktop()")
     .ok_or("nothing leaves the compositor")?;
 
   assert!(
-    before_leaving.contains("settle()"),
+    before_leaving.contains("settle(services)"),
     "the switch must ask Steam to go before leaving the compositor"
   );
 
@@ -331,7 +339,9 @@ fn everything_meant_to_be_run_will_be_installed_able_to_run() -> Result<(), Fail
   let carried = every_file()?;
 
   for (path, live) in carried {
-    let whole = std::fs::read(&path)?;
+    let whole = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(&path),
+    )?;
     let head: Vec<u8> = whole.into_iter().take(4).collect();
 
     match head.as_slice() {
@@ -427,8 +437,10 @@ fn every_file_the_manifest_lists_is_in_the_tree() -> Result<(), Failure> {
   for path in listed {
     let relative = LiveFile::parse(&path)?;
     let installed = files.join(relative);
-    let metadata = std::fs::metadata(&installed)
-      .map_err(|fault| format!("{path} is listed but cannot be read: {fault}"))?;
+    let metadata = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&installed),
+    )
+    .map_err(|fault| format!("{path} is listed but cannot be read: {fault}"))?;
 
     assert!(metadata.is_file(), "{path} is listed and is not a file");
   }
@@ -507,7 +519,9 @@ fn every_program_a_unit_starts_is_carried() -> Result<(), Failure> {
   let found = every(("/etc/systemd/user/", ""))?;
 
   for unit in found {
-    let said = std::fs::read_to_string(&unit)?;
+    let said = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&unit),
+    )?;
     let name = unit
       .file_name()
       .and_then(std::ffi::OsStr::to_str)
@@ -536,7 +550,9 @@ fn every_program_a_carried_script_reaches_for_is_carried() -> Result<(), Failure
   let found = every(("/usr/local/bin/", ""))?;
 
   for path in found {
-    let said = match std::fs::read_to_string(&path) {
+    let said = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&path),
+    ) {
       Ok(said) => said,
       Err(_not_text_this_can_read) => continue,
     };
@@ -580,7 +596,9 @@ fn every_shell_script_parses() -> Result<(), Failure> {
   let carried = every_file()?;
 
   for (path, live) in carried {
-    let said = match std::fs::read_to_string(&path) {
+    let said = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&path),
+    ) {
       Ok(said) => said,
       Err(_not_text_this_can_read) => continue,
     };
@@ -611,9 +629,13 @@ fn every_shell_script_parses() -> Result<(), Failure> {
   Ok(())
 }
 
+#[cfg(test)]
 fn shell_parses(path: &Path, name: &str) -> Result<(), Failure> {
   let Ok(mut asking) = Program::Sh.command();
-  let done = asking.arg("-n").arg(path).output()?;
+  let done = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    asking.arg("-n").arg(path),
+  )?;
   let diagnostic = std::str::from_utf8(&done.stderr)?;
 
   assert!(done.status.success(), "{name}: {}", diagnostic.trim());
@@ -626,7 +648,9 @@ fn every_yaml_file_parses() -> Result<(), Failure> {
   let found = every(("", ".yaml"))?;
 
   for path in found {
-    let said = std::fs::read_to_string(&path)?;
+    let said = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&path),
+    )?;
 
     serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&said)
       .map_err(|fault| format!("{}: {fault}", path.display()))?;
@@ -640,7 +664,9 @@ fn every_json_file_parses() -> Result<(), Failure> {
   let found = every(("", ".json"))?;
 
   for path in found {
-    let said = std::fs::read_to_string(&path)?;
+    let said = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&path),
+    )?;
 
     serde_json::from_str::<serde::de::IgnoredAny>(&said)
       .map_err(|fault| format!("{}: {fault}", path.display()))?;
@@ -674,12 +700,16 @@ fn nothing_matches_a_process_by_a_name_the_kernel_cannot_hold() -> Result<(), Fa
 
   let Ok(root) = root();
 
-  let entries = std::fs::read_dir(root.join("files/usr/local/bin"))?;
+  let entries = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(root.join("files/usr/local/bin")),
+  )?;
 
   for found in entries {
     let found_2 = found?;
     let path = found_2.path();
-    let held = match std::fs::read_to_string(&path) {
+    let held = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&path),
+    ) {
       Ok(held) => held,
       Err(_not_text_this_can_read) => continue,
     };
@@ -876,7 +906,9 @@ fn every_key_a_dispatch_hands_the_compositor_is_one_it_reads() -> Result<(), Fai
   let mut unread = Vec::new();
 
   for path in written {
-    let said = match std::fs::read_to_string(&path) {
+    let said = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&path),
+    ) {
       Ok(said) => said,
       Err(_not_text_this_can_read) => continue,
     };
@@ -989,7 +1021,9 @@ fn modules(held: &str) -> Result<BTreeSet<(String, String)>, Never> {
 }
 
 fn reached_by(bin: &Path) -> Result<String, Failure> {
-  let own = std::fs::read_to_string(bin)?;
+  let own = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(bin),
+  )?;
   let Ok(root) = root();
   let crates = root.join("crates");
   let mut held = own.clone();
@@ -1001,7 +1035,7 @@ fn reached_by(bin: &Path) -> Result<String, Failure> {
     let source = crates.join(crate_name).join("src").join(module_name);
 
     for at in [source.with_extension("rs"), source.join("mod.rs")] {
-      match console_core_atomic_writes::read(&at) {
+      match LocalFiles::run(console_core_atomic_writes::read(&at)) {
         Ok(Stored::Text(text)) => held.push_str(&text),
         Ok(Stored::Absent) => {}
         Ok(Stored::Failed(why)) => return Err(Failure::from(why)),
@@ -1076,7 +1110,9 @@ fn still_seccomp(unit: &Path) -> Result<BTreeSet<String>, Failure> {
   let read_for = read_for(unit)?;
 
   for path in std::iter::once(unit.to_path_buf()).chain(read_for) {
-    let held = std::fs::read_to_string(&path)?;
+    let held = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&path),
+    )?;
     let Ok(service) = console_core_initialization_files::lines(
       &held,
       console_core_initialization_files::Under("Service"),
@@ -1108,6 +1144,7 @@ fn still_seccomp(unit: &Path) -> Result<BTreeSet<String>, Failure> {
   )
 }
 
+#[cfg(test)]
 fn crossing() -> Result<BTreeSet<String>, Failure> {
   let holds = crate_manifests()?;
   let mut reached: Vec<(String, String)> = Vec::new();
@@ -1166,7 +1203,9 @@ fn every_unit_that_can_cross_to_game_mode_may_still_become_root() -> Result<(), 
   let found = every(("etc/systemd/user", ".service"))?;
 
   for unit in found {
-    let held = std::fs::read_to_string(&unit)?;
+    let held = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&unit),
+    )?;
     let Ok(started) = named_by(&held);
     let starts: BTreeSet<String> = started
       .into_iter()

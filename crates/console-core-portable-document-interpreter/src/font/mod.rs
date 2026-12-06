@@ -604,45 +604,27 @@ impl Encoding {
     &self,
     code: u8,
   ) -> core::result::Result<Option<&'static str>, console_core_never::Never> {
-    match ::core::primitive::bool::then_some(code == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match code {
+      0 => {
         return Ok(Some(".notdef"));
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
-    Ok(match self {
-      Self::Standard => (match standard::get(code) {
-        ::core::result::Result::Ok(_result_value) => ::core::option::Option::Some(_result_value),
-        ::core::result::Result::Err(_impossible_variant) => match _impossible_variant {},
-      })
-      .flatten(),
-      Self::MacRoman => (match mac_roman::get(code) {
-        ::core::result::Result::Ok(_result_value) => ::core::option::Option::Some(_result_value),
-        ::core::result::Result::Err(_impossible_variant) => match _impossible_variant {},
-      })
-      .flatten()
-      .or_else(|| {
-        (match mac_os_roman::get(code) {
-          ::core::result::Result::Ok(_result_value) => {
-            ::core::option::Option::Some(_result_value)
-          }
-          ::core::result::Result::Err(_impossible_variant) => match _impossible_variant {},
-        })
-        .flatten()
-      }),
-      Self::WinAnsi => (match win_ansi::get(code) {
-        ::core::result::Result::Ok(_result_value) => ::core::option::Option::Some(_result_value),
-        ::core::result::Result::Err(_impossible_variant) => match _impossible_variant {},
-      })
-      .flatten(),
-      Self::MacExpert => (match mac_expert::get(code) {
-        ::core::result::Result::Ok(_result_value) => ::core::option::Option::Some(_result_value),
-        ::core::result::Result::Err(_impossible_variant) => match _impossible_variant {},
-      })
-      .flatten(),
-      Self::BuiltIn => None,
-    })
+    match self {
+      Self::Standard => standard::get(code),
+      Self::MacRoman => {
+        let Ok(found) = mac_roman::get(code);
+
+        match found {
+          Some(name) => Ok(Some(name)),
+          None => mac_os_roman::get(code),
+        }
+      }
+      Self::WinAnsi => win_ansi::get(code),
+      Self::MacExpert => mac_expert::get(code),
+      Self::BuiltIn => Ok(None),
+    }
   }
 }
 

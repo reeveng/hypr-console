@@ -18,6 +18,14 @@
 //! are damage, and a frame whose codes end before its pixels do is refused
 //! rather than drawn in part.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::vec;
+use alloc::vec::Vec;
+
 mod blocks;
 mod lzw;
 
@@ -41,8 +49,8 @@ pub enum GifError {
   TooLarge,
 }
 
-impl std::fmt::Display for GifError {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for GifError {
+  fn fmt(&self, to: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     match self {
       GifError::NotAGif => write!(to, "this is not a GIF"),
       GifError::Truncated => write!(to, "the file ends before the picture in it does"),
@@ -52,7 +60,7 @@ impl std::fmt::Display for GifError {
   }
 }
 
-impl std::error::Error for GifError {}
+impl core::error::Error for GifError {}
 
 pub type Picture = console_core_pixel_buffers::PackedPixels;
 
@@ -162,9 +170,9 @@ enum PaletteEntry {
 
 impl From<bool> for PaletteEntry {
   fn from(transparent: bool) -> Self {
-    match bool::then_some(transparent, ()) {
-      Some(()) => Self::Transparent,
-      None => Self::Opaque,
+    match transparent {
+      true => Self::Transparent,
+      false => Self::Opaque,
     }
   }
 }

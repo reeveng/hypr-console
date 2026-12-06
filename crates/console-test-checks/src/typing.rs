@@ -241,9 +241,9 @@ fn last_press(stage: &mut Device) -> CheckResult {
     format!("a button was pressed and the machine says the hand is {pad:?}")
   });
 
-  match ::core::primitive::bool::then_some(was_2.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match was_2.len() {
+    0 => {}
+    1.. => {
       let ::core::result::Result::Ok(_) =
         stage.user(&format!("printf %s {was} > {at}", was = was_2, at = at_2));
     }

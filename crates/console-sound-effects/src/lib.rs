@@ -16,7 +16,7 @@
 //! [`play`] submits the samples and returns while the audio stream drains.
 //!
 //! The volume preview uses the same note at every setting. Its sink sets its
-//! loudness, and the rendered note supplies the reference for balance.
+//! loudness, and the rendered note supplies the reference for balancing cues.
 //!
 //! Nothing sounds until somebody asks for it. A machine that starts making
 //! noises after an update is a machine doing something nobody chose, so
@@ -29,12 +29,15 @@ pub mod gain;
 pub mod preview;
 pub mod synthesis;
 
+pub use console_defaults::LocalDefaults;
+use console_defaults::Store;
 use std::fmt;
 use std::io;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use console_audio_streams::{CueError, Pcm, Sample, play_cue};
+use console_audio_streams::{CueError, CuePlayback, Pcm, Sample, play_cue};
+pub use console_audio_streams::{Effect, LocalAudio};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 
@@ -86,10 +89,12 @@ pub enum SoundEffects {
 
 impl SoundEffects {
   #[must_use]
-  pub fn current() -> Result<SoundEffects, Never> {
-    let told = console_defaults::setting(SETTING)?;
+  pub fn current<SettingsStore: Store>() -> impl Effect<SoundEffects, Never, SettingsStore> {
+    |settings: &mut SettingsStore| {
+      let told = console_defaults::setting(SETTING).run(settings)?;
 
-    SoundEffects::read(told.as_deref())
+      SoundEffects::read(told.as_deref())
+    }
   }
 
   #[must_use]
@@ -100,7 +105,8 @@ impl SoundEffects {
     }
   }
 
-  pub fn choose(self) -> Result<(), Never> {
+  #[must_use]
+  pub fn choose<SettingsStore: Store>(self) -> impl Effect<(), Never, SettingsStore> {
     let value = match self {
       SoundEffects::On => "on",
       SoundEffects::Off => "off",
@@ -146,16 +152,24 @@ const CUE_PCM: Pcm = Pcm {
   sample: Sample::I16,
 };
 
-pub fn play(cue: &Cue, root: Degree) -> Result<(), PlaybackError> {
-  let mut sound = synthesis::render(cue, root).map_err(PlaybackError::Cue)?;
-  let format = balance::PlaybackFormat {
-    sample_rate_hz: synthesis::RATE,
-    channels: CUE_PCM.channels,
-  };
-  let mut balance = balance::Balance::new(format).map_err(PlaybackError::Cue)?;
-  let Ok(()) = balance.apply_mono_pcm16(&mut sound);
+#[must_use]
+pub fn play<Dependency: CuePlayback>(
+  cue: &Cue,
+  root: Degree,
+) -> impl Effect<(), PlaybackError, Dependency> {
+  move |audio: &mut Dependency| {
+    let mut sound = synthesis::render(cue, root).map_err(PlaybackError::Cue)?;
+    let format = balance::PlaybackFormat {
+      sample_rate_hz: synthesis::RATE,
+      channels: CUE_PCM.channels,
+    };
+    let mut balance = balance::Balance::new(format).map_err(PlaybackError::Cue)?;
+    let Ok(()) = balance.apply_mono_pcm16(&mut sound);
 
-  play_cue(CUE_PCM, &sound, None).map_err(PlaybackError::Output)
+    play_cue(CUE_PCM, &sound, None)
+      .run(audio)
+      .map_err(PlaybackError::Output)
+  }
 }
 
 fn volume_samples() -> Result<Vec<u8>, synthesis::RenderError> {

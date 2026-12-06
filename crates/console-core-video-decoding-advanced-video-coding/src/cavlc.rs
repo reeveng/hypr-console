@@ -465,11 +465,11 @@ mod tests {
         explicit_value
       };
 
-      match ::core::primitive::bool::then_some(i == 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match i {
+        0 => {
           assert!((k - (1.0 - 1.0 / 512.0)).abs() < 1e-12, "{row:?}");
         }
-        ::core::option::Option::None => {
+        _ => {
           assert!((k - 1.0).abs() < 1e-12, "{row:?}");
         }
       }

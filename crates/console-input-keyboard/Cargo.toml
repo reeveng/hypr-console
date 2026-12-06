@@ -26,6 +26,7 @@ path = "src/bin/show.rs"
 default = ["port"]
 port = [
     "dep:console-concurrency",
+    "dep:console-core-atomic-writes",
     "dep:console-core-parallel-execution",
     "dep:console-wayland",
     "dep:console-input-gamepad",
@@ -41,9 +42,12 @@ port = [
 ]
 
 [dependencies]
+console-core-time.workspace = true
+console-waiting.workspace = true
 console-core-bytes.workspace = true
 console-wayland = { path = "../console-wayland", features = ["virtual-keyboard"], optional = true }
 console-core-arguments.workspace = true
+console-core-atomic-writes = { workspace = true, optional = true }
 console-core-internal-programs.workspace = true
 console-default-applications.workspace = true
 console-concurrency = { workspace = true, optional = true }
@@ -76,6 +80,7 @@ console-core-fonts = { workspace = true, optional = true }
 console-core-state-machine.workspace = true
 
 [dev-dependencies]
+console-program-lifetime.workspace = true
 console-input-controller.workspace = true
 console-manifest-engine.workspace = true
 console-repository.workspace = true

@@ -2,7 +2,7 @@
 
 use super::{layout::DeviceOrVariationIndex, variations::ItemVariationStore};
 
-include!("../../generated/generated_base.rs");
+include!("../../../../generated/console-core-font-reading/generated_base.rs");
 
 #[cfg(test)]
 mod tests {

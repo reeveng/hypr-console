@@ -1,6 +1,6 @@
 //! The [language tag](https://developer.apple.com/fonts/TrueType-Reference-Manual/RM06/Chap6ltag.html) table.
 
-include!("../../generated/generated_ltag.rs");
+include!("../../../../generated/console-core-font-reading/generated_ltag.rs");
 
 impl<'a> Ltag<'a> {
   #[must_use]

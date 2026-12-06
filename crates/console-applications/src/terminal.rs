@@ -1,10 +1,12 @@
 //! Choose an explicitly preferred XDG terminal and prepare its launch command.
 
+use console_core_places::LocalPlaces;
 use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::{Program, provide};
 use console_core_initialization_files::{Key, Under, field};
 use console_core_never::Never;
@@ -53,12 +55,12 @@ pub enum Matches {
 
 impl Terminal {
   pub fn preferred() -> Result<Self, Never> {
-    let Ok(configuration) = console_core_places::configuration();
-    let Ok(shared) = console_core_places::shared_data();
-    let Ok(user) = console_core_places::Base::Share.user();
+    let Ok(configuration) = LocalPlaces::run(console_core_places::configuration());
+    let Ok(shared) = LocalPlaces::run(console_core_places::shared_data());
+    let Ok(user) = LocalPlaces::run(console_core_places::Base::Share.user());
     let data: Vec<_> = user.into_iter().chain(shared.iter().cloned()).collect();
     let Ok(applications) = console_core_places::applications_under(&data);
-    let Ok(desktop) = console_core_places::current_desktop();
+    let Ok(desktop) = LocalPlaces::run(console_core_places::current_desktop());
     let Ok(preference_names) = preference_names(desktop.as_deref());
     let directories = configuration
       .into_iter()
@@ -166,17 +168,21 @@ fn preferred_in(
 }
 
 fn read(path: &Path) -> Result<Option<String>, Never> {
-  Ok(match std::fs::read_to_string(path) {
-    Ok(said) => Some(said),
-    Err(fault) => {
-      match (fault.kind() != ErrorKind::NotFound).then_some(()) {
-        Some(()) => console_core_logging::debug!("reading {}: {fault}", path.display()),
-        None => {}
-      }
+  Ok(
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(path),
+    ) {
+      Ok(said) => Some(said),
+      Err(fault) => {
+        match (fault.kind() != ErrorKind::NotFound).then_some(()) {
+          Some(()) => console_core_logging::debug!("reading {}: {fault}", path.display()),
+          None => {}
+        }
 
-      None
-    }
-  })
+        None
+      }
+    },
+  )
 }
 
 fn configured(preference: &str, roots: &[PathBuf]) -> Result<Option<Terminal>, Never> {
@@ -209,13 +215,16 @@ fn configured(preference: &str, roots: &[PathBuf]) -> Result<Option<Terminal>, N
 }
 
 fn find(root: &PathBuf, desktop: &str) -> Result<Option<PathBuf>, Never> {
-  let Ok(direct) = launch::find_desktop_file(desktop, std::slice::from_ref(root));
+  let Ok(direct) = console_core_atomic_writes::LocalFiles::run(launch::find_desktop_file(
+    desktop,
+    std::slice::from_ref(root),
+  ));
 
   match (direct, desktop.contains('-').then_some(())) {
     (Some(at), _) => Ok(Some(at)),
     (None, None) => Ok(None),
     (None, Some(())) => {
-      let Ok(entries) = entry::under(root);
+      let Ok(entries) = crate::LocalDesktopFiles::run(entry::under(root));
 
       Ok(entries.into_iter().find_map(|at| {
         let relative = match at.strip_prefix(root) {
@@ -305,7 +314,10 @@ fn command_for(
     }
   };
 
-  match try_exec.map(provide).transpose() {
+  match try_exec
+    .map(|required| LocalPrograms::run(provide(required)))
+    .transpose()
+  {
     Ok(_) => {}
     Err(fault) => {
       console_core_logging::debug!("terminal {id}: {fault}");
@@ -313,7 +325,7 @@ fn command_for(
     }
   }
 
-  Ok(match provide(program) {
+  Ok(match LocalPrograms::run(provide(program)) {
     Ok(executable) => Some(Terminal {
       executable,
       arguments: arguments.to_vec(),

@@ -2,12 +2,12 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 
-use console_concurrency::Latest;
+use console_concurrency::{LatestValue, WorkerStopped};
 use console_core_geometry::{Point, Size};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
-use console_draw_painting::text::FontCatalog;
+use console_draw_painting::text::{FontCatalog, LocalFontEnvironment};
 use console_draw_surface::{
   Hover, PointerCursor, RepaintHover, Scale, Surface, SurfaceError, Visible,
 };
@@ -294,7 +294,7 @@ impl Last {
     match self.path {
       Presentation::Tile | Presentation::Frame => {}
       Presentation::WaitingForFrame => {
-        let visible = surface.draw_retained(|_, _| Ok(()))?;
+        let visible = surface.perform(Surface::draw_retained(|_, _| Ok(())))?;
         let Ok(path) = frame_visibility(surface, visible);
         self.path = path;
       }
@@ -326,7 +326,7 @@ fn present_volume(
 
   match (presentation, tile) {
     (Presentation::Frame | Presentation::Tile, Some((part, pixels))) => {
-      let visible = surface.draw_packed_layer(part, pixels)?;
+      let visible = surface.perform(Surface::draw_packed_layer(part, pixels))?;
 
       match visible {
         Visible::Yes => return Ok(Presentation::Tile),
@@ -336,7 +336,9 @@ fn present_volume(
     (Presentation::WaitingForFrame, _) | (_, None) => {}
   }
 
-  let visible = surface.draw_retained(|retained, _| tiles.update(volume, retained))?;
+  let visible = surface.perform(Surface::draw_retained(|retained, _| {
+    tiles.update(volume, retained)
+  }))?;
   let Ok(path) = frame_visibility(surface, visible);
 
   Ok(path)
@@ -345,7 +347,7 @@ fn present_volume(
 fn frame_visibility(surface: &mut Surface, visible: Visible) -> Result<Presentation, Never> {
   Ok(match visible {
     Visible::Yes => {
-      let Ok(()) = surface.clear_layer();
+      let Ok(()) = surface.perform(Surface::clear_layer());
       Presentation::Frame
     }
     Visible::NotYet => Presentation::WaitingForFrame,
@@ -353,10 +355,10 @@ fn frame_visibility(surface: &mut Surface, visible: Visible) -> Result<Presentat
 }
 
 fn redraw(surface: &mut Surface, drawn: &Rendered) -> Result<Presentation, SurfaceError> {
-  let visible = surface.draw_retained(|retained, size| {
+  let visible = surface.perform(Surface::draw_retained(|retained, size| {
     let rendered = pixels(drawn, size)?;
     retained.replace(size, rendered)
-  })?;
+  }))?;
   let Ok(path) = frame_visibility(surface, visible);
 
   Ok(path)
@@ -366,27 +368,25 @@ pub(super) struct Painter {
   last: Option<Last>,
   generation: u64,
   state: State,
-  jobs: SyncSender<Preparation>,
-  worker: Latest,
+  worker: LatestValue<Preparation>,
   answers: Receiver<Answer>,
   wake: OwnedFd,
 }
 
 impl Painter {
   pub(super) fn start() -> io::Result<Self> {
-    let pipe = latch::pipe()?;
-    let (jobs, work) = sync_channel::<Preparation>(1);
+    let pipe = latch::LocalWakeups::run(latch::pipe())?;
     let (send, answers) = sync_channel(1);
-    let worker = Latest::start("bar device pixels".to_owned(), move || {
-      prepare(&work, &send, &pipe.saying)
-    })?;
+    let worker = console_concurrency::HostWorkers::run(LatestValue::start(
+      "bar device pixels".to_owned(),
+      move |work| prepare(work, &send, &pipe.saying),
+    ))?;
     let Ok(initial) = State::initialize(&(), None);
 
     Ok(Self {
       last: None,
       generation: 0,
       state: initial.state,
-      jobs,
       worker,
       answers,
       wake: pipe.waiting,
@@ -508,7 +508,7 @@ impl Painter {
   }
 
   fn finished(&mut self) -> Result<(), Never> {
-    let Ok(()) = latch::drain(&self.wake);
+    let Ok(()) = latch::LocalWakeups::run(latch::drain(&self.wake));
 
     match self.answers.try_recv() {
       Ok(answer) => self.request(Request::Finished(answer)),
@@ -545,23 +545,17 @@ impl Painter {
   fn schedule(&mut self, job: Job, font_request: WorkerFonts) -> Result<(), Never> {
     let fonts = match font_request {
       WorkerFonts::Share => {
-        let Ok(catalog) = FontCatalog::for_another_draw_thread();
+        let Ok(catalog) = LocalFontEnvironment::run(FontCatalog::for_another_draw_thread());
 
         Some(catalog)
       }
       WorkerFonts::Reuse => None,
     };
 
-    match self.jobs.try_send(Preparation { job, fonts }) {
-      Ok(()) => match self.worker.schedule() {
-        Ok(()) => {}
-        Err(_stopped) => {
-          console_core_logging::warn!("console-bar: device asset worker stopped");
-          self.state = State::Stopped;
-        }
-      },
-      Err(fault) => {
-        console_core_logging::warn!("console-bar: scheduling device assets: {fault}");
+    match self.worker.submit(Preparation { job, fonts }) {
+      Ok(()) => {}
+      Err(WorkerStopped) => {
+        console_core_logging::warn!("console-bar: device asset worker stopped");
         self.state = State::Stopped;
       }
     }
@@ -571,15 +565,10 @@ impl Painter {
 }
 
 fn prepare(
-  work: &Receiver<Preparation>,
+  Preparation { job, fonts }: Preparation,
   send: &SyncSender<Answer>,
   wake: &std::fs::File,
 ) -> Result<(), Never> {
-  let Preparation { job, fonts } = match work.try_recv() {
-    Ok(preparation) => preparation,
-    Err(TryRecvError::Empty | TryRecvError::Disconnected) => return Ok(()),
-  };
-
   match fonts {
     Some(catalog) => {
       let Ok(()) = catalog.use_on_draw_thread();

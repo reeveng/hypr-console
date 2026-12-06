@@ -1,9 +1,10 @@
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread;
 
+use console_concurrency::{HostWorkers, Workers};
 use console_core_internal_programs::InternalProgram;
+use console_core_internal_programs::LocalInternalPrograms;
 use console_core_never::Never;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
@@ -12,7 +13,7 @@ use console_operating_system_linux::program_lifetime::{ProcessIdentity, forked};
 use console_operating_system_linux::program_runtime::commands::finished;
 use console_panel_user_interface::frames::{self, Notice};
 use console_program_contract::ExitStatus;
-use console_program_lifetime::{Insistence, threads};
+use console_program_lifetime::Insistence;
 
 use super::{AVAILABLE_UPDATE, PreviousRelease, UpdateError, previous, rollback_command};
 
@@ -232,13 +233,18 @@ impl Work {
       None => return Ok(()),
     };
     let work = self.clone();
-    let started = thread::Builder::new().spawn(move || {
-      let Ok(reply) = work.perform(effect);
-      let Ok(()) = work.report(reply);
+    let started = HostWorkers::run(move |workers: &mut HostWorkers| {
+      workers.start("console-update-check".to_owned(), move || {
+        let Ok(reply) = work.perform(effect);
+        let Ok(()) = work.report(reply);
+      })
     });
 
     match started {
-      Ok(thread) => threads::let_go(thread),
+      Ok(worker) => {
+        drop(worker);
+        Ok(())
+      }
       Err(fault) => {
         let message = format!("Could not start an update worker: {fault}");
         console_core_logging::warn!("Console Updates: {message}");
@@ -276,7 +282,10 @@ impl Work {
     match open {
       Some(driver) => {
         for child in driver.children {
-          let Ok(_ended_or_signaled) = child.interrupt(Insistence::Insist);
+          let Ok(_ended_or_signaled) =
+            console_operating_system_linux::program_lifetime::LocalSignals::run(
+              child.interrupt(Insistence::Insist),
+            );
         }
       }
       None => {}
@@ -301,7 +310,7 @@ impl Work {
         })
       }
       Effect::Check(attempt) => {
-        let Ok(mut command) = InternalProgram::Update.command();
+        let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Update.command());
         command.arg(AVAILABLE_UPDATE);
         Request::Checked(
           attempt,
@@ -318,7 +327,8 @@ impl Work {
   }
 
   fn capture(&self, command: &mut Command) -> Result<String, UpdateError> {
-    let process = forked(
+    let process = console_operating_system_linux::Effect::run(
+      forked(),
       command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

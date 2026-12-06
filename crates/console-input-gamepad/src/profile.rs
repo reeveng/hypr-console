@@ -26,6 +26,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[cfg(feature = "read")]
+pub use console_core_atomic_writes::LocalFiles;
+#[cfg(feature = "read")]
+use console_core_atomic_writes::filesystem::FileSystem;
+#[cfg(feature = "read")]
+use console_core_atomic_writes::{Effect, filesystem};
+#[cfg(feature = "read")]
 use console_core_bounded_reads::{ReadError, text};
 use console_core_never::Never;
 #[cfg(feature = "read")]
@@ -270,10 +276,22 @@ const MAX_MAPPINGS: u32 = 1024;
 const MAX_TARGET_EVENTS: u32 = 32;
 
 #[cfg(feature = "read")]
-pub fn load_all(root: &Path) -> Result<BTreeMap<String, Profile>, GamepadError> {
+#[must_use]
+pub fn load_all<Dependency: FileSystem>(
+  root: &Path,
+) -> impl Effect<BTreeMap<String, Profile>, GamepadError, Dependency> {
+  move |files: &mut Dependency| read_profiles(root, files)
+}
+
+#[cfg(feature = "read")]
+fn read_profiles(
+  root: &Path,
+  files: &mut impl FileSystem,
+) -> Result<BTreeMap<String, Profile>, GamepadError> {
   let holding = root.join(PROFILE_DIR);
-  let listed =
-    std::fs::read_dir(&holding).map_err(|fault| GamepadError::Read(holding.clone(), fault))?;
+  let listed = filesystem::read_directory(&holding)
+    .run(files)
+    .map_err(|fault| GamepadError::Read(holding.clone(), fault))?;
   let mut found: Vec<PathBuf> = listed
     .filter_map(|entry| match entry {
       Ok(entry_2) => Some(entry_2.path()),
@@ -282,19 +300,21 @@ pub fn load_all(root: &Path) -> Result<BTreeMap<String, Profile>, GamepadError> 
     .filter(|path| path.extension().is_some_and(|kind| kind == "yaml"))
     .collect();
   found.sort();
-  found
-    .iter()
-    .map(|path| {
-      let file =
-        std::fs::File::open(path).map_err(|fault| GamepadError::Read(path.clone(), fault))?;
-      let yaml = text(file, MAX_PROFILE_BYTES)
-        .map_err(|fault| GamepadError::Read(path.clone(), std::io::Error::from(fault)))?;
-      let profile = Profile::read(path, &yaml)?;
-      let stem = profile.stem()?;
+  let mut profiles = BTreeMap::new();
 
-      Ok((stem, profile))
-    })
-    .collect()
+  for path in &found {
+    let file = filesystem::open_read_only(path)
+      .run(files)
+      .map_err(|fault| GamepadError::Read(path.clone(), fault))?;
+    let yaml = console_core_bounded_reads::run(file, text(MAX_PROFILE_BYTES))
+      .map_err(|fault| GamepadError::Read(path.clone(), std::io::Error::from(fault)))?;
+    let profile = Profile::read(path, &yaml)?;
+    let stem = profile.stem()?;
+
+    profiles.insert(stem, profile);
+  }
+
+  Ok(profiles)
 }
 
 #[cfg(feature = "read")]

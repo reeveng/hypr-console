@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::io;
 
 use console_bus::connection::{Bus, Deferred, NameRequestResult, Receiver, Sender};
+use console_bus::connection::{Effect, LocalBus};
 use console_bus::messages::{
   ErrorName, Kind, Message, Signal, Truth, ValidationError, Value, Whom,
 };
@@ -26,9 +27,9 @@ pub struct Login {
 
 impl Login {
   pub fn connect() -> Result<(Self, Inhibition)> {
-    let mut watch = Bus::system()?;
-    watch.subscribe("type='signal',sender='org.freedesktop.login1'")?;
-    let mut query = Bus::system()?;
+    let mut watch = Bus::system().run(&mut LocalBus)?;
+    Bus::subscribe("type='signal',sender='org.freedesktop.login1'").run(&mut watch)?;
+    let mut query = Bus::system().run(&mut LocalBus)?;
     let Ok(session) = Message::call(&Whom {
       to: LOGIN,
       at: LOGIN_PATH,
@@ -36,7 +37,7 @@ impl Login {
       calling: "GetSession",
     });
     let Ok(resolve_session) = session.carrying("s", vec![Value::Word("auto".to_owned())]);
-    let resolved = query.call(&resolve_session)?;
+    let resolved = Bus::call(&resolve_session).run(&mut query)?;
     let path = match resolved.values.as_slice() {
       [Value::Path(path)] => path.clone(),
       _ => {
@@ -58,7 +59,7 @@ impl Login {
         Value::Word(BLOCK_INHIBITED.to_owned()),
       ],
     );
-    let current = query.call(&read_inhibitors)?;
+    let current = Bus::call(&read_inhibitors).run(&mut query)?;
     let Ok(reported) = match current.values.as_slice() {
       [value] => inhibition(value),
       _ => Ok(None),
@@ -146,7 +147,7 @@ impl Login {
     });
     let Ok(active) = truth(session);
     let Ok(hint) = call.carrying("b", vec![Value::Truth(active)]);
-    let _serial = self.outgoing.say(&hint)?;
+    let _serial = Sender::say(&hint).run(&mut &self.outgoing)?;
 
     Ok(())
   }
@@ -178,7 +179,12 @@ fn ready(receiver: &mut Receiver) -> Result<Option<Message>> {
   let Ok(deferred) = receiver.deferred();
 
   match deferred {
-    Deferred::Ready => return receiver.receive().map(Some).map_err(Failure::from),
+    Deferred::Ready => {
+      return Receiver::receive()
+        .run(receiver)
+        .map(Some)
+        .map_err(Failure::from);
+    }
     Deferred::Empty => {}
   }
 
@@ -186,7 +192,10 @@ fn ready(receiver: &mut Receiver) -> Result<Option<Message>> {
 
   match poll(&mut watched, Some(&Timespec::default())) {
     Ok(0) | Err(rustix::io::Errno::INTR) => Ok(None),
-    Ok(_ready) => receiver.receive().map(Some).map_err(Failure::from),
+    Ok(_ready) => Receiver::receive()
+      .run(receiver)
+      .map(Some)
+      .map_err(Failure::from),
     Err(fault) => Err(Failure::from(fault)),
   }
 }
@@ -204,10 +213,10 @@ pub struct ScreenSaver {
 
 impl ScreenSaver {
   pub fn connect() -> Result<Option<Self>> {
-    let mut bus = Bus::session()?;
-    bus.subscribe("type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg2=''")?;
+    let mut bus = Bus::session().run(&mut LocalBus)?;
+    Bus::subscribe("type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg2=''").run(&mut bus)?;
 
-    let named = bus.request_name(SCREEN_SAVER)?;
+    let named = Bus::request_name(SCREEN_SAVER).run(&mut bus)?;
 
     match named {
       NameRequestResult::PrimaryOwner | NameRequestResult::AlreadyOwner => {
@@ -345,7 +354,7 @@ impl ScreenSaver {
       (Kind::Signal | Kind::Answer | Kind::ErrorReply, _, _, _, _, _) => return Ok(()),
     };
     let Ok(reply) = answered;
-    let _serial = self.outgoing.say(&reply)?;
+    let _serial = Sender::say(&reply).run(&mut &self.outgoing)?;
 
     Ok(())
   }
@@ -358,7 +367,7 @@ impl ScreenSaver {
     });
     let Ok(active) = truth(session);
     let Ok(changed) = signal.carrying("b", vec![Value::Truth(active)]);
-    let _serial = self.outgoing.say(&changed)?;
+    let _serial = Sender::say(&changed).run(&mut &self.outgoing)?;
 
     Ok(())
   }

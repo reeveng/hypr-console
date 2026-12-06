@@ -9,6 +9,7 @@ use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use rustix::event::{Nsecs, PollFd, PollFlags, Secs, Timespec, poll};
 
+use crate::Effect;
 use crate::client::backend::WaylandError;
 use crate::client::{Connection, DispatchError, EventQueue};
 
@@ -56,7 +57,12 @@ impl From<WaylandError> for SocketFault {
   }
 }
 
-pub fn flush(connection: &Connection) -> Result<Flushed, DispatchError> {
+#[must_use]
+pub fn flush<'connection>() -> impl Effect<Flushed, DispatchError, &'connection Connection> {
+  |connection: &mut &'connection Connection| send_pending(connection)
+}
+
+fn send_pending(connection: &Connection) -> Result<Flushed, DispatchError> {
   match connection.flush().map_err(SocketFault::from) {
     Ok(()) => Ok(Flushed::Sent),
     Err(SocketFault::Again) => Ok(Flushed::Pending),
@@ -64,7 +70,29 @@ pub fn flush(connection: &Connection) -> Result<Flushed, DispatchError> {
   }
 }
 
-pub fn wait<State>(
+pub struct EventDispatch<'session, State> {
+  pub connection: &'session Connection,
+  pub queue: &'session mut EventQueue<State>,
+  pub state: &'session mut State,
+}
+
+#[must_use]
+pub fn wait<'session, State>(
+  also: &[BorrowedFd<'_>],
+  until: Option<Duration>,
+) -> impl Effect<(), WaitError, EventDispatch<'session, State>> {
+  move |dispatch: &mut EventDispatch<'session, State>| {
+    wait_for_events(
+      dispatch.connection,
+      dispatch.queue,
+      dispatch.state,
+      also,
+      until,
+    )
+  }
+}
+
+fn wait_for_events<State>(
   connection: &Connection,
   queue: &mut EventQueue<State>,
   state: &mut State,
@@ -75,7 +103,7 @@ pub fn wait<State>(
     .dispatch_pending(state)
     .map(|count| count.cmp(&0))
     .map_err(WaitError::Wayland)?;
-  let flushed = flush(connection).map_err(WaitError::Wayland)?;
+  let flushed = send_pending(connection).map_err(WaitError::Wayland)?;
 
   match dispatched {
     Ordering::Equal => {}
@@ -120,7 +148,7 @@ pub fn wait<State>(
 
   match bool::then_some(ready.contains(PollFlags::OUT), ()) {
     Some(()) => {
-      let _flush = flush(connection).map_err(WaitError::Wayland)?;
+      let _flush = send_pending(connection).map_err(WaitError::Wayland)?;
     }
     None => {}
   }

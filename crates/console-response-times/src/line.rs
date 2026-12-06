@@ -79,9 +79,9 @@ pub fn serialize(entry: &Entry) -> Result<String, Never> {
     said.push_str(&format!(",{name}:{took:.1}", took = took_2, name = name_2));
   }
 
-  match ::core::primitive::bool::then_some(entry.notes.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match entry.notes.len() {
+    0 => {}
+    1.. => {
       said.push_str(",\"with\":{");
       let mut first = true;
 

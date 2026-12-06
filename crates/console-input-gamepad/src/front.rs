@@ -287,9 +287,9 @@ pub fn capabilities(said: &str) -> Result<Option<BTreeSet<String>>, Never> {
     .collect();
 
   Ok(
-    match ::core::primitive::bool::then_some(found.is_empty(), ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(found),
+    match found.len() {
+      0 => None,
+      1.. => Some(found),
     },
   )
 }

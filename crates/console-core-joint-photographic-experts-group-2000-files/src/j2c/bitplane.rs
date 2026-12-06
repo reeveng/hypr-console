@@ -280,9 +280,9 @@ impl CoefficientState {
   ) -> core::result::Result<crate::states::Significance, console_core_never::Never> {
     let Ok(significance) = self.significance();
     Ok(
-      match ::core::primitive::bool::then_some(significance == 1, ()) {
-        ::core::option::Option::Some(()) => crate::states::Significance::Significant,
-        ::core::option::Option::None => crate::states::Significance::Insignificant,
+      match significance {
+        1 => crate::states::Significance::Significant,
+        _ => crate::states::Significance::Insignificant,
       },
     )
   }
@@ -318,9 +318,9 @@ impl CoefficientState {
     let Ok(shift_bits) = console_core_number_conversion::wrapped::<_, u32>(HAS_ZERO_CODING_SHIFT);
     let zero_coded = u8::wrapping_shr(self.0, shift_bits) & 1;
     Ok(
-      match ::core::primitive::bool::then_some(zero_coded == 1, ()) {
-        ::core::option::Option::Some(()) => crate::states::ZeroCoding::Coded,
-        ::core::option::Option::None => crate::states::ZeroCoding::NotCoded,
+      match zero_coded {
+        1 => crate::states::ZeroCoding::Coded,
+        _ => crate::states::ZeroCoding::NotCoded,
       },
     )
   }
@@ -550,9 +550,9 @@ impl BitPlaneDecodeContext {
       }
     };
 
-    self.max_coding_passes = match ::core::primitive::bool::then_some(self.bitplanes == 0, ()) {
-      ::core::option::Option::Some(()) => 0,
-      ::core::option::Option::None => {
+    self.max_coding_passes = match self.bitplanes {
+      0 => 0,
+      _ => {
         u8::wrapping_add(1, u8::wrapping_mul(3, u8::wrapping_sub(self.bitplanes, 1)))
       }
     };

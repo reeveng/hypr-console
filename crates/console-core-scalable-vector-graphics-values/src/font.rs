@@ -231,14 +231,14 @@ impl<'a> FontShorthand<'a> {
 
     let stream_curr_byte = stream.curr_byte()?;
 
-    match ::core::primitive::bool::then_some(stream_curr_byte == b'/', ()) {
-      ::core::option::Option::Some(()) => {
+    match stream_curr_byte {
+      b'/' => {
         let Ok(()) = stream.advance(1);
         let Ok(()) = stream.skip_spaces();
         let _ = stream.parse_length()?;
         let Ok(()) = stream.skip_spaces();
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let Ok(at_end) = stream.at_end();

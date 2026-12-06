@@ -38,6 +38,7 @@
 
 use crate::Undone;
 use crate::sweeping::{Migration, Moment};
+use console_core_atomic_writes::LocalFiles;
 use console_core_never::Never;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -84,12 +85,14 @@ pub fn moment(marker: &str) -> Result<Option<Moment>, Never> {
 }
 
 pub fn already(at: &Path) -> Result<Applied, Undone> {
-  let entries = match std::fs::read_dir(at) {
+  let entries = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(at),
+  ) {
     Ok(entries) => entries,
     Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => return Ok(Applied::Never),
-        ::core::option::Option::None => return Err(Undone::Listing(at.to_path_buf(), fault)),
+      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => return Ok(Applied::Never),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Undone::Listing(at.to_path_buf(), fault)),
       }
     }
   };
@@ -122,11 +125,12 @@ pub fn marker(at: &Path, moment: Moment) -> Result<PathBuf, Never> {
 }
 
 pub fn remember(at: &Path, moment: Moment) -> Result<(), Undone> {
-  std::fs::create_dir_all(at).map_err(|fault| Undone::Holding(at.to_path_buf(), fault))?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(at))
+    .map_err(|fault| Undone::Holding(at.to_path_buf(), fault))?;
 
   let Ok(marker) = marker(at, moment);
 
-  console_core_atomic_writes::whole(&marker, b"").map_err(Undone::Marking)
+  LocalFiles::run(console_core_atomic_writes::whole(&marker, b"")).map_err(Undone::Marking)
 }
 
 pub fn attic(when: &str) -> Result<PathBuf, Never> {
@@ -241,12 +245,16 @@ mod tests {
   #[test]
   fn a_marker_directory_that_is_there_and_empty_is_a_machine_that_has_applied()
   -> Result<(), Box<dyn std::error::Error>> {
-    let at = console_core_temporary_directories::fresh("done")?;
+    let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("done"),
+    )?;
     let applied = already(&at)?;
 
     assert_eq!(applied, Applied::Before(BTreeSet::new()));
 
-    std::fs::remove_dir_all(&at)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &at,
+    ))?;
 
     Ok(())
   }

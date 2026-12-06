@@ -22,6 +22,7 @@ default = ["map"]
 map = ["dep:console-core-atomic-writes", "dep:console-core-initialization-files", "dep:console-manifest-engine"]
 
 [dependencies]
+console-program-lifetime.workspace = true
 cargo_metadata = "0.23.1"
 console-core-arguments.workspace = true
 console-core-atomic-writes = { workspace = true, optional = true }

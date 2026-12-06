@@ -24,6 +24,7 @@
 //! diagnostic rather than as a failure. That diagnostic is the answer to
 //! "does this system know this language", so it is the one asked for.
 
+use console_core_atomic_writes::{Effect, filesystem::FileSystem};
 use console_core_never::Never;
 use console_core_words::Words;
 use console_input_keymaps::{Context, DEFAULT_INCLUDE_DIR, Diagnostic, DiagnosticKind, Group};
@@ -80,29 +81,46 @@ pub enum Error {
   UnknownLayout(Layer),
 }
 
-pub fn available(rules: &str, symbols_root: &Path) -> Result<Vec<Keymap>, Error> {
+#[must_use]
+pub fn available<Dependency: FileSystem>(
+  rules: &str,
+  symbols_root: &Path,
+) -> impl Effect<Vec<Keymap>, Error, Dependency> {
+  move |files: &mut Dependency| available_with(rules, symbols_root, files)
+}
+
+fn available_with(
+  rules: &str,
+  symbols_root: &Path,
+  files: &mut impl FileSystem,
+) -> Result<Vec<Keymap>, Error> {
   let Ok(mut builder) = Context::builder();
   let Ok(()) = builder.prepend_path(symbols_root);
   let Ok(context) = builder.build();
   let mut out = Vec::new();
 
   for layer in Layer::ALL {
-    match keymap_for(&context, rules, *layer) {
+    match keymap_for(&context, rules, *layer, files) {
       Ok(keymap) => out.push(keymap),
       Err(Error::UnknownLayout(_)) => continue,
       Err(other @ Error::NoLayers) => return Err(other),
     }
   }
 
-  match ::core::primitive::bool::then_some(out.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Err(Error::NoLayers),
-    ::core::option::Option::None => {}
+  match out.len() {
+    0 => return Err(Error::NoLayers),
+    1.. => {}
   }
 
   Ok(out)
 }
 
-fn keymap_for(context: &Context, rules: &str, layer: Layer) -> Result<Keymap, Error> {
+fn keymap_for(
+  context: &Context,
+  rules: &str,
+  layer: Layer,
+  files: &mut impl FileSystem,
+) -> Result<Keymap, Error> {
   let Ok(tag) = layer.tag();
   let Ok(compiled) = compiled(
     context,
@@ -111,6 +129,7 @@ fn keymap_for(context: &Context, rules: &str, layer: Layer) -> Result<Keymap, Er
       layout: tag,
       variant: "",
     },
+    files,
   );
 
   match compiled {
@@ -119,9 +138,16 @@ fn keymap_for(context: &Context, rules: &str, layer: Layer) -> Result<Keymap, Er
   }
 }
 
-fn compiled(context: &Context, rules: &str, group: Group<'_>) -> Result<Option<String>, Never> {
+fn compiled(
+  context: &Context,
+  rules: &str,
+  group: Group<'_>,
+  files: &mut impl FileSystem,
+) -> Result<Option<String>, Never> {
   let mut diagnostics: Vec<Diagnostic> = Vec::new();
-  let Ok(keymap) = context.keymap_from_names(&mut diagnostics, rules, &[group]);
+  let Ok(keymap) = context
+    .keymap_from_names(&mut diagnostics, rules, &[group])
+    .run(files);
   let unknown = diagnostics.iter().any(|diagnostic| {
     let Ok(kind) = diagnostic.kind();
 
@@ -145,6 +171,7 @@ pub fn default_symbols_root() -> Result<std::path::PathBuf, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_atomic_writes::LocalFiles;
 
   #[test]
   fn the_latin_layer_is_us_not_english() {
@@ -192,7 +219,7 @@ mod tests {
       }
     }
 
-    let keymaps = available("evdev", &root)?;
+    let keymaps = LocalFiles::run(available("evdev", &root))?;
     let latin = keymaps
       .iter()
       .find(|keymap| keymap.layer == Layer::Latin)
@@ -239,7 +266,7 @@ mod tests {
     let Ok(mut builder) = Context::builder();
     let Ok(()) = builder.prepend_path(&root);
     let Ok(context) = builder.build();
-    let thai = keymap_for(&context, "evdev", Layer::Thai)?;
+    let thai = keymap_for(&context, "evdev", Layer::Thai, &mut LocalFiles)?;
 
     assert!(
       thai.bytes.contains("Thai_kokai"),
@@ -251,8 +278,9 @@ mod tests {
         "evdev",
         Group {
           layout: "zz",
-          variant: ""
-        }
+          variant: "",
+        },
+        &mut LocalFiles,
       ),
       Ok(None)
     );

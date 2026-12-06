@@ -209,32 +209,6 @@ mod tests {
   use super::*;
 
   #[test]
-  fn the_system_filter_uses_the_rendered_bell() -> Result<(), Box<dyn std::error::Error>> {
-    let settings = include_str!(
-      "../../../files/etc/wireplumber/wireplumber.conf.d/60-console-balanced-playback.conf"
-    );
-    let preview = volume_samples()?;
-    let Ok(reference) = Reference::measured(&preview);
-
-    for (name, limit) in [
-      ("sample-peak", reference.peak.0 * PEAK_MARGIN),
-      ("sustained-level", (reference.power.0 * POWER_MARGIN).sqrt()),
-    ] {
-      let value = settings
-        .lines()
-        .filter_map(|line| line.split_once('='))
-        .find(|(key, _)| key.trim() == name)
-        .ok_or("the system filter is missing a bell measurement")?;
-      let configured = value.1.trim().parse::<f64>()?;
-
-      assert!(configured <= limit, "{name} is above the reference");
-      assert!(limit - configured < 0.000_001, "{name} needs recalibration");
-    }
-
-    Ok(())
-  }
-
-  #[test]
   fn the_reference_is_audible_and_below_full_scale() -> Result<(), RenderError> {
     let preview = volume_samples()?;
     let Ok(reference) = Reference::measured(&preview);

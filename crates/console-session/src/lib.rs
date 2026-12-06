@@ -24,13 +24,23 @@ pub mod reaching;
 pub const DESKTOP_ENTRY: &str = "console.desktop";
 
 pub trait LoginBackend {
-  fn next_entry(&self) -> Result<String, Never>;
+  fn next_entry(&mut self) -> Result<String, Never>;
+}
+
+#[must_use]
+pub fn next_entry<Dependency: LoginBackend>() -> impl Effect<String, Never, Dependency> {
+  LoginBackend::next_entry
 }
 
 pub trait SwitchBackend {
-  fn current(&self) -> Result<Session, Never>;
+  fn current(&mut self) -> Result<Session, Never>;
 
   fn switch_command(&self, to: Session) -> Result<Vec<String>, Never>;
+}
+
+#[must_use]
+pub fn current<Dependency: SwitchBackend>() -> impl Effect<Session, Never, Dependency> {
+  SwitchBackend::current
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Words)]
@@ -120,13 +130,56 @@ pub fn startup_commands() -> Result<Vec<Vec<String>>, Never> {
   ])
 }
 
-use std::process::Command;
+use std::io;
+use std::process::{Command, ExitStatus};
 
 use console_core_external_programs::Program;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_words::Words;
-use console_response_times::Wait;
+pub use console_program_lifetime::Effect;
+use console_program_lifetime::wait_for_exit;
+use console_response_times::{LocalTiming, Wait, Waiting};
+
+pub trait SessionCommands {
+  fn start_timing(&mut self, what: &str) -> Result<Waiting, Never>;
+
+  fn wait(&mut self, command: &mut Command) -> io::Result<ExitStatus>;
+
+  fn mark(&mut self, waiting: &mut Waiting, program: &str) -> Result<(), Never>;
+
+  fn finish(&mut self, waiting: Waiting) -> Result<(), Never>;
+}
+
+pub struct LocalSessionCommands;
+
+impl LocalSessionCommands {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
+}
+
+impl SessionCommands for LocalSessionCommands {
+  fn start_timing(&mut self, what: &str) -> Result<Waiting, Never> {
+    LocalTiming::run(Waiting::on(Wait {
+      who: "session",
+      what,
+    }))
+  }
+
+  fn wait(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
+    wait_for_exit().run(command)
+  }
+
+  fn mark(&mut self, waiting: &mut Waiting, program: &str) -> Result<(), Never> {
+    LocalTiming::run(waiting.mark(program))
+  }
+
+  fn finish(&mut self, waiting: Waiting) -> Result<(), Never> {
+    let Ok(()) = LocalTiming::run(waiting.finish());
+    console_response_times::LocalJournal::run(console_response_times::flush())
+  }
+}
 
 enum CommandResult {
   Succeeded,
@@ -135,11 +188,19 @@ enum CommandResult {
 
 impl From<bool> for CommandResult {
   fn from(succeeded: bool) -> Self {
-    match bool::then_some(succeeded, ()) {
-      Some(()) => Self::Succeeded,
-      None => Self::Failed,
+    match succeeded {
+      true => Self::Succeeded,
+      false => Self::Failed,
     }
   }
+}
+
+#[must_use]
+pub fn run_each<'request, Dependency: SessionCommands>(
+  what: &'request str,
+  steps: &'request [Vec<String>],
+) -> impl Effect<(), Never, Dependency> + 'request {
+  move |commands: &mut Dependency| execute(what, steps, commands)
 }
 
 #[cfg_attr(
@@ -149,11 +210,12 @@ impl From<bool> for CommandResult {
     reason = "the list is programs: each step is a different arguments and the whole of what this does is run them in order, stopping at the first that says no"
   )
 )]
-pub fn run_each(what: &str, steps: &[Vec<String>]) -> Result<(), Never> {
-  let Ok(mut waiting) = console_response_times::Waiting::on(Wait {
-    who: "session",
-    what,
-  });
+fn execute(
+  what: &str,
+  steps: &[Vec<String>],
+  commands: &mut impl SessionCommands,
+) -> Result<(), Never> {
+  let Ok(mut waiting) = commands.start_timing(what);
 
   for arguments in steps {
     let (program, rest) = match arguments.split_first() {
@@ -165,11 +227,11 @@ pub fn run_each(what: &str, steps: &[Vec<String>]) -> Result<(), Never> {
     starting.args(rest);
     let Ok(()) = console_response_times::not_a_press(&mut starting);
 
-    match starting.status() {
+    match commands.wait(&mut starting) {
       Ok(how) => match CommandResult::from(how.success()) {
         CommandResult::Succeeded => {
           let Ok(plainly) = plainly(program);
-          let Ok(()) = waiting.mark(&plainly);
+          let Ok(()) = commands.mark(&mut waiting, &plainly);
         }
         CommandResult::Failed => {
           eprintln!("{program} said {how}");
@@ -183,10 +245,7 @@ pub fn run_each(what: &str, steps: &[Vec<String>]) -> Result<(), Never> {
     }
   }
 
-  let Ok(()) = waiting.finish();
-  let Ok(()) = console_response_times::flush();
-
-  Ok(())
+  commands.finish(waiting)
 }
 
 pub fn plainly(program: &str) -> Result<String, Never> {
@@ -196,12 +255,17 @@ pub fn plainly(program: &str) -> Result<String, Never> {
   })
 }
 
-pub fn run(now: Session, to: Session, backend: &impl SwitchBackend) -> Result<(), Never> {
-  let Ok(going) = to.going();
-  let Ok(steps) = steps(now, to, |destination| backend.switch_command(destination));
-  let Ok(()) = run_each(going, &steps);
-
-  Ok(())
+#[must_use]
+pub fn run<Dependency: SessionCommands>(
+  now: Session,
+  to: Session,
+  backend: &impl SwitchBackend,
+) -> impl Effect<(), Never, Dependency> {
+  move |commands: &mut Dependency| {
+    let Ok(going) = to.going();
+    let Ok(steps) = steps(now, to, |destination| backend.switch_command(destination));
+    run_each(going, &steps).run(commands)
+  }
 }
 
 #[cfg(test)]

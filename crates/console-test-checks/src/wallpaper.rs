@@ -6,6 +6,7 @@
 //! shows. `console-wallpaper` then paints a picture over it, which is what the
 //! device shows and what the nested desktop has nothing to show.
 //!
+use console_core_atomic_writes::LocalFiles;
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_test_stages::Error;
@@ -35,7 +36,8 @@ pub fn picture_names() -> Result<Vec<String>, Unchecked> {
   let Ok(root) = console_test_stages::root();
 
   let at = root.join("theme/sky.toml");
-  let said = console_core_atomic_writes::read_text(&at).map_err(Unchecked::Machine)?;
+  let said =
+    LocalFiles::run(console_core_atomic_writes::read_text(&at)).map_err(Unchecked::Machine)?;
   let table: console_wallpaper::choose::Set =
     toml::from_str(&said).map_err(Unchecked::Unparsed)?;
   Ok(
@@ -51,7 +53,10 @@ pub fn ground() -> Result<String, Unchecked> {
   let Ok(root) = console_test_stages::root();
 
   let at = root.join("files/etc/systemd/user/console-paper.service");
-  let said = std::fs::read_to_string(&at).map_err(Unchecked::Machine)?;
+  let said = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(&at),
+  )
+  .map_err(Unchecked::Machine)?;
   let Ok(after) = console_core_initialization_files::field(
     &said,
     console_core_initialization_files::Under("Service"),
@@ -146,9 +151,9 @@ pub fn showing_a_picture(said: &str, names: &[String]) -> Result<String, Uncheck
     .filter(|path| !path.is_empty())
     .ok_or_else(|| {
       let said_2 = said.trim();
-      let showing = match ::core::primitive::bool::then_some(said_2.is_empty(), ()) {
-        ::core::option::Option::Some(()) => "nothing",
-        ::core::option::Option::None => said_2,
+      let showing = match said_2.len() {
+        0 => "nothing",
+        1.. => said_2,
       };
 
       Unchecked::ShowingInstead(showing.to_string())
@@ -195,12 +200,12 @@ fn device(stage: &mut Device) -> CheckResult {
   for _ in 0..LOOKING {
     let Ok(here) = stage.windows_here();
 
-    match ::core::primitive::bool::then_some(here == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match here {
+      0 => {
         clear = Ready::Yes;
         break;
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let Ok(was) = stage.workspace();

@@ -14,6 +14,7 @@
 //! `crates/console-rename/src/lib.rs` argues for the rest.
 
 use console_core_arguments::{Command, Operands, Reason, ValidationError};
+use console_core_atomic_writes::LocalFiles;
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_rename::{Moved, Renaming, installed, renamed_path, stub, through, written_at};
@@ -63,7 +64,7 @@ fn main() -> ExitCode {
     }
   };
 
-  let root = match console_repository::root() {
+  let root = match console_repository::LocalFiles::run(console_repository::root()) {
     Ok(root) => root,
     Err(fault) => {
       eprintln!("console-rename: {fault}");
@@ -72,7 +73,8 @@ fn main() -> ExitCode {
     }
   };
 
-  let files: Vec<PathBuf> = match tracked(&root) {
+  let files: Vec<PathBuf> = match console_repository::tracked::LocalPrograms::run(tracked(&root))
+  {
     Ok(names) => {
       #[cfg_attr(
         dylint_lib = "explicit086_no_climbing_join",
@@ -106,9 +108,9 @@ fn main() -> ExitCode {
     println!("moved {} to {}", held.from.display(), held.to.display());
   }
 
-  match ::core::primitive::bool::then_some(sweeping.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match sweeping.len() {
+    0 => {}
+    1.. => {
       let Ok(()) = wrote(&root, &sweeping);
     }
   }
@@ -120,7 +122,9 @@ fn sweep(files: &[PathBuf], renaming: Renaming<'_>) -> Result<u32, Never> {
   let mut written: u32 = 0;
 
   for at in files {
-    let said = match std::fs::read_to_string(at) {
+    let said = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(at),
+    ) {
       Ok(said) => said,
       Err(_it_is_not_text_or_it_is_gone) => continue,
     };
@@ -132,7 +136,7 @@ fn sweep(files: &[PathBuf], renaming: Renaming<'_>) -> Result<u32, Never> {
       ::core::option::Option::None => {}
     }
 
-    match console_core_atomic_writes::whole(at, swept.as_bytes()) {
+    match LocalFiles::run(console_core_atomic_writes::whole(at, swept.as_bytes())) {
       Ok(()) => written = written.saturating_add(1),
       Err(fault) => eprintln!("console-rename: {}: {fault}", at.display()),
     }
@@ -189,7 +193,10 @@ fn git_mv(root: &Path, from: &Path, to: &Path) -> Result<Went, Never> {
 
   asking.arg("-C").arg(root).arg("mv").arg(from).arg(to);
 
-  match asking.status() {
+  match console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    &mut asking,
+  ) {
     Ok(done) => Ok(
       match ::core::primitive::bool::then_some(done.success(), ()) {
         ::core::option::Option::Some(()) => Went::Yes,
@@ -228,7 +235,7 @@ fn wrote(root: &Path, sweeping: &[String]) -> Result<(), Never> {
   let Ok(at) = written_at(root, when);
   let Ok(said) = stub(sweeping, when);
 
-  match console_core_atomic_writes::whole(&at, said.as_bytes()) {
+  match LocalFiles::run(console_core_atomic_writes::whole(&at, said.as_bytes())) {
     Ok(()) => {
       println!(
         "wrote {} -- the reason in it is yours to write, and it runs once history.rs lists it",

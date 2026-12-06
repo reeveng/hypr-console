@@ -2,31 +2,47 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
+use console_core_atomic_writes::{
+  Effect,
+  filesystem::{self, FileSystem},
+};
 use console_core_external_programs::Program;
 use console_core_initialization_files::{Key, Under, field};
 use console_core_never::Never;
 
 use crate::{entry::DesktopEntry, words};
 
-pub fn find_desktop_file(desktop: &str, roots: &[PathBuf]) -> Result<Option<PathBuf>, Never> {
+#[must_use]
+pub fn find_desktop_file<Dependency: FileSystem>(
+  desktop: &str,
+  roots: &[PathBuf],
+) -> impl Effect<Option<PathBuf>, Never, Dependency> {
+  move |files: &mut Dependency| find_in(desktop, roots, files)
+}
+
+fn find_in(
+  desktop: &str,
+  roots: &[PathBuf],
+  files: &mut impl FileSystem,
+) -> Result<Option<PathBuf>, Never> {
   let name = Path::new(desktop);
   let filename = match name.file_name().filter(|part| *part == name.as_os_str()) {
     Some(filename) => DesktopFile(filename),
     None => return Ok(None),
   };
 
-  Ok(
-    roots
-      .iter()
-      .map(|root| root.join(&filename))
-      .find(|candidate| {
-        candidate
-          .metadata()
-          .is_ok_and(|metadata| metadata.is_file())
-      }),
-  )
+  for candidate in roots.iter().map(|root| root.join(&filename)) {
+    match filesystem::metadata(&candidate).run(files) {
+      Ok(metadata) => match metadata.is_file().then_some(()) {
+        Some(()) => return Ok(Some(candidate)),
+        None => {}
+      },
+      Err(_candidate_unavailable) => continue,
+    }
+  }
+
+  Ok(None)
 }
 
 struct DesktopFile<'a>(&'a std::ffi::OsStr);
@@ -37,13 +53,19 @@ impl AsRef<Path> for DesktopFile<'_> {
   }
 }
 
-pub fn entry(at: &Path) -> Result<Command, Never> {
-  console_gio::launch(at)
+#[must_use]
+pub fn action<Dependency: FileSystem>(
+  at: &Path,
+  names: &[&str],
+) -> impl Effect<Option<Vec<String>>, std::io::Error, Dependency> {
+  move |files: &mut Dependency| {
+    let said = filesystem::read_text(at).run(files)?;
+    action_record(&said, names)
+  }
 }
 
-pub fn action(at: &Path, names: &[&str]) -> std::io::Result<Option<Vec<String>>> {
-  let said = std::fs::read_to_string(at)?;
-  let Ok(actions) = field(&said, Under("Desktop Entry"), Key("Actions"));
+fn action_record(said: &str, names: &[&str]) -> std::io::Result<Option<Vec<String>>> {
+  let Ok(actions) = field(said, Under("Desktop Entry"), Key("Actions"));
   let wanted: BTreeSet<String> = names.iter().map(|name| name.to_ascii_lowercase()).collect();
   let selected = actions
     .into_iter()
@@ -55,7 +77,7 @@ pub fn action(at: &Path, names: &[&str]) -> std::io::Result<Option<Vec<String>>>
   };
 
   let group = format!("Desktop Action {id}");
-  let Ok(exec) = field(&said, Under(&group), Key("Exec"));
+  let Ok(exec) = field(said, Under(&group), Key("Exec"));
   let command = exec.ok_or_else(|| {
     std::io::Error::new(
       std::io::ErrorKind::InvalidData,
@@ -74,9 +96,20 @@ pub fn action(at: &Path, names: &[&str]) -> std::io::Result<Option<Vec<String>>>
   Ok(Some(arguments))
 }
 
-pub fn for_file(at: &Path, path: &str) -> std::io::Result<Vec<String>> {
-  let said = std::fs::read_to_string(at)?;
-  let Ok(entry) = DesktopEntry::read(&said);
+#[must_use]
+pub fn for_file<Dependency: FileSystem>(
+  at: &Path,
+  path: &str,
+) -> impl Effect<Vec<String>, std::io::Error, Dependency> {
+  move |files: &mut Dependency| {
+    let said = filesystem::read_text(at).run(files)?;
+    let Ok(entry) = DesktopEntry::read(&said);
+
+    file_command(entry, path)
+  }
+}
+
+fn file_command(entry: DesktopEntry<'_>, path: &str) -> std::io::Result<Vec<String>> {
   let command = entry
     .command
     .filter(|command| !command.is_empty())

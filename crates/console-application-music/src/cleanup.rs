@@ -4,9 +4,13 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 
+use console_core_atomic_writes::LocalFiles;
 use console_core_never::Never;
 use console_music_service::library::{DiskPresence, disk_presence};
-use console_music_service::{loudness, selection::Selection};
+use console_music_service::{
+  loudness::{self, LocalLoudness},
+  selection::Selection,
+};
 
 use crate::{album_art, albums, looking::Song, review, suggestions};
 
@@ -87,10 +91,10 @@ impl<'a> Reconciliation<'a> {
       .filter_map(file_id)
       .collect();
 
-    review::forget(cache, &keys)?;
-    suggestions::forget(cache, &keys)?;
+    LocalFiles::run(review::forget(cache, &keys))?;
+    suggestions::LocalMetadata::run(suggestions::forget(cache, &keys))?;
     Selection::forget(&paths)?;
-    loudness::prune_old_revisions(&removed, &retained)
+    LocalLoudness::run(loudness::prune_old_revisions(&removed, &retained))
   }
 
   pub fn remove_covers(&self, previous: &[Song], songs: &[Song]) -> io::Result<()> {
@@ -144,14 +148,16 @@ fn presence(song: &Song) -> Result<DiskPresence, Never> {
     None => return Ok(DiskPresence::Retain),
   };
 
-  Ok(match disk_presence(&song.path, file.device) {
-    Ok(known) => known,
-    Err(fault) => {
-      console_core_logging::debug!(
-        "could not verify {} for library cleanup: {fault}",
-        song.path.display()
-      );
-      DiskPresence::Retain
-    }
-  })
+  Ok(
+    match LocalFiles::run(disk_presence(&song.path, file.device)) {
+      Ok(known) => known,
+      Err(fault) => {
+        console_core_logging::debug!(
+          "could not verify {} for library cleanup: {fault}",
+          song.path.display()
+        );
+        DiskPresence::Retain
+      }
+    },
+  )
 }

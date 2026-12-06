@@ -21,6 +21,7 @@
 
 use std::{cmp::Ordering, io};
 
+use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_bytes::endian;
 use console_core_iteration::Endless;
 use console_core_never::Never;
@@ -60,9 +61,9 @@ pub enum Seeking {
 
 impl From<bool> for Seeking {
   fn from(seekable: bool) -> Self {
-    match bool::then_some(seekable, ()) {
-      Some(()) => Self::Anywhere,
-      None => Self::ForwardOnly,
+    match seekable {
+      true => Self::Anywhere,
+      false => Self::ForwardOnly,
     }
   }
 }
@@ -129,14 +130,7 @@ impl<R: io::Read> io::Read for ReadOnlySource<R> {
       reason = "this adapter forwards to the reader supplied by the caller, which owns any I/O deadline"
     )
   )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    allow(
-      explicit051_no_machine_width,
-      reason = "std::io::Read requires a usize byte count, and this hands on the inner reader's own"
-    )
-  )]
-  fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+  fn read(&mut self, buf: &mut [u8]) -> io::Result<NativeSize> {
     self.inner.read(buf)
   }
 }

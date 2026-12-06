@@ -56,10 +56,13 @@
 //! changing already says. A check that writes the file over ssh is heard the
 //! same way, with nothing to send.
 
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::filesystem::{FileSystem, create_folders, read_text};
 use console_core_never::Never;
+use console_core_places::Locations;
+
+use crate::saying::{Effect, NotificationServices};
 
 pub const WHERE: &str = "CONSOLE_UPDATING_PATH";
 
@@ -70,25 +73,13 @@ pub fn under(told: Option<&str>) -> Result<PathBuf, Never> {
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "CONSOLE_UPDATING_PATH belongs to this crate, and the const beside it is the only spelling of the name"
-  )
-)]
-pub fn at() -> Result<PathBuf, Never> {
-  let told = match std::env::var(WHERE) {
-    Ok(said) => Some(said),
-    Err(std::env::VarError::NotPresent) => None,
-    Err(fault) => {
-      eprintln!("console: {WHERE}: {fault}");
+#[must_use]
+pub fn at<LocationService: Locations>() -> impl Effect<PathBuf, Never, LocationService> {
+  |locations: &mut LocationService| {
+    let Ok(told) = locations.variable_text(WHERE);
 
-      None
-    }
-  };
-
-  under(told.as_deref())
+    under(told.as_deref())
+  }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,63 +124,76 @@ pub fn parse(held: &str) -> Result<Option<Progress>, Never> {
   )
 }
 
-pub fn wrote(progress: &Progress) -> Result<(), Never> {
-  let Ok(at) = at();
+#[must_use]
+pub fn wrote<Dependency>(progress: &Progress) -> impl Effect<(), Never, Dependency>
+where
+  Dependency: NotificationServices,
+  Dependency::Files: FileSystem,
+{
+  move |services: &mut Dependency| {
+    let Ok(at) = at().run(services.locations());
 
-  let holding = match at.parent() {
-    Some(holding) => holding,
-    None => return Ok(()),
-  };
+    let holding = match at.parent() {
+      Some(holding) => holding,
+      None => return Ok(()),
+    };
 
-  match std::fs::create_dir_all(holding) {
-    Ok(()) => {}
-    Err(fault) => {
-      eprintln!(
-        "console: {}: keeping how progress along an apply is: {fault}",
-        holding.display()
-      );
+    match create_folders(holding).run(services.files()) {
+      Ok(()) => {}
+      Err(fault) => {
+        console_core_logging::warn!(
+          "{}: keeping how progress along an apply is: {fault}",
+          holding.display()
+        );
 
-      return Ok(());
+        return Ok(());
+      }
     }
-  }
 
-  let Ok(written) = serialize(progress);
+    let Ok(written) = serialize(progress);
 
-  match console_core_atomic_writes::whole(&at, written.as_bytes()) {
-    Ok(()) => {}
-    Err(fault) => {
-      eprintln!(
-        "console: {}: writing how progress along an apply is: {fault}",
+    match console_core_atomic_writes::whole(&at, written.as_bytes()).run(services.files()) {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::warn!(
+        "{}: writing how progress along an apply is: {fault}",
         at.display()
-      );
-
-      return Ok(());
+      ),
     }
-  }
 
-  Ok(())
+    Ok(())
+  }
 }
 
-pub fn clear() -> Result<(), Never> {
-  let Ok(at) = at();
+#[must_use]
+pub fn clear<Services: NotificationServices>() -> impl Effect<(), Never, Services> {
+  |services: &mut Services| {
+    let Ok(at) = at().run(services.locations());
 
-  match console_core_atomic_writes::gone(&at) {
-    Ok(()) => {}
-    Err(fault) => console_core_logging::warn!("console: clearing update progress: {fault}"),
+    match console_core_atomic_writes::gone(&at).run(services.files()) {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::warn!("console: clearing update progress: {fault}"),
+    }
+
+    Ok(())
   }
-
-  Ok(())
 }
 
-pub fn progress() -> Result<Option<Progress>, Never> {
-  let Ok(at) = at();
+#[must_use]
+pub fn progress<Dependency>() -> impl Effect<Option<Progress>, Never, Dependency>
+where
+  Dependency: NotificationServices,
+  Dependency::Files: FileSystem,
+{
+  |services: &mut Dependency| {
+    let Ok(at) = at().run(services.locations());
 
-  let said = match std::fs::read_to_string(at) {
-    Ok(said) => said,
-    Err(_unreadable) => return Ok(None),
-  };
+    let said = match read_text(&at).run(services.files()) {
+      Ok(said) => said,
+      Err(_unreadable) => return Ok(None),
+    };
 
-  parse(&said)
+    parse(&said)
+  }
 }
 
 #[cfg(test)]

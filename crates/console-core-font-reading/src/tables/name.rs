@@ -2,7 +2,7 @@
 //!
 //! [`NameString::as_bytes`] returns the name in its original encoding.
 
-include!("../../generated/generated_name.rs");
+include!("../../../../generated/console-core-font-reading/generated_name.rs");
 
 pub use font_types::NameId;
 

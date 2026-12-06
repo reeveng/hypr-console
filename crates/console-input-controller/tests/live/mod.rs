@@ -14,6 +14,7 @@
 //! grabbed the moment it appears, and a grabbed device delivers to the one that
 //! grabbed it and to nothing else.
 
+use console_core_atomic_writes::LocalFiles;
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::io::{BufRead, BufReader, Write};
@@ -31,6 +32,7 @@ use console_input_gamepad::go::LegionGo;
 use console_input_gamepad::router::every_profile;
 use console_input_gamepad::uinput::Uinput;
 use console_operating_system_linux::input::Device;
+use console_operating_system_linux::input::{LocalInput, run_shared};
 use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
 use console_waiting::clock::TestClock;
 use console_waiting::{Outcome, Ready, Schedule, until, until_handed, until_some};
@@ -73,7 +75,7 @@ fn root() -> Result<PathBuf, Never> {
 }
 
 fn every_device() -> Result<BTreeSet<PathBuf>, Never> {
-  let Ok(every) = Device::every();
+  let Ok(every) = LocalInput::run(Device::every());
 
   Ok(every.into_iter().map(|device| device.path).collect())
 }
@@ -81,8 +83,8 @@ fn every_device() -> Result<BTreeSet<PathBuf>, Never> {
 fn wait_for(name: &str, since: &BTreeSet<PathBuf>) -> Result<Option<Device>, Never> {
   let Ok(patience) = Schedule::of(PATIENCE);
 
-  until_some(patience, || {
-    let Ok(every) = Device::every();
+  console_waiting::clock::LiveClock::run(until_some(patience, || {
+    let Ok(every) = LocalInput::run(Device::every());
 
     Ok(
       every
@@ -90,7 +92,7 @@ fn wait_for(name: &str, since: &BTreeSet<PathBuf>) -> Result<Option<Device>, Nev
         .filter(|device| !since.contains(&device.path))
         .find(|device| device.name.as_deref() == Some(name)),
     )
-  })
+  }))
 }
 
 #[cfg_attr(
@@ -103,14 +105,14 @@ fn wait_for(name: &str, since: &BTreeSet<PathBuf>) -> Result<Option<Device>, Nev
 fn instead_of_the_desktop(here: &Path) -> Result<PathBuf, Failure> {
   let bin = here.join("bin");
 
-  std::fs::create_dir_all(&bin)?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(&bin))?;
   let recorder = bin.join("recorder");
 
-  console_core_atomic_writes::whole_with_permissions(
+  LocalFiles::run(console_core_atomic_writes::whole_with_permissions(
     &recorder,
     RECORDER.as_bytes(),
     std::fs::Permissions::from_mode(0o755),
-  )?;
+  ))?;
 
   for name in INSTEAD {
     std::os::unix::fs::symlink(&recorder, bin.join(name))?;
@@ -160,8 +162,10 @@ fn a_compositor_that_writes_down(here: &Path) -> Result<Recording, Failure> {
   let socket = instance.join(console_compositor::socket::Socket::Requests);
   let at = here.join("dispatches");
 
-  std::fs::create_dir_all(&instance)?;
-  console_core_atomic_writes::whole(&at, b"")?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    &instance,
+  ))?;
+  LocalFiles::run(console_core_atomic_writes::whole(&at, b""))?;
   #[cfg_attr(
     dylint_lib = "explicit040_no_torn_write",
     expect(
@@ -240,12 +244,14 @@ pub struct Running {
 impl Running {
   pub fn new() -> Result<Self, Failure> {
     let Ok(root) = root();
-    let here = console_core_temporary_directories::private("controller-live")?;
+    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("controller-live"),
+    )?;
     let ran_at = here.join("ran");
     let said_at = here.join("stderr");
 
-    console_core_atomic_writes::whole(&ran_at, b"")?;
-    console_core_atomic_writes::whole(&said_at, b"")?;
+    LocalFiles::run(console_core_atomic_writes::whole(&ran_at, b""))?;
+    LocalFiles::run(console_core_atomic_writes::whole(&said_at, b""))?;
     #[cfg_attr(
       dylint_lib = "explicit040_no_torn_write",
       expect(
@@ -259,7 +265,7 @@ impl Running {
     let uinput = Uinput::of(&seen)?;
     let Ok(devices) = Devices::new(world, uinput);
     let Ok(paths) = devices.paths();
-    let profiles = every_profile(&root)?;
+    let profiles = console_input_gamepad::profile::LocalFiles::run(every_profile(&root))?;
     let go = LegionGo::new(
       profiles,
       devices,
@@ -280,7 +286,8 @@ impl Running {
     let pad = path_for(&paths, "pad")?;
     let keys = path_for(&paths, "keyboard")?;
     let touchpad = path_for(&paths, "touchpad")?;
-    let process = alongside(
+    let process = console_operating_system_linux::Effect::run(
+      alongside(),
       Command::new(env!("CARGO_BIN_EXE_controller-desktop"))
         .env("PATH", format!("{}:{path}", instead.display()))
         .env("CONSOLE_RAN", &ran_at)
@@ -294,7 +301,7 @@ impl Running {
     let Ok(out) = wait_for(PUBLISHED, &was);
 
     match &out {
-      Some(published) => published.grab()?,
+      Some(published) => run_shared(Device::grab(), published)?,
       None => {}
     }
 
@@ -315,7 +322,7 @@ impl Running {
   fn reading(&self) -> Result<Outcome, Never> {
     let Ok(patience) = Schedule::of(PATIENCE);
 
-    until(patience, || {
+    console_waiting::clock::LiveClock::run(until(patience, || {
       let Ok(said) = self.said();
 
       Ok(
@@ -329,21 +336,24 @@ impl Running {
           ::core::option::Option::None => Ready::NotYet,
         },
       )
-    })
+    }))
   }
 
   pub fn ran(&self) -> Result<Vec<Vec<String>>, Failure> {
     let Ok(patience) = Schedule::of(PATIENCE);
-    let Ok(_) = until(patience, || {
-      let answered = [&self.ran_at, &self.asked.at]
-        .into_iter()
-        .any(|at| std::fs::read_to_string(at).is_ok_and(|held| held.contains('\n')));
+    let Ok(_) = console_waiting::clock::LiveClock::run(until(patience, || {
+      let answered = [&self.ran_at, &self.asked.at].into_iter().any(|at| {
+        console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::read_text(at),
+        )
+        .is_ok_and(|held| held.contains('\n'))
+      });
 
       Ok(match ::core::primitive::bool::then_some(answered, ()) {
         ::core::option::Option::Some(()) => Ready::Yes,
         ::core::option::Option::None => Ready::NotYet,
       })
-    });
+    }));
 
     self.commands()
   }
@@ -354,26 +364,23 @@ impl Running {
       None => return Ok(Vec::new()),
     };
 
-    out.nonblocking()?;
+    run_shared(Device::nonblocking(), out)?;
     let mut every: Vec<InputEvent> = Vec::new();
     let mut failure = None;
     let Ok(window) = Schedule::asking_every(duration, Duration::from_millis(10));
-    let Ok(_) = until_handed(
+    let Ok(_) = console_waiting::clock::LiveClock::run(until_handed(
       window,
       &mut (out, &mut every, &mut failure),
       |(out_2, every_2, fault_slot)| {
-        match out_2.read_events() {
+        match console_operating_system_linux::Effect::run(Device::read_events(), out_2) {
           Ok(arrived) => every_2.extend(
             arrived
               .into_iter()
               .filter(|event| event.kind != EventType::SYNCHRONIZATION),
           ),
-          Err(fault) => match ::core::primitive::bool::then_some(
-            fault.kind() == std::io::ErrorKind::WouldBlock,
-            (),
-          ) {
-            ::core::option::Option::Some(()) => return Ok(Ready::NotYet),
-            ::core::option::Option::None => {
+          Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::WouldBlock) {
+            ::core::cmp::Ordering::Equal => return Ok(Ready::NotYet),
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
               **fault_slot = Some(fault);
 
               return Ok(Ready::Yes);
@@ -383,7 +390,7 @@ impl Running {
 
         Ok(Ready::NotYet)
       },
-    );
+    ));
 
     match failure {
       Some(fault) => Err(Failure::from(fault)),
@@ -407,8 +414,12 @@ impl Running {
   }
 
   pub fn commands(&self) -> Result<Vec<Vec<String>>, Failure> {
-    let recorded = std::fs::read_to_string(&self.ran_at)?;
-    let asked = std::fs::read_to_string(&self.asked.at)?;
+    let recorded = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&self.ran_at),
+    )?;
+    let asked = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&self.asked.at),
+    )?;
 
     Ok(
       recorded
@@ -437,17 +448,21 @@ impl Running {
   }
 
   pub fn said(&self) -> Result<String, Never> {
-    Ok(match std::fs::read_to_string(&self.said_at) {
-      Ok(said) => said,
-      Err(_diagnostic_is_unreadable) => String::new(),
-    })
+    Ok(
+      match console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::read_text(&self.said_at),
+      ) {
+        Ok(said) => said,
+        Err(_diagnostic_is_unreadable) => String::new(),
+      },
+    )
   }
 }
 
 impl Drop for Running {
   fn drop(&mut self) {
     match self.out.as_mut() {
-      Some(out) => match out.ungrab() {
+      Some(out) => match run_shared(Device::ungrab(), out) {
         Ok(()) => {}
         Err(fault) => eprintln!("the test output device could not be ungrabbed: {fault}"),
       },
@@ -458,15 +473,21 @@ impl Drop for Running {
     let Ok(()) = self.go.close();
     let Ok(()) = self.asked.stop();
 
-    match std::fs::remove_dir_all(&self.here) {
+    match LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &self.here,
+    )) {
       Ok(()) => {}
       Err(fault) => eprintln!("could not remove the controller test directory: {fault}"),
     }
   }
 }
 
+#[cfg(test)]
 pub fn required() -> Result<Running, Failure> {
-  let _ = std::fs::metadata("/etc/console-test-vm").map_err(|fault| {
+  let _ = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata("/etc/console-test-vm"),
+  )
+  .map_err(|fault| {
     std::io::Error::new(
       fault.kind(),
       "virtual input requires a test VM. Run just test e2e-live",

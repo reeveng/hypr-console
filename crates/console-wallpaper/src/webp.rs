@@ -74,11 +74,11 @@ pub fn image_of(single: &[u8]) -> Result<&[u8], Unpainted> {
     let Ok(whole) = index(size.saturating_add(size & 1).saturating_add(8));
 
     Ok(
-      match ::core::primitive::bool::then_some(tag == b"VP8 " || tag == b"VP8L", ()) {
-        ::core::option::Option::Some(()) => {
+      match tag {
+        b"VP8 " | b"VP8L" => {
           Step::Halt(rest_2.get(..whole).ok_or(Unpainted::CutShort))
         }
-        ::core::option::Option::None => match rest_2.get(whole..) {
+        _other_tag => match rest_2.get(whole..) {
           Some(rest_3) => Step::Again(rest_3),
           None => Step::Halt(Err(Unpainted::NoPicture)),
         },

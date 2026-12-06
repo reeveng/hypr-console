@@ -1,4 +1,6 @@
-use std::collections::BTreeMap;
+use alloc::vec::Vec;
+
+use alloc::collections::BTreeMap;
 
 use console_core_geometry::Point;
 use console_core_never::Never;

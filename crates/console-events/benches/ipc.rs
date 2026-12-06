@@ -6,7 +6,7 @@ mod hyprwire;
 mod timing;
 
 use std::hint::black_box;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -140,7 +140,7 @@ fn timed<State>(
 
 fn console_point(criterion: &mut Criterion, binary: &Path) -> Result<(), Never> {
   criterion.bench_function("point/console/cold_ping", |bench| {
-    let Ok(fixture) = checked(Fixture::start(binary));
+    let Ok(fixture) = checked(Fixture::start(binary, "ipc"));
     let Ok(before) = resource(&fixture.process);
     let Ok(()) = timed(bench, &fixture.socket, |at| {
       let mut peer = client(at)?;
@@ -150,7 +150,7 @@ fn console_point(criterion: &mut Criterion, binary: &Path) -> Result<(), Never> 
     let Ok(()) = report_resources(&fixture.process, before);
   });
   criterion.bench_function("point/console/warm_ping", |bench| {
-    let Ok(fixture) = checked(Fixture::start(binary));
+    let Ok(fixture) = checked(Fixture::start(binary, "ipc"));
     let Ok(mut peer) = checked(client(&fixture.socket));
     let Ok(()) = checked(ping(&mut peer));
     let Ok(before) = resource(&fixture.process);
@@ -162,11 +162,14 @@ fn console_point(criterion: &mut Criterion, binary: &Path) -> Result<(), Never> 
 }
 
 fn client(at: &Path) -> Result<Client, Failure> {
-  Client::at(at, Trace::Quiet).map_err(Failure::from)
+  console_events::ipc::LocalEvents::run(Client::at(at, Trace::Quiet)).map_err(Failure::from)
 }
 
 fn ping(peer: &mut Client) -> Result<(), Failure> {
-  let replied = peer.call(Request::Ping, TIMEOUT)?;
+  let replied = console_events::ipc::Effect::run(
+    console_events::ipc::Client::call(Request::Ping, TIMEOUT),
+    peer,
+  )?;
 
   match replied {
     Reply::Pong => Ok(()),
@@ -187,7 +190,7 @@ fn reference_point(criterion: &mut Criterion) -> Result<(), Never> {
     ("point/hyprwire/warm_ping", hyprwire::Mode::Warm),
   ] {
     criterion.bench_function(name, |bench| {
-      let Ok(runtime) = checked(Runtime::new());
+      let Ok(runtime) = checked(Runtime::named("ipc"));
       let Ok(directory) = runtime.directory();
       let Ok(binary) = checked(hyprwire::build(directory));
       let at = directory.join("reference.sock");
@@ -224,12 +227,26 @@ fn legacy(at: &Path) -> Result<BufReader<UnixStream>, Failure> {
 }
 
 fn expected(peer: &mut BufReader<UnixStream>, event: &str) -> Result<(), Failure> {
-  let mut line = String::new();
-  peer.read_line(&mut line)?;
+  let Ok(mut frame) = console_core_bounded_reads::Line::new(
+    64_000,
+    console_core_bounded_reads::LineEnding::Required,
+  );
+  let words = console_core_bounded_reads::Effect::run(frame.read(), peer)?;
+  let bytes = words.ok_or(io::Error::from(io::ErrorKind::UnexpectedEof))?;
+  let line = std::str::from_utf8(bytes)?;
+  let payload = match event.strip_suffix('\n') {
+    Some(content) => content,
+    None => event,
+  };
+  let actual = line
+    .strip_prefix("publish compositor ")
+    .ok_or_else(|| Failure::from(format!("expected {event:?}, got {line:?}")))?;
 
-  match (line.strip_prefix("publish compositor ") == Some(event)).then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(Failure::from(format!("expected {event:?}, got {line:?}"))),
+  match actual.cmp(payload) {
+    std::cmp::Ordering::Equal => Ok(()),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+      Err(Failure::from(format!("expected {event:?}, got {line:?}")))
+    }
   }
 }
 
@@ -243,7 +260,7 @@ struct Burst {
 
 impl Burst {
   fn open(binary: &Path) -> Result<Self, Failure> {
-    let fixture = Fixture::start(binary)?;
+    let fixture = Fixture::start(binary, "ipc")?;
     let mut peers = (0..LISTENERS)
       .map(|_listener| legacy(&fixture.socket))
       .collect::<Result<Vec<_>, _>>()?;
@@ -311,7 +328,7 @@ struct Connection {
 
 impl Connection {
   fn open(binary: &Path, mode: Recovery) -> Result<Self, Failure> {
-    let fixture = Fixture::start(binary)?;
+    let fixture = Fixture::start(binary, "ipc")?;
     let (upstream, feed) = match mode {
       Recovery::Snapshot => {
         let (client, upstream, generation) = fixture.watch()?;
@@ -351,7 +368,10 @@ impl Connection {
         generation,
       } => {
         let deadline = began.checked_add(TIMEOUT).ok_or("clock overflow")?;
-        let stale = client.next_workspace(Some(deadline))?;
+        let stale = console_events::ipc::Effect::run(
+          console_events::ipc::Client::next_workspace(Some(deadline)),
+          &mut client,
+        )?;
 
         match stale {
           Workspace::Stale => {}
@@ -365,8 +385,9 @@ impl Connection {
         let mut connected = fixture.source()?;
         connected.write_all(b"workspacev2>>2,2\n")?;
         expected(&mut peer, "workspacev2>>2,2\n")?;
-        let (snapshot, _timing) =
-          workspace_snapshot::capture_at(&fixture.requests, QueryPlan::Separate)?;
+        let (snapshot, _timing) = console_compositor::LocalCompositor::run(
+          workspace_snapshot::capture_at(&fixture.requests, QueryPlan::Separate),
+        )?;
         black_box(snapshot);
       }
     }
@@ -422,23 +443,33 @@ fn live_workspace(criterion: &mut Criterion) -> Result<(), Never> {
     ("workspace/live_batched_queries", QueryPlan::Batch),
   ] {
     criterion.bench_function(name, |bench| {
-      let Ok(at) = checked(socket::socket(Socket::Requests).map_err(Failure::from));
+      let Ok(at) = checked(
+        console_compositor::LocalCompositor::run(socket::socket(Socket::Requests))
+          .map_err(Failure::from),
+      );
       bench.iter(|| {
-        let Ok((snapshot, _timing)) =
-          checked(workspace_snapshot::capture_at(&at, mode).map_err(Failure::from));
+        let Ok((snapshot, _timing)) = checked(
+          console_compositor::LocalCompositor::run(workspace_snapshot::capture_at(&at, mode))
+            .map_err(Failure::from),
+        );
         black_box(snapshot);
       });
     });
 
     for (kind, decode) in [("socket", Component::Socket), ("decode", Component::Decode)] {
       criterion.bench_function(&format!("{name}_{kind}"), |bench| {
-        let Ok(at) = checked(socket::socket(Socket::Requests).map_err(Failure::from));
+        let Ok(at) = checked(
+          console_compositor::LocalCompositor::run(socket::socket(Socket::Requests))
+            .map_err(Failure::from),
+        );
         bench.iter_custom(|count| {
           let mut elapsed = Duration::ZERO;
 
           for _sample in 0..count {
-            let Ok((_snapshot, timing)) =
-              checked(workspace_snapshot::capture_at(&at, mode).map_err(Failure::from));
+            let Ok((_snapshot, timing)) = checked(
+              console_compositor::LocalCompositor::run(workspace_snapshot::capture_at(&at, mode))
+                .map_err(Failure::from),
+            );
             let measured = match decode {
               Component::Socket => timing.socket,
               Component::Decode => timing.decode,
@@ -453,7 +484,9 @@ fn live_workspace(criterion: &mut Criterion) -> Result<(), Never> {
   }
 
   criterion.bench_function("workspace/live_shared_snapshot", |bench| {
-    let Ok(peer) = checked(Client::session(Trace::Quiet).map_err(Failure::from));
+    let Ok(peer) = checked(
+      console_events::ipc::LocalEvents::run(Client::session(Trace::Quiet)).map_err(Failure::from),
+    );
     let Ok(()) = timed(bench, peer, |client| {
       let snapshot = cached(client)?;
       black_box(snapshot);
@@ -471,11 +504,14 @@ enum Component {
 }
 
 fn cached(peer: &mut Client) -> Result<Snapshot, Failure> {
-  let reply = peer.call(
-    Request::GetWorkspace {
-      max_age_ms: u32::MAX,
-    },
-    TIMEOUT,
+  let reply = console_events::ipc::Effect::run(
+    console_events::ipc::Client::call(
+      Request::GetWorkspace {
+        max_age_ms: u32::MAX,
+      },
+      TIMEOUT,
+    ),
+    peer,
   )?;
 
   match reply {
@@ -535,7 +571,9 @@ fn framing(criterion: &mut Criterion) -> Result<(), Never> {
         (frame, BufReader::with_capacity(256, bytes.as_slice()))
       },
       |(frame, input)| {
-        let Ok(read) = checked(frame.read(input).map_err(Failure::from));
+        let Ok(read) = checked(
+          console_core_bounded_reads::Effect::run(frame.read(), input).map_err(Failure::from),
+        );
 
         black_box(read);
       },
@@ -589,7 +627,9 @@ fn resource(process: &Process) -> Result<Resource, Never> {
 }
 
 fn read_counter(file: &Path, field: &str) -> Result<Option<u64>, Never> {
-  let text = match std::fs::read_to_string(file) {
+  let text = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(file),
+    ) {
     Ok(text) => text,
     Err(_proc_counter_unavailable) => return Ok(None),
   };

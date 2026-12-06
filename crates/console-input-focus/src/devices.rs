@@ -14,6 +14,7 @@ use console_core_words::Words;
 use console_input_event_devices::{AbsoluteAxisCode, InputEvent};
 use console_input_gamepad::finding::{self, DeviceInfo};
 use console_operating_system_linux::input::Device;
+use console_operating_system_linux::input::{LocalInput, run_shared};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Words)]
 pub enum DeviceKind {
@@ -85,16 +86,16 @@ enum Selection {
 
 impl From<bool> for Selection {
   fn from(found: bool) -> Self {
-    match bool::then_some(found, ()) {
-      Some(()) => Self::Found,
-      None => Self::Absent,
+    match found {
+      true => Self::Found,
+      false => Self::Absent,
     }
   }
 }
 
 impl Claim {
   pub fn of(wanted: &[DeviceKind]) -> Result<Claim, ClaimError> {
-    let Ok(every) = Device::every();
+    let Ok(every) = LocalInput::run(Device::every());
     let seen: Vec<(String, Device)> = every
       .into_iter()
       .map(|device| (device.path.display().to_string(), device))
@@ -158,7 +159,7 @@ impl Claim {
     let mut spans = Spans::new();
 
     for taken in self.held.iter().filter(|taken| taken.which == which) {
-      let told = match taken.device.absolute() {
+      let told = match run_shared(Device::absolute(), &taken.device) {
         Ok(told) => told,
         Err(fault) => {
           return Err(ClaimError::Failed {
@@ -184,16 +185,14 @@ impl Claim {
     let mut lost: Vec<String> = Vec::new();
 
     for taken in &mut self.held {
-      match taken.device.read_events() {
+      match console_operating_system_linux::Effect::run(Device::read_events(), &mut taken.device)
+      {
         Ok(arrived) => heard
           .events
           .extend(arrived.into_iter().map(|event| (taken.which, event))),
-        Err(fault) => match ::core::primitive::bool::then_some(
-          fault.kind() == std::io::ErrorKind::WouldBlock,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => {
+        Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::WouldBlock) {
+          ::core::cmp::Ordering::Equal => {}
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
             heard.unplugged.push(taken.which);
             lost.push(taken.path.clone());
           }
@@ -224,7 +223,7 @@ impl Drop for Claim {
           reason = "drop cannot report a failed ungrab; the owned device descriptor is closed immediately afterward"
         )
       )]
-      let _ = taken.device.ungrab();
+      let _ = run_shared(Device::ungrab(), &taken.device);
     }
   }
 }
@@ -236,7 +235,7 @@ pub struct Received {
 }
 
 fn take(path: String, which: DeviceKind, device: Device) -> Result<Claimed, ClaimError> {
-  match device.nonblocking() {
+  match run_shared(Device::nonblocking(), &device) {
     Ok(()) => {}
     Err(fault) => {
       return Err(ClaimError::Failed {
@@ -246,7 +245,7 @@ fn take(path: String, which: DeviceKind, device: Device) -> Result<Claimed, Clai
     }
   }
 
-  match device.grab() {
+  match run_shared(Device::grab(), &device) {
     Ok(()) => Ok(Claimed {
       path,
       which,

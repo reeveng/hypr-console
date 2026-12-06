@@ -66,7 +66,7 @@ fn read_optional(at: &Path, limit: u32) -> io::Result<Option<String>> {
     }
   }
 
-  let text = console_core_bounded_reads::text(file, limit)?;
+  let text = console_core_bounded_reads::run(file, console_core_bounded_reads::text(limit))?;
 
   Ok(Some(text))
 }

@@ -8,9 +8,9 @@ pub enum Validation {
 
 impl From<bool> for Validation {
   fn from(pedantic: bool) -> Self {
-    match ::core::primitive::bool::then_some(pedantic, ()) {
-      ::core::option::Option::Some(()) => Self::Pedantic,
-      ::core::option::Option::None => Self::Compatible,
+    match pedantic {
+      true => Self::Pedantic,
+      false => Self::Compatible,
     }
   }
 }

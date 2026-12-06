@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use console_core_subtitle_files::{Cue, Seconds, Written, read, said, showing};
 
 #[cfg_attr(
@@ -142,17 +140,8 @@ fn what_shows_is_every_line_due_at_that_moment_and_nothing_after_its_end() {
 
 #[test]
 fn the_ending_says_how_it_is_written() {
-  assert_eq!(
-    Written::of(Path::new("/x/film.en.SRT")),
-    Ok(Some(Written::SubRip))
-  );
-  assert_eq!(
-    Written::of(Path::new("/x/film.vtt")),
-    Ok(Some(Written::WebVtt))
-  );
-  assert_eq!(
-    Written::of(Path::new("/x/film.ssa")),
-    Ok(Some(Written::Ass))
-  );
-  assert_eq!(Written::of(Path::new("/x/film.mkv")), Ok(None));
+  assert_eq!(Written::from_extension("SRT"), Ok(Some(Written::SubRip)));
+  assert_eq!(Written::from_extension("vtt"), Ok(Some(Written::WebVtt)));
+  assert_eq!(Written::from_extension("ssa"), Ok(Some(Written::Ass)));
+  assert_eq!(Written::from_extension("mkv"), Ok(None));
 }

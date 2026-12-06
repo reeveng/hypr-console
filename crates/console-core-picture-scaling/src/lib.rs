@@ -60,9 +60,9 @@ enum Scanline {
 
 impl From<bool> for Scanline {
   fn from(visible: bool) -> Self {
-    match bool::then_some(visible, ()) {
-      Some(()) => Self::Visible,
-      None => Self::Clipped,
+    match visible {
+      true => Self::Visible,
+      false => Self::Clipped,
     }
   }
 }

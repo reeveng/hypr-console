@@ -38,10 +38,12 @@ use std::time::{Duration, Instant};
 use console_input_event_devices::{AbsoluteAxisCode, KeyCode};
 
 use console_core_arguments::{Command, Operands, Reason, ValidationError, read};
+use console_core_color::palette::LocalPalette;
 use console_core_color::palette::{Wearing, WearingError};
 use console_core_geometry::{Point, Size};
 use console_core_number_conversion::fitted;
 use console_core_shapes::{Edge, Font, Panel, Round, Shape, Text, Weight};
+use console_core_time::{Effect, MonotonicClock, monotonic_time};
 use console_draw_painting::{Rendered, Run, painter};
 use console_draw_surface::{
   Anchor, Keyboard, Keysym, Margin, Room, ShortcutPress, Surface, SurfaceError, Wanted,
@@ -55,6 +57,7 @@ use console_input_bindings::moved::Moved;
 use console_input_controller::actions::Table;
 use console_input_controller::mode::INPUT_BINDING_PROMPT;
 use console_input_controller::reading::{Trigger, pulled};
+use console_waiting::clock::SystemMonotonicClock;
 use console_input_focus::{CONTROLLER, Claim, DeviceKind, Direction, InputEvent};
 use console_input_gamepad::vocabulary::{button_name, spoken_for, trigger_spoken};
 use console_input_mapping::rows::{Part, aloud, every, parts, question};
@@ -252,9 +255,14 @@ struct Card {
 }
 
 impl Card {
-  fn turn(&mut self, surface: &mut Surface) -> Result<Turned, Never> {
-    let waited_too_long =
-      self.since.elapsed() > PATIENCE && !matches!(self.effect, Action::Replied(_, _));
+  fn turn(
+    &mut self,
+    surface: &mut Surface,
+    mut clock: &impl MonotonicClock<Instant = Instant>,
+  ) -> Result<Turned, Never> {
+    let Ok(now) = monotonic_time().run(&mut clock);
+    let waited_too_long = now.saturating_duration_since(self.since) > PATIENCE
+      && !matches!(self.effect, Action::Replied(_, _));
 
     match ::core::primitive::bool::then_some(waited_too_long, ()) {
       ::core::option::Option::Some(()) => return Ok(Turned::Over),
@@ -263,7 +271,7 @@ impl Card {
 
     let heard = match &mut self.effect {
       Action::Replied(when, over) => {
-        match ::core::primitive::bool::then_some(when.elapsed() > *over, ()) {
+        match ::core::primitive::bool::then_some(now.saturating_duration_since(*when) > *over, ()) {
           ::core::option::Option::Some(()) => return Ok(Turned::Over),
           ::core::option::Option::None => return Ok(Turned::Again),
         }
@@ -309,10 +317,12 @@ impl Card {
     match known {
       Known::Yes => {
         let Ok((saying, under)) = self.moving(&binding);
-        let Ok(()) = self.set_prompt(&saying, Under(&under));
+        let Ok(replied) = monotonic_time().run(&mut clock);
+        let Ok(()) = self.set_prompt(&saying, Under(&under), replied);
       }
       Known::No => {
-        let Ok(()) = self.set_prompt(NO_WORD, Under(""));
+        let Ok(replied) = monotonic_time().run(&mut clock);
+        let Ok(()) = self.set_prompt(NO_WORD, Under(""), replied);
       }
     }
 
@@ -320,7 +330,7 @@ impl Card {
   }
 
   fn moving(&self, onto: &Binding) -> Result<(String, String), Never> {
-    let updated = table::change(|jobs| {
+    let updated = table::LocalMappings::run(table::change(|jobs| {
       let Ok(current) = Table::of(jobs);
       let Ok(every) = every(&current);
       let Ok(moved) = jobs.add(&every, &self.part.slug, onto);
@@ -329,7 +339,7 @@ impl Card {
         Moved::Already => table::Change::Keep(moved),
         Moved::Onto | Moved::TookFrom(_) => table::Change::Save(moved),
       })
-    });
+    }));
     let moved = match updated {
       Ok(result) => result,
       Err(fault) => return Ok((fault.to_string(), String::new())),
@@ -397,18 +407,18 @@ impl Card {
     )
   }
 
-  fn set_prompt(&mut self, saying: &str, under: Under<'_>) -> Result<(), Never> {
+  fn set_prompt(&mut self, saying: &str, under: Under<'_>, replied: Instant) -> Result<(), Never> {
     let under_2 = under.0;
 
     self.saying = saying.to_string();
     self.hint = under_2.to_string();
 
-    let over = match ::core::primitive::bool::then_some(under_2.is_empty(), ()) {
-      ::core::option::Option::Some(()) => READ_IT,
-      ::core::option::Option::None => READ_BOTH,
+    let over = match under_2.len() {
+      0 => READ_IT,
+      1.. => READ_BOTH,
     };
 
-    self.effect = Action::Replied(Instant::now(), over);
+    self.effect = Action::Replied(replied, over);
 
     Ok(())
   }
@@ -504,8 +514,8 @@ fn main() -> ExitCode {
     }
   };
 
-  let Ok(table) = table::table();
-  let Ok(front) = table::front();
+  let Ok(table) = table::LocalMappings::run(table::table());
+  let Ok(front) = table::LocalMappings::run(table::front());
   let Ok(all) = parts(&table, &front, on);
 
   let part = match all.iter().find(|part| part.slug == slug).cloned() {
@@ -527,7 +537,7 @@ fn main() -> ExitCode {
 }
 
 fn register_special_workspace(name: &str) -> Result<ExitCode, Never> {
-  Ok(match table::register_special_workspace(name) {
+  Ok(match table::LocalMappings::run(table::register_special_workspace(name)) {
     Ok(()) => ExitCode::SUCCESS,
     Err(fault) => {
       eprintln!("console-input-binding-prompt: {fault}");
@@ -667,15 +677,15 @@ impl std::fmt::Display for Unraised {
 
 fn raised(part: Part, parts: Vec<Part>) -> Result<(), Unraised> {
   let Ok(asked) = question(&part);
-  let wearing = Wearing::worn().map_err(Unraised::Palette)?;
-  let mut surface = Surface::connect().map_err(Unraised::Surface)?;
+  let wearing = LocalPalette::run(Wearing::worn()).map_err(Unraised::Palette)?;
+  let mut surface = Surface::run(Surface::connect()).map_err(Unraised::Surface)?;
   let keyboard = match part.on {
     Input::Keyboard => Keyboard::Takes,
     Input::Pad => Keyboard::Declines,
   };
 
   surface
-    .show(&Wanted {
+    .perform(Surface::show(&Wanted {
       namespace: INPUT_BINDING_PROMPT.to_string(),
       anchor: Anchor::Whole,
       size: Size {
@@ -691,12 +701,14 @@ fn raised(part: Part, parts: Vec<Part>) -> Result<(), Unraised> {
       keyboard,
       room: Room::Over,
       under: console_draw_surface::Under::None,
-    })
+    }))
     .map_err(Unraised::Surface)?;
 
+  let mut clock = &SystemMonotonicClock;
+  let Ok(since) = monotonic_time().run(&mut clock);
   let mut card = Card {
     effect: Action::Settling,
-    since: Instant::now(),
+    since,
     part,
     parts,
     complained: Silent::No,
@@ -706,7 +718,7 @@ fn raised(part: Part, parts: Vec<Part>) -> Result<(), Unraised> {
 
   match card.part.on {
     Input::Pad => {}
-    Input::Keyboard => match surface.capture_shortcuts() {
+    Input::Keyboard => match surface.perform(Surface::capture_shortcuts()) {
       Ok(()) => {
         let Ok(waiting) = card.part.waiting();
 
@@ -715,14 +727,15 @@ fn raised(part: Part, parts: Vec<Part>) -> Result<(), Unraised> {
       }
       Err(fault) => {
         eprintln!("console-input-binding-prompt: {fault}");
-        let Ok(()) = card.set_prompt("Keyboard shortcut capture is unavailable", Under(""));
+        let Ok(replied) = monotonic_time().run(&mut clock);
+        let Ok(()) = card.set_prompt("Keyboard shortcut capture is unavailable", Under(""), replied);
       }
     },
   }
 
   let shown = console_core_iteration::iterate(
     (card, Rendered::default(), surface),
-    |(card_2, drew, displayed)| framed(card_2, drew, displayed, &wearing),
+    |(card_2, drew, displayed)| framed(card_2, drew, displayed, &wearing, clock),
   )
   .map_err(Unraised::Endless)?;
 
@@ -736,8 +749,9 @@ fn framed(
   mut drew: Rendered,
   mut surface: Surface,
   wearing: &Wearing,
+  clock: &impl MonotonicClock<Instant = Instant>,
 ) -> Result<Frame, Never> {
-  let Ok(turned) = card.turn(&mut surface);
+  let Ok(turned) = card.turn(&mut surface, clock);
 
   match turned {
     Turned::Over => return Ok(Step::Halt(Ok(()))),
@@ -749,7 +763,7 @@ fn framed(
     Err(fault) => return Ok(Step::Halt(Err(fault))),
   }
 
-  Ok(match surface.wait(&[], Some(A_FRAME)) {
+  Ok(match surface.perform(Surface::wait(&[], Some(A_FRAME))) {
     Ok(()) => Step::Again((card, drew, surface)),
     Err(fault) => Step::Halt(Err(fault)),
   })
@@ -774,7 +788,7 @@ fn draw_current(
       let Ok(()) = surface.resize(logical);
       let Ok(paint) = painter(logical, frame, "console-input-binding-prompt");
 
-      surface.redraw(paint)
+      surface.perform(Surface::redraw(paint))
     }
     None => Ok(()),
   }

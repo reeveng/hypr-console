@@ -29,7 +29,7 @@ use crate::toplevel_mapping::{
 };
 use client::globals::GlobalListContents;
 use client::protocol::{wl_buffer, wl_registry, wl_shm, wl_shm_pool};
-use client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum, event_created_child};
+use client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, event_created_child};
 use protocols::ext::foreign_toplevel_list::v1::client::{
   ext_foreign_toplevel_handle_v1::{self, ExtForeignToplevelHandleV1},
   ext_foreign_toplevel_list_v1::{self, ExtForeignToplevelListV1},
@@ -110,7 +110,8 @@ struct Globals {
 const HALF: u32 = 32;
 
 pub fn take(widest: u32) -> Result<Vec<Capture>, Unpictured> {
-  let connection = console_wayland::connect().map_err(Unpictured::Compositor)?;
+  let connection = console_wayland::LocalWayland::run(console_wayland::connect())
+    .map_err(Unpictured::Compositor)?;
   let (globals, mut queue) =
     registry::queue::<Taking>(&connection).map_err(|_| Unpictured::Global("list of globals"))?;
   let hand = queue.handle();
@@ -345,7 +346,9 @@ fn smaller(captured: &Captured, widest: u32) -> io::Result<Pixels> {
   for rendered_row in 0..height {
     let line = rendered_row.saturating_mul(step);
     let offset = u64::from(line).saturating_mul(u64::from(row_bytes));
-    captured.shared.read_pixels_at(&mut row, offset)?;
+    console_wayland::memory::LocalSharedMemory::run(
+      captured.shared.read_pixels_at(&mut row, offset),
+    )?;
     let (pixels, _padding) = row.as_chunks::<4>();
 
     for rendered_column in 0..width {
@@ -369,7 +372,7 @@ mod tests {
 
   #[test]
   fn sampling_keeps_odd_edges_and_converts_bgra_to_opaque_rgba() -> io::Result<()> {
-    let shared = Shared::of(36)?;
+    let shared = console_wayland::memory::LocalSharedMemory::run(Shared::of(36))?;
     let Ok(descriptor) = shared.descriptor();
     let owned = descriptor.try_clone_to_owned()?;
     let source: Vec<_> = (0_u8..9).flat_map(|blue| [blue, 20, 30, 40]).collect();
@@ -395,40 +398,33 @@ mod tests {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "Wayland requires a separate Dispatch implementation for each proxy type even when it has no events this client handles"
-  )
-)]
-macro_rules! nothing_to_hear {
-    ($($object:ty),* $(,)?) => {
-        $(
-            impl Dispatch<$object, ()> for Taking {
-                fn event(
-                    _taking: &mut Self,
-                    _object: &$object,
-                    _event: <$object as client::Proxy>::Event,
-                    _held: &(),
-                    _connection: &Connection,
-                    _hand: &QueueHandle<Self>,
-                ) {
-                }
-            }
-        )*
-    };
-}
+trait IgnoredEvents: Proxy {}
 
-nothing_to_hear!(
-  wl_shm::WlShm,
-  wl_shm_pool::WlShmPool,
-  wl_buffer::WlBuffer,
-  ExtForeignToplevelImageCaptureSourceManagerV1,
-  ExtImageCaptureSourceV1,
-  ExtImageCopyCaptureManagerV1,
-  HyprlandToplevelMappingManagerV1,
-);
+impl IgnoredEvents for wl_shm::WlShm {}
+
+impl IgnoredEvents for wl_shm_pool::WlShmPool {}
+
+impl IgnoredEvents for wl_buffer::WlBuffer {}
+
+impl IgnoredEvents for ExtForeignToplevelImageCaptureSourceManagerV1 {}
+
+impl IgnoredEvents for ExtImageCaptureSourceV1 {}
+
+impl IgnoredEvents for ExtImageCopyCaptureManagerV1 {}
+
+impl IgnoredEvents for HyprlandToplevelMappingManagerV1 {}
+
+impl<Object: IgnoredEvents> Dispatch<Object, ()> for Taking {
+  fn event(
+    _: &mut Self,
+    _: &Object,
+    _: Object::Event,
+    _: &(),
+    _: &Connection,
+    _: &QueueHandle<Self>,
+  ) {
+  }
+}
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Taking {
   fn event(

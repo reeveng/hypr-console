@@ -41,10 +41,12 @@ use console_core_words::Words;
 use console_events::again::Worth;
 use console_events::bus;
 use console_music_service::answers;
-use console_waiting::{Outcome, Ready, Schedule, until};
+use console_program_contract::Command;
+use console_waiting::{Outcome, Ready, Schedule, until_handed};
 use std::path::{Path, PathBuf};
 
-use console_panel_user_interface::running::run_command_output;
+use console_panel_user_interface::running;
+pub use console_panel_user_interface::running::Effect;
 
 use serde_json::Value;
 
@@ -108,21 +110,58 @@ pub enum Order {
   AsListed,
 }
 
-fn run_output(arguments: &[&str]) -> Result<String, Never> {
-  let Ok(command) = cli::effect(arguments);
+pub trait Playback {
+  fn output(&mut self, command: &Command) -> Result<String, Never>;
 
-  run_command_output(&command)
+  fn wait_for(
+    &mut self,
+    patience: Schedule,
+    ask: impl Fn(&mut Self) -> Result<Ready, Never>,
+  ) -> Result<Outcome, Never>;
 }
 
-pub fn about() -> Result<About, Never> {
-  let Ok(listed) = run_output(&["--user", "--no-legend", "list"]);
+pub struct LocalPlayer;
 
-  Ok(
-    match ::core::primitive::bool::then_some(listed.contains(NAME), ()) {
-      ::core::option::Option::Some(()) => About::Yes,
-      ::core::option::Option::None => About::No,
-    },
-  )
+impl LocalPlayer {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl Playback for LocalPlayer {
+  fn output(&mut self, command: &Command) -> Result<String, Never> {
+    running::background(running::run_command_output(command))
+  }
+
+  fn wait_for(
+    &mut self,
+    patience: Schedule,
+    ask: impl Fn(&mut Self) -> Result<Ready, Never>,
+  ) -> Result<Outcome, Never> {
+    console_waiting::clock::LiveClock::run(until_handed(patience, self, ask))
+  }
+}
+
+fn run_output(arguments: &[&str], player: &mut impl Playback) -> Result<String, Never> {
+  let Ok(command) = cli::effect(arguments);
+
+  player.output(&command)
+}
+
+#[must_use]
+pub fn about<Player: Playback>() -> impl Effect<About, Never, Player> {
+  move |player: &mut Player| {
+    let Ok(listed) = run_output(&["--user", "--no-legend", "list"], player);
+
+    Ok(
+      match ::core::primitive::bool::then_some(listed.contains(NAME), ()) {
+        ::core::option::Option::Some(()) => About::Yes,
+        ::core::option::Option::None => About::No,
+      },
+    )
+  }
 }
 
 pub fn worth_asking_after(line: &str) -> Result<Worth, Never> {
@@ -149,36 +188,42 @@ pub fn worth_moving_the_clock(line: &str) -> Result<Worth, Never> {
   })
 }
 
-pub fn playing() -> Result<Option<Playing>, Never> {
-  let status = property("PlaybackStatus")?;
+#[must_use]
+pub fn playing<Player: Playback>() -> impl Effect<Option<Playing>, Never, Player> {
+  move |player: &mut Player| {
+    let status = property("PlaybackStatus", player)?;
 
-  let status_3 = match status {
-    Some(status_2) => status_2,
-    None => return Ok(None),
-  };
+    let status_3 = match status {
+      Some(status_2) => status_2,
+      None => return Ok(None),
+    };
 
-  let metadata = property("Metadata")?;
+    let metadata = property("Metadata", player)?;
 
-  let metadata_3 = match metadata {
-    Some(metadata_2) => metadata_2,
-    None => return Ok(None),
-  };
+    let metadata_3 = match metadata {
+      Some(metadata_2) => metadata_2,
+      None => return Ok(None),
+    };
 
-  let playing = read(&status_3, &metadata_3)?;
+    let playing = read(&status_3, &metadata_3)?;
 
-  Ok(Some(playing))
+    Ok(Some(playing))
+  }
 }
 
-fn property(name: &str) -> Result<Option<Value>, Never> {
-  let Ok(said) = run_output(&[
-    "--user",
-    "--json=short",
-    "get-property",
-    NAME,
-    OBJECT,
-    PLAYER,
-    name,
-  ]);
+fn property(name: &str, player: &mut impl Playback) -> Result<Option<Value>, Never> {
+  let Ok(said) = run_output(
+    &[
+      "--user",
+      "--json=short",
+      "get-property",
+      NAME,
+      OBJECT,
+      PLAYER,
+      name,
+    ],
+    player,
+  );
 
   read_property(&said)
 }
@@ -242,15 +287,19 @@ pub fn local(url: &str) -> Result<Option<PathBuf>, Never> {
     None => return Ok(None),
   };
 
-  Ok(match std::fs::metadata(&path) {
-    Ok(_metadata) => Some(path),
-    Err(_unavailable) => None,
-  })
+  Ok(
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&path),
+    ) {
+      Ok(_metadata) => Some(path),
+      Err(_unavailable) => None,
+    },
+  )
 }
 
-fn call(method: &str) -> Result<(), Never> {
+fn call(method: &str, player: &mut impl Playback) -> Result<(), Never> {
   let Ok(_the_player_answers_on_its_own_bus) =
-    run_output(&["--user", "call", NAME, OBJECT, PLAYER, method]);
+    run_output(&["--user", "call", NAME, OBJECT, PLAYER, method], player);
 
   Ok(())
 }
@@ -292,24 +341,30 @@ impl Over {
   }
 }
 
-pub fn shuffling() -> Result<Order, Never> {
-  let shuffle = property("Shuffle")?;
+#[must_use]
+pub fn shuffling<Player: Playback>() -> impl Effect<Order, Never, Player> {
+  move |player: &mut Player| {
+    let shuffle = property("Shuffle", player)?;
 
-  Ok(match shuffle.as_ref().and_then(Value::as_bool) {
-    Some(true) => Order::Any,
-    Some(false) | None => Order::AsListed,
-  })
+    Ok(match shuffle.as_ref().and_then(Value::as_bool) {
+      Some(true) => Order::Any,
+      Some(false) | None => Order::AsListed,
+    })
+  }
 }
 
-pub fn over() -> Result<Over, Never> {
-  let status = property("LoopStatus")?;
+#[must_use]
+pub fn over<Player: Playback>() -> impl Effect<Over, Never, Player> {
+  move |player: &mut Player| {
+    let status = property("LoopStatus", player)?;
 
-  let said = match status.as_ref().and_then(Value::as_str) {
-    Some(said) => said,
-    None => NOTHING_SAID,
-  };
+    let said = match status.as_ref().and_then(Value::as_str) {
+      Some(said) => said,
+      None => NOTHING_SAID,
+    };
 
-  Over::read(said)
+    Over::read(said)
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -319,19 +374,22 @@ struct Property<'a> {
   value: &'a str,
 }
 
-fn press(property: Property<'_>) -> Result<(), Never> {
+fn press(property: Property<'_>, player: &mut impl Playback) -> Result<(), Never> {
   let Property { name, kind, value } = property;
 
-  let Ok(_the_player_answers_on_its_own_bus) = run_output(&[
-    "--user",
-    "set-property",
-    NAME,
-    OBJECT,
-    PLAYER,
-    name,
-    kind,
-    value,
-  ]);
+  let Ok(_the_player_answers_on_its_own_bus) = run_output(
+    &[
+      "--user",
+      "set-property",
+      NAME,
+      OBJECT,
+      PLAYER,
+      name,
+      kind,
+      value,
+    ],
+    player,
+  );
 
   Ok(())
 }
@@ -351,32 +409,44 @@ pub fn presses(from: Over, to: Over) -> Result<u32, Never> {
   }
 }
 
-pub fn shuffle(any_order: Order) -> Result<(), Never> {
-  let shuffling = shuffling()?;
+#[must_use]
+pub fn shuffle<Player: Playback>(any_order: Order) -> impl Effect<(), Never, Player> {
+  move |player: &mut Player| {
+    let shuffling = shuffling().run(player)?;
 
-  match ::core::primitive::bool::then_some(shuffling == any_order, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => press(Property {
-      name: "Shuffle",
-      kind: "b",
-      value: &(any_order == Order::Any).to_string(),
-    })?,
+    match ::core::primitive::bool::then_some(shuffling == any_order, ()) {
+      ::core::option::Option::Some(()) => {}
+      ::core::option::Option::None => press(
+        Property {
+          name: "Shuffle",
+          kind: "b",
+          value: &(any_order == Order::Any).to_string(),
+        },
+        player,
+      )?,
+    }
+
+    Ok(())
   }
-
-  Ok(())
 }
 
-pub fn repeat(wanted: Over) -> Result<(), Never> {
-  let over = over()?;
-  let name = wanted.said()?;
+#[must_use]
+pub fn repeat<Player: Playback>(wanted: Over) -> impl Effect<(), Never, Player> {
+  move |player: &mut Player| {
+    let over = over().run(player)?;
+    let name = wanted.said()?;
 
-  match (over == wanted).then_some(()) {
-    Some(()) => Ok(()),
-    None => press(Property {
-      name: "LoopStatus",
-      kind: "s",
-      value: name,
-    }),
+    match (over == wanted).then_some(()) {
+      Some(()) => Ok(()),
+      None => press(
+        Property {
+          name: "LoopStatus",
+          kind: "s",
+          value: name,
+        },
+        player,
+      ),
+    }
   }
 }
 
@@ -384,43 +454,55 @@ const COMES_UP: std::time::Duration = std::time::Duration::from_secs(6);
 
 const BREATH: std::time::Duration = std::time::Duration::from_millis(150);
 
-pub fn onward(song: &std::path::Path) -> Result<(), Never> {
-  let about = waited_for()?;
+#[must_use]
+pub fn onward<Player: Playback>(song: &std::path::Path) -> impl Effect<(), Never, Player> {
+  move |player: &mut Player| {
+    let about = waited_for(player)?;
 
-  match about {
-    About::No => Ok(()),
-    About::Yes => {
-      open(song)?;
-      continue_playing()
+    match about {
+      About::No => Ok(()),
+      About::Yes => {
+        open(song).run(player)?;
+        continue_playing(player)
+      }
     }
   }
 }
 
-pub fn onward_only() -> Result<About, Never> {
-  let about = waited_for()?;
+#[must_use]
+pub fn onward_only<Player: Playback>() -> impl Effect<About, Never, Player> {
+  move |player: &mut Player| {
+    let about = waited_for(player)?;
 
-  match about {
-    About::No => Ok(About::No),
-    About::Yes => {
-      continue_playing()?;
+    match about {
+      About::No => Ok(About::No),
+      About::Yes => {
+        continue_playing(player)?;
 
-      Ok(About::Yes)
+        Ok(About::Yes)
+      }
     }
   }
 }
 
-fn continue_playing() -> Result<(), Never> {
-  shuffle(Order::Any)?;
-  repeat(Over::Round)
+fn continue_playing(player: &mut impl Playback) -> Result<(), Never> {
+  shuffle(Order::Any).run(player)?;
+  repeat(Over::Round).run(player)
 }
 
-pub fn open(song: &std::path::Path) -> Result<(), Never> {
-  let location = on_bus(song)?;
-  let Ok(_the_player_answers_on_its_own_bus) = run_output(&[
-    "--user", "call", NAME, OBJECT, PLAYER, "OpenUri", "s", &location,
-  ]);
+#[must_use]
+pub fn open<Player: Playback>(song: &std::path::Path) -> impl Effect<(), Never, Player> {
+  move |player: &mut Player| {
+    let location = on_bus(song)?;
+    let Ok(_the_player_answers_on_its_own_bus) = run_output(
+      &[
+        "--user", "call", NAME, OBJECT, PLAYER, "OpenUri", "s", &location,
+      ],
+      player,
+    );
 
-  Ok(())
+    Ok(())
+  }
 }
 
 pub(crate) fn on_bus(path: &Path) -> Result<String, Never> {
@@ -449,10 +531,10 @@ pub fn onward_for(song: &Path) -> Result<Vec<String>, Never> {
   Ok(words)
 }
 
-fn waited_for() -> Result<About, Never> {
+fn waited_for(player: &mut impl Playback) -> Result<About, Never> {
   let Ok(patience) = Schedule::asking_every(COMES_UP, BREATH);
-  let Ok(came) = until(patience, || {
-    let about = about()?;
+  let Ok(came) = player.wait_for(patience, |playback| {
+    let about = about().run(playback)?;
 
     Ok(match about {
       About::Yes => Ready::Yes,
@@ -466,40 +548,50 @@ fn waited_for() -> Result<About, Never> {
   })
 }
 
-pub fn play_pause() -> Result<(), Never> {
-  call("PlayPause")
+#[must_use]
+pub fn play_pause<Player: Playback>() -> impl Effect<(), Never, Player> {
+  move |player: &mut Player| call("PlayPause", player)
 }
 
-pub fn pause() -> Result<(), Never> {
-  call("Pause")
+#[must_use]
+pub fn pause<Player: Playback>() -> impl Effect<(), Never, Player> {
+  move |player: &mut Player| call("Pause", player)
 }
 
-pub fn next() -> Result<(), Never> {
-  call("Next")
+#[must_use]
+pub fn next<Player: Playback>() -> impl Effect<(), Never, Player> {
+  move |player: &mut Player| call("Next", player)
 }
 
-pub fn previous() -> Result<(), Never> {
-  call("Previous")
+#[must_use]
+pub fn previous<Player: Playback>() -> impl Effect<(), Never, Player> {
+  move |player: &mut Player| call("Previous", player)
 }
 
-pub fn position() -> Result<i64, Never> {
-  let at = property("Position")?;
+#[must_use]
+pub fn position<Player: Playback>() -> impl Effect<i64, Never, Player> {
+  move |player: &mut Player| {
+    let at = property("Position", player)?;
 
-  Ok(match at.as_ref().and_then(Value::as_i64) {
-    Some(at_2) => at_2,
-    None => AT_THE_START,
-  })
+    Ok(match at.as_ref().and_then(Value::as_i64) {
+      Some(at_2) => at_2,
+      None => AT_THE_START,
+    })
+  }
 }
 
-pub fn length() -> Result<i64, Never> {
-  let metadata = property("Metadata")?;
+#[must_use]
+pub fn length<Player: Playback>() -> impl Effect<i64, Never, Player> {
+  move |player: &mut Player| {
+    let metadata = property("Metadata", player)?;
 
-  let held = match metadata {
-    Some(held) => held,
-    None => Value::Null,
-  };
+    let held = match metadata {
+      Some(held) => held,
+      None => Value::Null,
+    };
 
-  how_long(&held)
+    how_long(&held)
+  }
 }
 
 fn how_long(metadata: &Value) -> Result<i64, Never> {
@@ -524,23 +616,30 @@ fn how_long(metadata: &Value) -> Result<i64, Never> {
 )]
 pub struct TrackFraction(pub f64);
 
-pub fn seek(TrackFraction(fraction): TrackFraction) -> Result<(), Never> {
-  let how_long = length()?;
+#[must_use]
+pub fn seek<Player: Playback>(
+  TrackFraction(fraction): TrackFraction,
+) -> impl Effect<(), Never, Player> {
+  move |player: &mut Player| {
+    let how_long = length().run(player)?;
 
-  let total = match std::num::NonZeroI64::new(how_long) {
-    Some(total) => total,
-    None => return Ok(()),
-  };
+    let total = match std::num::NonZeroI64::new(how_long) {
+      Some(total) => total,
+      None => return Ok(()),
+    };
 
-  let Ok(whole) = total.get().float();
-  let Ok(at) = toward_zero_i64(fraction.clamp(0.0, 1.0) * whole);
-  let id = track_id()?;
-  let words = seeking(&id, at)?;
+    let Ok(whole) = total.get().float();
+    let Ok(at) = toward_zero_i64(fraction.clamp(0.0, 1.0) * whole);
+    let id = track_id(player)?;
+    let words = seeking(&id, at)?;
 
-  let Ok(_the_player_answers_on_its_own_bus) =
-    run_output(&words.iter().map(String::as_str).collect::<Vec<&str>>());
+    let Ok(_the_player_answers_on_its_own_bus) = run_output(
+      &words.iter().map(String::as_str).collect::<Vec<&str>>(),
+      player,
+    );
 
-  Ok(())
+    Ok(())
+  }
 }
 
 pub fn seeking(id: &str, at: i64) -> Result<Vec<String>, Never> {
@@ -557,8 +656,8 @@ pub fn seeking(id: &str, at: i64) -> Result<Vec<String>, Never> {
   ])
 }
 
-fn track_id() -> Result<String, Never> {
-  let metadata = property("Metadata")?;
+fn track_id(player: &mut impl Playback) -> Result<String, Never> {
+  let metadata = property("Metadata", player)?;
 
   let held = match metadata {
     Some(held) => held,
@@ -782,25 +881,35 @@ mod tests {
   }
 
   #[test]
-  fn a_seek_that_busctl_will_not_read_is_a_seek_that_never_happened()
-  -> Result<(), std::str::Utf8Error> {
-    let Ok(words) = seeking("/org/kew/tracklist/track0", 1);
-
-    let Ok(mut asking) = cli::command(&words);
-    let checked = asking.output();
-
-    let checked_3 = match checked {
-      Ok(checked_2) => checked_2,
-      Err(_busctl_could_not_be_run) => return Ok(()),
+  fn a_seek_that_busctl_will_not_read_is_a_seek_that_never_happened() -> std::io::Result<()> {
+    use console_operating_system_linux::program_runtime::commands::{
+      CaptureBudget, capture_command,
     };
 
-    let why = std::str::from_utf8(&checked_3.stderr)?;
+    const STREAM_LIMIT: u64 = 64 * 1024;
 
-    assert!(
-      !why.contains("parameters for signature"),
-      "busctl will not read the call this makes: {why}",
-    );
+    let Ok(words) = seeking("/org/kew/tracklist/track0", 1);
+    let budget = CaptureBudget {
+      time: std::time::Duration::from_secs(5),
+      stdout_bytes: STREAM_LIMIT,
+      stderr_bytes: STREAM_LIMIT,
+    };
 
-    Ok(())
+    let Ok(mut asking) = cli::command(&words);
+    let checked = match capture_command(budget).run(asking.stdin(std::process::Stdio::null())) {
+      Ok(output) => output,
+      Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
+        Some(()) => return Ok(()),
+        None => return Err(fault),
+      },
+    };
+    let why = std::str::from_utf8(&checked.stderr).map_err(std::io::Error::other)?;
+
+    match why.contains("parameters for signature").then_some(()) {
+      Some(()) => Err(std::io::Error::other(format!(
+        "busctl will not read the call this makes: {why}",
+      ))),
+      None => Ok(()),
+    }
   }
 }

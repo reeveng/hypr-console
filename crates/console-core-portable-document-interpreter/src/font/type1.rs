@@ -4,8 +4,8 @@ use crate::font::standard_font::{
 };
 use crate::font::true_type::{Width, read_encoding, read_widths};
 use crate::font::{
-  Encoding, FallbackFontQuery, glyph_name_to_unicode, normalized_glyph_name, owned_font_data,
-  read_to_unicode,
+  Encoding, FallbackFontQuery, FontUnits, glyph_name_to_unicode, normalized_glyph_name,
+  owned_font_data, read_to_unicode,
 };
 use crate::{CMapResolverFn, CacheKey, FontResolverFn};
 use console_core_character_maps::{BfString, CMap};
@@ -112,23 +112,11 @@ impl Type1Font {
     &self,
     code: u8,
   ) -> core::result::Result<Option<f32>, console_core_never::Never> {
-    Ok(match &self.1 {
-      Kind::Standard(s) => {
-        let Ok(glyph_width) = s.glyph_width(code);
-
-        glyph_width
-      }
-      Kind::Cff(c) => {
-        let Ok(glyph_width) = c.glyph_width(code);
-
-        glyph_width
-      }
-      Kind::Type1(t) => {
-        let Ok(glyph_width) = t.glyph_width(code);
-
-        glyph_width
-      }
-    })
+    match &self.1 {
+      Kind::Standard(font) => font.glyph_width(code),
+      Kind::Cff(font) => font.widths.lookup(code, || font.code_to_ps_name(code)),
+      Kind::Type1(font) => font.widths.lookup(code, || font.code_to_ps_name(code)),
+    }
   }
 
   pub(crate) fn char_code_to_unicode(
@@ -275,14 +263,81 @@ fn is_type1(
 }
 
 #[derive(Debug)]
+struct EmbeddedWidths {
+  widths: Vec<Width>,
+  missing_width: FontUnits,
+  standard_font: Option<StandardFont>,
+}
+
+impl EmbeddedWidths {
+  fn read(dict: &Dict<'_>, descriptor: &Dict<'_>) -> Result<Option<Self>, Never> {
+    let Ok(measured_widths) = read_widths(dict, descriptor);
+    let (widths, missing_width) = match measured_widths {
+      Some(widths) => widths,
+      None => return Ok(None),
+    };
+    let Ok(standard_font) = select_standard_font(dict, descriptor);
+
+    Ok(Some(Self {
+      widths,
+      missing_width,
+      standard_font: standard_font.map(|(font, _)| font),
+    }))
+  }
+
+  fn lookup<'font>(
+    &self,
+    code: u8,
+    glyph_name: impl FnOnce() -> Result<Option<&'font str>, Never>,
+  ) -> Result<Option<f32>, Never> {
+    let Ok(at) = console_core_number_conversion::wrapped_index(code);
+
+    match self.widths.get(at).copied() {
+      Some(Width::Value(width)) => Ok(Some(width)),
+      Some(Width::Absent) => Ok(Some(self.missing_width.0)),
+      None => {
+        let standard_font = match self.standard_font {
+          Some(font) => font,
+          None => return Ok(None),
+        };
+        let Ok(resolved_name) = glyph_name();
+
+        match resolved_name {
+          Some(name) => standard_font.get_width(name),
+          None => Ok(None),
+        }
+      }
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{EmbeddedWidths, FontUnits, StandardFont, Width};
+
+  #[test]
+  fn declared_and_missing_widths_take_precedence_over_standard_metrics() {
+    let widths = EmbeddedWidths {
+      widths: vec![Width::Value(400.0), Width::Absent],
+      missing_width: FontUnits(300.0),
+      standard_font: Some(StandardFont::Courier),
+    };
+    let glyph_name = || Ok(Some("A"));
+
+    assert_eq!(widths.lookup(0, glyph_name), Ok(Some(400.0)));
+    assert_eq!(widths.lookup(1, glyph_name), Ok(Some(300.0)));
+    assert_eq!(widths.lookup(2, glyph_name), Ok(Some(600.0)));
+    assert_eq!(widths.lookup(2, || Ok(None)), Ok(None));
+  }
+}
+
+#[derive(Debug)]
 struct Type1Kind {
   font: Type1FontBlob,
   encoding: Encoding,
-  widths: Vec<Width>,
-  missing_width: crate::font::FontUnits,
+  widths: EmbeddedWidths,
   encodings: HashMap<u8, String>,
   name_to_gid: HashMap<String, GlyphId>,
-  standard_font: Option<StandardFont>,
 }
 
 impl Type1Kind {
@@ -309,16 +364,11 @@ impl Type1Kind {
     };
 
     let Ok((encoding, encodings)) = read_encoding(dict);
-    let Ok(measured_widths) = read_widths(dict, &descriptor);
-    let (widths, missing_width) = match measured_widths {
-      Some(explicit_value) => explicit_value,
+    let Ok(widths_entry) = EmbeddedWidths::read(dict, &descriptor);
+    let widths = match widths_entry {
+      Some(widths) => widths,
       None => return Ok(None),
     };
-    let standard_font = ({
-      let Ok(explicit_value) = select_standard_font(dict, &descriptor);
-      explicit_value
-    })
-    .map(|(f, _)| f);
 
     let Ok(table) = font.table();
     let name_to_gid: HashMap<String, GlyphId> = table
@@ -330,10 +380,8 @@ impl Type1Kind {
       font,
       encoding,
       widths,
-      missing_width,
       encodings,
       name_to_gid,
-      standard_font,
     }))
   }
 
@@ -408,38 +456,6 @@ impl Type1Kind {
     )
   }
 
-  fn glyph_width(
-    &self,
-    code: u8,
-  ) -> core::result::Result<Option<f32>, console_core_never::Never> {
-    Ok(
-      match self
-        .widths
-        .get({
-          let Ok(numeric_value) = console_core_number_conversion::wrapped_index(code);
-          numeric_value
-        })
-        .copied()
-      {
-        Some(Width::Value(w)) => Some(w),
-        Some(Width::Absent) => Some(self.missing_width.0),
-        None => {
-          let sf = match self.standard_font {
-            Some(explicit_value) => explicit_value,
-            None => return Ok(None),
-          };
-          let Ok(code_to_ps_name) = self.code_to_ps_name(code);
-
-          code_to_ps_name.and_then(|name| {
-            let Ok(width) = sf.get_width(name);
-
-            width
-          })
-        }
-      },
-    )
-  }
-
   fn char_code_to_unicode(
     &self,
     code: u8,
@@ -457,12 +473,10 @@ impl Type1Kind {
 struct CffKind {
   font: CffFontBlob,
   encoding: Encoding,
-  widths: Vec<Width>,
-  missing_width: crate::font::FontUnits,
+  widths: EmbeddedWidths,
   encodings: HashMap<u8, String>,
   name_to_gid: HashMap<String, GlyphId>,
   gid_to_name: HashMap<GlyphId, String>,
-  standard_font: Option<StandardFont>,
 }
 
 impl CffKind {
@@ -489,16 +503,11 @@ impl CffKind {
     };
 
     let Ok((encoding, encodings)) = read_encoding(dict);
-    let Ok(measured_widths) = read_widths(dict, &descriptor);
-    let (widths, missing_width) = match measured_widths {
-      Some(explicit_value) => explicit_value,
+    let Ok(widths_entry) = EmbeddedWidths::read(dict, &descriptor);
+    let widths = match widths_entry {
+      Some(widths) => widths,
       None => return Ok(None),
     };
-    let standard_font = ({
-      let Ok(explicit_value) = select_standard_font(dict, &descriptor);
-      explicit_value
-    })
-    .map(|(f, _)| f);
     let mut gid_to_name = HashMap::new();
     let mut name_to_gid = HashMap::new();
     let Ok(names) = font.glyph_names();
@@ -512,11 +521,9 @@ impl CffKind {
       font,
       encoding,
       widths,
-      missing_width,
       encodings,
       name_to_gid,
       gid_to_name,
-      standard_font,
     }))
   }
 
@@ -585,38 +592,6 @@ impl CffKind {
         }
       },
     })
-  }
-
-  fn glyph_width(
-    &self,
-    code: u8,
-  ) -> core::result::Result<Option<f32>, console_core_never::Never> {
-    Ok(
-      match self
-        .widths
-        .get({
-          let Ok(numeric_value) = console_core_number_conversion::wrapped_index(code);
-          numeric_value
-        })
-        .copied()
-      {
-        Some(Width::Value(w)) => Some(w),
-        Some(Width::Absent) => Some(self.missing_width.0),
-        None => {
-          let sf = match self.standard_font {
-            Some(explicit_value) => explicit_value,
-            None => return Ok(None),
-          };
-          let Ok(code_to_ps_name) = self.code_to_ps_name(code);
-
-          code_to_ps_name.and_then(|name| {
-            let Ok(width) = sf.get_width(name);
-
-            width
-          })
-        }
-      },
-    )
   }
 
   fn char_code_to_unicode(

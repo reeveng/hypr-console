@@ -54,6 +54,7 @@ fn walked(list: &mut Playlist) -> Result<Vec<PathBuf>, Box<dyn Error>> {
   Ok(seen)
 }
 
+#[cfg(test)]
 fn walked_through_every_song(list: &mut Playlist) -> Result<(), Box<dyn Error>> {
   let walked = walked(list)?;
   let Ok(names) = names();

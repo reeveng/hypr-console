@@ -103,9 +103,9 @@ impl StrokeDash {
   fn advance(&self, current: Interval) -> Result<Option<Interval>, Never> {
     let next = current.index.saturating_add(1);
     let Ok(length) = fixed_index(self.array.len());
-    let start = match (next == length).then_some(()) {
-      Some(()) => 0,
-      None => next,
+    let start = match ::core::cmp::Ord::cmp(&::core::convert::identity(next), &::core::convert::identity(length)) {
+      ::core::cmp::Ordering::Equal => 0,
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => next,
     };
     let Ok(position) = index(start);
 
@@ -202,13 +202,13 @@ fn adjust_dash_offset(dash: Distance, interval: NonZeroPositiveF32) -> Result<Di
   let period = interval.get();
   let mut offset = dash.0;
 
-  match (offset < 0.0).then_some(()) {
-    Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(offset), &::core::convert::identity(0.0)) {
+    ::core::option::Option::Some(::core::cmp::Ordering::Less) => {
       offset = -offset;
 
-      match (offset > period).then_some(()) {
-        Some(()) => offset %= period,
-        None => {}
+      match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(offset), &::core::convert::identity(period)) {
+        ::core::option::Option::Some(::core::cmp::Ordering::Greater) => offset %= period,
+        ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::None => {}
       }
 
       offset = period - offset;
@@ -218,9 +218,9 @@ fn adjust_dash_offset(dash: Distance, interval: NonZeroPositiveF32) -> Result<Di
         Some(core::cmp::Ordering::Less | core::cmp::Ordering::Greater) | None => {}
       }
     }
-    None => match (offset >= period).then_some(()) {
-      Some(()) => offset %= period,
-      None => {}
+    ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(offset), &::core::convert::identity(period)) {
+      ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) => offset %= period,
+      ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::None => {}
     },
   }
 
@@ -285,9 +285,9 @@ fn dash_impl(
   for contour in contours {
     dash_count += contour.length.0 * dashes / dash.interval_len.get();
 
-    match (dash_count > MAX_DASH_COUNT).then_some(()) {
-      Some(()) => return Ok(None),
-      None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(dash_count), &::core::convert::identity(MAX_DASH_COUNT)) {
+      ::core::option::Option::Some(::core::cmp::Ordering::Greater) => return Ok(None),
+      ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::None => {}
     }
 
     let Ok(spent) = dash_contour(&contour, dash, &mut builder, fuel);
@@ -314,9 +314,9 @@ fn dash_contour(
   let mut spent = 0u32;
 
   for _ in 0..fuel {
-    match (distance < contour.length.0).then_some(()) {
-      Some(()) => {}
-      None => break,
+    match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(distance), &::core::convert::identity(contour.length.0)) {
+      ::core::option::Option::Some(::core::cmp::Ordering::Less) => {}
+      ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => break,
     }
 
     segment_start = SegmentStart::MoveTo;
@@ -347,9 +347,9 @@ fn dash_contour(
     };
   }
 
-  match (distance < contour.length.0).then_some(()) {
-    Some(()) => return Ok(None),
-    None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(distance), &::core::convert::identity(contour.length.0)) {
+    ::core::option::Option::Some(::core::cmp::Ordering::Less) => return Ok(None),
+    ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => {}
   }
 
   match (matches!(contour.closure, MeasuredClosure::Closed) && dash.first.index.is_multiple_of(2))
@@ -550,11 +550,11 @@ impl ContourMeasure {
           kind,
         );
 
-        match ::core::primitive::bool::then_some(self.length.0 > previous.0, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(self.length.0), &::core::convert::identity(previous.0)) {
+          ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
             self.points.push(end);
           }
-          ::core::option::Option::None => {}
+          ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::None => {}
         }
 
         return Ok(());
@@ -603,13 +603,13 @@ impl ContourMeasure {
       }
     }
 
-    match (self.length.0 > previous.0).then_some(()) {
-      Some(()) => match curve {
+    match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(self.length.0), &::core::convert::identity(previous.0)) {
+      ::core::option::Option::Some(::core::cmp::Ordering::Greater) => match curve {
         Curve::Line([_, end]) => self.points.push(end),
         Curve::Quad([_, control, end]) => self.points.extend([control, end]),
         Curve::Cubic([_, first, second, end]) => self.points.extend([first, second, end]),
       },
-      None => {}
+      ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::None => {}
     }
 
     Ok(())
@@ -625,8 +625,8 @@ impl ContourMeasure {
     let before = self.length.0;
     self.length.0 += length.0;
 
-    match ::core::primitive::bool::then_some(self.length.0 > before, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(self.length.0), &::core::convert::identity(before)) {
+      ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
         self.segments.push(Segment {
           distance: self.length,
           point_index,
@@ -634,7 +634,7 @@ impl ContourMeasure {
           kind,
         });
       }
-      ::core::option::Option::None => {}
+      ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::None => {}
     }
 
     Ok(())
@@ -655,9 +655,9 @@ impl ContourMeasure {
       (None, _) | (_, None) => return Ok(()),
     };
 
-    match (low.0 <= high.0).then_some(()) {
-      Some(()) => {}
-      None => return Ok(()),
+    match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(low.0), &::core::convert::identity(high.0)) {
+      ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) => {}
+      ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => return Ok(()),
     }
 
     let Ok(first) = index(from_3.index);
@@ -692,9 +692,9 @@ impl ContourMeasure {
     let mut previous = None;
 
     for sample in emission.samples {
-      match (previous == Some(sample.point_index)).then_some(()) {
-        Some(()) => continue,
-        None => previous = Some(sample.point_index),
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(previous), &::core::convert::identity(Some(sample.point_index))) {
+        ::core::cmp::Ordering::Equal => continue,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => previous = Some(sample.point_index),
       }
 
       let Ok(curve) = self.curve(sample);
@@ -774,12 +774,12 @@ impl ContourMeasure {
         };
         start_d = preceding.distance.0;
 
-        match (preceding.point_index == sample.point_index).then_some(()) {
-          Some(()) => {
+        match ::core::cmp::Ord::cmp(&::core::convert::identity(preceding.point_index), &::core::convert::identity(sample.point_index)) {
+          ::core::cmp::Ordering::Equal => {
             let Ok(previous_t) = preceding.scalar_t();
             start_t = previous_t.0;
           }
-          None => {}
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
         }
       }
     }
@@ -848,9 +848,9 @@ impl Curve {
     range: SampleRange,
     tolerance: Distance,
   ) -> Result<Option<Halves<Self>>, Never> {
-    match (range.upper.saturating_sub(range.lower) >= 1024).then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(range.upper.saturating_sub(range.lower)), &::core::convert::identity(1024)) {
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
+      ::core::cmp::Ordering::Less => return Ok(None),
     }
 
     Ok(match self {
@@ -912,13 +912,13 @@ impl Curve {
 
     match self {
       Self::Line(points) => {
-        let end = match (range.end == NormalizedF32::ONE).then_some(()) {
-          Some(()) => {
+        let end = match ::core::cmp::Ord::cmp(&::core::convert::identity(range.end), &::core::convert::identity(NormalizedF32::ONE)) {
+          ::core::cmp::Ordering::Equal => {
             let [_, end] = points;
 
             end
           }
-          None => {
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
             let Ok(end) = along_line(points, CurveRatio(range.end.get()));
 
             end
@@ -946,9 +946,9 @@ fn trimmed<T>(
   range: Parameters,
   split: impl Fn(T, NormalizedF32Exclusive) -> Result<Halves<T>, Never>,
 ) -> Result<T, Never> {
-  let working = match (range.start == NormalizedF32::ZERO).then_some(()) {
-    Some(()) => points,
-    None => {
+  let working = match ::core::cmp::Ord::cmp(&::core::convert::identity(range.start), &::core::convert::identity(NormalizedF32::ZERO)) {
+    ::core::cmp::Ordering::Equal => points,
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
       let Ok(start) = NormalizedF32Exclusive::new_bounded(range.start.get());
       let Ok(halves) = split(points, start);
 
@@ -956,12 +956,12 @@ fn trimmed<T>(
     }
   };
 
-  match (range.end == NormalizedF32::ONE).then_some(()) {
-    Some(()) => Ok(working),
-    None => {
-      let upper = match (range.start == NormalizedF32::ZERO).then_some(()) {
-        Some(()) => range.end.get(),
-        None => (range.end.get() - range.start.get()) / (1.0 - range.start.get()),
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(range.end), &::core::convert::identity(NormalizedF32::ONE)) {
+    ::core::cmp::Ordering::Equal => Ok(working),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+      let upper = match ::core::cmp::Ord::cmp(&::core::convert::identity(range.start), &::core::convert::identity(NormalizedF32::ZERO)) {
+        ::core::cmp::Ordering::Equal => range.end.get(),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => (range.end.get() - range.start.get()) / (1.0 - range.start.get()),
       };
       let Ok(stop) = NormalizedF32Exclusive::new_bounded(upper);
       let Ok(halves) = split(working, stop);

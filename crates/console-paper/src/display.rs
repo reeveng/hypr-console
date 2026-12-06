@@ -80,9 +80,24 @@ enum Use {
   Compositor,
 }
 
+enum ReleasedSlot {
+  This,
+  Other,
+}
+
+impl From<bool> for ReleasedSlot {
+  fn from(this_slot: bool) -> Self {
+    match this_slot {
+      true => Self::This,
+      false => Self::Other,
+    }
+  }
+}
+
 impl Wall {
   pub fn open() -> io::Result<Self> {
-    let connection = console_wayland::connect().map_err(io::Error::other)?;
+    let connection =
+      console_wayland::LocalWayland::run(console_wayland::connect()).map_err(io::Error::other)?;
     let (globals, queue) =
       console_wayland::registry::queue(&connection).map_err(io::Error::other)?;
     let hand = queue.handle();
@@ -156,12 +171,13 @@ impl Wall {
   }
 
   pub fn wait(&mut self, commands: &[BorrowedFd<'_>], until: Option<Duration>) -> io::Result<()> {
-    waiting::wait(
-      &self.connection,
-      &mut self.queue,
-      &mut self.outputs,
-      commands,
-      until,
+    console_wayland::Effect::run(
+      waiting::wait(commands, until),
+      &mut waiting::EventDispatch {
+        connection: &self.connection,
+        queue: &mut self.queue,
+        state: &mut self.outputs,
+      },
     )
     .map_err(io::Error::from)
   }
@@ -517,9 +533,9 @@ impl Dispatch<wl_buffer::WlBuffer, ()> for Outputs {
     {
       let Ok(buffer) = slot.memory.buffer();
 
-      match bool::then_some(buffer == released, ()) {
-        Some(()) => slot.use_by = Use::Client,
-        None => {}
+      match ReleasedSlot::from(buffer == released) {
+        ReleasedSlot::This => slot.use_by = Use::Client,
+        ReleasedSlot::Other => {}
       }
     }
   }

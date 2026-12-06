@@ -689,9 +689,9 @@ fn wiener_filter7_16bpc_avx512_inner(
   let mut hor: RestorationPixels<_> = [0i32; _];
 
   let [horizontal_filter, vertical_filter] = &params.filter;
-  let round_bits_h = match ::core::primitive::bool::then_some(bitdepth == 12, ()) {
-    ::core::option::Option::Some(()) => 5,
-    ::core::option::Option::None => 3,
+  let round_bits_h = match bitdepth {
+    12 => 5,
+    _ => 3,
   };
   let rounding_off_h =
     i32::wrapping_shl(1i32, i32::cast_unsigned(i32::wrapping_sub(round_bits_h, 1)));
@@ -757,9 +757,9 @@ fn wiener_filter7_16bpc_avx512_inner(
       sum = _mm512_add_epi32(sum, _mm512_mullo_epi32(p6, hf6));
 
       sum = _mm512_add_epi32(sum, h_rounding);
-      let shifted = match ::core::primitive::bool::then_some(bitdepth == 12, ()) {
-        ::core::option::Option::Some(()) => _mm512_srai_epi32::<5>(sum),
-        ::core::option::Option::None => _mm512_srai_epi32::<3>(sum),
+      let shifted = match bitdepth {
+        12 => _mm512_srai_epi32::<5>(sum),
+        _ => _mm512_srai_epi32::<3>(sum),
       };
       let clamped = _mm512_max_epi32(shifted, h_zero);
       let clamped_2 = _mm512_min_epi32(clamped, h_clip_max);
@@ -788,9 +788,9 @@ fn wiener_filter7_16bpc_avx512_inner(
     }
   }
 
-  let round_bits_v = match ::core::primitive::bool::then_some(bitdepth == 12, ()) {
-    ::core::option::Option::Some(()) => 9,
-    ::core::option::Option::None => 11,
+  let round_bits_v = match bitdepth {
+    12 => 9,
+    _ => 11,
   };
   let rounding_off_v =
     i32::wrapping_shl(1i32, i32::cast_unsigned(i32::wrapping_sub(round_bits_v, 1)));
@@ -856,9 +856,9 @@ fn wiener_filter7_16bpc_avx512_inner(
         sum = _mm512_add_epi32(sum, _mm512_mullo_epi32(r6, vf6));
 
         sum = _mm512_add_epi32(sum, v_rounding);
-        let shifted = match ::core::primitive::bool::then_some(bitdepth == 12, ()) {
-          ::core::option::Option::Some(()) => _mm512_srai_epi32::<9>(sum),
-          ::core::option::Option::None => _mm512_srai_epi32::<11>(sum),
+        let shifted = match bitdepth {
+          12 => _mm512_srai_epi32::<9>(sum),
+          _ => _mm512_srai_epi32::<11>(sum),
         };
 
         let clamped = _mm512_min_epi32(_mm512_max_epi32(shifted, zero_512), max_512);
@@ -926,9 +926,9 @@ fn wiener_filter7_16bpc_avx2_inner(
 
   let [horizontal_filter, vertical_filter] = &params.filter;
 
-  let round_bits_h = match ::core::primitive::bool::then_some(bitdepth == 12, ()) {
-    ::core::option::Option::Some(()) => 5,
-    ::core::option::Option::None => 3,
+  let round_bits_h = match bitdepth {
+    12 => 5,
+    _ => 3,
   };
   let rounding_off_h =
     i32::wrapping_shl(1i32, i32::cast_unsigned(i32::wrapping_sub(round_bits_h, 1)));
@@ -994,9 +994,9 @@ fn wiener_filter7_16bpc_avx2_inner(
       sum = _mm256_add_epi32(sum, _mm256_mullo_epi32(p6, hf6));
 
       sum = _mm256_add_epi32(sum, h_rounding);
-      let shifted = match ::core::primitive::bool::then_some(bitdepth == 12, ()) {
-        ::core::option::Option::Some(()) => _mm256_srai_epi32::<5>(sum),
-        ::core::option::Option::None => _mm256_srai_epi32::<3>(sum),
+      let shifted = match bitdepth {
+        12 => _mm256_srai_epi32::<5>(sum),
+        _ => _mm256_srai_epi32::<3>(sum),
       };
       let clamped = _mm256_max_epi32(shifted, h_zero);
       let clamped_2 = _mm256_min_epi32(clamped, h_clip_max);
@@ -1025,9 +1025,9 @@ fn wiener_filter7_16bpc_avx2_inner(
     }
   }
 
-  let round_bits_v = match ::core::primitive::bool::then_some(bitdepth == 12, ()) {
-    ::core::option::Option::Some(()) => 9,
-    ::core::option::Option::None => 11,
+  let round_bits_v = match bitdepth {
+    12 => 9,
+    _ => 11,
   };
   let rounding_off_v =
     i32::wrapping_shl(1i32, i32::cast_unsigned(i32::wrapping_sub(round_bits_v, 1)));
@@ -1093,9 +1093,9 @@ fn wiener_filter7_16bpc_avx2_inner(
         sum = _mm256_add_epi32(sum, _mm256_mullo_epi32(r6, vf6));
 
         sum = _mm256_add_epi32(sum, v_rounding);
-        let shifted = match ::core::primitive::bool::then_some(bitdepth == 12, ()) {
-          ::core::option::Option::Some(()) => _mm256_srai_epi32::<9>(sum),
-          ::core::option::Option::None => _mm256_srai_epi32::<11>(sum),
+        let shifted = match bitdepth {
+          12 => _mm256_srai_epi32::<9>(sum),
+          _ => _mm256_srai_epi32::<11>(sum),
         };
 
         let clamped = _mm256_min_epi32(_mm256_max_epi32(shifted, v_zero), v_max);

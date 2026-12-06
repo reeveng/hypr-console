@@ -1,13 +1,16 @@
 //! A page can receive a file only after the user selects one in this view.
 
-use std::fs::{self, FileType};
+use std::fs::FileType;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use console_browser_downloads::DownloadServices;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_color::palette::Wearing;
 use console_core_fonts::Font;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
+use console_core_state_machine::portable::Effect;
 use console_input_key_symbols::Keysym;
 use console_panel_user_interface::ui::painting::{self, Frame};
 use console_panel_user_interface::ui::shapes::Edge;
@@ -72,8 +75,8 @@ fn displayed_name(name: &std::ffi::OsStr) -> Result<String, Never> {
   })
 }
 
-fn list(folder: &Path) -> io::Result<Vec<Entry>> {
-  let directory = fs::read_dir(folder)?;
+fn list(folder: &Path, files: &mut impl FileSystem) -> io::Result<Vec<Entry>> {
+  let directory = filesystem::read_directory(folder).run(files)?;
   let mut entries = Vec::new();
 
   for read in directory.take(4096) {
@@ -87,7 +90,7 @@ fn list(folder: &Path) -> io::Result<Vec<Entry>> {
       Err(_unreadable_type) => continue,
     };
     let target = match bool::then_some(kind.is_symlink(), ()) {
-      Some(()) => match fs::metadata(&path) {
+      Some(()) => match filesystem::metadata(&path).run(files) {
         Ok(metadata) => metadata.file_type(),
         Err(_unreadable_target) => continue,
       },
@@ -137,10 +140,20 @@ fn list(folder: &Path) -> io::Result<Vec<Entry>> {
 }
 
 impl Picker {
-  pub(crate) fn new(tab: u32, chooser: u64) -> io::Result<Self> {
-    let Ok(downloads) = console_core_places::Folder::Downloads.user();
+  #[must_use]
+  pub(crate) fn new<Dependency: DownloadServices>(
+    tab: u32,
+    chooser: u64,
+  ) -> impl Effect<Self, io::Error, Dependency> {
+    move |services: &mut Dependency| Self::open(tab, chooser, services)
+  }
+
+  fn open(tab: u32, chooser: u64, services: &mut impl DownloadServices) -> io::Result<Self> {
+    let Ok(downloads) = console_core_places::Folder::Downloads
+      .user()
+      .run(services.places());
     let download_folder = match downloads {
-      Some(folder) => match list(&folder) {
+      Some(folder) => match list(&folder, services.files()) {
         Ok(entries) => Some((folder, entries)),
         Err(fault) => match matches!(
           fault.kind(),
@@ -157,9 +170,9 @@ impl Picker {
     let (folder, entries) = match download_folder {
       Some(opened) => opened,
       None => {
-        let Ok(home) = console_core_places::home();
+        let Ok(home) = console_core_places::home().run(services.places());
         let folder = home.ok_or_else(|| io::Error::other("no folder for the upload chooser"))?;
-        let entries = list(&folder)?;
+        let entries = list(&folder, services.files())?;
         (folder, entries)
       }
     };
@@ -187,7 +200,21 @@ impl Picker {
     Ok(())
   }
 
-  pub(crate) fn key(&mut self, key: Keysym, height: u32) -> io::Result<Choice> {
+  #[must_use]
+  pub(crate) fn key<Dependency: FileSystem>(
+    &mut self,
+    key: Keysym,
+    height: u32,
+  ) -> impl Effect<Choice, io::Error, Dependency> {
+    move |files: &mut Dependency| self.handle_key(key, height, files)
+  }
+
+  fn handle_key(
+    &mut self,
+    key: Keysym,
+    height: u32,
+    files: &mut impl FileSystem,
+  ) -> io::Result<Choice> {
     let Ok(count) = console_core_number_conversion::fitted::<_, u32>(self.entries.len());
     let last = count.saturating_sub(1);
     let Ok(page) = Self::rows(height);
@@ -198,7 +225,7 @@ impl Picker {
       Keysym::Down => self.selected = self.selected.saturating_add(1).min(last),
       Keysym::Page_Up => self.selected = self.selected.saturating_sub(page),
       Keysym::Page_Down => self.selected = self.selected.saturating_add(page).min(last),
-      Keysym::Return | Keysym::KP_Enter => return self.enter(),
+      Keysym::Return | Keysym::KP_Enter => return self.enter(files),
       _ => {}
     }
 
@@ -206,10 +233,20 @@ impl Picker {
     Ok(Choice::Waiting)
   }
 
-  pub(crate) fn click(
+  #[must_use]
+  pub(crate) fn click<Dependency: FileSystem>(
+    &mut self,
+    offset: VerticalOffset,
+    height: u32,
+  ) -> impl Effect<Choice, io::Error, Dependency> {
+    move |files: &mut Dependency| self.handle_click(offset, height, files)
+  }
+
+  fn handle_click(
     &mut self,
     VerticalOffset(y): VerticalOffset,
     height: u32,
+    files: &mut impl FileSystem,
   ) -> io::Result<Choice> {
     match (y < HEADER).then_some(()) {
       Some(()) => return Ok(Choice::PathEntry),
@@ -225,13 +262,13 @@ impl Picker {
       Some(_entry) => {
         self.selected = row;
         let Ok(()) = self.show_selected(height);
-        self.enter()
+        self.enter(files)
       }
       None => Ok(Choice::Waiting),
     }
   }
 
-  fn enter(&mut self) -> io::Result<Choice> {
+  fn enter(&mut self, files: &mut impl FileSystem) -> io::Result<Choice> {
     let Ok(index) = console_core_number_conversion::index(self.selected);
     let entry = match self.entries.get(index) {
       Some(entry) => entry,
@@ -243,7 +280,7 @@ impl Picker {
       EntryKind::Folder => {}
     }
 
-    let entries = list(&entry.path)?;
+    let entries = list(&entry.path, files)?;
     self.folder = entry.path.clone();
     self.entries = entries;
     self.selected = 0;
@@ -327,24 +364,27 @@ impl Picker {
 mod tests {
   use super::*;
   use crate::downloads::Staging;
+  use std::fs;
   use std::os::unix::fs::symlink;
 
   #[test]
   fn the_picker_lists_link_targets_by_type_and_ignores_broken_links() -> io::Result<()> {
-    let fixture = Staging::temporary("browser-file-picker")?;
+    let fixture = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      Staging::temporary("browser-file-picker"),
+    )?;
     let parent = fixture.as_ref();
     let folder = parent.join("picker");
     fs::create_dir(&folder)?;
     let directory = parent.join("directory");
     fs::create_dir(&directory)?;
     let file = parent.join("file");
-    console_core_atomic_writes::whole(&file, b"")
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(&file, b""))
       .map_err(|fault| io::Error::other(fault.to_string()))?;
     symlink(&directory, folder.join("z-directory"))?;
     symlink(&file, folder.join("a-file"))?;
     symlink(parent.join("missing"), folder.join("dangling"))?;
 
-    let entries = list(&folder)?;
+    let entries = list(&folder, &mut console_core_atomic_writes::LocalFiles)?;
     let labels: Vec<_> = entries.iter().map(|entry| entry.label.as_str()).collect();
     assert_eq!(labels, ["Up one folder", "z-directory/", "a-file"]);
     assert!(matches!(

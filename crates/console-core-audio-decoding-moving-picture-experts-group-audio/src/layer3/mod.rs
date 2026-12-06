@@ -231,9 +231,9 @@ fn read_channel(
 fn huffman_overrun(fault: Error) -> Result<u32> {
   match fault {
     Error::IoError(io) => {
-      match ::core::primitive::bool::then_some(io.kind() == std::io::ErrorKind::Other, ()) {
-        ::core::option::Option::Some(()) => decode_error("mpa: huffman decode overrun"),
-        ::core::option::Option::None => Err(Error::IoError(io)),
+      match io.kind().cmp(&std::io::ErrorKind::Other) {
+        ::core::cmp::Ordering::Equal => decode_error("mpa: huffman decode overrun"),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Error::IoError(io)),
       }
     }
     Error::DecodeError(_)

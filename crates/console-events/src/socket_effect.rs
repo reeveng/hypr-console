@@ -43,9 +43,9 @@ pub(crate) fn worker<E>(
 where
   E: Send + 'static,
 {
-  let stop = latch::pipe()?;
+  let stop = latch::LocalWakeups::run(latch::pipe())?;
   let stopped = Arc::new(stop.waiting);
-  let done = latch::pipe()?;
+  let done = latch::LocalWakeups::run(latch::pipe())?;
   let completed = Mutex::new(Some(done.saying));
   let work = make(Arc::clone(&stopped))
     .fork_scoped()
@@ -220,7 +220,7 @@ impl<'a> Frames<'a> {
         None => {}
       }
 
-      match self.frame.read_part(&mut self.input) {
+      match console_core_bounded_reads::Effect::run(self.frame.read_part(), &mut self.input) {
         Ok(LinePart::Complete) => return Ok(Some(&self.frame)),
         Ok(LinePart::End) => return Ok(None),
         Ok(LinePart::Partial) => {

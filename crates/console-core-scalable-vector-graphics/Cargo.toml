@@ -63,6 +63,9 @@ path = "src/lib.rs"
 [dependencies.console-core-application-programming-interface-compatibility]
 workspace = true
 
+[dependencies.console-core-atomic-writes]
+workspace = true
+
 [dependencies.console-core-bytes]
 workspace = true
 features = ["alloc"]

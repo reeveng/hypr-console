@@ -202,9 +202,9 @@ fn lr_stripe<BD: BitDepth>(
   let Ok(row_count) = index(limit);
   let mut left_rows: &[_] = left;
 
-  match (row_count <= left_rows.len()).then_some(()) {
-    Some(()) => {}
-    None => return Err(EINVAL),
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(row_count), &::core::convert::identity(left_rows.len())) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
+    ::core::cmp::Ordering::Greater => return Err(EINVAL),
   }
 
   let Ok(pixel_stride) = fixed_offset(match picture.pixel_stride::<BD>() {

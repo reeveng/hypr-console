@@ -126,11 +126,11 @@ impl Engine<'_> {
   }
 
   fn do_call(&mut self, kind: DefKind, count: u32, key: i32) -> OpResult {
-    match ::core::primitive::bool::then_some(count == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match count {
+      0 => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let def = match kind {

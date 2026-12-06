@@ -702,7 +702,7 @@ unsafe extern "C" fn reader_finished(page: Handle, result: Handle, data: Handle)
   };
   let Ok(line) = encoded_event(&Event::Reader(reply.id, text));
 
-  match console_browser_renderer::send(reply.socket.as_fd(), &line, None) {
+  match console_browser_renderer::LocalRenderer::run(console_browser_renderer::send(reply.socket.as_fd(), &line, None)) {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::debug!("WebKit reader response could not be sent: {fault}")

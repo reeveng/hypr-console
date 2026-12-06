@@ -226,9 +226,9 @@ enum MenuChange {
 
 impl From<bool> for MenuChange {
   fn from(unchanged: bool) -> Self {
-    match bool::then_some(unchanged, ()) {
-      Some(()) => Self::Unchanged,
-      None => Self::Different,
+    match unchanged {
+      true => Self::Unchanged,
+      false => Self::Different,
     }
   }
 }

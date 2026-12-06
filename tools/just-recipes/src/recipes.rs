@@ -1,5 +1,6 @@
 //! Process and filesystem operations behind the Justfile's development recipes.
 
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
@@ -9,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 
 use console_core_external_programs::Program;
+use console_program_lifetime::{Effect, capture_output, wait_for_exit};
 
 mod explicit;
 mod machine;
@@ -34,6 +36,10 @@ pub(super) fn run(arguments: &[String]) -> io::Result<()> {
       "unsafe-rust" => unsafe_rust(flags),
       "kernel-image"
       | "kernel"
+      | "kernel-storage"
+      | "kernel-storage-recovery"
+      | "kernel-task-scheduling"
+      | "kernel-ipc-benchmark"
       | "kernel-input"
       | "kernel-browser"
       | "native-build"
@@ -70,8 +76,7 @@ fn cargo(arguments: &[&str]) -> Command {
 }
 
 fn status(command: &mut Command) -> io::Result<ExitStatus> {
-  command
-    .status()
+  wait_for_exit().run(command)
     .map_err(|fault| io::Error::other(format!("could not run {command:?}: {fault}")))
 }
 
@@ -119,7 +124,8 @@ pub(super) fn exit_code(fault: &io::Error) -> ExitCode {
 }
 
 fn output(command: &mut Command) -> io::Result<Vec<u8>> {
-  let result = command.stderr(Stdio::inherit()).output()?;
+  command.stderr(Stdio::inherit());
+  let result = capture_output().run(command)?;
   require_success(result.status, command)?;
 
   Ok(result.stdout)
@@ -148,11 +154,11 @@ fn temporary_dir() -> PathBuf {
 }
 
 fn install(source: &Path, target: &Path) -> io::Result<()> {
-  fs::create_dir_all(parent(target))?;
+  LocalFiles::run(filesystem::create_folders(parent(target)))?;
 
-  let bytes = fs::read(source)?;
+  let bytes = LocalFiles::run(filesystem::read(source))?;
   let mode = fs::Permissions::from_mode(0o644);
-  console_core_atomic_writes::whole_with_permissions(target, &bytes, mode)
+  LocalFiles::run(console_core_atomic_writes::whole_with_permissions(target, &bytes, mode))
     .map_err(io::Error::other)
 }
 
@@ -165,7 +171,7 @@ fn parent(path: &Path) -> &Path {
 
 fn unsafe_rust(arguments: &[String]) -> io::Result<()> {
   let directory = Path::new("target/unsafe-rust");
-  fs::create_dir_all(directory)?;
+  LocalFiles::run(filesystem::create_folders(directory))?;
   let executable = directory.join("check");
   let mut rustc = command(Program::Rustc);
   let sysroot = output(rustc.args([NIGHTLY, "--print", "sysroot"]))?;
@@ -188,7 +194,7 @@ fn unsafe_rust(arguments: &[String]) -> io::Result<()> {
 
 fn browser_pad() -> io::Result<()> {
   let wasm = Path::new("target/browser-pad/pad.wasm");
-  fs::create_dir_all(parent(wasm))?;
+  LocalFiles::run(filesystem::create_folders(parent(wasm)))?;
   checked(
     command(Program::Rustc)
       .args([
@@ -296,7 +302,7 @@ fn bench_ui(arguments: &[String]) -> io::Result<()> {
 fn words() -> io::Result<()> {
   let result = output(&mut cargo(&["x", "test", "vocabulary"]))?;
   let result = std::str::from_utf8(&result).map_err(io::Error::other)?;
-  let log = fs::read(Path::new(result.trim_end()).join("console.log"))?;
+  let log = LocalFiles::run(filesystem::read(Path::new(result.trim_end()).join("console.log")))?;
   use std::io::Write;
   io::stdout().lock().write_all(&log)
 }
@@ -357,16 +363,17 @@ fn lengths() -> io::Result<()> {
 }
 
 fn save_fixture(path: &str, bytes: &[u8]) -> io::Result<()> {
-  console_core_atomic_writes::whole(Path::new(path), bytes).map_err(io::Error::other)?;
+  LocalFiles::run(console_core_atomic_writes::whole(Path::new(path), bytes))
+    .map_err(io::Error::other)?;
   checked(command(Program::Git).args(["diff", "--stat", "--", path]))
 }
 
 fn clean() -> io::Result<()> {
   for directory in [".stage", "target"] {
-    match fs::symlink_metadata(directory) {
+    match LocalFiles::run(filesystem::link_metadata(directory)) {
       Ok(metadata) => match metadata.is_dir().then_some(()) {
-        Some(()) => fs::remove_dir_all(directory)?,
-        None => fs::remove_file(directory)?,
+        Some(()) => LocalFiles::run(filesystem::remove_folder_tree(directory))?,
+        None => LocalFiles::run(filesystem::remove_file(directory))?,
       },
       Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
         Some(()) => {}
@@ -379,7 +386,7 @@ fn clean() -> io::Result<()> {
 }
 
 fn require_file(path: &Path) -> io::Result<()> {
-  match fs::metadata(path)?.is_file().then_some(()) {
+  match LocalFiles::run(filesystem::metadata(path))?.is_file().then_some(()) {
     Some(()) => Ok(()),
     None => Err(io::Error::other(format!(
       "{} is not a file",

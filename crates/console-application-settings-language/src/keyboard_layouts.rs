@@ -1,10 +1,11 @@
 use std::fmt;
 
 use console_core_controls::Switch;
-use console_core_localization::text;
+use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
-use console_default_applications::keyboard::{self, Automatic};
+use console_default_applications::keyboard::{Automatic, AutomaticAction, LocalDefaults};
 use console_input_alphabets::Alphabet;
+use console_input_language::LocalLanguage;
 use console_panel_user_interface::page::{Aside, Handler, NOW, Row, Showing};
 
 use console_application_settings_controls::rows::Chosen;
@@ -24,8 +25,8 @@ pub fn rows(
     KeyboardMenu::Install => (Word::Keyboards, Word::InstallKeyboardLayout),
     KeyboardMenu::Remove => (Word::Keyboards, Word::RemoveKeyboardLayout),
   };
-  let Ok(parent_2) = text(&parent);
-  let Ok(title_2) = text(&title);
+  let Ok(parent_2) = LocalLocale::run(text(&parent));
+  let Ok(title_2) = LocalLocale::run(text(&title));
   let Ok(way_back) = Row::back(&parent_2, back);
   let Ok(heading) = Row::naming(title_2.trim_end_matches('…'), Aside(""));
   let mut rows = vec![way_back, heading];
@@ -39,7 +40,7 @@ pub fn rows(
         }
       };
       let Ok(chooses) = opening(next, open.clone());
-      let Ok(layout) = text(&Word::KeyboardLayout);
+      let Ok(layout) = LocalLocale::run(text(&Word::KeyboardLayout));
       let Ok(dropdown) = Row::new(&layout, Aside(&format!("{} {arrow}", active.says)), chooses);
       rows.push(dropdown);
 
@@ -51,8 +52,10 @@ pub fn rows(
         KeyboardMenu::Closed | KeyboardMenu::Install | KeyboardMenu::Remove => {}
       }
 
-      let Ok(automatic) = automatic_keyboard(menu, open);
-      rows.push(automatic);
+      for action in [AutomaticAction::Open, AutomaticAction::Close] {
+        let Ok(automatic) = automatic_keyboard(action, menu, open.clone());
+        rows.push(automatic);
+      }
     }
     KeyboardMenu::Install | KeyboardMenu::Remove => {
       for alphabet in &console_input_alphabets::EVERY {
@@ -80,23 +83,24 @@ pub fn rows(
 }
 
 fn automatic_keyboard(
+  action: AutomaticAction,
   menu: KeyboardMenu,
   open: impl Fn(KeyboardMenu, &dyn Showing) + Clone + Send + Sync + 'static,
 ) -> Result<Row, Never> {
-  let Ok(automatic) = keyboard::automatic();
+  let Ok(automatic) = LocalDefaults::run(action.setting());
   let (state, next) = match automatic {
     Automatic::On => (Switch::On, Automatic::Off),
     Automatic::Off => (Switch::Off, Automatic::On),
   };
   let Ok(change) = Handler::and_stay(move |showing| {
-    let Ok(()) = keyboard::choose(next);
+    let Ok(()) = LocalDefaults::run(action.choose(next));
     open(menu, showing);
   });
-  let Ok(row) = Row::new(
-    "Open the on-screen keyboard automatically",
-    Aside(""),
-    change,
-  );
+  let label = match action {
+    AutomaticAction::Open => "Open the on-screen keyboard automatically",
+    AutomaticAction::Close => "Close the on-screen keyboard automatically",
+  };
+  let Ok(row) = Row::new(label, Aside(""), change);
   row.switched(state)
 }
 
@@ -114,7 +118,8 @@ fn installed_rows(
       None => "",
     };
     let Ok(choose) = Handler::and_stay(move |showing| {
-      let selected = console_input_language::select(alphabet).map_err(LayoutFault::Select);
+      let selected = LocalLanguage::run(console_input_language::select(alphabet))
+        .map_err(LayoutFault::Select);
       let Ok(()) = finish(selected, showing, &close);
     });
     let Ok(row) = Row::new(alphabet.says, Aside(mark), choose);
@@ -156,7 +161,7 @@ fn link(
   menu: KeyboardMenu,
   open: impl Fn(KeyboardMenu, &dyn Showing) + Send + Sync + 'static,
 ) -> Result<Row, Never> {
-  let Ok(label_2) = text(&label);
+  let Ok(label_2) = LocalLocale::run(text(&label));
   let Ok(handler) = opening(menu, open);
   let Ok(row) = Row::new(&label_2, Aside(""), handler);
 
@@ -193,11 +198,11 @@ fn finish(
     Ok(()) => open(KeyboardMenu::Closed, showing),
     Err(fault) => {
       console_core_logging::warn!("could not change the keyboard layout: {fault}");
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Settings"),
         "Could not change the keyboard layout",
         Some(&fault.to_string()),
-      );
+      ));
       showing.refresh();
     }
   }
@@ -208,11 +213,11 @@ fn finish(
 fn install(alphabet: &Alphabet) -> Result<(), LayoutFault> {
   save_installation(alphabet, Installation::Present)?;
 
-  console_input_language::select(alphabet).map_err(LayoutFault::Select)
+  LocalLanguage::run(console_input_language::select(alphabet)).map_err(LayoutFault::Select)
 }
 
 fn remove(alphabet: &Alphabet) -> Result<(), LayoutFault> {
-  let Ok(active) = console_input_language::active();
+  let Ok(active) = LocalLanguage::run(console_input_language::active());
   let selected = match bool::then_some(active.key == alphabet.key, ()) {
     Some(()) => {
       let Ok(latin) = console_input_alphabets::latin();
@@ -222,9 +227,9 @@ fn remove(alphabet: &Alphabet) -> Result<(), LayoutFault> {
     None => active,
   };
 
-  console_input_language::select(selected).map_err(LayoutFault::Select)?;
+  LocalLanguage::run(console_input_language::select(selected)).map_err(LayoutFault::Select)?;
   save_installation(alphabet, Installation::Absent)?;
-  let Ok(()) = console_input_language::reload_screen();
+  let Ok(()) = LocalLanguage::run(console_input_language::reload_screen());
 
   Ok(())
 }
@@ -236,7 +241,7 @@ enum Installation {
 
 fn save_installation(alphabet: &Alphabet, installation: Installation) -> Result<(), LayoutFault> {
   let install = matches!(installation, Installation::Present);
-  let Ok(installed) = console_input_alphabets::current();
+  let Ok(installed) = LocalDefaults::run(console_input_alphabets::current());
   let present = installed.iter().any(|other| other.key == alphabet.key);
 
   match bool::then_some(present == install, ()) {
@@ -247,8 +252,8 @@ fn save_installation(alphabet: &Alphabet, installation: Installation) -> Result<
   }
 
   let Ok(keys) = console_input_alphabets::toggle(&installed, alphabet.key);
-  let Ok(()) = console_input_alphabets::choose(&keys);
-  let Ok(updated) = console_input_alphabets::current();
+  let Ok(()) = LocalDefaults::run(console_input_alphabets::choose(&keys));
+  let Ok(updated) = LocalDefaults::run(console_input_alphabets::current());
 
   match bool::then_some(
     updated.iter().any(|other| other.key == alphabet.key) == install,
@@ -283,6 +288,10 @@ mod tests {
         (String::from("Keyboard Layout"), String::from("Latin ▾")),
         (
           String::from("Open the on-screen keyboard automatically"),
+          String::new()
+        ),
+        (
+          String::from("Close the on-screen keyboard automatically"),
           String::new()
         ),
       ]

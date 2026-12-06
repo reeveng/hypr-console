@@ -22,3 +22,6 @@ rustix = { workspace = true, features = ["net"] }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+console-program-lifetime.workspace = true

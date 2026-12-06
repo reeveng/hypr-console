@@ -88,16 +88,16 @@ where
 }
 
 pub fn empty<T>(things: &[T], why: impl FnOnce() -> String) -> CheckResult {
-  match ::core::primitive::bool::then_some(things.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => failed(why()),
+  match things.len() {
+    0 => Ok(()),
+    1.. => failed(why()),
   }
 }
 
 pub fn not_empty<T>(things: &[T], why: impl FnOnce() -> String) -> CheckResult {
-  match ::core::primitive::bool::then_some(things.is_empty(), ()) {
-    ::core::option::Option::Some(()) => failed(why()),
-    ::core::option::Option::None => Ok(()),
+  match things.len() {
+    0 => failed(why()),
+    1.. => Ok(()),
   }
 }
 

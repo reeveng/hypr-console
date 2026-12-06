@@ -704,9 +704,9 @@ enum Form {
 
 impl From<bool> for Form {
   fn from(strong: bool) -> Self {
-    match strong.then_some(()) {
-      Some(()) => Self::Strong,
-      None => Self::Weak,
+    match strong {
+      true => Self::Strong,
+      false => Self::Weak,
     }
   }
 }
@@ -774,9 +774,9 @@ enum Reachability {
 
 impl From<bool> for Reachability {
   fn from(extended: bool) -> Self {
-    match extended.then_some(()) {
-      Some(()) => Self::Secondary,
-      None => Self::Primary,
+    match extended {
+      true => Self::Secondary,
+      false => Self::Primary,
     }
   }
 }

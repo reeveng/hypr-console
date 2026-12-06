@@ -4,9 +4,9 @@
 //! probe or pause owns the thread until it returns. Pauses are capped by the
 //! deadline and by the configured polling interval.
 
-use std::num::NonZeroU64;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use core::num::NonZeroU64;
+use core::sync::atomic::{AtomicBool, Ordering};
+use core::time::Duration;
 
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_state_machine::{

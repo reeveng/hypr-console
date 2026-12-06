@@ -20,14 +20,16 @@
 //! with no `HOME` and this desktop would rather write no picture than write one
 //! where no one asked for it.
 
+use console_core_atomic_writes::LocalFiles;
 use console_core_audio_metadata::{FileParseError, Picture, PictureType};
 use console_core_never::Never;
 use console_core_places::Base;
+use console_core_places::LocalPlaces;
 use std::fs::{create_dir_all, read_dir, remove_file};
 use std::path::{Path, PathBuf};
 
 fn where_covers_go() -> Result<Option<PathBuf>, Never> {
-  let ours = Base::Cache.ours()?;
+  let ours = LocalPlaces::run(Base::Cache.ours())?;
 
   Ok(ours.map(|ours_2| ours_2.join("covers")))
 }
@@ -69,7 +71,7 @@ pub fn of(song: &Path, turn: u64) -> Result<Option<PathBuf>, Never> {
     None => return Ok(None),
   };
 
-  match console_core_atomic_writes::whole(&at, &bytes) {
+  match LocalFiles::run(console_core_atomic_writes::whole(&at, &bytes)) {
     Ok(()) => {}
     Err(fault) => {
       eprintln!("music-player: {}: {fault}", at.display());
@@ -84,9 +86,11 @@ pub fn of(song: &Path, turn: u64) -> Result<Option<PathBuf>, Never> {
 }
 
 pub fn picture(song: &Path) -> Result<Option<Vec<u8>>, Never> {
-  let read = std::fs::File::open(song)
-    .map_err(FileParseError::Open)
-    .and_then(|mut reader| console_core_audio_metadata::read(&mut reader, song));
+  let read = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::open_read_only(song),
+  )
+  .map_err(FileParseError::Open)
+  .and_then(|mut reader| console_core_audio_metadata::read(&mut reader, song));
   let file = match read {
     Ok(file) => file,
     Err(fault) => {
@@ -138,11 +142,13 @@ mod tests {
   #[test]
   fn the_front_cover_is_the_picture_copied_out_of_a_song_that_carries_two()
   -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::fresh("music-player-art")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("music-player-art"),
+    )?;
     let song = folder.join("song.wav");
     let Ok(silence) = crate::tags::tests::a_second_of_silence();
 
-    console_core_atomic_writes::whole(&song, &silence)?;
+    LocalFiles::run(console_core_atomic_writes::whole(&song, &silence))?;
 
     let Ok(mut tag) = Tag::new(TagType::Id3v2);
 
@@ -159,7 +165,7 @@ mod tests {
 
     let tagged = console_core_audio_metadata::tagged_wave(&silence, &tag)?;
 
-    console_core_atomic_writes::whole(&song, &tagged)?;
+    LocalFiles::run(console_core_atomic_writes::whole(&song, &tagged))?;
 
     assert_eq!(picture(&song), Ok(Some(b"the front".to_vec())));
     assert_eq!(picture(&folder.join("none.wav")), Ok(None));

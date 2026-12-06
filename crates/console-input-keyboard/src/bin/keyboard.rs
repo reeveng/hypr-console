@@ -44,17 +44,22 @@
 //! it rather than typing one more.
 
 use console_core_arguments::{Flag, Operands, Presence, Takes};
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_geometry::{Point, Size};
 use console_core_highlight::Activation;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use console_core_places::{LocalPlaces, Locations};
+use console_operating_system_linux::unix_datagram::{Datagrams, LocalDatagrams};
+use console_operating_system_linux::{run_shared, unix_datagram};
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixDatagram;
 use std::process::ExitCode;
 
-use console_core_color::palette::spent;
+use console_core_color::palette::{LocalPalette, spent};
+use console_core_time::{Effect, MonotonicClock};
 use console_input_alphabets::Orientation;
 use console_input_focus::{CONTROLLER, Claim, Received, Spans};
 use console_input_keyboard::configuration::{self, Configuration};
@@ -70,8 +75,9 @@ use console_input_keyboard::surface::{
   Closed, Drawn, Keep, PointerEvent, Screen, Showing, SurfaceError,
 };
 use console_input_keyboard::typing::{self, After, Typist};
-use console_response_times::{Wait, Waiting};
+use console_response_times::{LocalTiming, Wait, Waiting};
 use console_screen::Shape;
+use console_waiting::clock::SystemMonotonicClock;
 use console_wayland::scale::Scale;
 use std::time::Instant;
 
@@ -102,14 +108,16 @@ const ON_THE_SCREEN: console_core_arguments::Command = console_core_arguments::C
 };
 
 fn display() -> Result<Option<console_screen::Screen>, Never> {
-  Ok(match console_screen::here() {
-    Ok(asked) => asked,
-    Err(fault) => {
-      eprintln!("console-keyboard: which way up the screen stands: {fault}");
+  Ok(
+    match console_screen::LocalCompositor::run(console_screen::here()) {
+      Ok(asked) => asked,
+      Err(fault) => {
+        eprintln!("console-keyboard: which way up the screen stands: {fault}");
 
-      None
-    }
-  })
+        None
+      }
+    },
+  )
 }
 
 fn shape_of(screen: Option<console_screen::Screen>) -> Result<Shape, Never> {
@@ -120,10 +128,10 @@ fn shape_of(screen: Option<console_screen::Screen>) -> Result<Shape, Never> {
 }
 
 fn main() -> ExitCode {
-  let Ok(mut waiting) = Waiting::on(Wait {
+  let Ok(mut waiting) = LocalTiming::run(Waiting::on(Wait {
     who: "keyboard",
     what: "starting",
-  });
+  }));
   let words: Vec<String> = std::env::args().skip(1).collect();
   let line = match console_core_arguments::read(&ON_THE_SCREEN, &words) {
     Ok(line) => line,
@@ -155,9 +163,9 @@ fn main() -> ExitCode {
     .collect();
   let Ok(flags) = dressed(&passed);
 
-  let Ok(()) = waiting.mark("palette");
+  let Ok(()) = LocalTiming::run(waiting.mark("palette"));
 
-  let configuration = match configuration::from_environment(&flags) {
+  let configuration = match LocalPlaces::run(configuration::from_environment(&flags)) {
     Ok(configuration) => configuration,
     Err(why) => {
       eprintln!("console-keyboard: {why:?}");
@@ -165,9 +173,9 @@ fn main() -> ExitCode {
     }
   };
 
-  let Ok(()) = waiting.mark("asked");
+  let Ok(()) = LocalTiming::run(waiting.mark("asked"));
 
-  match run(&configuration, waiting) {
+  match SystemMonotonicClock::run(run(&configuration, waiting)) {
     Ok(()) => ExitCode::SUCCESS,
     Err(why) => {
       eprintln!("console-keyboard: {why}");
@@ -177,7 +185,7 @@ fn main() -> ExitCode {
 }
 
 fn dressed(passed: &[String]) -> Result<Vec<String>, Never> {
-  let palette = match spent() {
+  let palette = match LocalPalette::run(spent()) {
     Ok(palette) => palette,
     Err(why) => {
       eprintln!("console-keyboard: {why}");
@@ -186,9 +194,9 @@ fn dressed(passed: &[String]) -> Result<Vec<String>, Never> {
   };
   let Ok(missing) = console_input_keyboard::palette::missing_colors(&palette);
 
-  match ::core::primitive::bool::then_some(missing.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match missing.len() {
+    0 => {}
+    1.. => {
       eprintln!(
         "console-keyboard: the palette has no {}, so the keyboard keeps its own color \
                  for those",
@@ -232,11 +240,14 @@ struct State<'a> {
 }
 
 impl State<'_> {
-  fn while_open(&mut self) -> Result<(), Unopened> {
+  fn while_open(
+    &mut self,
+    clock: &impl MonotonicClock<Instant = Instant>,
+  ) -> Result<(), Unopened> {
     let ended = console_core_iteration::iterate(self, |state| {
       Ok(
         match ::core::primitive::bool::then_some(state.screen.closed() == Ok(Closed::No), ()) {
-          ::core::option::Option::Some(()) => match state.once_around() {
+          ::core::option::Option::Some(()) => match state.once_around(clock) {
             Ok(()) => Step::Again(state),
             Err(fault) => Step::Halt(Err(fault)),
           },
@@ -251,7 +262,10 @@ impl State<'_> {
     }
   }
 
-  fn once_around(&mut self) -> Result<(), Unopened> {
+  fn once_around(
+    &mut self,
+    clock: &impl MonotonicClock<Instant = Instant>,
+  ) -> Result<(), Unopened> {
     let Ok(showing_now) = self.screen.visibility();
 
     self.drawing(showing_now)?;
@@ -264,8 +278,8 @@ impl State<'_> {
       (Showing::Yes, None) => {}
     }
 
-    let events = self.waiting_on()?;
-    let now = Instant::now();
+    let events = self.waiting_on(clock)?;
+    let Ok(now) = clock.now();
 
     self.handle_commands(events)?;
 
@@ -273,7 +287,7 @@ impl State<'_> {
     let Ok(()) = self.pointer_events(now);
     let Ok(()) = self.repeats(now);
 
-    self.screen.send_keys()?;
+    self.screen.perform(Screen::send_keys())?;
 
     match (self.typist.last_alphabet == self.worn).then_some(()) {
       Some(()) => {}
@@ -343,8 +357,8 @@ impl State<'_> {
           Reused::No => {}
         }
 
-        let Ok(()) = waiting.mark("drawn");
-        let Ok(()) = waiting.finish();
+        let Ok(()) = LocalTiming::run(waiting.mark("drawn"));
+        let Ok(()) = LocalTiming::run(waiting.finish());
       }
       None => {}
     }
@@ -353,7 +367,7 @@ impl State<'_> {
   }
 
   fn recall(&mut self, frame: KeyboardState) -> Result<(Drawn, Reused), SurfaceError> {
-    let reused = self.screen.draw_kept()?;
+    let reused = self.screen.perform(Screen::draw_kept())?;
 
     match reused {
       Drawn::Yes => Ok((Drawn::Yes, Reused::Yes)),
@@ -374,7 +388,9 @@ impl State<'_> {
 
     match warmed {
       Some(prepared) => {
-        let drawn = self.screen.draw_prepared(prepared.pixels)?;
+        let drawn = self
+          .screen
+          .perform(Screen::draw_prepared(prepared.pixels))?;
         let Ok(()) = prepared.fonts.use_on_draw_thread();
 
         match drawn {
@@ -396,16 +412,18 @@ impl State<'_> {
 
   fn paint_frame(&mut self, frame: KeyboardState, keep: Keep) -> Result<Drawn, SurfaceError> {
     let configuration = self.configuration;
-    let drawn = self.screen.draw(keep, |pixels, wide, tall| {
-      let Ok(()) = frame.paint(
-        configuration,
-        pixels,
-        Size {
-          width: wide,
-          height: tall,
-        },
-      );
-    })?;
+    let drawn = self
+      .screen
+      .perform(Screen::draw(keep, |pixels, wide, tall| {
+        let Ok(()) = frame.paint(
+          configuration,
+          pixels,
+          Size {
+            width: wide,
+            height: tall,
+          },
+        );
+      }))?;
 
     match (&drawn, keep) {
       (Drawn::Yes, Keep::Resting) => self.kept = Some(frame),
@@ -415,8 +433,11 @@ impl State<'_> {
     Ok(drawn)
   }
 
-  fn waiting_on(&mut self) -> Result<u32, SurfaceError> {
-    let now = Instant::now();
+  fn waiting_on(
+    &mut self,
+    clock: &impl MonotonicClock<Instant = Instant>,
+  ) -> Result<u32, SurfaceError> {
+    let Ok(now) = clock.now();
     let mut watching: Vec<BorrowedFd<'_>> = vec![self.told.as_fd()];
 
     match self.reading.as_ref() {
@@ -430,7 +451,7 @@ impl State<'_> {
 
     let Ok(until) = self.repeat.until(now);
 
-    self.screen.wait_with(&watching, until)
+    self.screen.perform(Screen::wait_with(&watching, until))
   }
 
   fn handle_commands(&mut self, events: u32) -> Result<(), Unopened> {
@@ -480,9 +501,9 @@ impl State<'_> {
       let Ok(()) = self.changed(change, now);
     }
 
-    match ::core::primitive::bool::then_some(unplugged.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match unplugged.len() {
+      0 => {}
+      1.. => {
         eprintln!("console-keyboard: the controller is missing; taking it again");
         self.reading = None;
 
@@ -622,15 +643,15 @@ impl State<'_> {
         RepeatMode::Once
       }
       KeyboardCommand::PreviousLanguage | KeyboardCommand::NextLanguage => {
-        let Ok(mut waiting) = Waiting::here(Wait {
+        let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
           who: "keyboard",
           what: "language",
-        });
+        }));
         let Ok(_) = self
           .typist
           .pressed(Kind::Language, modifiers::NONE, Drops::None);
-        let Ok(()) = waiting.mark("keymap");
-        let Ok(()) = waiting.finish();
+        let Ok(()) = LocalTiming::run(waiting.mark("keymap"));
+        let Ok(()) = LocalTiming::run(waiting.finish());
 
         self.selected = None;
 
@@ -730,10 +751,10 @@ impl State<'_> {
     let changing =
       match ::core::primitive::bool::then_some(pointing && matches!(kind, Kind::Language), ()) {
         ::core::option::Option::Some(()) => {
-          let Ok(waiting) = Waiting::here(Wait {
+          let Ok(waiting) = LocalTiming::run(Waiting::here(Wait {
             who: "keyboard",
             what: "language",
-          });
+          }));
 
           Some(waiting)
         }
@@ -743,8 +764,8 @@ impl State<'_> {
 
     match changing {
       Some(mut waiting) => {
-        let Ok(()) = waiting.mark("keymap");
-        let Ok(()) = waiting.finish();
+        let Ok(()) = LocalTiming::run(waiting.mark("keymap"));
+        let Ok(()) = LocalTiming::run(waiting.finish());
       }
       None => {}
     }
@@ -770,14 +791,14 @@ impl State<'_> {
   }
 
   fn onto_the_screen(&mut self) -> Result<(), SurfaceError> {
-    let Ok(mut waiting) = Waiting::here(Wait {
+    let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
       who: "keyboard",
       what: "showing",
-    });
+    }));
 
-    self.screen.show(self.height)?;
+    self.screen.perform(Screen::show(self.height))?;
 
-    let Ok(()) = waiting.mark("surface");
+    let Ok(()) = LocalTiming::run(waiting.mark("surface"));
 
     self.showing = Some(waiting);
 
@@ -785,7 +806,7 @@ impl State<'_> {
   }
 
   fn away(&mut self) -> Result<(), Never> {
-    let Ok(()) = self.screen.hide();
+    let Ok(()) = self.screen.perform(Screen::hide());
 
     self.shown = None;
     self.showing = None;
@@ -845,12 +866,24 @@ impl std::convert::From<SurfaceError> for Unopened {
   }
 }
 
-fn run(configuration: &Configuration, mut waiting: Waiting) -> Result<(), Unopened> {
-  let Ok(root) = console_input_keyboard::keymap::default_symbols_root();
-  let alphabets =
-    console_input_keyboard::keymap::available("evdev", &root).map_err(Unopened::NoKeymaps)?;
+#[must_use]
+fn run<'clock, Dependency: MonotonicClock<Instant = Instant>>(
+  configuration: &Configuration,
+  waiting: Waiting,
+) -> impl Effect<(), Unopened, &'clock Dependency> {
+  move |clock: &mut &'clock Dependency| run_with(configuration, waiting, *clock)
+}
 
-  let Ok(()) = waiting.mark("keymaps");
+fn run_with(
+  configuration: &Configuration,
+  mut waiting: Waiting,
+  clock: &impl MonotonicClock<Instant = Instant>,
+) -> Result<(), Unopened> {
+  let Ok(root) = console_input_keyboard::keymap::default_symbols_root();
+  let alphabets = LocalFiles::run(console_input_keyboard::keymap::available("evdev", &root))
+    .map_err(Unopened::NoKeymaps)?;
+
+  let Ok(()) = LocalTiming::run(waiting.mark("keymaps"));
 
   let Ok(output) = display();
   let Ok(shape) = shape_of(output);
@@ -858,13 +891,13 @@ fn run(configuration: &Configuration, mut waiting: Waiting) -> Result<(), Unopen
   let Ok(opening) = left_on(shape);
   let Ok(walk) = layout_walk(&asked);
 
-  match ::core::primitive::bool::then_some(walk.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Err(Unopened::NoLayer(asked)),
-    ::core::option::Option::None => {}
+  match walk.len() {
+    0 => return Err(Unopened::NoLayer(asked)),
+    1.. => {}
   }
 
-  let told = bind_socket()?;
-  let mut screen = Screen::connect()?;
+  let told = LocalDatagrams::run(bind_socket(&mut LocalPlaces, &mut LocalFiles))?;
+  let mut screen = console_wayland::LocalWayland::run(Screen::connect())?;
   let Ok(predicted) = preparing::geometry(output, height);
 
   match predicted {
@@ -874,11 +907,11 @@ fn run(configuration: &Configuration, mut waiting: Waiting) -> Result<(), Unopen
     None => {}
   }
 
-  let Ok(()) = waiting.mark("compositor");
+  let Ok(()) = LocalTiming::run(waiting.mark("compositor"));
 
   match ::core::primitive::bool::then_some(configuration.hidden, ()) {
     ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => screen.show(height)?,
+    ::core::option::Option::None => screen.perform(Screen::show(height))?,
   }
 
   let Ok(typing) = screen.typing();
@@ -886,15 +919,8 @@ fn run(configuration: &Configuration, mut waiting: Waiting) -> Result<(), Unopen
   let manager = typing_2.clone();
   let Ok(hand) = screen.hand();
   let Ok(seat) = screen.seat();
-  let Ok(typist) = Typist::new(
-    &manager,
-    seat,
-    &hand,
-    alphabets,
-    walk,
-    opening,
-    Instant::now(),
-  );
+  let Ok(now) = clock.now();
+  let Ok(typist) = Typist::new(&manager, seat, &hand, alphabets, walk, opening, now);
   let worn = typist.last_alphabet;
   let Ok(language) = typist.next_language();
   let preparing = match predicted {
@@ -916,9 +942,9 @@ fn run(configuration: &Configuration, mut waiting: Waiting) -> Result<(), Unopen
     None => preparing::Opening::None,
   };
 
-  let Ok(()) = waiting.mark("typist");
-  let Ok(()) = waiting.mark("pad");
-  let Ok(()) = waiting.finish();
+  let Ok(()) = LocalTiming::run(waiting.mark("typist"));
+  let Ok(()) = LocalTiming::run(waiting.mark("pad"));
+  let Ok(()) = LocalTiming::run(waiting.finish());
 
   let mut state = State {
     screen,
@@ -939,7 +965,7 @@ fn run(configuration: &Configuration, mut waiting: Waiting) -> Result<(), Unopen
     standing: shape,
   };
 
-  state.while_open()
+  state.while_open(clock)
 }
 
 struct Reading {
@@ -1109,15 +1135,18 @@ impl KeyboardState {
 }
 
 fn left_on(shape: Shape) -> Result<Option<LayoutKind>, Never> {
-  let Ok(home) = console_core_places::home();
+  let Ok(home) = LocalPlaces::run(console_core_places::home());
 
   let home_3 = match home {
     Some(home_2) => home_2,
     None => return Ok(None),
   };
 
-  let Ok(alphabet) =
-    console_input_alphabets::wearing::read(&home_3, console_input_alphabets::wearing::SCREEN);
+  let Ok(alphabet) = LocalFiles::run(console_input_alphabets::wearing::read(
+    &home_3,
+    console_input_alphabets::wearing::SCREEN,
+    &mut console_default_applications::keyboard::LocalDefaults,
+  ));
 
   let arrangement = match shape {
     Shape::Wider => alphabet.width,
@@ -1128,7 +1157,7 @@ fn left_on(shape: Shape) -> Result<Option<LayoutKind>, Never> {
 }
 
 fn keeps_its_own(showing: LayoutKind) -> Result<(), Never> {
-  let Ok(home) = console_core_places::home();
+  let Ok(home) = LocalPlaces::run(console_core_places::home());
 
   let home_3 = match home {
     Some(home_2) => home_2,
@@ -1145,11 +1174,11 @@ fn keeps_its_own(showing: LayoutKind) -> Result<(), Never> {
     None => return Ok(()),
   };
 
-  match console_input_alphabets::wearing::remember(
+  match LocalFiles::run(console_input_alphabets::wearing::remember(
     &home_3,
     console_input_alphabets::wearing::SCREEN,
     alphabet,
-  ) {
+  )) {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!("could not remember the on-screen keyboard layout: {fault}")
@@ -1173,14 +1202,16 @@ fn orientation(configuration: &Configuration, shape: Shape) -> Result<(Vec<Strin
     ),
   };
 
-  let asked = match ::core::primitive::bool::then_some(given.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
-      let Ok(chosen) = console_input_alphabets::current();
+  let asked = match given.len() {
+    0 => {
+      let Ok(chosen) = console_default_applications::keyboard::LocalDefaults::run(
+        console_input_alphabets::current(),
+      );
       let Ok(walk) = console_input_alphabets::walk(&chosen, holding);
 
       walk
     }
-    ::core::option::Option::None => given.clone(),
+    1.. => given.clone(),
   };
 
   Ok((asked, height))
@@ -1199,31 +1230,44 @@ fn layout_walk(names: &[String]) -> Result<Vec<LayoutKind>, Never> {
   )
 }
 
-fn bind_socket() -> Result<UnixDatagram, Unopened> {
-  let Ok(at) = remote::socket();
-  let at_2 = at.ok_or(Unopened::Sessionless)?;
+#[must_use]
+fn bind_socket<Dependency: Datagrams>(
+  places: &mut impl Locations,
+  files: &mut impl filesystem::FileSystem,
+) -> impl Effect<UnixDatagram, Unopened, Dependency> {
+  move |sockets: &mut Dependency| bind_socket_with(places, files, sockets)
+}
 
-  match at_2.parent() {
-    Some(above) => {
-      std::fs::create_dir_all(above).map_err(|why| Unopened::Deaf(above.to_path_buf(), why))?
-    }
+fn bind_socket_with(
+  places: &mut impl Locations,
+  files: &mut impl filesystem::FileSystem,
+  sockets: &mut impl Datagrams,
+) -> Result<UnixDatagram, Unopened> {
+  let Ok(path) = remote::socket().run(places);
+  let at = path.ok_or(Unopened::Sessionless)?;
+
+  match at.parent() {
+    Some(above) => filesystem::create_folders(above)
+      .run(files)
+      .map_err(|why| Unopened::Deaf(above.to_path_buf(), why))?,
     None => {}
   }
 
-  std::fs::remove_file(&at_2)
+  filesystem::remove_file(&at)
+    .run(files)
     .or_else(
       |fault| match bool::then_some(fault.kind() == io::ErrorKind::NotFound, ()) {
         Some(()) => Ok(()),
         None => Err(fault),
       },
     )
-    .map_err(|why| Unopened::Deaf(at_2.clone(), why))?;
+    .map_err(|why| Unopened::Deaf(at.clone(), why))?;
 
-  let told = UnixDatagram::bind(&at_2).map_err(|why| Unopened::Deaf(at_2.clone(), why))?;
+  let told = unix_datagram::bind(&at)
+    .run(sockets)
+    .map_err(|why| Unopened::Deaf(at.clone(), why))?;
 
-  told
-    .set_nonblocking(true)
-    .map_err(|why| Unopened::Deaf(at_2, why))?;
+  run_shared(unix_datagram::nonblocking(), &told).map_err(|why| Unopened::Deaf(at, why))?;
 
   Ok(told)
 }
@@ -1233,7 +1277,7 @@ fn receive_commands(told: &UnixDatagram) -> io::Result<Vec<Command>> {
 
   for _ in 0..REMOTE_COMMANDS_PER_TURN {
     let mut said = [0_u8; 16];
-    let got = match told.recv(&mut said) {
+    let got = match run_shared(unix_datagram::receive(&mut said), told) {
       Ok(bytes) => {
         let Ok(length) = fitted::<_, u16>(bytes);
 

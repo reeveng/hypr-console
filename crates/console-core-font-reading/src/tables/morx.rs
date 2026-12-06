@@ -2,7 +2,7 @@
 
 use super::aat::{ExtendedStateTable, LookupU16, safe_read_array_to_end};
 
-include!("../../generated/generated_morx.rs");
+include!("../../../../generated/console-core-font-reading/generated_morx.rs");
 
 impl VarSize for Chain<'_> {
   type Size = u32;

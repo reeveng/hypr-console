@@ -20,7 +20,9 @@ struct Driven<F> {
 
 impl<F: FnMut(WriteStep<'_>) -> io::Result<()>> configuration::File for Driven<F> {
   fn read<const N: usize>(&mut self) -> Result<Option<[u8; N]>, Error> {
-    self.file.read().map_err(|_| Error::InvalidData)
+    ScopedFile::read()
+      .run(&mut self.file)
+      .map_err(|_| Error::InvalidData)
   }
 
   fn replace(&mut self, bytes: &[u8]) -> Result<(), Error> {
@@ -34,9 +36,9 @@ impl<F: FnMut(WriteStep<'_>) -> io::Result<()>> configuration::File for Driven<F
         | Unwritten::Filling(_, cause)
         | Unwritten::Settling(_, cause)
         | Unwritten::Moving(_, cause) => {
-          match (cause.kind() == io::ErrorKind::StorageFull).then_some(()) {
-            Some(()) => Error::Full,
-            None => Error::Unavailable,
+          match cause.kind().cmp(&io::ErrorKind::StorageFull) {
+            std::cmp::Ordering::Equal => Error::Full,
+            std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Error::Unavailable,
           }
         }
         Unwritten::Cleaning(..) => Error::Unavailable,
@@ -63,9 +65,9 @@ fn interrupt_at(
 ) -> io::Result<()> {
   let Ok(name) = stage_name(&step);
 
-  match (name == wanted).then_some(()) {
-    None => Ok(()),
-    Some(()) => {
+  match name.cmp(wanted) {
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Ok(()),
+    std::cmp::Ordering::Equal => {
       match step {
         WriteStep::Write(file) => file.write_all(b"CAL")?,
         WriteStep::Create
@@ -81,7 +83,7 @@ fn interrupt_at(
 }
 
 fn fresh(at: &Path) -> Result<Driven<fn(WriteStep<'_>) -> io::Result<()>>, Failure> {
-  let file = ScopedFile::open(at)?;
+  let file = LocalFiles::run(ScopedFile::open(at))?;
   Ok(Driven {
     file,
     before: uninterrupted,
@@ -102,7 +104,7 @@ fn killed_calculator_writer() -> Result<(), Failure> {
     std::env::var("CONSOLE_SCOPED_WRITE_CUT"),
   ) {
     (Some(at), Ok(wanted)) => {
-      let file = ScopedFile::open(Path::new(&at))?;
+      let file = LocalFiles::run(ScopedFile::open(Path::new(&at)))?;
       let before = |step: WriteStep<'_>| {
         interrupt_at(step, &wanted, || {
           kill_process(getpid(), Signal::KILL)?;
@@ -110,10 +112,9 @@ fn killed_calculator_writer() -> Result<(), Failure> {
         })
       };
       let mut child = Driven { file, before };
-      let _saved = console_application_calculator_configuration::run(
-        &mut child,
-        Request::Set(Format::Scientific),
-      )?;
+      let _saved =
+        console_application_calculator_configuration::run(Request::Set(Format::Scientific))
+          .run(&mut child)?;
 
       match wanted.as_str() {
         "complete" => {
@@ -130,7 +131,9 @@ fn killed_calculator_writer() -> Result<(), Failure> {
 
 #[test]
 fn calculator_restarts_after_each_interruption_and_disk_full() -> Result<(), Failure> {
-  let temporary = console_core_temporary_directories::private("calculator-recovery")?;
+  let temporary = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::private("calculator-recovery"),
+  )?;
   let folder = fixture_directory(&temporary)?;
   let at = folder.join("number-format");
   let executable = std::env::current_exe()?;
@@ -149,61 +152,59 @@ fn calculator_restarts_after_each_interruption_and_disk_full() -> Result<(), Fai
     ("complete", Format::Scientific, Error::Unavailable),
   ] {
     let mut start = fresh(&at)?;
-    let initial = console_application_calculator_configuration::run(
-      &mut start,
-      Request::Set(Format::Decimal),
-    )?;
+    let initial =
+      console_application_calculator_configuration::run(Request::Set(Format::Decimal))
+        .run(&mut start)?;
     assert_eq!(initial, Format::Decimal);
     drop(start);
 
     match step {
       "complete" => {}
       _ => {
-        let file = ScopedFile::open(&at)?;
+        let file = LocalFiles::run(ScopedFile::open(&at))?;
         let before = |current: WriteStep<'_>| {
           interrupt_at(current, step, || Err(io::Error::from(Errno::NOSPC)))
         };
         let mut full = Driven { file, before };
         assert_eq!(
-          console_application_calculator_configuration::run(
-            &mut full,
-            Request::Set(Format::Scientific)
-          ),
+          console_application_calculator_configuration::run(Request::Set(Format::Scientific))
+            .run(&mut full),
           Err(disk_error),
           "{step}",
         );
         let mut recovered = fresh(&at)?;
         assert_eq!(
-          console_application_calculator_configuration::run(&mut recovered, Request::Open),
+          console_application_calculator_configuration::run(Request::Open).run(&mut recovered),
           Ok(visible)
         );
         assert_no_staging_file(&folder)?;
-        let _reset = console_application_calculator_configuration::run(
-          &mut recovered,
-          Request::Set(Format::Decimal),
-        )?;
+        let _reset =
+          console_application_calculator_configuration::run(Request::Set(Format::Decimal))
+            .run(&mut recovered)?;
       }
     }
 
-    let status = Command::new(&executable)
-      .args([
-        "--exact",
-        "scoped_tests::killed_calculator_writer",
-        "--quiet",
-      ])
-      .env("CONSOLE_SCOPED_WRITE_AT", &at)
-      .env("CONSOLE_SCOPED_WRITE_CUT", step)
-      .stdout(std::process::Stdio::null())
-      .status()?;
+    let status = console_core_processes::Effect::run(
+      console_core_processes::wait_for_exit(),
+      Command::new(&executable)
+        .args([
+          "--exact",
+          "scoped_tests::killed_calculator_writer",
+          "--quiet",
+        ])
+        .env("CONSOLE_SCOPED_WRITE_AT", &at)
+        .env("CONSOLE_SCOPED_WRITE_CUT", step)
+        .stdout(std::process::Stdio::null()),
+    )?;
     assert_eq!(status.signal(), Some(Signal::KILL.as_raw()), "{step}");
 
     let mut restarted = fresh(&at)?;
     assert_eq!(
-      console_application_calculator_configuration::run(&mut restarted, Request::Open),
+      console_application_calculator_configuration::run(Request::Open).run(&mut restarted),
       Ok(visible),
       "{step}"
     );
-    let written = read_bytes(&at)?;
+    let written = LocalFiles::run(read_bytes(&at))?;
     assert_eq!(
       &written,
       match visible {
@@ -211,46 +212,53 @@ fn calculator_restarts_after_each_interruption_and_disk_full() -> Result<(), Fai
         Format::Scientific => NEW,
       }
     );
-    let saved = console_application_calculator_configuration::run(
-      &mut restarted,
-      Request::Set(Format::Scientific),
-    )?;
+    let saved =
+      console_application_calculator_configuration::run(Request::Set(Format::Scientific))
+        .run(&mut restarted)?;
     assert_eq!(saved, Format::Scientific);
     assert_no_staging_file(&folder)?;
   }
 
-  gone(&at)?;
+  LocalFiles::run(gone(&at))?;
   remove_directory(&folder)?;
   Ok(())
 }
 
 #[test]
 fn a_scoped_file_retains_its_directory_and_refuses_symlinks() -> Result<(), Failure> {
-  let temporary = console_core_temporary_directories::private("calculator-scope")?;
+  let temporary = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::private("calculator-scope"),
+  )?;
   let folder = fixture_directory(&temporary)?;
   let directory = folder.join("calculator");
   let at = directory.join("number-format");
-  let mut file = ScopedFile::open(&at)?;
-  file.replace(OLD)?;
+  let mut file = LocalFiles::run(ScopedFile::open(&at))?;
+  ScopedFile::replace(OLD).run(&mut file)?;
   let moved = folder.join("moved");
-  rename_without_overwriting(&directory, &moved)?;
+  LocalFiles::run(rename_without_overwriting(&directory, &moved))?;
   mkdir(&directory)?;
   let original = moved.join("number-format");
   symlink(&original, &at)?;
-  let mut other = ScopedFile::open(&at)?;
-  assert!(matches!(other.read::<6>(), Err(_symlink)));
-  assert!(matches!(other.replace(NEW), Err(Unwritten::Keeping(..))));
-  let before = file.read()?;
+  let mut other = LocalFiles::run(ScopedFile::open(&at))?;
+  assert!(matches!(
+    ScopedFile::read::<6>().run(&mut other),
+    Err(_symlink)
+  ));
+  assert!(matches!(
+    ScopedFile::replace(NEW).run(&mut other),
+    Err(Unwritten::Keeping(..))
+  ));
+  let before = ScopedFile::read().run(&mut file)?;
   assert_eq!(before, Some(*OLD));
 
-  file.replace(NEW)?;
-  let after = file.read()?;
+  ScopedFile::replace(NEW).run(&mut file)?;
+  let after = ScopedFile::read().run(&mut file)?;
   let linked = metadata(&at)?;
   assert_eq!(after, Some(*NEW));
   assert_eq!(FileType::from_raw_mode(linked.st_mode), FileType::Symlink);
 
-  gone(&at)?;
-  gone(&original)?;
+  LocalFiles::run(gone(&at))?;
+  LocalFiles::run(gone(&original))?;
   remove_directory(&directory)?;
   remove_directory(&moved)?;
   remove_directory(&folder)?;
@@ -261,9 +269,9 @@ fn assert_no_staging_file(folder: &Path) -> Result<(), Failure> {
   let at = folder.join(STAGING);
 
   match metadata(&at) {
-    Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => Ok(()),
-      None => Err(Failure::from(fault)),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      std::cmp::Ordering::Equal => Ok(()),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(Failure::from(fault)),
     },
     Ok(_unexpected) => Err(Failure::from(format!(
       "staging file remains at {}",

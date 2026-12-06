@@ -62,7 +62,10 @@ pub struct Archive {
 
 impl Archive {
   pub fn read(at: &Path) -> Result<Archive, BookError> {
-    let bytes = std::fs::read(at).map_err(|fault| BookError::Reading(at.to_path_buf(), fault))?;
+    let bytes = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(at),
+    )
+    .map_err(|fault| BookError::Reading(at.to_path_buf(), fault))?;
     let entries = console_core_zip_files::entries(&bytes)?;
 
     Ok(Archive { bytes, entries })
@@ -95,7 +98,9 @@ pub struct OpenPublication {
 }
 
 pub fn publication(at: &Path) -> Result<OpenPublication, BookError> {
-  let bytes = std::fs::read(at).map_err(|fault| BookError::Reading(at.to_path_buf(), fault))?;
+  let bytes =
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(at))
+      .map_err(|fault| BookError::Reading(at.to_path_buf(), fault))?;
   let epub = Epub::read(&bytes).map_err(|fault| match fault {
     ReadError::Zip(fault_2) => BookError::Zip(fault_2),
     ReadError::MissingContainer => BookError::NotFound(CONTAINER.to_string()),
@@ -151,9 +156,9 @@ pub fn comic(at: &Path) -> Result<Comic, BookError> {
 
   pages.sort_by_key(|name| name.to_lowercase());
 
-  match ::core::primitive::bool::then_some(pages.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Err(BookError::NoPictures),
-    ::core::option::Option::None => Ok(Comic { archive, pages }),
+  match pages.len() {
+    0 => Err(BookError::NoPictures),
+    1.. => Ok(Comic { archive, pages }),
   }
 }
 

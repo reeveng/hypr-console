@@ -174,9 +174,9 @@ enum EnvelopePart {
 
 impl From<bool> for EnvelopePart {
   fn from(in_attack: bool) -> Self {
-    match bool::then_some(in_attack, ()) {
-      Some(()) => Self::Attack,
-      None => Self::Decay,
+    match in_attack {
+      true => Self::Attack,
+      false => Self::Decay,
     }
   }
 }

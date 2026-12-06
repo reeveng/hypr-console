@@ -1,7 +1,7 @@
 //! The [cvar (CVT Variations)](https://learn.microsoft.com/en-us/typography/opentype/spec/cvar)
 //! table.
 
-include!("../../generated/generated_cvar.rs");
+include!("../../../../generated/console-core-font-reading/generated_cvar.rs");
 
 use super::variations::{
   PackedPointNumbers, TupleDelta, TupleVariationCount, TupleVariationData, TupleVariationHeader,

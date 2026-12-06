@@ -3,14 +3,18 @@
 //! it. Hosts with a read-only home can queue reports in the runtime directory
 //! for this pass to copy.
 
-use console_core_atomic_writes::{Unwritten, read_bytes, whole_without_overwriting};
+use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{
+  Effect, Reader, Unwritten, Writer, read_bytes, whole_without_overwriting,
+};
 use console_core_bytes::hex::{self, Case};
 use console_core_never::Never;
 use console_core_places::Base;
+use console_core_places::{LocalPlaces, Locations};
+use console_core_randomness::{Randomness, SystemRandomness};
 use core::fmt;
-use core::mem::MaybeUninit;
 use rustix::fs::{FlockOperation, flock};
-use rustix::rand::{GetRandomFlags, getrandom};
 use serde_json::json;
 use std::fs::{self, DirBuilder, File};
 use std::io;
@@ -39,7 +43,37 @@ pub struct Destination {
   namespace: OutboxName,
 }
 
-impl Destination {
+pub trait OrbitServices {
+  type Files: FileSystem + Reader + Writer;
+
+  fn files(&mut self) -> &mut Self::Files;
+
+  fn configured_destination(&mut self) -> io::Result<Option<String>>;
+
+  fn prepare_directory(&mut self, directory: &Path) -> io::Result<()>;
+
+  fn try_lock_directory(&mut self, directory: &Path) -> io::Result<Option<File>>;
+
+  fn observation_time(&mut self) -> Result<Option<u64>, Never>;
+
+  fn report_id(&mut self) -> io::Result<[u8; 16]>;
+}
+
+pub struct LocalOrbit(LocalFiles);
+
+impl LocalOrbit {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self(LocalFiles))
+  }
+}
+
+impl OrbitServices for LocalOrbit {
+  type Files = LocalFiles;
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.0
+  }
+
   #[cfg_attr(
     dylint_lib = "explicit026_env_read_once",
     expect(
@@ -47,14 +81,61 @@ impl Destination {
       reason = "this is the configuration boundary for the Orbit reporting destination"
     )
   )]
-  pub fn configured() -> io::Result<Option<Self>> {
+  fn configured_destination(&mut self) -> io::Result<Option<String>> {
     match std::env::var(DSN) {
-      Ok(value) => match value.trim() {
-        "" => Ok(None),
-        dsn => Self::parse(dsn).map(Some),
-      },
+      Ok(value) => Ok(Some(value)),
       Err(std::env::VarError::NotPresent) => Ok(None),
       Err(std::env::VarError::NotUnicode(_)) => invalid_dsn(),
+    }
+  }
+
+  fn prepare_directory(&mut self, directory: &Path) -> io::Result<()> {
+    private_directory(directory)
+  }
+
+  fn try_lock_directory(&mut self, directory: &Path) -> io::Result<Option<File>> {
+    let lock = File::open(directory)?;
+
+    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+      Ok(()) => Ok(Some(lock)),
+      Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+      Err(fault) => Err(io::Error::from(fault)),
+    }
+  }
+
+  #[cfg_attr(
+    all(not(test), dylint_lib = "explicit039_no_reading_the_clock"),
+    expect(
+      explicit039_no_reading_the_clock,
+      reason = "this provider timestamps a report when it is queued for later delivery"
+    )
+  )]
+  fn observation_time(&mut self) -> Result<Option<u64>, Never> {
+    Ok(match SystemTime::now().duration_since(UNIX_EPOCH) {
+      Ok(time) => Some(time.as_secs()),
+      Err(_clock_before_epoch) => None,
+    })
+  }
+
+  fn report_id(&mut self) -> io::Result<[u8; 16]> {
+    let mut id = [0; 16];
+    SystemRandomness.fill(&mut id)?;
+
+    Ok(id)
+  }
+}
+
+impl Destination {
+  #[must_use]
+  pub fn configured<Dependency: OrbitServices>()
+  -> impl Effect<Option<Self>, io::Error, Dependency> {
+    |services: &mut Dependency| {
+      let configured = services.configured_destination()?;
+
+      match configured.as_deref().map(str::trim) {
+        Some("") | None => Ok(None),
+        Some(value) => Self::parse(value).map(Some),
+      }
     }
   }
 
@@ -100,15 +181,18 @@ impl Destination {
     ))
   }
 
-  pub fn outbox(&self) -> Result<Option<Outbox>, Never> {
-    let Ok(state) = Base::State.ours();
-    let Ok(runtime) = console_core_places::application_runtime();
+  #[must_use]
+  pub fn outbox<Dependency: Locations>(&self) -> impl Effect<Option<Outbox>, Never, Dependency> {
+    move |places: &mut Dependency| {
+      let Ok(state) = Base::State.ours().run(places);
+      let Ok(runtime) = console_core_places::application_runtime().run(places);
 
-    Ok(state.map(|state_base| Outbox {
-      state: state_base.join("error-reports").join(&self.namespace),
-      runtime:
-        runtime.map(|runtime_base| runtime_base.join("error-reports").join(&self.namespace)),
-    }))
+      Ok(state.map(|state_base| Outbox {
+        state: state_base.join("error-reports").join(&self.namespace),
+        runtime:
+          runtime.map(|runtime_base| runtime_base.join("error-reports").join(&self.namespace)),
+      }))
+    }
   }
 }
 
@@ -125,39 +209,51 @@ pub struct Outbox {
 }
 
 impl Outbox {
-  fn queue(&self, envelope: &[u8]) -> io::Result<()> {
-    match (save(&self.state, envelope), &self.runtime) {
+  fn queue(&self, envelope: &[u8], services: &mut impl OrbitServices) -> io::Result<()> {
+    match (save(&self.state, envelope, services), &self.runtime) {
       (Ok(()), _) => Ok(()),
-      (Err(_state_unavailable), Some(runtime)) => save(runtime, envelope),
+      (Err(_state_unavailable), Some(runtime)) => save(runtime, envelope, services),
       (Err(fault), None) => Err(fault),
     }
   }
 
-  pub fn send_pending(&self, mut send: impl FnMut(&Path) -> io::Result<()>) -> io::Result<()> {
-    private_directory(&self.state)?;
-    let lock = File::open(&self.state)?;
+  #[must_use]
+  pub fn send_pending<Dependency: OrbitServices>(
+    &self,
+    send: impl FnMut(&Path) -> io::Result<()>,
+  ) -> impl Effect<(), io::Error, Dependency> {
+    move |services: &mut Dependency| self.deliver(send, services)
+  }
 
-    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-      Ok(()) => {}
-      Err(rustix::io::Errno::WOULDBLOCK) => return Ok(()),
-      Err(fault) => return Err(io::Error::from(fault)),
-    }
+  fn deliver(
+    &self,
+    mut send: impl FnMut(&Path) -> io::Result<()>,
+    services: &mut impl OrbitServices,
+  ) -> io::Result<()> {
+    services.prepare_directory(&self.state)?;
+    let held = services.try_lock_directory(&self.state)?;
+    let _lock = match held {
+      Some(lock) => lock,
+      None => return Ok(()),
+    };
 
     match &self.runtime {
       Some(runtime) => {
-        let Ok(queued) = pending(runtime);
+        let Ok(queued) = slots(runtime);
 
         for report in queued {
-          let envelope = read_bytes(&report)?;
+          match pending(&report, services.files()) {
+            Ok(Some(())) => {}
+            Ok(None) => continue,
+          }
 
-          match save(&self.state, &envelope) {
-            Ok(()) => fs::remove_file(report)?,
-            Err(fault) => match ::core::primitive::bool::then_some(
-              fault.kind() == io::ErrorKind::StorageFull,
-              (),
-            ) {
-              ::core::option::Option::Some(()) => break,
-              ::core::option::Option::None => return Err(fault),
+          let envelope = read_bytes(&report).run(services.files())?;
+
+          match save(&self.state, &envelope, services) {
+            Ok(()) => filesystem::remove_file(report).run(services.files())?,
+            Err(fault) => match fault.kind().cmp(&io::ErrorKind::StorageFull) {
+              ::core::cmp::Ordering::Equal => break,
+              ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
             },
           }
         }
@@ -165,11 +261,23 @@ impl Outbox {
       None => {}
     }
 
-    let Ok(queued) = pending(&self.state);
+    let Ok(queued) = slots(&self.state);
+    let mut remaining = 16u32;
 
-    for report in queued.take(16) {
+    for report in queued {
+      match pending(&report, services.files()) {
+        Ok(None) => continue,
+        Ok(Some(())) => {}
+      }
+
       send(&report)?;
-      fs::remove_file(report)?;
+      filesystem::remove_file(report).run(services.files())?;
+      remaining = remaining.saturating_sub(1);
+
+      match remaining {
+        0 => break,
+        _ => {}
+      }
     }
 
     Ok(())
@@ -201,37 +309,35 @@ fn slots(directory: &Path) -> Result<impl Iterator<Item = PathBuf> + '_, Never> 
   Ok((0..SLOTS).map(|slot| directory.join(OutboxName(std::format!("{slot:03}.envelope")))))
 }
 
-fn pending(directory: &Path) -> Result<impl Iterator<Item = PathBuf> + '_, Never> {
-  let Ok(candidates) = slots(directory);
-
-  Ok(candidates.filter(|at| match fs::symlink_metadata(at) {
-    Ok(metadata) => metadata.is_file(),
-    Err(_unavailable) => false,
-  }))
+fn pending(at: &Path, files: &mut impl FileSystem) -> Result<Option<()>, Never> {
+  Ok(match filesystem::link_metadata(at).run(files) {
+    Ok(metadata) => metadata.is_file().then_some(()),
+    Err(_unavailable) => None,
+  })
 }
 
-fn save(directory: &Path, envelope: &[u8]) -> io::Result<()> {
-  private_directory(directory)?;
+fn save(directory: &Path, envelope: &[u8], services: &mut impl OrbitServices) -> io::Result<()> {
+  services.prepare_directory(directory)?;
   let Ok(candidates) = slots(directory);
 
   for slot in candidates {
-    match fs::symlink_metadata(&slot) {
+    match filesystem::link_metadata(&slot).run(services.files()) {
       Ok(_occupied) => continue,
       Err(fault) => {
-        match ::core::primitive::bool::then_some(fault.kind() == io::ErrorKind::NotFound, ()) {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => return Err(fault),
+        match fault.kind().cmp(&io::ErrorKind::NotFound) {
+          ::core::cmp::Ordering::Equal => {}
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
         }
       }
     }
 
-    match whole_without_overwriting(&slot, envelope) {
+    match whole_without_overwriting(&slot, envelope).run(services.files()) {
       Ok(()) => return Ok(()),
       Err(Unwritten::Moving(at, fault)) => {
-        match ::core::primitive::bool::then_some(fault.kind() == io::ErrorKind::AlreadyExists, ())
+        match fault.kind().cmp(&io::ErrorKind::AlreadyExists)
         {
-          ::core::option::Option::Some(()) => continue,
-          ::core::option::Option::None => {
+          ::core::cmp::Ordering::Equal => continue,
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
             return Err(io::Error::other(Unwritten::Moving(at, fault)));
           }
         }
@@ -277,9 +383,9 @@ pub fn keep_crash(unit: &str, message: fmt::Arguments<'_>) -> Result<(), Never> 
 }
 
 fn keep(level: ReportLevel, module: &str, message: fmt::Arguments<'_>) -> Result<(), Never> {
-  let outbox = OUTBOX.get_or_init(|| match Destination::configured() {
+  let outbox = OUTBOX.get_or_init(|| match LocalOrbit::run(Destination::configured()) {
     Ok(Some(destination)) => {
-      let Ok(outbox) = destination.outbox();
+      let Ok(outbox) = LocalPlaces::run(destination.outbox());
 
       outbox
     }
@@ -292,8 +398,10 @@ fn keep(level: ReportLevel, module: &str, message: fmt::Arguments<'_>) -> Result
 
   match outbox {
     Some(queue) => {
-      let kept =
-        envelope(level, module, message).and_then(|report| queue.queue(report.as_bytes()));
+      let kept = LocalOrbit::run(|services: &mut LocalOrbit| {
+        let report = envelope(level, module, message, services)?;
+        queue.queue(report.as_bytes(), services)
+      });
 
       match kept {
         Ok(()) => {}
@@ -306,28 +414,14 @@ fn keep(level: ReportLevel, module: &str, message: fmt::Arguments<'_>) -> Result
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit077_no_ambient_randomness",
-  expect(
-    explicit077_no_ambient_randomness,
-    reason = "the reporting boundary creates a unique id that is preserved across upload retries"
-  )
-)]
-fn envelope(level: ReportLevel, module: &str, message: fmt::Arguments<'_>) -> io::Result<String> {
-  let mut random = [MaybeUninit::<u8>::uninit(); 16];
-  let (id, missing) = getrandom(&mut random, GetRandomFlags::empty())?;
-
-  match ::core::primitive::bool::then_some(missing.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
-      return Err(io::Error::new(
-        io::ErrorKind::UnexpectedEof,
-        "short report id",
-      ));
-    }
-  }
-
-  let Ok(event_id) = hex::encode(id, Case::Lower);
+fn envelope(
+  level: ReportLevel,
+  module: &str,
+  message: fmt::Arguments<'_>,
+  services: &mut impl OrbitServices,
+) -> io::Result<String> {
+  let id = services.report_id()?;
+  let Ok(event_id) = hex::encode(&id, Case::Lower);
   #[cfg_attr(
     dylint_lib = "explicit051_no_machine_width",
     expect(
@@ -344,17 +438,7 @@ fn envelope(level: ReportLevel, module: &str, message: fmt::Arguments<'_>) -> io
     ReportLevel::Error => "error",
     ReportLevel::Fatal => "fatal",
   };
-  #[cfg_attr(
-    all(not(test), dylint_lib = "explicit039_no_reading_the_clock"),
-    expect(
-      explicit039_no_reading_the_clock,
-      reason = "this reporting boundary timestamps a report when it is queued for later delivery"
-    )
-  )]
-  let timestamp = match SystemTime::now().duration_since(UNIX_EPOCH) {
-    Ok(time) => Some(time.as_secs()),
-    Err(_clock_before_epoch) => None,
-  };
+  let Ok(timestamp) = services.observation_time();
   let event = json!({
     "event_id": event_id,
     "platform": "native",

@@ -1,51 +1,117 @@
 //! Unix process signals.
 
 use std::io;
-use std::os::fd::BorrowedFd;
+use std::os::fd::{BorrowedFd, OwnedFd};
 use std::time::Duration;
 
 use console_core_never::Never;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
-use rustix::process::{Signal, pidfd_send_signal};
+use rustix::process::{Pid, PidfdFlags, Signal, kill_process, pidfd_open, pidfd_send_signal};
 
-pub fn signal(pid: i32, signal: rustix::process::Signal) -> Result<(), Never> {
-  let sent =
-    rustix::process::Pid::from_raw(pid).map(|pid_2| rustix::process::kill_process(pid_2, signal));
+use crate::Effect;
 
-  match sent {
-    Some(Ok(())) => {}
-    Some(Err(_already_gone)) => {}
-    None => {}
-  }
+pub trait ProcessSignals {
+  fn descriptor(&mut self, process: Pid) -> rustix::io::Result<OwnedFd>;
 
-  Ok(())
+  fn inode(&mut self, process: BorrowedFd<'_>) -> rustix::io::Result<u64>;
+
+  fn send(&mut self, process: BorrowedFd<'_>, signal: Signal) -> rustix::io::Result<()>;
+
+  fn send_to_process(&mut self, process: Pid, signal: Signal) -> rustix::io::Result<()>;
+
+  fn wait_for_exit(&mut self, process: BorrowedFd<'_>, timeout: &Timespec) -> io::Result<Exit>;
 }
 
-pub fn interrupt_and_wait(
+pub enum Exit {
+  Exited,
+  Pending,
+}
+
+pub struct LocalSignals;
+
+impl LocalSignals {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl ProcessSignals for LocalSignals {
+  fn descriptor(&mut self, process: Pid) -> rustix::io::Result<OwnedFd> {
+    pidfd_open(process, PidfdFlags::empty())
+  }
+
+  fn inode(&mut self, process: BorrowedFd<'_>) -> rustix::io::Result<u64> {
+    rustix::fs::fstat(process).map(|metadata| metadata.st_ino)
+  }
+
+  fn send(&mut self, process: BorrowedFd<'_>, signal: Signal) -> rustix::io::Result<()> {
+    pidfd_send_signal(process, signal)
+  }
+
+  fn send_to_process(&mut self, process: Pid, signal: Signal) -> rustix::io::Result<()> {
+    kill_process(process, signal)
+  }
+
+  fn wait_for_exit(&mut self, process: BorrowedFd<'_>, timeout: &Timespec) -> io::Result<Exit> {
+    poll_exit(process, timeout).map_err(io::Error::from)
+  }
+}
+
+pub(super) fn poll_exit(process: BorrowedFd<'_>, timeout: &Timespec) -> rustix::io::Result<Exit> {
+  let mut watched = [PollFd::from_borrowed_fd(process, PollFlags::IN)];
+  let _ready = poll(&mut watched, Some(timeout))?;
+  let [event] = watched;
+
+  Ok(match event.revents().intersects(PollFlags::IN | PollFlags::HUP).then_some(()) {
+    Some(()) => Exit::Exited,
+    None => Exit::Pending,
+  })
+}
+
+#[must_use]
+pub fn signal<Dependency: ProcessSignals>(
+  process: i32,
+  signal: Signal,
+) -> impl Effect<(), Never, Dependency> {
+  move |signals: &mut Dependency| {
+    match Pid::from_raw(process) {
+      Some(pid) => match signals.send_to_process(pid, signal) {
+        Ok(()) => {}
+        Err(fault) => console_core_logging::debug!("could not signal process {process}: {fault}"),
+      },
+      None => {}
+    }
+
+    Ok(())
+  }
+}
+
+#[must_use]
+pub fn interrupt_and_wait<Dependency: ProcessSignals>(
   process: BorrowedFd<'_>,
   signal: Signal,
   wait: Duration,
-) -> io::Result<()> {
-  let timeout = Timespec::try_from(wait).map_err(io::Error::other)?;
+) -> impl Effect<(), io::Error, Dependency> {
+  move |signals: &mut Dependency| {
+    let timeout = Timespec::try_from(wait).map_err(io::Error::other)?;
 
-  match pidfd_send_signal(process, signal) {
-    Ok(()) => {}
-    Err(Errno::SRCH) => return Ok(()),
-    Err(error) => return Err(io::Error::from(error)),
-  }
+    match signals.send(process, signal) {
+      Ok(()) => {}
+      Err(Errno::SRCH) => return Ok(()),
+      Err(error) => return Err(io::Error::from(error)),
+    }
 
-  let mut watched = [PollFd::from_borrowed_fd(process, PollFlags::IN)];
-  let _ready = poll(&mut watched, Some(&timeout))?;
-  let exited = watched
-    .first()
-    .is_some_and(|ready| ready.revents().intersects(PollFlags::IN | PollFlags::HUP));
+    let exited = signals.wait_for_exit(process, &timeout)?;
 
-  match exited.then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(io::Error::new(
-      io::ErrorKind::TimedOut,
-      "process did not exit after interruption",
-    )),
+    match exited {
+      Exit::Exited => Ok(()),
+      Exit::Pending => Err(io::Error::new(
+        io::ErrorKind::TimedOut,
+        "process did not exit after interruption",
+      )),
+    }
   }
 }

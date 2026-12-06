@@ -93,7 +93,7 @@ struct Reachability {
 
 use console_notifications::updating;
 
-use crate::confirmation;
+use crate::confirmation::{self, LocalConfirmation};
 
 pub const READING: &str = "reading packages";
 pub const WANTED: &str = "reading wanted";
@@ -190,10 +190,11 @@ pub enum Audience {
 }
 
 fn tell(permille: u16, label: &str) -> Result<(), Never> {
-  let Ok(()) = updating::wrote(&updating::Progress {
-    permille,
-    label: label.to_string(),
-  });
+  let Ok(()) =
+    console_notifications::LocalNotifications::run(updating::wrote(&updating::Progress {
+      permille,
+      label: label.to_string(),
+    }));
 
   Ok(())
 }
@@ -288,9 +289,9 @@ impl Going {
     work: impl FnOnce(&mut M) -> T,
   ) -> Result<T, Never> {
     let Ok(()) = self.bar.on(label);
-    let Ok(started) = confirmation::started();
+    let Ok(started) = LocalConfirmation::run(confirmation::started());
     let done = work(handed);
-    let Ok(took) = confirmation::ended(label, started);
+    let Ok(took) = LocalConfirmation::run(confirmation::ended(label, started));
 
     self.took.push((label, took));
 
@@ -317,7 +318,7 @@ impl Going {
 
     let start = self.done;
     let Ok(weight) = weight_of(label);
-    let Ok(started) = confirmation::started();
+    let Ok(started) = LocalConfirmation::run(confirmation::started());
 
     let done = {
       let mut moving = Moving {
@@ -330,7 +331,7 @@ impl Going {
       work(handed, &mut moving)
     };
 
-    let Ok(took) = confirmation::ended(label, started);
+    let Ok(took) = LocalConfirmation::run(confirmation::ended(label, started));
 
     self.took.push((label, took));
     self.done = start;
@@ -407,7 +408,7 @@ impl Going {
 
     match ::core::primitive::bool::then_some(self.told == Audience::Bar, ()) {
       ::core::option::Option::Some(()) => {
-        let Ok(()) = updating::clear();
+        let Ok(()) = console_notifications::LocalNotifications::run(updating::clear());
       }
       ::core::option::Option::None => {}
     }

@@ -13,9 +13,12 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use console_core_directory_listing::Descend;
+use console_core_atomic_writes::{Effect, filesystem};
+use console_core_directory_listing::{self, Descend};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
+
+use crate::DesktopFiles;
 
 pub const THEMES: [&str; 5] = [
   "Papirus-Dark",
@@ -173,11 +176,21 @@ fn index_entry(root: &Path, path: &Path) -> Result<Option<(String, Best)>, Never
   Ok(Some((stem.to_owned(), (score_3, written.to_owned()))))
 }
 
-pub fn built(roots: &[PathBuf]) -> Result<BTreeMap<String, String>, Never> {
+#[must_use]
+pub fn built<Dependency: DesktopFiles>(
+  roots: &[PathBuf],
+) -> impl Effect<BTreeMap<String, String>, Never, Dependency> {
+  move |desktop_files: &mut Dependency| build_with(roots, desktop_files)
+}
+
+fn build_with(
+  roots: &[PathBuf],
+  desktop_files: &mut impl DesktopFiles,
+) -> Result<BTreeMap<String, String>, Never> {
   let mut best: BTreeMap<String, Best> = BTreeMap::new();
 
   for root in roots {
-    let under = under(root)?;
+    let under = under(root, desktop_files)?;
 
     let found = under.into_iter().filter_map(|path| {
       let Ok(indexed) = index_entry(root, &path);
@@ -208,20 +221,24 @@ pub fn built(roots: &[PathBuf]) -> Result<BTreeMap<String, String>, Never> {
   )
 }
 
-fn under(root: &Path) -> Result<Vec<PathBuf>, Never> {
-  let Ok(listing) = console_core_directory_listing::recursive(root, |_| Descend::Into);
+fn under(root: &Path, desktop_files: &mut impl DesktopFiles) -> Result<Vec<PathBuf>, Never> {
+  let (files, mut directories) = desktop_files.files_and_directories();
+  let Ok(listing) =
+    console_core_directory_listing::recursive(root, |_| Descend::Into).run(&mut directories);
 
-  Ok(
-    listing
-      .filter_map(|entry| match entry {
-        Ok(path) => match path.metadata() {
-          Ok(metadata) => metadata.is_file().then_some(path),
-          Err(_file_no_longer_available) => None,
-        },
-        Err(_unreadable) => None,
-      })
-      .collect(),
-  )
+  let mut found = Vec::new();
+
+  for path in listing.filter_map(Result::ok) {
+    match filesystem::metadata(&path).run(files) {
+      Ok(metadata) => match metadata.is_file().then_some(()) {
+        Some(()) => found.push(path),
+        None => {}
+      },
+      Err(_file_no_longer_available) => continue,
+    }
+  }
+
+  Ok(found)
 }
 
 pub fn steam_appid(name: &str) -> Result<Option<&str>, Never> {

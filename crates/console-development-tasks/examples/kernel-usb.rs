@@ -3,11 +3,12 @@
 use console_core_external_programs::Program;
 use console_core_iteration::{Step, iterate};
 use console_core_number_conversion::index;
+use console_operating_system_linux::program_lifetime::LocalPipes;
 use console_operating_system_linux::program_lifetime::{
   BoundToParent, TimedPipe, TimedReadPipe, alongside,
 };
 use console_waiting::clock::LiveClock;
-use console_waiting::{Schedule, until_some_handed_on_result};
+use console_waiting::{Schedule, until_some_handed_result};
 use serde_json::{Value, json, value::RawValue};
 use std::collections::BTreeMap;
 use std::fs;
@@ -59,7 +60,9 @@ struct Scratch(PathBuf);
 
 impl Drop for Scratch {
   fn drop(&mut self) {
-    let _cleanup = fs::remove_dir_all(&self.0);
+    let _cleanup = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&self.0),
+    );
   }
 }
 
@@ -82,8 +85,8 @@ impl Monitor {
     let Ok(stdout) = guest.take_stdout();
     let command = stdin.ok_or("QEMU has no command pipe")?;
     let responses = stdout.ok_or("QEMU has no monitor output")?;
-    let commands = TimedPipe::new(OwnedFd::from(command))?;
-    let output = TimedReadPipe::new(OwnedFd::from(responses))?;
+    let commands = LocalPipes::run(TimedPipe::new(OwnedFd::from(command)))?;
+    let output = LocalPipes::run(TimedReadPipe::new(OwnedFd::from(responses)))?;
     let mut monitor = Self {
       commands,
       output,
@@ -145,7 +148,7 @@ impl Monitor {
       let window = buffer
         .get_mut(..capacity)
         .ok_or("invalid QMP read capacity")?;
-      let received = self.output.read_some(window, wait)?;
+      let received = LocalPipes::run(self.output.read_some(window, wait))?;
 
       match received {
         0 => return Err(Failure::from("QEMU closed the monitor")),
@@ -206,7 +209,7 @@ impl Monitor {
       let wait = deadline
         .checked_duration_since(Instant::now())
         .ok_or("QEMU did not read the monitor command")?;
-      let written = self.commands.write_some(remaining, wait)?;
+      let written = LocalPipes::run(self.commands.write_some(remaining, wait))?;
 
       match written {
         0 => return Err(Failure::from("QEMU did not read the monitor command")),
@@ -233,7 +236,12 @@ impl Monitor {
     self.execute("stop", json!({}))?;
     let captured = self
       .execute("screendump", json!({"filename": SCREENSHOT}))
-      .and_then(|()| fs::read(screenshot).map_err(Into::into));
+      .and_then(|()| {
+        console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(
+          screenshot,
+        ))
+        .map_err(Into::into)
+      });
     let resumed = self.execute("cont", json!({}));
     let image = captured?;
     resumed?;
@@ -242,7 +250,9 @@ impl Monitor {
 }
 
 fn serial_occurrences(serial: &Path, expected: &[u8]) -> Result<u32, Failure> {
-  let bytes = match fs::read(serial) {
+  let bytes = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read(serial),
+  ) {
     Ok(bytes) => bytes,
     Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
       Some(()) => return Ok(0),
@@ -273,31 +283,39 @@ fn expect_line(
   let expected = format!("console-kernel: {line}");
   let Ok(patience) = Schedule::asking_every(timeout, POLL);
   let Ok(mut clock) = LiveClock::started();
-  let found = until_some_handed_on_result(&mut clock, patience, guest, |active| {
-    let seen = serial_occurrences(serial, expected.as_bytes())?;
+  let found = console_waiting::Effect::run(
+    until_some_handed_result(patience, guest, |active| {
+      let seen = serial_occurrences(serial, expected.as_bytes())?;
 
-    match (seen >= count).then_some(()) {
-      Some(()) => return Ok(Some(())),
-      None => {}
-    }
+      match (seen >= count).then_some(()) {
+        Some(()) => return Ok(Some(())),
+        None => {}
+      }
 
-    let running = active.try_wait()?;
+      let running =
+        console_operating_system_linux::program_lifetime::LocalChildren::run(active.try_wait())?;
 
-    match running {
-      Some(status) => Err(Failure::from(format!(
-        "QEMU exited ({status}) before {count} occurrence(s) of {expected:?}"
-      ))),
-      None => Ok(None),
-    }
-  })?;
+      match running {
+        Some(status) => Err(Failure::from(format!(
+          "QEMU exited ({status}) before {count} occurrence(s) of {expected:?}"
+        ))),
+        None => Ok(None),
+      }
+    }),
+    &mut clock,
+  )?;
   found.ok_or_else(|| Failure::from(format!("expected {count} occurrence(s) of {expected:?}")))
 }
 
 fn wait_for_exit(guest: &mut BoundToParent) -> Result<ExitStatus, Failure> {
   let Ok(patience) = Schedule::asking_every(SHUTDOWN_TIMEOUT, POLL);
   let Ok(mut clock) = LiveClock::started();
-  let status =
-    until_some_handed_on_result(&mut clock, patience, guest, |active| active.try_wait())?;
+  let status = console_waiting::Effect::run(
+    until_some_handed_result(patience, guest, |active| {
+      console_operating_system_linux::program_lifetime::LocalChildren::run(active.try_wait())
+    }),
+    &mut clock,
+  )?;
 
   status.ok_or_else(|| Failure::from("QEMU did not exit after Escape"))
 }
@@ -661,7 +679,9 @@ fn verify_generation(
 
   match check {
     Check::Launcher => {
-      let printed = fs::read_to_string(serial)?;
+      let printed = console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::read_text(serial),
+      )?;
 
       match printed.contains("Calculator").then_some(()) {
         ::core::option::Option::Some(()) => {
@@ -698,9 +718,11 @@ fn ovmf(image: FirmwareImage) -> Result<&'static Path, Failure> {
     FirmwareImage::Combined => ["/usr/share/edk2/x64/OVMF.4m.fd", "/usr/share/OVMF/OVMF.fd"],
   };
   let found = locations.into_iter().map(Path::new).find(|at| {
-    fs::File::open(at)
-      .and_then(|file| file.metadata())
-      .is_ok_and(|metadata| metadata.is_file())
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::open_read_only(at),
+    )
+    .and_then(|file| file.metadata())
+    .is_ok_and(|metadata| metadata.is_file())
   });
 
   found.ok_or_else(|| Failure::from("the required OVMF firmware image is unavailable"))
@@ -773,8 +795,8 @@ fn run(esp: &Path, work: &Path, check: Check) -> Result<(), Failure> {
     ])
     .stdin(Stdio::piped())
     .stdout(Stdio::piped());
-  let mut guest =
-    alongside(&mut command).map_err(|fault| format!("could not start QEMU: {fault}"))?;
+  let mut guest = console_operating_system_linux::Effect::run(alongside(), &mut command)
+    .map_err(|fault| format!("could not start QEMU: {fault}"))?;
 
   let serial = work.join("serial.log");
   let result = match check {
@@ -785,7 +807,9 @@ fn run(esp: &Path, work: &Path, check: Check) -> Result<(), Failure> {
 
   match result {
     Err(fault) => {
-      match fs::read(&serial) {
+      match console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::read(&serial),
+      ) {
         Ok(bytes) => match std::io::stderr().write_all(&bytes) {
           Ok(()) => {}
           Err(output) => eprintln!("could not display QEMU serial log: {output}"),
@@ -834,19 +858,25 @@ fn main() -> Result<(), Failure> {
     None => {}
   }
 
-  let Ok(configured) = console_core_temporary_directories::configured_root();
+  let Ok(configured) = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::configured_root(),
+  );
   let scratch_root = match configured {
     Some(path) => path,
     None => PathBuf::from("target/kernel"),
   };
   let canonical_root = fs::canonicalize(scratch_root)?;
-  let directory = console_core_temporary_directories::private_under(&canonical_root, "usb")?;
+  let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::private_under(&canonical_root, "usb"),
+  )?;
   let scratch = Scratch(directory);
 
   match check {
     Check::Calculator { effect, .. } => {
       let source = ovmf(FirmwareImage::Variables)?;
-      let _bytes = fs::copy(source, scratch.0.join("vars.fd"))?;
+      let _bytes = console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::copy(source, scratch.0.join("vars.fd")),
+      )?;
       run(&esp, &scratch.0, check)?;
       run(
         &esp,

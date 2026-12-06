@@ -71,6 +71,25 @@ mod allocation {
   }
 
   #[test]
+  fn padded_base64_preserves_the_cover_art_format() -> Result<(), base64::InvalidBase64> {
+    let empty = base64::decode_padded(b"")?;
+    let blocks = base64::decode_padded(b"+/8=AAECZg==Zw==")?;
+    assert_eq!(empty.as_ref(), b"");
+    assert_eq!(blocks.as_ref(), b"\xfb\xff\0\x01\x02fg");
+
+    for spelling in [
+      "Zg", "Zg=", "Zg=A", "Zg=\n", "Z g=", "====", "Zh==", "Zm9=", "-w==",
+    ] {
+      assert!(
+        matches!(base64::decode_padded(spelling.as_bytes()), Err(_invalid)),
+        "{spelling:?}"
+      );
+    }
+
+    Ok(())
+  }
+
+  #[test]
   fn owned_payloads_transfer_storage_and_keep_invalid_utf8() -> Result<(), hex::DecodeError> {
     let original = vec![0, 0xff, 0xf0];
     let storage = original.as_ptr();

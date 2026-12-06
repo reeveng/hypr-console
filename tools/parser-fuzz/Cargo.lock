@@ -81,6 +81,7 @@ dependencies = [
  "console-core-never",
  "console-core-number-conversion",
  "console-core-parallel-execution",
+ "console-core-state-machine",
 ]
 
 [[package]]
@@ -92,6 +93,7 @@ name = "console-core-atomic-writes"
 version = "0.1.0"
 dependencies = [
  "console-core-never",
+ "console-core-state-machine",
  "rustix",
 ]
 
@@ -127,15 +129,14 @@ version = "0.25.4"
 dependencies = [
  "console-core-audio-decoding-advanced-audio-coding",
  "console-core-audio-decoding-interfaces",
+ "console-core-base-media-boxes",
  "console-core-bytes",
  "console-core-computer-concepts",
  "console-core-deflate",
- "console-core-base-media-boxes",
  "console-core-moving-picture-experts-group-audio-frames",
  "console-core-never",
  "console-core-number-conversion",
  "console-core-ogg-pages",
- "data-encoding",
 ]
 
 [[package]]
@@ -150,6 +151,15 @@ dependencies = [
 name = "console-core-audio-windows"
 version = "0.1.0"
 dependencies = [
+ "console-core-never",
+ "console-core-number-conversion",
+]
+
+[[package]]
+name = "console-core-base-media-boxes"
+version = "0.1.0"
+dependencies = [
+ "console-core-bytes",
  "console-core-never",
  "console-core-number-conversion",
 ]
@@ -181,6 +191,7 @@ dependencies = [
  "console-core-bytes",
  "console-core-never",
  "console-core-number-conversion",
+ "console-core-state-machine",
 ]
 
 [[package]]
@@ -195,6 +206,7 @@ dependencies = [
 name = "console-core-byte-streams"
 version = "0.1.0"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-bytes",
  "console-core-checksums",
  "console-core-computer-concepts",
@@ -343,6 +355,7 @@ version = "0.1.0"
 name = "console-core-font-configuration"
 version = "0.1.0"
 dependencies = [
+ "console-core-atomic-writes",
  "console-core-extensible-markup",
  "console-core-iteration",
  "console-core-never",
@@ -513,6 +526,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-core-glyph-names"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-perfect-hash",
+]
+
+[[package]]
 name = "console-core-graphics-interchange-format-files"
 version = "0.1.0"
 dependencies = [
@@ -522,22 +543,6 @@ dependencies = [
  "console-core-never",
  "console-core-number-conversion",
  "console-core-pixel-buffers",
-]
-
-[[package]]
-name = "console-core-glyph-names"
-version = "0.1.0"
-dependencies = [
- "console-core-never",
- "console-core-perfect-hash",
-]
-
-[[package]]
-name = "console-core-international-color-consortium-profiles"
-version = "0.1.0"
-dependencies = [
- "console-core-never",
- "moxcms",
 ]
 
 [[package]]
@@ -557,12 +562,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "console-core-base-media-boxes"
+name = "console-core-international-color-consortium-profiles"
 version = "0.1.0"
 dependencies = [
- "console-core-bytes",
  "console-core-never",
- "console-core-number-conversion",
+ "moxcms",
 ]
 
 [[package]]
@@ -599,6 +603,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-core-lempel-ziv-welch"
+version = "0.1.0"
+dependencies = [
+ "console-core-computer-concepts",
+ "console-core-iteration",
+ "console-core-never",
+ "console-core-number-conversion",
+]
+
+[[package]]
 name = "console-core-logging"
 version = "0.1.0"
 dependencies = [
@@ -607,19 +621,11 @@ dependencies = [
  "console-core-checksums",
  "console-core-never",
  "console-core-places",
+ "console-core-randomness",
+ "console-core-state-machine",
  "rustix",
  "serde_json",
  "url",
-]
-
-[[package]]
-name = "console-core-lempel-ziv-welch"
-version = "0.1.0"
-dependencies = [
- "console-core-computer-concepts",
- "console-core-iteration",
- "console-core-never",
- "console-core-number-conversion",
 ]
 
 [[package]]
@@ -797,19 +803,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "console-core-portable-network-graphics-files"
-version = "0.1.0"
-dependencies = [
- "console-core-checksums",
- "console-core-deflate",
- "console-core-geometry",
- "console-core-iteration",
- "console-core-never",
- "console-core-number-conversion",
- "console-core-pixel-buffers",
-]
-
-[[package]]
 name = "console-core-polynomial-roots"
 version = "0.4.0"
 dependencies = [
@@ -873,8 +866,8 @@ dependencies = [
  "console-core-geometry",
  "console-core-joint-photographic-experts-group-2000-files",
  "console-core-joint-photographic-experts-group-files",
- "console-core-logging",
  "console-core-lempel-ziv-welch",
+ "console-core-logging",
  "console-core-never",
  "console-core-number-conversion",
  "console-core-perfect-hash",
@@ -882,6 +875,19 @@ dependencies = [
  "flate2",
  "memchr",
  "self_cell",
+]
+
+[[package]]
+name = "console-core-portable-network-graphics-files"
+version = "0.1.0"
+dependencies = [
+ "console-core-checksums",
+ "console-core-deflate",
+ "console-core-geometry",
+ "console-core-iteration",
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-core-pixel-buffers",
 ]
 
 [[package]]
@@ -902,6 +908,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-core-randomness"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
 name = "console-core-raster-image-decoding"
 version = "0.1.0"
 dependencies = [
@@ -919,6 +932,7 @@ name = "console-core-scalable-vector-graphics"
 version = "0.48.1"
 dependencies = [
  "console-core-application-programming-interface-compatibility",
+ "console-core-atomic-writes",
  "console-core-bounded-reads",
  "console-core-bytes",
  "console-core-cascading-style-sheets",
@@ -999,6 +1013,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-core-state-machine"
+version = "0.1.0"
+dependencies = [
+ "console-core-bytes",
+ "console-core-checksums",
+ "console-core-never",
+ "console-core-number-conversion",
+]
+
+[[package]]
 name = "console-core-subtitle-files"
 version = "0.1.0"
 dependencies = [
@@ -1055,6 +1079,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-core-video-decoding-base-media-container"
+version = "0.4.0"
+dependencies = [
+ "console-core-base-media-boxes",
+ "console-core-byte-sources",
+ "console-core-bytes",
+ "console-core-computer-concepts",
+ "console-core-geometry",
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-core-video-decoding-bitstream",
+]
+
+[[package]]
 name = "console-core-video-decoding-bitstream"
 version = "0.4.0"
 dependencies = [
@@ -1075,20 +1113,6 @@ dependencies = [
  "console-core-matroska-blocks",
  "console-core-never",
  "console-core-number-conversion",
-]
-
-[[package]]
-name = "console-core-video-decoding-base-media-container"
-version = "0.4.0"
-dependencies = [
- "console-core-byte-sources",
- "console-core-bytes",
- "console-core-computer-concepts",
- "console-core-geometry",
- "console-core-base-media-boxes",
- "console-core-never",
- "console-core-number-conversion",
- "console-core-video-decoding-bitstream",
 ]
 
 [[package]]
@@ -1183,6 +1207,7 @@ version = "0.1.0"
 dependencies = [
  "console-concurrency",
  "console-core-audio-metadata",
+ "console-core-base-media-boxes",
  "console-core-cascading-style-sheets",
  "console-core-deflate",
  "console-core-electronic-publication-files",
@@ -1190,9 +1215,8 @@ dependencies = [
  "console-core-extensible-markup",
  "console-core-font-reading",
  "console-core-graphics-interchange-format-files",
- "console-core-international-color-consortium-profiles",
  "console-core-initialization-files",
- "console-core-base-media-boxes",
+ "console-core-international-color-consortium-profiles",
  "console-core-joint-photographic-experts-group-2000-files",
  "console-core-joint-photographic-experts-group-files",
  "console-core-lempel-ziv-welch",
@@ -1201,16 +1225,16 @@ dependencies = [
  "console-core-ogg-pages",
  "console-core-path-rasterizer",
  "console-core-picture-sizes",
- "console-core-portable-network-graphics-files",
  "console-core-portable-document-rasterizer",
  "console-core-portable-document-syntax",
+ "console-core-portable-network-graphics-files",
  "console-core-postscript-tokens",
  "console-core-scalable-vector-graphics",
  "console-core-scalable-vector-graphics-rasterizer",
  "console-core-subtitle-files",
  "console-core-text-encodings",
- "console-core-video-decoding-matroska-container",
  "console-core-video-decoding-base-media-container",
+ "console-core-video-decoding-matroska-container",
  "console-core-video-decoding-vp9",
  "console-core-webp-files",
  "console-core-zip-files",
@@ -1229,12 +1253,6 @@ checksum = "2b929dd2a135771f40afabd1073f85eed59c800b7c61901e5c254270497dad64"
 dependencies = [
  "cfg-if",
 ]
-
-[[package]]
-name = "data-encoding"
-version = "2.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "displaydoc"

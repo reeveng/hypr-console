@@ -21,6 +21,7 @@ console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-picture-scaling.workspace = true
 console-core-subtitle-files.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-core-video-decoding-matroska-container.workspace = true
 console-core-video-decoding-base-media-container.workspace = true
 

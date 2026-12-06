@@ -18,18 +18,19 @@ console-events-wire.workspace = true
 console-core-tracing.workspace = true
 console-core-interprocess-communication.workspace = true
 console-core-effect = { workspace = true, features = ["host"] }
-console-actor.workspace = true
 console-compositor.workspace = true
 console-concurrency.workspace = true
 console-core-arguments.workspace = true
 console-core-bounded-reads.workspace = true
 console-core-state-machine.workspace = true
+console-core-time.workspace = true
 console-core-synchronization.workspace = true
 console-operating-system-linux.workspace = true
 console-bluetooth-client.workspace = true
 console-bus.workspace = true
 console-program-contract.workspace = true
 console-core-never.workspace = true
+console-core-places.workspace = true
 console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-onscreen.workspace = true
@@ -38,14 +39,14 @@ console-core-text-encodings.workspace = true
 console-core-external-programs.workspace = true
 console-program-lifetime.workspace = true
 console-core-number-conversion.workspace = true
+console-waiting.workspace = true
 rustix.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
+console-core-atomic-writes.workspace = true
 console-program-runtime.workspace = true
-# Waiting for the pool to come up rather than for a number of milliseconds.
-console-waiting.workspace = true
 console-core-temporary-directories.workspace = true
 criterion.workspace = true
 

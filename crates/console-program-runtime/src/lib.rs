@@ -3,15 +3,17 @@
 //! Use [`configuration`] to bind a configuration file to an application
 //! machine. This module is available on freestanding targets.
 
-#![cfg_attr(not(feature = "programs"), no_std)]
+#![no_std]
+#![forbid(unsafe_code)]
 #![cfg_attr(
   feature = "programs",
   doc = r#"
 
-The default `programs` feature provides the event loop and command adapter.
+The `programs` feature provides the event loop and command adapter.
+The default `std` feature enables the hosted filesystem path effects.
 A platform supplies time, arrivals, effects and command operations. The
 execution loop owns initialization, queued replies, timer subscriptions and
-stopping rules. Use [`provide`] to bind a platform before running the program.
+stopping rules. Run the effect returned by [`execute`] with the chosen platform.
 Simulation runs the same loop.
 
 Implement [`Platform`] for arrivals and effects, [`Clock`] for elapsed time,
@@ -25,6 +27,11 @@ continues to own effect execution and arrivals.
 Use [`Seeded`] to choose between two executors with a reproducible sequence.
 "#
 )]
+
+#[cfg(feature = "programs")]
+extern crate alloc;
+#[cfg(test)]
+extern crate std;
 
 #[cfg(feature = "background-jobs")]
 pub mod background_job;
@@ -41,10 +48,12 @@ mod placement;
 #[cfg(feature = "programs")]
 pub mod simulation;
 
+pub use console_core_effect::portable::Effect;
+
 #[cfg(feature = "programs")]
 pub use execution::{
-  Clock, Completed, ExecutionError, Inline, Limit, Platform, Provided, TransitionExecutor, Wake,
-  execute, execute_with, provide,
+  Clock, Completed, ExecutionError, Inline, Limit, Platform, Services, TransitionExecutor, Wake,
+  execute, execute_with,
 };
 #[cfg(feature = "programs")]
 pub use jobs::{Invocation, ReplyStatus};

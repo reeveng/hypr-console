@@ -18,6 +18,9 @@
 //! pixels nearest above and to the left, so it is a place on the plane, not a
 //! count back; the rest are a count back less a hundred and twenty.
 
+#[cfg(not(any(feature = "std", test)))]
+use alloc::vec::Vec;
+
 use core::cmp::Ordering;
 
 use console_core_geometry::Size;

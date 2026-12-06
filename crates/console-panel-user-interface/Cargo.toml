@@ -12,76 +12,138 @@ path = "src/lib.rs"
 [[bin]]
 name = "console-confirm"
 path = "src/bin/console-confirm.rs"
+required-features = ["desktop"]
 
 [[bin]]
 name = "console-put-away"
 path = "src/bin/console-put-away.rs"
+required-features = ["desktop"]
 
 [[bin]]
 name = "second-picker"
 path = "src/bin/second-picker.rs"
+required-features = ["desktop"]
 
 [[bin]]
 name = "panel-pictures"
 path = "src/bin/panel-pictures.rs"
+required-features = ["desktop"]
 
 [[test]]
 name = "the_stand_in_stops"
 path = "tests/the_stand_in_stops.rs"
 harness = false
+required-features = ["desktop"]
+
+[features]
+default = ["desktop"]
+desktop = [
+    "dep:console-panel-user-interface-activity",
+    "dep:console-panel-user-interface-canvas",
+    "dep:console-panel-user-interface-field",
+    "dep:console-panel-user-interface-icons",
+    "dep:console-panel-user-interface-list",
+    "dep:console-panel-user-interface-strip",
+    "dep:console-panel-user-interface-theme",
+    "dep:console-notifications",
+    "dep:accesskit",
+    "dep:accesskit_unix",
+    "dep:console-core-arguments",
+    "dep:console-core-atomic-writes",
+    "dep:console-core-bounded-reads",
+    "dep:console-core-color",
+    "dep:console-core-geometry",
+    "dep:console-core-never",
+    "dep:console-concurrency",
+    "dep:console-core-effect",
+    "dep:console-core-fonts",
+    "dep:console-core-shapes",
+    "dep:console-core-controls",
+    "dep:console-core-highlight",
+    "dep:console-draw-painting",
+    "dep:console-draw-surface",
+    "dep:console-input-event-devices",
+    "dep:console-input-text",
+    "dep:console-core-words",
+    "dep:console-program-lifetime",
+    "dep:console-core-external-programs",
+    "dep:console-core-logging",
+    "dep:console-core-iteration",
+    "dep:console-core-internal-programs",
+    "dep:console-core-places",
+    "dep:console-core-time",
+    "dep:console-waiting",
+    "dep:console-core-number-conversion",
+    "dep:console-compositor",
+    "dep:console-onscreen",
+    "dep:console-events",
+    "dep:console-program-contract",
+    "dep:console-operating-system-linux",
+    "dep:console-program-runtime",
+    "dep:console-response-times",
+    "dep:console-pictures",
+    "dep:console-sound-effects",
+    "dep:console-signals",
+    "dep:rustix",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:console-actor",
+    "dep:console-core-state-machine",
+]
 
 [dependencies]
-console-panel-user-interface-activity = { path = "../console-panel-user-interface-activity" }
-console-panel-user-interface-canvas = { path = "../console-panel-user-interface-canvas" }
-console-panel-user-interface-field = { path = "../console-panel-user-interface-field" }
-console-panel-user-interface-icons = { path = "../console-panel-user-interface-icons" }
-console-panel-user-interface-list = { path = "../console-panel-user-interface-list" }
-console-panel-user-interface-strip = { path = "../console-panel-user-interface-strip" }
-console-panel-user-interface-theme = { path = "../console-panel-user-interface-theme" }
-console-notifications.workspace = true
-accesskit = "0.25.2"
-accesskit_unix = "0.24.1"
-console-core-arguments.workspace = true
-console-core-atomic-writes.workspace = true
-console-core-bounded-reads.workspace = true
-console-core-color.workspace = true
-console-concurrency.workspace = true
-console-core-effect = { workspace = true, features = ["host"] }
-console-core-fonts.workspace = true
-console-core-shapes.workspace = true
-console-core-controls.workspace = true
-console-core-highlight.workspace = true
-console-draw-painting.workspace = true
-console-draw-surface.workspace = true
-console-input-event-devices.workspace = true
-console-input-text.workspace = true
-console-core-words.workspace = true
-console-program-lifetime.workspace = true
-console-core-external-programs.workspace = true
-console-core-geometry.workspace = true
-console-core-logging = { workspace = true, features = ["std"] }
-console-core-iteration.workspace = true
-console-core-never.workspace = true
-console-core-internal-programs.workspace = true
-console-core-places.workspace = true
-console-waiting.workspace = true
-console-core-number-conversion.workspace = true
-console-compositor.workspace = true
-console-onscreen.workspace = true
-console-events.workspace = true
-console-gio.workspace = true
-console-program-contract.workspace = true
-console-operating-system-linux.workspace = true
-console-program-runtime = { workspace = true, features = ["background-jobs"] }
-console-response-times.workspace = true
-console-pictures.workspace = true
-console-sound-effects.workspace = true
-console-signals = { path = "../console-signals" }
-rustix = { workspace = true, features = ["net"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-console-actor.workspace = true
-console-core-state-machine.workspace = true
+console-panel-user-interface-frame = { path = "../console-panel-user-interface-frame" }
+console-panel-user-interface-activity = { optional = true, path = "../console-panel-user-interface-activity" }
+console-panel-user-interface-canvas = { optional = true, path = "../console-panel-user-interface-canvas" }
+console-panel-user-interface-field = { optional = true, path = "../console-panel-user-interface-field" }
+console-panel-user-interface-icons = { optional = true, path = "../console-panel-user-interface-icons" }
+console-panel-user-interface-list = { optional = true, path = "../console-panel-user-interface-list" }
+console-panel-user-interface-strip = { optional = true, path = "../console-panel-user-interface-strip" }
+console-panel-user-interface-theme = { optional = true, path = "../console-panel-user-interface-theme" }
+console-notifications = { workspace = true, optional = true }
+accesskit = { version = "0.25.2", optional = true }
+accesskit_unix = { version = "0.24.1", optional = true }
+console-core-arguments = { workspace = true, optional = true }
+console-core-atomic-writes = { workspace = true, optional = true }
+console-core-bounded-reads = { workspace = true, optional = true }
+console-core-color = { workspace = true, optional = true }
+console-concurrency = { workspace = true, optional = true }
+console-core-effect = { optional = true, workspace = true, features = ["host"] }
+console-core-fonts = { workspace = true, optional = true }
+console-core-shapes = { workspace = true, optional = true }
+console-core-controls = { workspace = true, optional = true }
+console-core-highlight = { workspace = true, optional = true }
+console-draw-painting = { workspace = true, optional = true }
+console-draw-surface = { workspace = true, optional = true }
+console-input-event-devices = { workspace = true, optional = true }
+console-input-text = { workspace = true, optional = true }
+console-core-words = { workspace = true, optional = true }
+console-program-lifetime = { workspace = true, optional = true }
+console-core-external-programs = { workspace = true, optional = true }
+console-core-geometry = { workspace = true, optional = true }
+console-core-logging = { optional = true, workspace = true, features = ["std"] }
+console-core-iteration = { workspace = true, optional = true }
+console-core-never = { workspace = true, optional = true }
+console-core-internal-programs = { workspace = true, optional = true }
+console-core-places = { workspace = true, optional = true }
+console-core-time = { workspace = true, optional = true }
+console-waiting = { workspace = true, optional = true }
+console-core-number-conversion = { workspace = true, optional = true }
+console-compositor = { workspace = true, optional = true }
+console-onscreen = { workspace = true, optional = true }
+console-events = { workspace = true, optional = true }
+console-program-contract = { workspace = true, optional = true }
+console-operating-system-linux = { workspace = true, optional = true }
+console-program-runtime = { optional = true, workspace = true, features = ["background-jobs"] }
+console-response-times = { workspace = true, optional = true }
+console-pictures = { workspace = true, optional = true }
+console-sound-effects = { workspace = true, optional = true }
+console-signals = { optional = true, path = "../console-signals" }
+rustix = { optional = true, workspace = true, features = ["net"] }
+serde = { optional = true, version = "1", features = ["derive"] }
+serde_json = { version = "1", optional = true }
+console-actor = { workspace = true, optional = true }
+console-core-state-machine = { workspace = true, optional = true }
 
 [dev-dependencies]
 console-core-portable-network-graphics-files.workspace = true

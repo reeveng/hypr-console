@@ -14,9 +14,9 @@ pub enum InverseKind {
 
 impl From<bool> for InverseKind {
   fn from(sine: bool) -> Self {
-    match sine.then_some(()) {
-      Some(()) => Self::Sine,
-      None => Self::Cosine,
+    match sine {
+      true => Self::Sine,
+      false => Self::Cosine,
     }
   }
 }

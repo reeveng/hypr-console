@@ -1076,9 +1076,9 @@ fn dct16_row_pass_i16_simd(_token: Desktop64, coeff_col_major: [i16; 256]) -> Re
             nz = _mm_or_si128(nz, vector);
         }
 
-         match ::core::primitive::bool::then_some(_mm_testz_si128(nz, nz) != 0, ()) { ::core::option::Option::Some(()) => {
+         match ::core::cmp::Ord::cmp(&::core::convert::identity(_mm_testz_si128(nz, nz)), &::core::convert::identity(0)) { ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
             continue;
-        }, ::core::option::Option::None => {} }
+        }, ::core::cmp::Ordering::Equal => {} }
 
 
 
@@ -1375,9 +1375,9 @@ fn dct32_row_pass_i16_simd(_token: Desktop64, coeff_col_major: [i16; 1024]) -> R
             nz = _mm_or_si128(nz, vector);
         }
 
-         match ::core::primitive::bool::then_some(_mm_testz_si128(nz, nz) != 0, ()) { ::core::option::Option::Some(()) => {
+         match ::core::cmp::Ord::cmp(&::core::convert::identity(_mm_testz_si128(nz, nz)), &::core::convert::identity(0)) { ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
             continue;
-        }, ::core::option::Option::None => {} }
+        }, ::core::cmp::Ordering::Equal => {} }
 
         let pd_2048 = _mm256_set1_epi32(2048);
         let pd_128 = _mm256_set1_epi32(128);

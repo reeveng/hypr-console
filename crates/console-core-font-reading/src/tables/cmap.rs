@@ -1,6 +1,6 @@
 //! The [cmap](https://docs.microsoft.com/en-us/typography/opentype/spec/cmap) table
 
-include!("../../generated/generated_cmap.rs");
+include!("../../../../generated/console-core-font-reading/generated_cmap.rs");
 
 #[cfg(feature = "std")]
 use crate::collections::IntSet;
@@ -410,11 +410,11 @@ impl<'a> Cmap4<'a> {
   pub fn map_codepoint(&self, codepoint: impl Into<u32>) -> Option<GlyphId> {
     let codepoint_2 = <_ as ::core::convert::Into<::core::primitive::u32>>::into(codepoint);
 
-    match ::core::primitive::bool::then_some(codepoint_2 > 0xFFFF, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(codepoint_2), &::core::convert::identity(0xFFFF)) {
+      ::core::cmp::Ordering::Greater => {
         return None;
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
     }
 
     let codepoint_3 = {
@@ -449,21 +449,21 @@ impl<'a> Cmap4<'a> {
       let start_code = value_48;
       let value_4 = start_code;
 
-      match ::core::primitive::bool::then_some(codepoint_3 < value_4, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(codepoint_3), &::core::convert::identity(value_4)) {
+        ::core::cmp::Ordering::Less => {
           hi = i;
         }
-        ::core::option::Option::None => {
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
           let Ok(value_34) = console_core_number_conversion::index(i);
 
           let end_code = end_codes.get(value_34)?;
           let Ok(value_5) = end_code.get();
 
-          match ::core::primitive::bool::then_some(codepoint_3 > value_5, ()) {
-            ::core::option::Option::Some(()) => {
+          match ::core::cmp::Ord::cmp(&::core::convert::identity(codepoint_3), &::core::convert::identity(value_5)) {
+            ::core::cmp::Ordering::Greater => {
               lo = ::core::primitive::u64::wrapping_add(i, 1);
             }
-            ::core::option::Option::None => {
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
               let value_6 = start_code;
 
               let Ok(lookup_glyph_id) = self.lookup_glyph_id(SegmentCodepoint {
@@ -529,8 +529,8 @@ impl<'a> Cmap4<'a> {
       migrated_value
     };
 
-    match ::core::primitive::bool::then_some(range_offset == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match range_offset {
+      0 => {
         return Ok(Some(GlyphId::from({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(
             ::core::primitive::i32::wrapping_add(
@@ -545,7 +545,7 @@ impl<'a> Cmap4<'a> {
           migrated_value
         })));
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let mut offset = ::core::primitive::u64::wrapping_add(
@@ -968,16 +968,16 @@ fn cmap1213_map_codepoint<T: AnyMapGroup>(
       None => return Ok(None),
     };
 
-    match ::core::primitive::bool::then_some(codepoint_2 < group.start_char_code(), ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(codepoint_2), &::core::convert::identity(group.start_char_code())) {
+      ::core::cmp::Ordering::Less => {
         hi = i;
       }
-      ::core::option::Option::None => {
-        match ::core::primitive::bool::then_some(codepoint_2 > group.end_char_code(), ()) {
-          ::core::option::Option::Some(()) => {
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
+        match ::core::cmp::Ord::cmp(&::core::convert::identity(codepoint_2), &::core::convert::identity(group.end_char_code())) {
+          ::core::cmp::Ordering::Greater => {
             lo = i.wrapping_add(1);
           }
-          ::core::option::Option::None => {
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
             let Ok(glyph) = T::compute_glyph_id(GroupMapping {
               codepoint: codepoint_2,
               start_code: group.start_char_code(),
@@ -1181,11 +1181,11 @@ where
             explicit_value
           })?;
 
-          match ::core::primitive::bool::then_some(next_group.range.start < group.range.end, ()) {
-            ::core::option::Option::Some(()) => {
+          match ::core::cmp::Ord::cmp(&::core::convert::identity(next_group.range.start), &::core::convert::identity(group.range.end)) {
+            ::core::cmp::Ordering::Less => {
               next_group.range = group.range.end..next_group.range.end;
             }
-            ::core::option::Option::None => {}
+            ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
           }
 
           self.cur_group = Some(next_group);

@@ -4,7 +4,7 @@ use console_bluetooth_client::device::Device;
 use console_bluetooth_pairing_agent::command;
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_panel_user_interface::before::{self, last, run_and_note};
+use console_panel_user_interface::before::{self, LocalObservations, last, run_and_note};
 use console_panel_user_interface::page::{ActionOutcome, Page, Showing};
 use console_panel_user_interface::tasks::Task;
 use console_program_contract::{Effect, Event};
@@ -63,13 +63,14 @@ fn wifi_tab(looking: &Navigation) -> Result<Vec<console_panel_user_interface::pa
     None => {}
   }
 
-  let Ok(radio) = run_and_note(WIFI_RADIO, Program::Nmcli, &["radio", "wifi"]);
-  let Ok(known) = run_and_note(KNOWN, Program::Nmcli, &wifi::KNOWN);
-  let Ok(in_range) = run_and_note(
+  let Ok(radio) =
+    LocalObservations::run(run_and_note(WIFI_RADIO, Program::Nmcli, &["radio", "wifi"]));
+  let Ok(known) = LocalObservations::run(run_and_note(KNOWN, Program::Nmcli, &wifi::KNOWN));
+  let Ok(in_range) = LocalObservations::run(run_and_note(
     IN_RANGE,
     Program::Nmcli,
     &["-t", "-f", wifi::FIELDS, "device", "wifi", "list"],
-  );
+  ));
 
   wifi_at(
     Wifi {
@@ -91,9 +92,9 @@ fn wifi_meanwhile(
     None => {}
   }
 
-  let Ok(radio) = last(WIFI_RADIO);
-  let Ok(known) = last(KNOWN);
-  let Ok(in_range) = last(IN_RANGE);
+  let Ok(radio) = LocalObservations::run(last(WIFI_RADIO));
+  let Ok(known) = LocalObservations::run(last(KNOWN));
+  let Ok(in_range) = LocalObservations::run(last(IN_RANGE));
 
   wifi_at(
     Wifi {
@@ -181,7 +182,7 @@ fn bluetooth_tab(
   looking: &Navigation,
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
   let Ok(answer) = bluetooth::asked();
-  let Ok(()) = before::keep(BLUETOOTH, &answer);
+  let Ok(()) = LocalObservations::run(before::keep(BLUETOOTH, &answer));
 
   bluetooth_at(looking, &answer)
 }
@@ -189,7 +190,7 @@ fn bluetooth_tab(
 fn bluetooth_meanwhile(
   looking: &Navigation,
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
-  let Ok(kept) = before::kept(BLUETOOTH);
+  let Ok(kept) = LocalObservations::run(before::kept(BLUETOOTH));
 
   bluetooth_at(looking, &kept)
 }

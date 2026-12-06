@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::process::ExitCode;
 
 use console_core_never::Never;
-use console_package_manager::tools::{Operation, command};
+use console_package_manager::tools::{LocalTools, Operation, command};
 
 const USAGE: &str = "\
 Usage: console-dev-tools [status | install | update [--apply] | run -- COMMAND...]\n\
@@ -42,9 +42,12 @@ fn request(arguments: &[OsString]) -> Result<Request<'_>, Never> {
 }
 
 fn run(operation: Operation<'_>) -> Result<ExitCode, Box<dyn std::error::Error>> {
-  let checkout = console_repository::root()?;
-  let mut mise = command(&checkout, operation)?;
-  let status = mise.status()?;
+  let checkout = console_repository::LocalFiles::run(console_repository::root())?;
+  let mut mise = LocalTools::run(command(&checkout, operation))?;
+  let status = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    &mut mise,
+  )?;
 
   Ok(match status.success().then_some(()) {
     Some(()) => ExitCode::SUCCESS,

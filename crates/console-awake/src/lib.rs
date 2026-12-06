@@ -75,8 +75,9 @@ use console_core_external_programs::shell;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_words::Words;
+pub use console_operating_system_linux::Effect;
 use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Words)]
 pub enum InhibitReason {
@@ -121,36 +122,59 @@ impl PartialEq for Staying {
 
 impl Eq for Staying {}
 
-pub fn inhibit(kept: InhibitReason) -> Result<InhibitResult, Never> {
-  let Ok(mut asking) = Program::SystemdInhibit.command();
-  let Ok(cat) = Program::Cat.name();
-  let Ok(what) = kept.what();
-  let Ok(who) = kept.who();
-  let Ok(why) = kept.why();
+pub trait Inhibitor {
+  fn start(&mut self, command: &mut Command) -> std::io::Result<BoundToParent>;
+}
 
-  asking
-    .args([
-      &format!("--what={what}"),
-      &format!("--who={who}"),
-      &format!("--why={why}"),
-      "--mode=block",
-      cat,
-    ])
-    .stdin(Stdio::piped())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
+pub struct LocalInhibitor;
 
-  let started = alongside(&mut asking);
+impl LocalInhibitor {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
 
-  Ok(match started {
-    Ok(holding) => InhibitResult::Acquired(Staying {
-      holding: Some(holding),
-    }),
-    Err(fault) => InhibitResult::Failed(format!(
-      "the machine could not be asked to stay up ({fault}), so {why} will be interrupted \
+impl Inhibitor for LocalInhibitor {
+  fn start(&mut self, command: &mut Command) -> std::io::Result<BoundToParent> {
+    alongside().run(command)
+  }
+}
+
+#[must_use]
+pub fn inhibit<InhibitorService: Inhibitor>(
+  kept: InhibitReason,
+) -> impl Effect<InhibitResult, Never, InhibitorService> {
+  move |inhibitor: &mut InhibitorService| {
+    let Ok(mut asking) = Program::SystemdInhibit.command();
+    let Ok(cat) = Program::Cat.name();
+    let Ok(what) = kept.what();
+    let Ok(who) = kept.who();
+    let Ok(why) = kept.why();
+
+    asking
+      .args([
+        &format!("--what={what}"),
+        &format!("--who={who}"),
+        &format!("--why={why}"),
+        "--mode=block",
+        cat,
+      ])
+      .stdin(Stdio::piped())
+      .stdout(Stdio::null())
+      .stderr(Stdio::null());
+
+    Ok(match inhibitor.start(&mut asking) {
+      Ok(holding) => InhibitResult::Acquired(Staying {
+        holding: Some(holding),
+      }),
+      Err(fault) => InhibitResult::Failed(format!(
+        "the machine could not be asked to stay up ({fault}), so {why} will be interrupted \
              by a machine that stops underneath it"
-    )),
-  })
+      )),
+    })
+  }
 }
 
 pub mod heartbeat;
@@ -187,27 +211,31 @@ fn remote_inhibitor(kept: InhibitReason) -> Result<String, Never> {
   })
 }
 
-pub fn taking_on(host: &str, kept: InhibitReason) -> Result<InhibitResult, Never> {
-  let Ok(mut asking) = Program::Ssh.command();
-  let Ok(there) = remote_inhibitor(kept);
-  let Ok(why) = kept.why();
+#[must_use]
+pub fn taking_on<InhibitorService: Inhibitor>(
+  host: &str,
+  kept: InhibitReason,
+) -> impl Effect<InhibitResult, Never, InhibitorService> {
+  move |inhibitor: &mut InhibitorService| {
+    let Ok(mut asking) = Program::Ssh.command();
+    let Ok(there) = remote_inhibitor(kept);
+    let Ok(why) = kept.why();
 
-  asking
-    .args(["--", host, &there])
-    .stdin(Stdio::piped())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
+    asking
+      .args(["--", host, &there])
+      .stdin(Stdio::piped())
+      .stdout(Stdio::null())
+      .stderr(Stdio::null());
 
-  let started = alongside(&mut asking);
-
-  Ok(match started {
-    Ok(holding) => InhibitResult::Acquired(Staying {
-      holding: Some(holding),
-    }),
-    Err(fault) => InhibitResult::Failed(format!(
-      "{host} could not be asked to stay up ({fault}), so it may sleep while {why}"
-    )),
-  })
+    Ok(match inhibitor.start(&mut asking) {
+      Ok(holding) => InhibitResult::Acquired(Staying {
+        holding: Some(holding),
+      }),
+      Err(fault) => InhibitResult::Failed(format!(
+        "{host} could not be asked to stay up ({fault}), so it may sleep while {why}"
+      )),
+    })
+  }
 }
 
 impl Drop for Staying {
@@ -275,15 +303,17 @@ mod tests {
     let mut asking = Command::new(program);
     asking.stdin(Stdio::piped());
 
-    Ok(match alongside(&mut asking) {
-      Ok(holding) => InhibitResult::Acquired(Staying {
-        holding: Some(holding),
-      }),
-      Err(fault) => InhibitResult::Failed(format!(
-        "the machine could not be asked to stay up ({fault}), so a song is playing will \
+    Ok(
+      match console_operating_system_linux::Effect::run(alongside(), &mut asking) {
+        Ok(holding) => InhibitResult::Acquired(Staying {
+          holding: Some(holding),
+        }),
+        Err(fault) => InhibitResult::Failed(format!(
+          "the machine could not be asked to stay up ({fault}), so a song is playing will \
                  be interrupted by a machine that stops underneath it"
-      )),
-    })
+        )),
+      },
+    )
   }
 
   #[test]
@@ -292,7 +322,7 @@ mod tests {
 
     asking.stdin(Stdio::piped()).stdout(Stdio::null());
 
-    let holding = alongside(&mut asking)?;
+    let holding = console_operating_system_linux::Effect::run(alongside(), &mut asking)?;
 
     let Ok(id) = holding.id();
     let staying = Staying {
@@ -307,10 +337,10 @@ mod tests {
         ));
       }
       Err(fault) => {
-        match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ())
+        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
         {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => return Err(fault),
+          ::core::cmp::Ordering::Equal => {}
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
         }
       }
     }

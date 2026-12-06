@@ -1,9 +1,12 @@
 //! The Wallpaper settings tab and its subpages.
 
+use std::cmp::Ordering;
+
+use console_core_atomic_writes::LocalFiles;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_panel_user_interface::before::{self, last};
+use console_panel_user_interface::before::{self, LocalObservations, last};
 use console_panel_user_interface::page::{ActionOutcome, Aside, Handler, Page, Showing};
 use console_panel_user_interface::tasks::Task;
 use console_wallpaper::choose::{Selection, Set, Wanted};
@@ -13,21 +16,23 @@ use console_application_settings_controls::rows::computed;
 use console_application_settings_navigation::choosing::{Deeper, Destination, WallpaperView};
 use console_application_settings_navigation::{Navigation, back_up, looking_at, open, went_up};
 
-use crate::wallpaper::{self, ActiveWallpaper, Choice, Edit, Found, Offered, wallpaper_rows};
+use crate::wallpaper::{self, ActiveWallpaper, Choice, Edit, Found, Offered, Rotation, wallpaper_rows};
 
 const NONE_AT_ALL: u32 = 0;
 
 const UP: &str = "wallpaper";
 
 fn on_the_screen() -> Result<String, Never> {
-  let said = match console_paper::ask(&console_paper::Request::Query) {
+  let said = match console_paper::LocalWallpaper::run(console_paper::ask(
+    &console_paper::Request::Query,
+  )) {
     Ok(said) => {
-      let Ok(()) = before::keep(UP, said.as_bytes());
+      let Ok(()) = LocalObservations::run(before::keep(UP, said.as_bytes()));
       said
     }
     Err(fault) => {
       console_core_logging::warn!("could not query the wallpaper: {fault}");
-      let Ok(kept) = last(UP);
+      let Ok(kept) = LocalObservations::run(last(UP));
       kept
     }
   };
@@ -36,7 +41,7 @@ fn on_the_screen() -> Result<String, Never> {
 }
 
 fn was_on_the_screen() -> Result<String, Never> {
-  let Ok(said) = last(UP);
+  let Ok(said) = LocalObservations::run(last(UP));
 
   place::current_picture(&said)
 }
@@ -65,19 +70,22 @@ impl std::fmt::Display for Unchosen {
 impl std::error::Error for Unchosen {}
 
 fn write_down(wanted: &Wanted) -> Result<(), Unchosen> {
-  let Ok(asked) = place::config_path();
+  let Ok(asked) = place::LocalPlaces::run(place::config_path());
 
   let at = asked.ok_or(Unchosen::NoOnes)?;
 
   match at.parent() {
-    Some(holding) => std::fs::create_dir_all(holding)
-      .map_err(|fault| Unchosen::Holding(holding.to_path_buf(), fault))?,
+    Some(holding) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      holding,
+    ))
+    .map_err(|fault| Unchosen::Holding(holding.to_path_buf(), fault))?,
     None => {}
   }
 
   let Ok(written) = wanted.serialize();
 
-  console_core_atomic_writes::whole(&at, written.as_bytes()).map_err(Unchosen::Writing)
+  LocalFiles::run(console_core_atomic_writes::whole(&at, written.as_bytes()))
+    .map_err(Unchosen::Writing)
 }
 
 fn ask_for(showing: &dyn Showing, wanted: &Wanted, going_on: &str) -> Result<(), Never> {
@@ -89,22 +97,23 @@ fn ask_for(showing: &dyn Showing, wanted: &Wanted, going_on: &str) -> Result<(),
       );
       let Ok(keeps) = Task::of(keeping);
 
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Settings"),
         going_on,
         None,
-      );
+      ));
       showing.run(keeps);
     }
     Err(why) => {
-      let Ok(()) = console_notifications::saying::report(
-        console_notifications::Application("Settings"),
-        "wallpaper-choice",
-        console_notifications::saying::Content {
-          summary: "Couldn't change the wallpaper",
-          body: &why.to_string(),
-        },
-      );
+      let Ok(()) =
+        console_notifications::LocalNotifications::run(console_notifications::saying::report(
+          console_notifications::Application("Settings"),
+          "wallpaper-choice",
+          console_notifications::saying::Content {
+            summary: "Couldn't change the wallpaper",
+            body: &why.to_string(),
+          },
+        ));
     }
   }
 
@@ -125,7 +134,7 @@ fn offered(table: Option<&Set>) -> Result<Vec<Offered>, Never> {
         by: picture.by.clone(),
       })
   };
-  let Ok(every) = place::every();
+  let Ok(every) = place::LocalWallpaperFiles::run(place::every());
 
   Ok(
     every
@@ -143,16 +152,18 @@ fn offered(table: Option<&Set>) -> Result<Vec<Offered>, Never> {
 }
 
 fn dropped() -> Result<u32, Never> {
-  let Ok(location) = place::dropped();
+  let Ok(location) = place::LocalPlaces::run(place::dropped());
   let path = match location {
     Some(path) => path,
     None => return Ok(NONE_AT_ALL),
   };
-  let entries = match std::fs::read_dir(&path) {
+  let entries = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(&path),
+  ) {
     Ok(entries) => entries,
-    Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => return Ok(NONE_AT_ALL),
-      None => {
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      Ordering::Equal => return Ok(NONE_AT_ALL),
+      Ordering::Less | Ordering::Greater => {
         console_core_logging::warn!(
           "could not read dropped wallpapers at {}: {fault}",
           path.display()
@@ -165,11 +176,13 @@ fn dropped() -> Result<u32, Never> {
   fitted(
     entries
       .filter_map(|entry| match entry {
-        Ok(found) => match std::fs::metadata(found.path()) {
+        Ok(found) => match console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::metadata(found.path()),
+        ) {
           Ok(metadata) => metadata.is_file().then_some(()),
-          Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-            Some(()) => None,
-            None => {
+          Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+            Ordering::Equal => None,
+            Ordering::Less | Ordering::Greater => {
               console_core_logging::warn!(
                 "could not check dropped wallpaper {}: {fault}",
                 found.path().display()
@@ -245,26 +258,28 @@ fn wallpaper_sets(
     .collect();
   let mut rows = vec![back_2, title];
 
-  match { ::core::primitive::bool::then_some(pictures.is_empty(), ()) } {
-    ::core::option::Option::Some(()) => {
+  match pictures.as_slice() {
+    [] => {
       let Ok(empty) = Row::placeholder("There are no pictures on this machine");
       rows.push(empty);
     }
-    ::core::option::Option::None => {}
+    [_, ..] => {}
   }
 
   for picture in pictures {
     let Ok(at) = fitted(rows.len());
-    let Ok(custom) = rules::load(&picture.name);
-    let status = match custom {
-      Some(rule) => match rule.automatic.then_some(()) {
-        Some(()) => "Custom",
-        None => "Off",
-      },
-      None => match bundled.contains(picture.name.as_str()).then_some(()) {
-        Some(()) => "Default",
-        None => "Off",
-      },
+    let Ok(custom) = place::LocalWallpaperFiles::run(rules::load(&picture.name));
+    let status = match (custom, bundled.get(picture.name.as_str())) {
+      (Some(rule), _) => {
+        let Ok(mode) = rule.mode();
+
+        match mode {
+          rules::RuleMode::Automatic => "Custom",
+          rules::RuleMode::Manual => "Off",
+        }
+      }
+      (None, Some(_bundled)) => "Default",
+      (None, None) => "Off",
     };
     let Ok(handler) = open(
       looking,
@@ -301,7 +316,7 @@ fn wallpaper_rule(
     }
     None => rules::Rule::default(),
   };
-  let Ok(custom) = rules::load(name);
+  let Ok(custom) = place::LocalWallpaperFiles::run(rules::load(name));
   let (rule, source) = match custom.as_ref() {
     Some(rule) => (rule, wallpaper::RuleSource::Customized),
     None => (&default, wallpaper::RuleSource::Default),
@@ -312,33 +327,35 @@ fn wallpaper_rule(
     let name_2 = name.to_string();
     let default_2 = default.clone();
     let Ok(handler) = Handler::and_stay(move |showing| {
-      let Ok(custom_2) = rules::load(&name_2);
+      let Ok(custom_2) = place::LocalWallpaperFiles::run(rules::load(&name_2));
       let mut rule_2 = match custom_2 {
         Some(rule_3) => rule_3,
         None => default_2.clone(),
       };
       let saved = match edit {
-        Edit::Reset => rules::reset(&name_2),
+        Edit::Reset => place::LocalWallpaperFiles::run(rules::reset(&name_2)),
         Edit::Automatic => {
-          rule_2.automatic = !rule_2.automatic;
-          rules::save(&name_2, &rule_2)
+          let Ok(()) = rule_2.toggle_mode();
+          place::LocalWallpaperFiles::run(rules::save(&name_2, &rule_2))
         }
         Edit::Condition(category, tag) => {
           let Ok(()) = rule_2.toggle(category, tag);
-          rules::save(&name_2, &rule_2)
+          place::LocalWallpaperFiles::run(rules::save(&name_2, &rule_2))
         }
       };
 
       match saved {
         Ok(()) => showing.refresh(),
         Err(fault) => {
-          let Ok(()) = console_notifications::saying::report(
-            console_notifications::Application("Settings"),
-            "wallpaper-rules",
-            console_notifications::saying::Content {
-              summary: "Couldn't save the wallpaper rules",
-              body: &fault.to_string(),
-            },
+          let Ok(()) = console_notifications::LocalNotifications::run(
+            console_notifications::saying::report(
+              console_notifications::Application("Settings"),
+              "wallpaper-rules",
+              console_notifications::saying::Content {
+                summary: "Couldn't save the wallpaper rules",
+                body: &fault.to_string(),
+              },
+            ),
           );
         }
       }
@@ -378,8 +395,8 @@ fn wallpaper_at(
   let selection = match &asked.selection {
     Selection::Following => ActiveWallpaper::Following,
     Selection::Still => ActiveWallpaper::Still,
-    Selection::Live(name) => match scenes_2.iter().any(|one| one.name == *name).then_some(()) {
-      Some(()) => ActiveWallpaper::Live(name),
+    Selection::Live(name) => match scenes_2.iter().find(|one| one.name == *name) {
+      Some(offered) => ActiveWallpaper::Live(&offered.name),
       None => ActiveWallpaper::Still,
     },
   };
@@ -397,14 +414,14 @@ fn wallpaper_at(
   );
   let Ok(renders) = Task::of(rendering);
   let Ok(taking) = Handler::and_stay(move |showing| {
-    let Ok(()) = console_notifications::notify(
+    let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
       console_notifications::Application("Settings"),
       &match waiting {
         1 => "Adding the picture, about a minute".to_string(),
         many => format!("Adding {many} pictures, a minute each"),
       },
       None,
-    );
+    ));
     showing.run(renders.clone());
   });
   let Ok(finding) = Handler::run(&["files", "Pictures"]);
@@ -412,17 +429,16 @@ fn wallpaper_at(
 
   wallpaper_rows(
     &found,
-    |following| {
+    |rotation| {
       let picture = up_2.clone();
       let Ok(said) = picture_label(&pictures, &up_2);
-      let requested = match following.then_some(()) {
-        Some(()) => Selection::Following,
-        None => Selection::Still,
-      };
-      let going_on = match (following, up_2.is_empty()) {
-        (true, _) => "Wallpaper follows time and weather".to_string(),
-        (false, true) => "Wallpaper stays as it is".to_string(),
-        (false, false) => format!("Wallpaper stays on {said}"),
+      let (requested, going_on) = match (rotation, up_2.as_bytes()) {
+        (Rotation::Follow, _) => (
+          Selection::Following,
+          "Wallpaper follows time and weather".to_string(),
+        ),
+        (Rotation::Keep, []) => (Selection::Still, "Wallpaper stays as it is".to_string()),
+        (Rotation::Keep, [_, ..]) => (Selection::Still, format!("Wallpaper stays on {said}")),
       };
       let Ok(does) = Handler::and_stay(move |showing| {
         let Ok(()) = ask_for(

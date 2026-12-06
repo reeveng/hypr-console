@@ -15,7 +15,9 @@ pub fn palette() -> Result<BTreeMap<String, String>, console_core_never::Never> 
   let Ok(root) = crate::root();
   let at = root.join(SPENT);
 
-  let said = match std::fs::read_to_string(&at) {
+  let said = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(&at),
+  ) {
     Ok(said) => said,
     Err(fault) => {
       eprintln!("console-test-stages: {}: {fault}", at.display());

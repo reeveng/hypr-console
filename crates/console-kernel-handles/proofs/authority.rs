@@ -1,12 +1,12 @@
 //! Run with `cargo kani -p console-kernel-handles --lib`.
 
 use super::{
-  Condition, Contains, FrameMapping, HandleError, HandleId, MappingAccess, MemoryAccess, Object,
-  ObjectType, Policy, PolicyAction, Right, Rights, authorize_duplicate, check_revocation_target,
-  executable_rights,
+  Condition, Contains, FrameMapping, Handle, HandleError, HandleId, MappingAccess, MemoryAccess,
+  Object, ObjectId, ObjectType, Policy, PolicyAction, Right, Rights, Sharing,
+  authorize_duplicate, check_revocation_target, executable_rights,
 };
 
-const RIGHTS: [Right; 7] = [
+const RIGHTS: [Right; 8] = [
   Right::Read,
   Right::Write,
   Right::Execute,
@@ -14,6 +14,7 @@ const RIGHTS: [Right; 7] = [
   Right::Transfer,
   Right::ManageJob,
   Right::Destroy,
+  Right::Grant,
 ];
 
 const CONDITIONS: [Condition; 5] = [
@@ -24,7 +25,7 @@ const CONDITIONS: [Condition; 5] = [
   Condition::ReplaceAsExecutable,
 ];
 
-fn rights(selected: [bool; 7]) -> Rights {
+fn rights(selected: [bool; 8]) -> Rights {
   let mut result = Rights::NONE;
 
   for (right, chosen) in RIGHTS.into_iter().zip(selected) {
@@ -53,11 +54,11 @@ fn deny(policy: Policy, selected: [bool; 5]) -> Policy {
 }
 
 #[kani::proof]
-#[kani::unwind(8)]
+#[kani::unwind(10)]
 fn delegation_requires_duplicate_and_can_only_keep_or_drop_rights() {
-  let source: [bool; 7] = kani::any();
-  let requested: [bool; 7] = kani::any();
-  let [_, _, _, permits_duplicate, _, _, _] = source;
+  let source: [bool; 8] = kani::any();
+  let requested: [bool; 8] = kani::any();
+  let [_, _, _, permits_duplicate, _, _, _, _] = source;
   let source_rights = rights(source);
   let requested_rights = rights(requested);
 
@@ -84,7 +85,45 @@ fn delegation_requires_duplicate_and_can_only_keep_or_drop_rights() {
 }
 
 #[kani::proof]
-#[kani::unwind(8)]
+#[kani::unwind(10)]
+fn sharing_requires_recipient_authority_and_a_transferable_attenuation() {
+  let source: [bool; 8] = kani::any();
+  let target: [bool; 8] = kani::any();
+  let requested: [bool; 8] = kani::any();
+  let [_, _, _, duplicate, transfer, _, _, _] = source;
+  let [_, _, _, _, _, _, _, grant] = target;
+  let subset = requested
+    .into_iter()
+    .zip(source)
+    .all(|(need, has)| !need || has);
+  let sharing = Sharing {
+    source: Handle {
+      id: HandleId(1),
+      object: ObjectId(1),
+      rights: rights(source),
+    },
+    target: Handle {
+      id: HandleId(2),
+      object: ObjectId(2),
+      rights: rights(target),
+    },
+  };
+  let expected = match (grant, transfer, duplicate, subset) {
+    (false, _, _, _) => Err(HandleError::AccessDenied(Right::Grant)),
+    (true, false, _, _) => Err(HandleError::AccessDenied(Right::Transfer)),
+    (true, true, false, _) => Err(HandleError::AccessDenied(Right::Duplicate)),
+    (true, true, true, false) => Err(HandleError::InvalidRights),
+    (true, true, true, true) => Ok(()),
+  };
+  let result = sharing.authorize(rights(requested));
+
+  assert_eq!(result, expected);
+  kani::cover!(result.is_ok());
+  kani::cover!(result == Err(HandleError::InvalidRights));
+}
+
+#[kani::proof]
+#[kani::unwind(10)]
 fn executable_replacement_keeps_other_rights_but_drops_write() {
   let chosen = kani::any();
   let source = rights(chosen);
@@ -168,9 +207,9 @@ fn read_only_aliases_cannot_authorize_executable_replacement() {
 }
 
 #[kani::proof]
-#[kani::unwind(8)]
+#[kani::unwind(10)]
 fn a_frame_mapping_has_the_objects_exact_address_and_requires_the_minimum_rights() {
-  let chosen: [bool; 7] = kani::any();
+  let chosen: [bool; 8] = kani::any();
   let address: u64 = kani::any();
   let mut object = Object::PhysicalFrame(address);
   let writable: bool = kani::any();

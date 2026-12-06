@@ -8,6 +8,8 @@ use console_input_event_devices::{AbsoluteAxisCode, EventType, KeyCode};
 
 use console_core_geometry::Point;
 use console_core_never::Never;
+use console_core_places::Locations;
+use console_core_state_machine::portable;
 use console_core_words::Words;
 use console_input_gamepad::axis::Range;
 use console_input_gamepad::routing::{self, Hat};
@@ -62,28 +64,25 @@ enum Meant {
 }
 
 impl From {
-  #[cfg_attr(
-    dylint_lib = "explicit026_env_read_once",
-    allow(
-      explicit026_env_read_once,
-      reason = "a variable names the device to read instead of finding one, and which variable is on the variant. Two binaries read these before this existed and the second one only knew about the pad"
-    )
-  )]
-  pub fn path_from_environment(self) -> Result<Option<String>, Never> {
-    let Ok(called) = self.called();
+  #[must_use]
+  pub fn path_from_environment<Dependency: Locations>(self)
+  -> impl portable::Effect<Option<String>, Never, Dependency> {
+    move |locations: &mut Dependency| {
+      let Ok(called) = self.called();
+      let Ok(configured) = locations.variable(called);
+      let value = match configured {
+        Some(value) => value,
+        None => return Ok(None),
+      };
 
-    Ok(match std::env::var(called) {
-      Ok(said) => match ::core::primitive::bool::then_some(said.is_empty(), ()) {
-        ::core::option::Option::Some(()) => None,
-        ::core::option::Option::None => Some(said),
-      },
-      Err(std::env::VarError::NotPresent) => None,
-      Err(fault) => {
-        eprintln!("{called}: {fault}; finding that device instead");
-
-        None
-      }
-    })
+      Ok(match value.into_string() {
+        Ok(text) => (!text.is_empty()).then_some(text),
+        Err(_not_text) => {
+          console_core_logging::warn!("ignoring non-text device path for {called}");
+          None
+        }
+      })
+    }
   }
 
   pub fn wants(self) -> Result<Wants, Never> {
@@ -121,9 +120,9 @@ pub fn pulled(value: i32, (low, high): (i32, i32)) -> Result<Trigger, Never> {
 }
 
 fn pulled_by(value: i32) -> Result<Trigger, Never> {
-  Ok(match ::core::primitive::bool::then_some(value == 1, ()) {
-    ::core::option::Option::Some(()) => Trigger::Pressed,
-    ::core::option::Option::None => Trigger::Loose,
+  Ok(match value {
+    1 => Trigger::Pressed,
+    _ => Trigger::Loose,
   })
 }
 
@@ -580,9 +579,9 @@ impl Controller {
 
     match (kind, code) {
       (EventType::KEY, TOUCHED) => {
-        let down = match ::core::primitive::bool::then_some(value == 1, ()) {
-          ::core::option::Option::Some(()) => ButtonPress::Down,
-          ::core::option::Option::None => ButtonPress::Up,
+        let down = match value {
+          1 => ButtonPress::Down,
+          _ => ButtonPress::Up,
         };
 
         self.finger.handle_press(down, now)
@@ -610,9 +609,9 @@ impl Controller {
     };
     let Ok(notches) = self.wheel.scroll(by, seconds);
 
-    match ::core::primitive::bool::then_some(notches.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => done.push(Effect::Frame(notches)),
+    match notches.len() {
+      0 => {}
+      1.. => done.push(Effect::Frame(notches)),
     }
 
     Ok(done)

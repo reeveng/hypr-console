@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
 use console_repository::tracked::tracked;
-use console_repository::{RelativePath, root};
+use console_repository::{LocalFiles, RelativePath, root};
 
 const COPYLEFT: [&str; 2] = ["AGPL-3.0-or-later", "AGPL-3.0-only"];
 
@@ -60,7 +60,7 @@ enum Package {
 }
 
 fn manifests(root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
-  let held = tracked(root)?;
+  let held = console_repository::tracked::LocalPrograms::run(tracked(root))?;
 
   Ok(
     held
@@ -125,20 +125,22 @@ fn fault(
 
 #[test]
 fn every_crate_in_the_tree_is_offered_under_a_copyleft_licence() -> Result<(), Box<dyn Error>> {
-  let root = root()?;
+  let root = LocalFiles::run(root())?;
   let manifests = manifests(&root)?;
   let wanted = COPYLEFT.join(" or ");
   let mut wrong = Vec::new();
 
   for path in &manifests {
     let relative = RelativePath::new(path)?;
-    let read = match std::fs::read_to_string(root.join(relative)) {
+    let read = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(root.join(relative)),
+    ) {
       Ok(read) => read,
       Err(fault) => {
-        match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ())
+        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
         {
-          ::core::option::Option::Some(()) => continue,
-          ::core::option::Option::None => return Err(Box::from(fault)),
+          ::core::cmp::Ordering::Equal => continue,
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Box::from(fault)),
         }
       }
     };
@@ -183,7 +185,7 @@ fn every_crate_in_the_tree_is_offered_under_a_copyleft_licence() -> Result<(), B
 
 #[test]
 fn what_is_not_ours_to_relicense_is_still_in_the_tree() -> Result<(), Box<dyn Error>> {
-  let root = root()?;
+  let root = LocalFiles::run(root())?;
   let manifests = manifests(&root)?;
   let gone: Vec<&str> = NOT_OURS
     .iter()

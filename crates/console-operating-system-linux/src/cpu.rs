@@ -1,58 +1,84 @@
 //! Discover the Linux CPU budget and provide it to programs at startup.
 
 use std::collections::BTreeSet;
+#[cfg(test)]
 use std::fs;
 use std::num::NonZeroU32;
 use std::path::Path;
 
 use console_concurrency::{Cores, HostWorkers, for_each};
+use console_core_atomic_writes::read_bounded_text;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_parallel_execution::Workers;
 use console_program_lifetime::layer::Layer;
 use console_program_lifetime::threads::Exit;
 
+use crate::Effect;
+use crate::files::RegularFiles;
+
 const CPUS: &str = "/sys/devices/system/cpu";
+const CORE_LIST_BYTES: u32 = 4096;
 
-pub fn cores() -> Result<Cores, Never> {
-  let Ok(available) = HostWorkers.parallelism();
-  let Ok(budget) = Cores::limited(available);
-  let Ok(physical) = counted_cores(Path::new(CPUS), budget);
-  let limit = match NonZeroU32::new(physical) {
-    Some(detected) => available.min(detected),
-    None => available,
-  };
+pub trait Topology {
+  fn available(&mut self) -> Result<NonZeroU32, Never>;
 
-  Cores::limited(limit)
+  fn physical(&mut self, budget: Cores) -> Result<u32, Never>;
+}
+
+pub struct LocalTopology;
+
+impl Topology for LocalTopology {
+  fn available(&mut self) -> Result<NonZeroU32, Never> {
+    HostWorkers.parallelism()
+  }
+
+  fn physical(&mut self, budget: Cores) -> Result<u32, Never> {
+    counted_cores(Path::new(CPUS), budget)
+  }
 }
 
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the layer returns the caller's complete program exit, including failure and interruption"
-  )
-)]
-pub fn provide<A, E>(run: impl FnOnce(Cores) -> Exit<A, E>) -> Exit<A, E> {
-  let Ok(layer) = Layer::scoped(
-    |_: &mut ()| {
-      let Ok(workers) = cores();
+pub fn cores<ProcessorTopology: Topology>() -> impl Effect<Cores, Never, ProcessorTopology> {
+  |topology: &mut ProcessorTopology| {
+    let Ok(available) = topology.available();
+    let Ok(budget) = Cores::limited(available);
+    let Ok(physical) = topology.physical(budget);
+    let limit = match NonZeroU32::new(physical) {
+      Some(detected) => available.min(detected),
+      None => available,
+    };
 
-      Ok(workers)
-    },
-    |_: Cores, _: &Exit<A, E>| Ok(()),
-  );
+    Cores::limited(limit)
+  }
+}
 
-  layer.provide(&mut (), |_, context| {
-    let Ok(workers) = context.service();
+#[must_use]
+pub fn provide<ProcessorTopology: Topology, Value, Failure>(
+  run: impl FnOnce(Cores) -> Exit<Value, Failure>,
+) -> impl Effect<Exit<Value, Failure>, Never, ProcessorTopology> {
+  move |topology: &mut ProcessorTopology| {
+    let Ok(layer) = Layer::scoped(
+      |service: &mut ProcessorTopology| {
+        let Ok(workers) = cores().run(service);
 
-    run(*workers)
-  })
+        Ok(workers)
+      },
+      |_: Cores, _: &Exit<Value, Failure>| Ok(()),
+    );
+
+    Ok(layer.provide(topology, |_, context| {
+      let Ok(workers) = context.service();
+
+      run(*workers)
+    }))
+  }
 }
 
 fn counted_cores(cpus: &Path, workers: Cores) -> Result<u32, Never> {
-  let listed = match fs::read_dir(cpus) {
+  let listed = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(cpus),
+  ) {
     Ok(listed) => listed,
     Err(_no_topology_here) => return Ok(0),
   };
@@ -68,7 +94,9 @@ fn counted_cores(cpus: &Path, workers: Cores) -> Result<u32, Never> {
       numbered.then(|| cpu.path().join("topology").join("core_cpus_list"))
     })
     .collect();
-  let readings = match for_each(workers, &topology, |at| fs::read_to_string(at)) {
+  let readings = match for_each(workers, &topology, |at| {
+    read_bounded_text(at, CORE_LIST_BYTES).run(&mut RegularFiles)
+  }) {
     Ok(readings) => readings,
     Err(_worker_failed) => return Ok(0),
   };
@@ -105,7 +133,9 @@ mod tests {
     )
   )]
   fn a_core_that_runs_two_threads_is_counted_once() -> Result<(), Failure> {
-    let cpus = console_core_temporary_directories::fresh("concurrency-cores")?;
+    let cpus = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("concurrency-cores"),
+    )?;
 
     for (cpu, siblings) in [
       ("cpu0", "0-1"),
@@ -123,11 +153,15 @@ mod tests {
       )]
       let topology = cpus.join(cpu).join("topology");
 
-      fs::create_dir_all(&topology)?;
+      console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::create_folders(&topology),
+      )?;
       fs::write(topology.join("core_cpus_list"), siblings)?;
     }
 
-    fs::create_dir_all(cpus.join("cpufreq"))?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(cpus.join("cpufreq")),
+    )?;
 
     let Ok(workers) = Cores::limited(NonZeroU32::MIN.saturating_add(2));
     assert_eq!(counted_cores(&cpus, workers), Ok(3));

@@ -14,7 +14,7 @@
 //! rather than for what it says. `text` turns one into words.
 //!
 //! ```ignore
-//! use console_core_localization::{Localized, text};
+//! use console_core_localization::{LocalLocale, Localized, text};
 //!
 //! pub enum Word { NightColors, WarnWhenLow }
 //!
@@ -87,6 +87,7 @@
 
 use std::time::Duration;
 
+pub use console_core_effect::portable::Effect;
 use console_core_never::Never;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -98,32 +99,62 @@ pub trait Localized {
   fn english(&self) -> String;
 }
 
-pub fn text(what: &impl Localized) -> Result<String, Never> {
-  let Ok(language) = language();
-
-  Ok(match language {
-    Language::English => what.english(),
-  })
+pub trait LocaleEnvironment {
+  fn setting(&mut self, name: &str) -> Result<Option<String>, Never>;
 }
 
-pub fn language() -> Result<Language, Never> {
-  let Ok(asked) = locale_from_environment();
+pub struct LocalLocale;
 
-  read(&asked)
+impl LocalLocale {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "the three names the standard gives for what language someone reads, in the crate that is what reading them means"
-  )
-)]
-fn locale_from_environment() -> Result<String, Never> {
+impl LocaleEnvironment for LocalLocale {
+  #[cfg_attr(
+    dylint_lib = "explicit026_env_read_once",
+    allow(
+      explicit026_env_read_once,
+      reason = "the locale provider owns locale environment settings"
+    )
+  )]
+  fn setting(&mut self, name: &str) -> Result<Option<String>, Never> {
+    Ok(match std::env::var(name) {
+      Ok(value) => Some(value),
+      Err(std::env::VarError::NotPresent | std::env::VarError::NotUnicode(_)) => None,
+    })
+  }
+}
+
+#[must_use]
+pub fn text<Dependency: LocaleEnvironment>(
+  what: &impl Localized,
+) -> impl Effect<String, Never, Dependency> {
+  move |environment: &mut Dependency| {
+    let Ok(language) = language().run(environment);
+
+    Ok(match language {
+      Language::English => what.english(),
+    })
+  }
+}
+
+#[must_use]
+pub fn language<Dependency: LocaleEnvironment>() -> impl Effect<Language, Never, Dependency> {
+  |environment: &mut Dependency| {
+    let Ok(asked) = locale_from_environment(environment);
+
+    read(&asked)
+  }
+}
+
+fn locale_from_environment(environment: &mut impl LocaleEnvironment) -> Result<String, Never> {
   for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
-    let said = match std::env::var(name) {
-      Ok(said) => said,
-      Err(std::env::VarError::NotPresent | std::env::VarError::NotUnicode(_)) => continue,
+    let Ok(setting) = environment.setting(name);
+    let said = match setting {
+      Some(said) => said,
+      None => continue,
     };
 
     match said.trim() {
@@ -135,21 +166,18 @@ fn locale_from_environment() -> Result<String, Never> {
   Ok(String::new())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "locale environment variables are read by their owning core crate"
-  )
-)]
-pub fn locale() -> Result<String, Never> {
-  let candidates =
-    ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"].map(|name| match std::env::var(name) {
-      Ok(value) => value,
-      Err(std::env::VarError::NotPresent | std::env::VarError::NotUnicode(_)) => String::new(),
-    });
+#[must_use]
+pub fn locale<Dependency: LocaleEnvironment>() -> impl Effect<String, Never, Dependency> {
+  |environment: &mut Dependency| {
+    let mut candidates = Vec::with_capacity(4);
 
-  locale_from_candidates(candidates.iter().map(String::as_str))
+    for name in ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"] {
+      let Ok(value) = environment.setting(name);
+      candidates.extend(value);
+    }
+
+    locale_from_candidates(candidates.iter().map(String::as_str))
+  }
 }
 
 fn locale_from_candidates<'a>(
@@ -210,7 +238,10 @@ mod tests {
 
   #[test]
   fn words_come_out_in_the_language_of_the_machine() {
-    assert_eq!(text(&Word::Hello), Ok("Hello".to_string()));
+    assert_eq!(
+      LocalLocale::run(text(&Word::Hello)),
+      Ok("Hello".to_string())
+    );
   }
 
   #[test]

@@ -8,6 +8,7 @@ use criterion::Criterion;
 enum FixtureError {
   MissingPage,
   MissingKey(String),
+  Display(Option<String>),
 }
 
 impl std::fmt::Display for FixtureError {
@@ -15,6 +16,7 @@ impl std::fmt::Display for FixtureError {
     match self {
       Self::MissingPage => out.write_str("calculator opens without a page"),
       Self::MissingKey(label) => write!(out, "calculator key {label} is missing"),
+      Self::Display(actual) => write!(out, "calculator displayed {actual:?} after changing the sign"),
     }
   }
 }
@@ -48,7 +50,11 @@ fn calculator_keypad(criterion: &mut Criterion) -> Result<(), FixtureError> {
     .first()
     .and_then(|row| row.headline.as_ref())
     .map(|headline| headline.big.as_str());
-  assert_eq!(display, Some("-123"));
+
+  match display {
+    Some("-123") => {}
+    Some(_) | None => return Err(FixtureError::Display(display.map(str::to_owned))),
+  }
 
   criterion.bench_function("calculator/keypad_sign_and_rows", |bencher| {
     bencher.iter(|| {

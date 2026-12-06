@@ -31,6 +31,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::Effect;
+use console_core_atomic_writes::filesystem::{FileSystem, read_text};
 use console_core_initialization_files::{Under, lines, without_a_comment};
 use console_core_never::Never;
 
@@ -82,15 +84,23 @@ pub struct Declared {
 }
 
 impl Declared {
-  pub fn read(at: &Path) -> Result<Declared, Unread> {
-    let said =
-      std::fs::read_to_string(at).map_err(|fault| Unread::Reading(at.to_path_buf(), fault))?;
-    let Ok(headings) = console_core_initialization_files::headings(&said);
+  #[must_use]
+  pub fn read<Dependency: FileSystem>(at: &Path) -> impl Effect<Declared, Unread, Dependency> {
+    move |files: &mut Dependency| {
+      let said = read_text(at)
+        .run(files)
+        .map_err(|fault| Unread::Reading(at.to_path_buf(), fault))?;
+      Self::parse(&said)
+    }
+  }
+
+  fn parse(said: &str) -> Result<Declared, Unread> {
+    let Ok(headings) = console_core_initialization_files::headings(said);
     let mut held: BTreeMap<String, String> = BTreeMap::new();
     let mut scope: BTreeMap<String, Vec<String>> = BTreeMap::new();
 
     for heading in headings {
-      let Ok(under) = lines(&said, Under(heading));
+      let Ok(under) = lines(said, Under(heading));
 
       for line in under {
         let Ok(said_2) = without_a_comment(line);
@@ -103,9 +113,9 @@ impl Declared {
           None => (said_2, Vec::new()),
         };
 
-        match ::core::primitive::bool::then_some(places.is_empty(), ()) {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => {
+        match places.len() {
+          0 => {}
+          1.. => {
             let _ = scope.insert(word.to_lowercase(), places);
           }
         }

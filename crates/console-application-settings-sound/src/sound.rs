@@ -256,9 +256,9 @@ impl Thing {
       "node.name",
     ] {
       match self.properties.get(key).and_then(|value| value.as_str()) {
-        Some(said) => match ::core::primitive::bool::then_some(said.is_empty(), ()) {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => return Ok(said.to_string()),
+        Some(said) => match said.len() {
+          0 => {}
+          1.. => return Ok(said.to_string()),
         },
         None => {}
       }

@@ -269,9 +269,9 @@ pub enum Rav1dAdaptiveBoolean {
 
 impl From<bool> for Rav1dAdaptiveBoolean {
   fn from(value: bool) -> Self {
-    match ::core::primitive::bool::then_some(value, ()) {
-      ::core::option::Option::Some(()) => Self::On,
-      ::core::option::Option::None => Self::Off,
+    match value {
+      true => Self::On,
+      false => Self::Off,
     }
   }
 }

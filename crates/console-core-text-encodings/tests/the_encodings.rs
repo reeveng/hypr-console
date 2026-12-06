@@ -294,6 +294,7 @@ fn every_pair() -> Result<Vec<Vec<u8>>, Never> {
   )
 }
 
+#[cfg(test)]
 fn holds(unit: &[u8]) -> Result<(), Never> {
   let Ok(decoded) = decode(unit);
   let ascii_in: String = unit

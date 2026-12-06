@@ -1,12 +1,19 @@
 //! The month, over the desktop, from the clock on the bar.
 //!
-//! `month` is which month is being looked at and what `cal` said about it,
-//! which is arithmetic and a reading and touches no screen. `card` is that,
-//! drawn. The clock the bar draws is `console-status-bar`'s and stays there:
-//! what it says is a reading of the machine, and this is the one thing a
-//! reading cannot be asked -- what is around today.
+//! `month` handles month navigation and which days to highlight. A calendar
+//! source supplies the local date and localized month grids. The desktop
+//! card uses the same model for drawing weeks and opening neighboring months.
 
+#![cfg_attr(not(any(feature = "desktop", test)), no_std)]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+#[cfg(feature = "desktop")]
 pub mod card;
+#[cfg(all(feature = "desktop", target_os = "linux"))]
+mod linux;
 pub mod month;
 
-pub use card::{COMMAND, WHO, card, door};
+#[cfg(feature = "desktop")]
+pub use card::{COMMAND, WHO, card, card_with, door};

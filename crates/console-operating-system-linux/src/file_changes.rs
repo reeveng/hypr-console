@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
 use console_core_state_machine::{SingleEffectMachine, SingleTransition};
+use console_program_contract::FilePath;
 use console_program_contract::file_changes::FileInvalidation;
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
 use rustix::io::{self, Errno};
@@ -98,8 +99,25 @@ pub struct Directories {
   watched: RefCell<BTreeMap<i32, BTreeSet<PathBuf>>>,
 }
 
+pub trait Service {
+  fn open(&mut self) -> io::Result<Directories>;
+}
+
+pub struct LocalWatches;
+
+impl Service for LocalWatches {
+  fn open(&mut self) -> io::Result<Directories> {
+    Directories::start()
+  }
+}
+
 impl Directories {
-  pub fn open() -> io::Result<Self> {
+  #[must_use]
+  pub fn open<ServiceProvider: Service>() -> impl crate::Effect<Self, Errno, ServiceProvider> {
+    ServiceProvider::open
+  }
+
+  fn start() -> io::Result<Self> {
     let watch = Watcher::open()?;
 
     Ok(Self {
@@ -108,7 +126,14 @@ impl Directories {
     })
   }
 
-  pub fn refresh(&self, folders: &[PathBuf]) -> Result<(), Never> {
+  #[must_use]
+  pub fn refresh<'dependency>(
+    folders: &[PathBuf],
+  ) -> impl crate::Effect<(), Never, &'dependency Self> {
+    move |watch: &mut &'dependency Self| watch.update(folders)
+  }
+
+  fn update(&self, folders: &[PathBuf]) -> Result<(), Never> {
     let mut watched = match self.watched.try_borrow_mut() {
       Ok(watched) => watched,
       Err(fault) => {
@@ -154,7 +179,14 @@ impl Directories {
     Ok(())
   }
 
-  pub fn changed(&self, folders: &[PathBuf]) -> io::Result<Option<FileInvalidation>> {
+  #[must_use]
+  pub fn changed<'dependency>(
+    folders: &[PathBuf],
+  ) -> impl crate::Effect<Option<FileInvalidation>, Errno, &'dependency Self> {
+    move |watch: &mut &'dependency Self| watch.read_changes(folders)
+  }
+
+  fn read_changes(&self, folders: &[PathBuf]) -> io::Result<Option<FileInvalidation>> {
     let mut room = [MaybeUninit::uninit(); 16 << 10];
     let Ok(mut reader) = self.watch.reader(&mut room);
     let watched = self
@@ -221,7 +253,8 @@ impl WatchScope<'_> {
 
       match relevant.then_some(()) {
         Some(()) => {
-          let Ok(turn) = InvalidationBatch::handle(change, FileInvalidation::Changed(at));
+          let Ok(turn) =
+            InvalidationBatch::handle(change, FileInvalidation::Changed(FilePath::from(at)));
           change = turn.state;
         }
         None => {}
@@ -293,19 +326,29 @@ mod tests {
   fn repeated_notices_keep_the_path_and_distinct_notices_require_a_rescan() {
     let at = PathBuf::from("first");
     let Ok(initial) = InvalidationBatch::initialize(&(), None);
-    let Ok(first) =
-      InvalidationBatch::handle(initial.state, FileInvalidation::Changed(at.clone()));
-    let Ok(repeat) =
-      InvalidationBatch::handle(first.state, FileInvalidation::Changed(at.clone()));
-    assert_eq!(repeat.state, Some(FileInvalidation::Changed(at.clone())));
+    let Ok(first) = InvalidationBatch::handle(
+      initial.state,
+      FileInvalidation::Changed(FilePath::from(at.clone())),
+    );
+    let Ok(repeat) = InvalidationBatch::handle(
+      first.state,
+      FileInvalidation::Changed(FilePath::from(at.clone())),
+    );
+    assert_eq!(
+      repeat.state,
+      Some(FileInvalidation::Changed(FilePath::from(at.clone())))
+    );
 
     let Ok(distinct) = InvalidationBatch::handle(
       repeat.state,
-      FileInvalidation::Changed(PathBuf::from("second")),
+      FileInvalidation::Changed(FilePath::from("second")),
     );
     assert_eq!(distinct.state, Some(FileInvalidation::Rescan));
 
-    let Ok(pending) = InvalidationBatch::handle(distinct.state, FileInvalidation::Changed(at));
+    let Ok(pending) = InvalidationBatch::handle(
+      distinct.state,
+      FileInvalidation::Changed(FilePath::from(at)),
+    );
     assert_eq!(pending.state, Some(FileInvalidation::Rescan));
   }
 }

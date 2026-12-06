@@ -1,4 +1,6 @@
 use alloc::vec::Vec;
+#[cfg(feature = "png-format")]
+use console_core_atomic_writes::{Effect, Writer, filesystem};
 
 use console_core_never::Never;
 use console_core_number_conversion::{checked_index, fixed_index, index};
@@ -86,9 +88,14 @@ impl Pixmap {
   }
 
   #[cfg(feature = "png-format")]
-  pub fn load_png<P: AsRef<std::path::Path>>(path: P) -> Result<Self, std::io::Error> {
-    let data = std::fs::read(path)?;
-    Self::decode_png(&data)
+  #[must_use]
+  pub fn load_png<Dependency: filesystem::FileSystem>(
+    path: impl AsRef<std::path::Path>,
+  ) -> impl Effect<Self, std::io::Error, Dependency> {
+    move |files: &mut Dependency| {
+      let data = filesystem::read(path.as_ref()).run(files)?;
+      Self::decode_png(&data)
+    }
   }
 
   #[cfg(feature = "png-format")]
@@ -101,12 +108,15 @@ impl Pixmap {
   }
 
   #[cfg(feature = "png-format")]
-  pub fn save_png<P: AsRef<std::path::Path>>(&self, path: P) -> Result<(), std::io::Error> {
-    ({
-      let Ok(explicit_value) = self.as_ref();
-      explicit_value
-    })
-    .save_png(path)
+  #[must_use]
+  pub fn save_png<Dependency: Writer>(
+    &self,
+    path: impl AsRef<std::path::Path>,
+  ) -> impl Effect<(), std::io::Error, Dependency> {
+    move |files: &mut Dependency| {
+      let Ok(pixmap) = self.as_ref();
+      pixmap.save_png(path).run(files)
+    }
   }
 
   pub fn as_ref(&self) -> core::result::Result<PixmapRef<'_>, console_core_never::Never> {
@@ -433,10 +443,17 @@ impl<'a> PixmapRef<'a> {
   }
 
   #[cfg(feature = "png-format")]
-  pub fn save_png<P: AsRef<std::path::Path>>(&self, path: P) -> Result<(), std::io::Error> {
-    let data = self.encode_png()?;
-    console_core_atomic_writes::whole(path.as_ref(), &data).map_err(std::io::Error::other)?;
-    Ok(())
+  #[must_use]
+  pub fn save_png<Dependency: Writer>(
+    &self,
+    path: impl AsRef<std::path::Path>,
+  ) -> impl Effect<(), std::io::Error, Dependency> {
+    move |files: &mut Dependency| {
+      let data = self.encode_png()?;
+      console_core_atomic_writes::whole(path.as_ref(), &data)
+        .run(files)
+        .map_err(std::io::Error::other)
+    }
   }
 }
 

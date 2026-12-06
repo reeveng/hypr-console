@@ -8,13 +8,15 @@
 //! A track or a sample asked for by a position the file does not have is its
 //! own case, so a caller can tell a short file from a wrong question.
 
-use std::{fmt, io};
+use core::fmt;
+
+use console_core_byte_sources::SourceError;
 
 use console_core_base_media_boxes::BoxError;
 
 #[derive(Debug)]
 pub enum Error {
-  Io(io::Error),
+  Io(SourceError),
   Truncated(&'static str),
   Framing(BoxError),
   Invalid(Invalid),
@@ -86,8 +88,8 @@ impl fmt::Display for Error {
   }
 }
 
-impl std::error::Error for Error {
-  fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+impl core::error::Error for Error {
+  fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
     match self {
       Error::Io(fault) => Some(fault),
       Error::Framing(fault) => Some(fault),
@@ -101,8 +103,8 @@ impl std::error::Error for Error {
   }
 }
 
-impl From<io::Error> for Error {
-  fn from(fault: io::Error) -> Self {
+impl From<SourceError> for Error {
+  fn from(fault: SourceError) -> Self {
     Error::Io(fault)
   }
 }

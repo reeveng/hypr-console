@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 console-compositor.workspace = true
 console-concurrency.workspace = true
+console-core-atomic-writes.workspace = true
 console-core-bounded-reads.workspace = true
 console-core-geometry.workspace = true
 console-core-iteration.workspace = true
@@ -20,8 +21,11 @@ console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-places.workspace = true
 console-core-state-machine.workspace = true
+console-core-time.workspace = true
 console-core-webp-files.workspace = true
+console-operating-system-linux.workspace = true
 console-readiness.workspace = true
+console-waiting.workspace = true
 console-wayland = { path = "../console-wayland" }
 rustix = { workspace = true, features = ["net"] }
 

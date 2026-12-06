@@ -19,28 +19,33 @@ use crate::sources::{self, Worker};
 
 const PUBLICATION_RETRY: Duration = Duration::from_millis(10);
 
-pub(crate) fn watch(clock: LiveClock, folder: PathBuf, say: Publisher) -> io::Result<Worker> {
+#[must_use]
+pub(crate) fn watch<Dependency: console_operating_system_linux::latch::Wakeups>(
+  clock: LiveClock,
+  folder: PathBuf,
+  say: Publisher,
+) -> impl console_operating_system_linux::Effect<Worker, io::Error, Dependency> {
   let event_group = EventGroup::Path(folder.clone());
 
   let Ok(mut tree) = TreeWatch::new(folder.clone());
 
   sources::start(clock, move |stop| {
-    let ended = tree
-      .watch(stop.as_fd(), |invalidation| {
-        let path = match invalidation {
-          FileInvalidation::Changed(path) => path,
-          FileInvalidation::Rescan => folder.clone(),
-        };
-        publish(
-          &say,
-          stop.as_fd(),
-          Change {
-            event_group: event_group.clone(),
-            text: path.display().to_string(),
-          },
-        )
-      })
-      .map_err(Cause::Fail)?;
+    let watch = TreeWatch::watch(stop.as_fd(), |invalidation| {
+      let path: &std::path::Path = match &invalidation {
+        FileInvalidation::Changed(path) => path.as_ref(),
+        FileInvalidation::Rescan => &folder,
+      };
+      publish(
+        &say,
+        stop.as_fd(),
+        Change {
+          event_group: event_group.clone(),
+          text: path.display().to_string(),
+        },
+      )
+    });
+    let ended =
+      console_operating_system_linux::Effect::run(watch, &mut tree).map_err(Cause::Fail)?;
 
     match ended {
       WatchRound::Retry => Ok(Round::Another),
@@ -55,11 +60,17 @@ fn publish(say: &Publisher, stopped: BorrowedFd<'_>, change: Change) -> io::Resu
     Ok(match say.try_send(notification) {
       Ok(()) => Step::Halt(Ok(Listening::Continue)),
       Err(TrySendError::Disconnected(_change)) => Step::Halt(Ok(Listening::Stop)),
-      Err(TrySendError::Full(pending)) => match wait(stopped, None, Some(PUBLICATION_RETRY)) {
-        Ok(Ready::Stopped) => Step::Halt(Ok(Listening::Interrupted)),
-        Ok(Ready::Elapsed | Ready::Readable) => Step::Again(pending),
-        Err(fault) => Step::Halt(Err(fault)),
-      },
+      Err(TrySendError::Full(pending)) => {
+        match console_operating_system_linux::latch::LocalWakeups::run(wait(
+          stopped,
+          None,
+          Some(PUBLICATION_RETRY),
+        )) {
+          Ok(Ready::Stopped) => Step::Halt(Ok(Listening::Interrupted)),
+          Ok(Ready::Elapsed | Ready::Readable) => Step::Again(pending),
+          Err(fault) => Step::Halt(Err(fault)),
+        }
+      }
     })
   });
 
@@ -75,8 +86,12 @@ mod tests {
 
   #[test]
   fn a_full_publication_queue_can_be_interrupted() -> io::Result<()> {
-    let wake = console_operating_system_linux::latch::pipe()?;
-    let stop = console_operating_system_linux::latch::pipe()?;
+    let wake = console_operating_system_linux::latch::LocalWakeups::run(
+      console_operating_system_linux::latch::pipe(),
+    )?;
+    let stop = console_operating_system_linux::latch::LocalWakeups::run(
+      console_operating_system_linux::latch::pipe(),
+    )?;
     let Ok((say, _receiver)) = crate::serving::publication_channel(wake.saying);
     let change = Change {
       event_group: EventGroup::Path(PathBuf::from("/watch")),

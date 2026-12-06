@@ -47,6 +47,8 @@ fn a_partial_worker_start_joins_the_workers_that_started() -> Result<(), Error> 
   }
 
   impl Workers for OneStart {
+    type StartError = io::Error;
+
     fn parallelism(&self) -> Result<NonZeroU32, Never> {
       Ok(NonZeroU32::MIN.saturating_add(1))
     }

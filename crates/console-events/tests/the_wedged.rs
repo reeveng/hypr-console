@@ -108,27 +108,28 @@ enum Offer {
 fn publish(sender: &Publisher, event: Change) -> std::io::Result<()> {
   let Ok(schedule) = Schedule::asking_every(BEFORE_LONG, Duration::from_millis(1));
   let mut pending = Offer::Pending(event);
-  let Ok(attempted) = until_handed(schedule, &mut pending, |state| {
-    let next = std::mem::replace(state, Offer::Closed);
-    let change = match next {
-      Offer::Pending(waiting) => waiting,
-      Offer::Accepted | Offer::Closed => return Ok(Ready::Yes),
-    };
+  let Ok(attempted) =
+    console_waiting::clock::LiveClock::run(until_handed(schedule, &mut pending, |state| {
+      let next = std::mem::replace(state, Offer::Closed);
+      let change = match next {
+        Offer::Pending(waiting) => waiting,
+        Offer::Accepted | Offer::Closed => return Ok(Ready::Yes),
+      };
 
-    Ok(match sender.try_send(change) {
-      Ok(()) => {
-        *state = Offer::Accepted;
+      Ok(match sender.try_send(change) {
+        Ok(()) => {
+          *state = Offer::Accepted;
 
-        Ready::Yes
-      }
-      Err(TrySendError::Full(retry)) => {
-        *state = Offer::Pending(retry);
+          Ready::Yes
+        }
+        Err(TrySendError::Full(retry)) => {
+          *state = Offer::Pending(retry);
 
-        Ready::NotYet
-      }
-      Err(TrySendError::Disconnected(_undelivered)) => Ready::Yes,
-    })
-  });
+          Ready::NotYet
+        }
+        Err(TrySendError::Disconnected(_undelivered)) => Ready::Yes,
+      })
+    }));
 
   match (attempted, pending) {
     (Outcome::Happened, Offer::Accepted) => Ok(()),
@@ -153,7 +154,8 @@ fn a_program_that_stopped_reading_does_not_stop_the_words_reaching_anyone_else()
   let handed = serve_at(&at)?;
   let mut wedged = deaf(&at)?;
 
-  let Ok(subscriber) = connect_at(&at, &[EventGroup::Sound]);
+  let Ok(subscriber) =
+    console_events::subscription::LocalSubscriptions::run(connect_at(&at, &[EventGroup::Sound]));
   let Ok(heard) = subscriber.received();
   let saying = handed
     .recv_timeout(BEFORE_LONG)

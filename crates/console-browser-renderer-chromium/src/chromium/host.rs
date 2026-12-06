@@ -20,8 +20,8 @@ use serde_json::{Value, json};
 
 use super::context::{Effect, Lifecycle, Request, State};
 use super::{
-  Chromium, DevtoolsEvent, Diagnostics, INBOUND_IDLE, Message, PageIdentifier, PageRoute, Pipe,
-  deadline,
+  Chromium, DebuggingTransport, DevtoolsEvent, Diagnostics, INBOUND_IDLE,
+  LocalDebuggingTransport, Message, PageIdentifier, PageRoute, Pipe, deadline,
 };
 
 const CLOSED: PollFlags = PollFlags::HUP.union(PollFlags::RDHUP).union(PollFlags::ERR);
@@ -39,12 +39,12 @@ struct HostedTab {
 
 impl Host {
   fn start(profile: PathBuf, diagnostics: Diagnostics) -> io::Result<Self> {
-    let mut pipe = Pipe::start(profile, diagnostics)?;
-    pipe.call(
+    let mut pipe = LocalDebuggingTransport::run(Pipe::start(profile, diagnostics))?;
+    super::LocalDebuggingTransport::run(pipe.call(
       None,
       "Target.setDiscoverTargets",
       json!({ "discover": true }),
-    )?;
+    ))?;
     Ok(Self {
       pipe,
       tabs: Vec::new(),
@@ -127,7 +127,8 @@ impl Host {
   }
 
   fn receive_tab(&mut self, control: BorrowedFd<'_>) -> io::Result<()> {
-    let packet = console_browser_renderer::receive(control)?;
+    let packet =
+      console_browser_renderer::LocalRenderer::run(console_browser_renderer::receive(control))?;
     let channel = packet
       .frame
       .ok_or_else(|| invalid("Chromium tab has no channel"))?;
@@ -316,8 +317,12 @@ impl Host {
     ) {
       (false, false) => Ok(None),
       (true, _) | (false, true) => {
-        let until = deadline()?;
-        self.pipe.read(until).map(Some)
+        let mut transport = LocalDebuggingTransport;
+        let Ok(now) = transport.now();
+        let reply_deadline = deadline(now)?;
+
+        console_browser_renderer::Effect::run(self.pipe.read(reply_deadline), &mut transport)
+          .map(Some)
       }
     }
   }
@@ -352,11 +357,11 @@ impl OpeningTab {
     let Ok(turn) = Lifecycle::handle(context, request);
     let next = match turn.effect {
       Some(Effect::Create) => {
-        let result = pipe.call(
+        let result = super::LocalDebuggingTransport::run(pipe.call(
           None,
           "Target.createBrowserContext",
           json!({ "disposeOnDetach": true }),
-        )?;
+        ))?;
         let id = result
           .get("browserContextId")
           .and_then(Value::as_str)
@@ -400,11 +405,11 @@ impl OpeningTab {
 }
 
 fn dispose(pipe: &mut Pipe, context: &str) -> io::Result<()> {
-  pipe.call(
+  super::LocalDebuggingTransport::run(pipe.call(
     None,
     "Target.disposeBrowserContext",
     json!({ "browserContextId": context }),
-  )?;
+  ))?;
   Ok(())
 }
 
@@ -423,5 +428,5 @@ pub(super) fn shared(
   }
 
   let () = result?;
-  host.pipe.close()
+  LocalDebuggingTransport::run(host.pipe.close())
 }

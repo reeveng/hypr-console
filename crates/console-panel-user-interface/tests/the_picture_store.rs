@@ -7,6 +7,7 @@
 //! it began, and the other's pictures were gone -- for good, because a list asks
 //! for a picture once. The library sat on blank covers until it was closed.
 
+use console_core_atomic_writes::LocalFiles;
 use std::path::Path;
 use std::process::Command;
 
@@ -29,14 +30,16 @@ fn a_picture(at: &Path) -> Result<(), Failure> {
   };
   let Ok(pixmap) = console_pictures::portable_pixmap(size, &GREY);
 
-  console_core_atomic_writes::whole(at, &pixmap)?;
+  LocalFiles::run(console_core_atomic_writes::whole(at, &pixmap))?;
 
   Ok(())
 }
 
 #[test]
 fn two_makers_at_once_keep_each_others_pictures() -> Result<(), Failure> {
-  let room = console_core_temporary_directories::fresh("picture-store")?;
+  let room = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh("picture-store"),
+  )?;
   let cache = room.join("cache");
   let one = room.join("one.ppm");
   let other = room.join("other.ppm");
@@ -57,12 +60,17 @@ fn two_makers_at_once_keep_each_others_pictures() -> Result<(), Failure> {
     .collect::<Result<_, _>>()?;
 
   for mut maker in started {
-    let ended = maker.wait()?;
+    let ended = console_program_lifetime::Children::wait(
+      &mut console_program_lifetime::LocalChildren,
+      &mut maker,
+    )?;
 
     assert!(ended.success(), "a maker failed");
   }
 
-  let bytes = std::fs::read(cache.join(APPLICATION).join("pictures"))?;
+  let bytes = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read(cache.join(APPLICATION).join("pictures")),
+  )?;
   let Ok(held) = pictures::read(&bytes);
   let entries = held.ok_or("the store does not read")?;
 
@@ -76,7 +84,9 @@ fn two_makers_at_once_keep_each_others_pictures() -> Result<(), Failure> {
     );
   }
 
-  std::fs::remove_dir_all(&room)?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    &room,
+  ))?;
 
   Ok(())
 }

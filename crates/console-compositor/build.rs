@@ -12,7 +12,10 @@ const SOURCE: &str = "cursor/plugin.cpp";
 
 #[cfg_attr(
   dylint_lib = "explicit026_env_read_once",
-  expect(explicit026_env_read_once, reason = "read each Cargo build setting once at entry")
+  expect(
+    explicit026_env_read_once,
+    reason = "read each Cargo build setting once at entry"
+  )
 )]
 fn main() -> io::Result<()> {
   println!("cargo:rerun-if-changed={SOURCE}");
@@ -26,7 +29,10 @@ fn main() -> io::Result<()> {
     Some(supplied) => {
       let plugin_path = PathBuf::from(supplied);
       println!("cargo:rerun-if-changed={}", plugin_path.display());
-      fs::copy(plugin_path, output)?;
+      console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::copy(
+        plugin_path,
+        output,
+      ))?;
 
       Ok(())
     }
@@ -50,15 +56,24 @@ fn main() -> io::Result<()> {
 
 #[cfg_attr(
   dylint_lib = "explicit036_no_program_by_name",
-  expect(explicit036_no_program_by_name, reason = "Cargo uses the optional host SDK's pkg-config")
+  expect(
+    explicit036_no_program_by_name,
+    reason = "Cargo uses the optional host SDK's pkg-config"
+  )
 )]
 fn sdk(arguments: &[&str]) -> io::Result<Output> {
-  Command::new("pkg-config").args(arguments).output()
+  console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    &mut Command::new("pkg-config").args(arguments),
+  )
 }
 
 #[cfg_attr(
   dylint_lib = "explicit040_no_torn_write",
-  expect(explicit040_no_torn_write, reason = "the complete output is an empty file in Cargo's private build directory")
+  expect(
+    explicit040_no_torn_write,
+    reason = "the complete output is an empty file in Cargo's private build directory"
+  )
 )]
 fn omit_plugin(output: &Path) -> io::Result<()> {
   fs::File::create(output).map(drop)
@@ -85,20 +100,22 @@ fn build_with_local_sdk(compiler: OsString, output: &Path) -> io::Result<()> {
     Some(()) => "-std=c++26",
     None => "-std=c++23",
   };
-  let status = Command::new(compiler)
-    .args([
-      standard,
-      "-O2",
-      "-shared",
-      "-fPIC",
-      "-fno-access-control",
-      "-fvisibility=hidden",
-    ])
-    .args(flags.split_whitespace())
-    .arg(SOURCE)
-    .arg("-o")
-    .arg(output)
-    .status()?;
+  let status = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    Command::new(compiler)
+      .args([
+        standard,
+        "-O2",
+        "-shared",
+        "-fPIC",
+        "-fno-access-control",
+        "-fvisibility=hidden",
+      ])
+      .args(flags.split_whitespace())
+      .arg(SOURCE)
+      .arg("-o")
+      .arg(output),
+  )?;
 
   match status.success().then_some(()) {
     Some(()) => Ok(()),

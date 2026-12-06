@@ -23,7 +23,9 @@ use core::fmt;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use console_core_never::Never;
+use console_core_state_machine::portable::Effect;
 use console_kernel::interrupts::LocalController;
+use console_kernel::interrupts::local_timer::{Register, WriteTarget, write_target};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimerError {
@@ -36,8 +38,54 @@ pub struct Counted {
   pub mode: &'static str,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Register(u32);
+pub(super) trait InterruptTimer {
+  fn tick(&mut self) -> Result<(), Never>;
+
+  fn end_interrupt(&mut self) -> Result<(), Never>;
+
+  #[cfg(feature = "virtio-block-smoke")]
+  fn ticks(&mut self) -> Result<u64, Never>;
+
+  fn count(&mut self, wanted: u64) -> Result<Counted, TimerError>;
+
+  #[cfg(any(feature = "native-task-scheduling", feature = "virtio-block-smoke"))]
+  fn start(&mut self) -> Result<SchedulingTimer, TimerError>;
+}
+
+pub(super) struct LocalInterruptTimer;
+
+impl LocalInterruptTimer {
+  pub(super) fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl InterruptTimer for LocalInterruptTimer {
+  fn tick(&mut self) -> Result<(), Never> {
+    let _before = TICKS.fetch_add(1, Ordering::SeqCst);
+    acknowledge_interrupt()
+  }
+
+  fn end_interrupt(&mut self) -> Result<(), Never> {
+    acknowledge_interrupt()
+  }
+
+  #[cfg(feature = "virtio-block-smoke")]
+  fn ticks(&mut self) -> Result<u64, Never> {
+    Ok(TICKS.load(Ordering::SeqCst))
+  }
+
+  fn count(&mut self, wanted: u64) -> Result<Counted, TimerError> {
+    count_ticks(wanted)
+  }
+
+  #[cfg(any(feature = "native-task-scheduling", feature = "virtio-block-smoke"))]
+  fn start(&mut self) -> Result<SchedulingTimer, TimerError> {
+    SchedulingTimer::start_local()
+  }
+}
 
 const BASE_REGISTER: u32 = 0x1b;
 
@@ -45,25 +93,44 @@ const X2APIC_ENABLE: u32 = 1 << 10;
 
 const X2APIC_FEATURE: u32 = 1 << 21;
 
-const X2APIC_MSR_BASE: u32 = 0x800;
-
-const TASK_PRIORITY: Register = Register(0x80);
-
-const END_OF_INTERRUPT: Register = Register(0xb0);
-
-const SPURIOUS_VECTOR: Register = Register(0xf0);
-
-const TIMER_ENTRY: Register = Register(0x320);
-
-const INITIAL_COUNT: Register = Register(0x380);
-
-const DIVIDE: Register = Register(0x3e0);
-
 const ACKNOWLEDGED: u32 = 0;
 
 const ENABLED_WITH_SPURIOUS_VECTOR_255: u32 = 0x1ff;
 
 const PERIODIC_ON_VECTOR_32: u32 = 0x2_0020;
+
+#[cfg(any(feature = "native-task-scheduling", feature = "virtio-block-smoke"))]
+pub(super) struct SchedulingTimer(LocalController);
+
+#[cfg(any(feature = "native-task-scheduling", feature = "virtio-block-smoke"))]
+impl SchedulingTimer {
+  #[must_use]
+  pub(super) fn start<Timer: InterruptTimer>() -> impl Effect<Self, TimerError, Timer> {
+    Timer::start
+  }
+
+  fn start_local() -> Result<Self, TimerError> {
+    let Ok(controller) = enable_controller();
+
+    match controller {
+      LocalController::Disabled => Err(TimerError::Disabled),
+      LocalController::MemoryMapped(_) | LocalController::RegisterMapped => {
+        let Ok(()) = write(controller, Register::Divide, BY_SIXTEEN);
+        let Ok(()) = write(controller, Register::TimerEntry, PERIODIC_ON_VECTOR_32);
+        let Ok(()) = write(controller, Register::InitialCount, PERIOD);
+        Ok(Self(controller))
+      }
+    }
+  }
+}
+
+#[cfg(any(feature = "native-task-scheduling", feature = "virtio-block-smoke"))]
+impl Drop for SchedulingTimer {
+  fn drop(&mut self) {
+    let Ok(()) = write(self.0, Register::TimerEntry, MASKED);
+    let Ok(()) = write(self.0, Register::InitialCount, STOPPED);
+  }
+}
 
 const MASKED: u32 = 0x1_0000;
 
@@ -97,15 +164,37 @@ const TIMEOUT_CYCLES: u64 = 4_000_000_000;
 )]
 static TICKS: AtomicU64 = AtomicU64::new(0);
 
-pub fn tick() -> Result<(), Never> {
-  let _before = TICKS.fetch_add(1, Ordering::SeqCst);
+#[must_use]
+pub(super) fn tick<Timer: InterruptTimer>() -> impl Effect<(), Never, Timer> {
+  Timer::tick
+}
+
+#[must_use]
+pub(super) fn end_interrupt<Timer: InterruptTimer>() -> impl Effect<(), Never, Timer> {
+  Timer::end_interrupt
+}
+
+fn acknowledge_interrupt() -> Result<(), Never> {
   let Ok(base) = base_register();
   let Ok(controller) = LocalController::read(base);
 
-  write(controller, END_OF_INTERRUPT, ACKNOWLEDGED)
+  write(controller, Register::EndOfInterrupt, ACKNOWLEDGED)
 }
 
-pub fn count(wanted: u64) -> Result<Counted, TimerError> {
+#[cfg(feature = "virtio-block-smoke")]
+#[must_use]
+pub(super) fn ticks<Timer: InterruptTimer>() -> impl Effect<u64, Never, Timer> {
+  Timer::ticks
+}
+
+#[must_use]
+pub(super) fn count<Timer: InterruptTimer>(
+  wanted: u64,
+) -> impl Effect<Counted, TimerError, Timer> {
+  move |timer: &mut Timer| timer.count(wanted)
+}
+
+fn count_ticks(wanted: u64) -> Result<Counted, TimerError> {
   let Ok(controller) = enable_controller();
   let mode = match controller {
     LocalController::MemoryMapped(_) => "xAPIC",
@@ -118,16 +207,16 @@ pub fn count(wanted: u64) -> Result<Counted, TimerError> {
   let Ok(()) = out(SECOND_LEGACY_MASK, EVERY_LINE);
   let Ok(()) = write(
     controller,
-    SPURIOUS_VECTOR,
+    Register::SpuriousVector,
     ENABLED_WITH_SPURIOUS_VECTOR_255,
   );
-  let Ok(()) = write(controller, TASK_PRIORITY, 0);
-  let Ok(()) = write(controller, DIVIDE, BY_SIXTEEN);
-  let Ok(()) = write(controller, TIMER_ENTRY, PERIODIC_ON_VECTOR_32);
-  let Ok(()) = write(controller, INITIAL_COUNT, PERIOD);
+  let Ok(()) = write(controller, Register::TaskPriority, 0);
+  let Ok(()) = write(controller, Register::Divide, BY_SIXTEEN);
+  let Ok(()) = write(controller, Register::TimerEntry, PERIODIC_ON_VECTOR_32);
+  let Ok(()) = write(controller, Register::InitialCount, PERIOD);
   let Ok(()) = wait(before.saturating_add(wanted));
-  let Ok(()) = write(controller, TIMER_ENTRY, MASKED);
-  let Ok(()) = write(controller, INITIAL_COUNT, STOPPED);
+  let Ok(()) = write(controller, Register::TimerEntry, MASKED);
+  let Ok(()) = write(controller, Register::InitialCount, STOPPED);
   let counted = TICKS.load(Ordering::SeqCst).saturating_sub(before);
 
   match ::core::primitive::bool::then_some(counted >= wanted, ()) {
@@ -214,20 +303,20 @@ fn base_register() -> Result<u64, Never> {
   )
 )]
 fn write(controller: LocalController, register: Register, value: u32) -> Result<(), Never> {
-  match controller {
-    LocalController::MemoryMapped(base) => {
-      // SAFETY: the firmware's identity map covers the xAPIC page, and these registers take a single doubleword write.
+  let Ok(target) = write_target(controller, register);
+
+  match target {
+    WriteTarget::Memory(address) => {
+      // SAFETY: the firmware identity maps the local controller's register page. The
+      // address planner selects a writable DWORD register in that page.
       unsafe {
-        asm!("mov dword ptr [{base} + {register}], {value:e}", base = in(reg) base.0, register = in(reg) u64::from(register.0), value = in(reg) value, options(nostack, preserves_flags))
+        asm!("mov dword ptr [{address}], {value:e}", address = in(reg) address.0, value = in(reg) value, options(nostack, preserves_flags))
       };
 
       Ok(())
     }
-    LocalController::RegisterMapped => write_msr(
-      X2APIC_MSR_BASE.saturating_add(register.0.wrapping_shr(4)),
-      u64::from(value),
-    ),
-    LocalController::Disabled => Ok(()),
+    WriteTarget::Register(number) => write_msr(number, u64::from(value)),
+    WriteTarget::Disabled => Ok(()),
   }
 }
 

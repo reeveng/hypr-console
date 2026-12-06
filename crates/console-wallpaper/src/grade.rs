@@ -147,9 +147,9 @@ impl Ramp {
       (None, Some(pair)) => match pair {
         [under, over] => {
           let span = over.lightness - under.lightness;
-          let how_far = match ::core::primitive::bool::then_some(span > 0.0, ()) {
-            ::core::option::Option::Some(()) => (lightness - under.lightness) / span,
-            ::core::option::Option::None => 0.0,
+          let how_far = match span.partial_cmp(&0.0) {
+            Some(std::cmp::Ordering::Greater) => (lightness - under.lightness) / span,
+            Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Less) | None => 0.0,
           };
 
           let toward = under.toward(over, Fraction(how_far))?;

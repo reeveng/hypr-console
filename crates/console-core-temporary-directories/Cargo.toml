@@ -11,7 +11,8 @@ path = "src/lib.rs"
 
 [dependencies]
 console-core-never.workspace = true
-getrandom = "0.4"
+console-core-randomness.workspace = true
+console-core-state-machine.workspace = true
 
 [lints]
 workspace = true

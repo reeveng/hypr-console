@@ -58,8 +58,8 @@ impl<'a> Decoder<'a> {
     let Ok(mut opcode_len) = opcode.len();
     let mut count_len = 0;
 
-    match ::core::primitive::bool::then_some(opcode_len < 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(opcode_len), &::core::convert::identity(0)) {
+      ::core::cmp::Ordering::Less => {
         let Ok(value_2) =
           console_core_number_conversion::index(::core::primitive::u64::wrapping_add(self.pc, 1));
 
@@ -75,7 +75,7 @@ impl<'a> Decoder<'a> {
         );
         count_len = 1;
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
     }
 
     let opcode_len_2 = {
@@ -92,8 +92,8 @@ impl<'a> Decoder<'a> {
     let inline_size = ::core::primitive::u64::wrapping_sub(next_pc, inline_start);
     let mut inline_operands = InlineOperands::default();
 
-    match ::core::primitive::bool::then_some(inline_size > 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(inline_size), &::core::convert::identity(0)) {
+      ::core::cmp::Ordering::Greater => {
         let Ok(value_3) = console_core_number_conversion::indices(
           inline_start..::core::primitive::u64::wrapping_add(inline_start, inline_size),
         );
@@ -102,7 +102,7 @@ impl<'a> Decoder<'a> {
         inline_operands.bytes = bytecode;
         inline_operands.encoding = opcode.operand_encoding();
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
     }
 
     match (opcode_len_2, &mut self.pc) {
@@ -174,11 +174,11 @@ mod tests {
       (Opcode::GETVARIATION, &[]),
     ];
     for (opcode, values) in cases {
-      match ::core::primitive::bool::then_some(!values.is_empty(), ()) {
-        ::core::option::Option::Some(()) => {
+      match values.len() {
+        1.. => {
           enc.encode_push(values)?;
         }
-        ::core::option::Option::None => {
+        0 => {
           let Ok(()) = enc.encode(*opcode);
         }
       }

@@ -1,6 +1,6 @@
 use crate::words::Word;
 use console_core_controls::Switch;
-use console_core_localization::text;
+use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
 use console_panel_user_interface::page::Rows;
 use console_panel_user_interface::page::{Answer, Aside, Choices, Handler, Level, Row, Showing};
@@ -172,19 +172,19 @@ pub fn tabs() -> Result<[String; 13], Never> {
 }
 
 pub fn the_language() -> Result<String, Never> {
-  text(&Word::Language)
+  LocalLocale::run(text(&Word::Language))
 }
 
 pub fn where_you_are() -> Result<String, Never> {
-  text(&Word::TimeZone)
+  LocalLocale::run(text(&Word::TimeZone))
 }
 
 pub fn the_clock() -> Result<String, Never> {
-  text(&Word::TimeFormat)
+  LocalLocale::run(text(&Word::TimeFormat))
 }
 
 pub fn configuration() -> Result<String, Never> {
-  text(&Word::General)
+  LocalLocale::run(text(&Word::General))
 }
 
 pub fn leading(says: &str, back: impl Chosen) -> Result<Vec<Row>, Never> {
@@ -205,11 +205,12 @@ pub fn running(
   Handler::and_stay(move |showing| {
     match &note {
       Some(said) => {
-        let Ok(()) = console_notifications::notify(
-          console_notifications::Application("Settings"),
-          said,
-          None,
-        );
+        let Ok(()) =
+          console_notifications::LocalNotifications::run(console_notifications::notify(
+            console_notifications::Application("Settings"),
+            said,
+            None,
+          ));
       }
       None => {}
     }

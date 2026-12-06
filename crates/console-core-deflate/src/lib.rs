@@ -5,6 +5,11 @@
 //! Raw RFC 1951 streams use [`deflate`] and [`inflate`]; [`zlib`] adds RFC 1950
 //! headers and verifies the Adler-32 checksum. Every decode has an output limit.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
 mod deflate;
 mod inflate;
 pub mod zlib;
@@ -23,8 +28,8 @@ pub enum DeflateError {
   ChecksumMismatch,
 }
 
-impl std::fmt::Display for DeflateError {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for DeflateError {
+  fn fmt(&self, to: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     match self {
       Self::Truncated => write!(to, "the compressed stream ends before it is complete"),
       Self::Corrupt => write!(to, "the compressed stream is damaged"),
@@ -39,4 +44,4 @@ impl std::fmt::Display for DeflateError {
   }
 }
 
-impl std::error::Error for DeflateError {}
+impl core::error::Error for DeflateError {}

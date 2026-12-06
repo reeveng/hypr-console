@@ -206,7 +206,7 @@ fn emptied(at: &Path) -> Result<FileWrite, Never> {
   let Ok(contents) = none.serialize();
 
   Ok(FileWrite {
-    path: at.to_path_buf(),
+    path: console_program_contract::FilePath::from(at),
     contents: Bytes::from(contents),
   })
 }
@@ -299,7 +299,9 @@ mod tests {
     assert_eq!(
       said,
       vec![Effect::Write(FileWrite {
-        path: PathBuf::from("/home/someone/.config/console/buttons.toml"),
+        path: console_program_contract::FilePath::from(
+          "/home/someone/.config/console/buttons.toml"
+        ),
         contents: Bytes::from(contents),
       })]
     );
@@ -332,7 +334,7 @@ mod tests {
     assert_eq!(
       answered.last(),
       Some(&Effect::Write(FileWrite {
-        path: PathBuf::from("/somewhere"),
+        path: console_program_contract::FilePath::from("/somewhere"),
         contents: Bytes::from(contents)
       }))
     );

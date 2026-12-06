@@ -98,8 +98,10 @@ mod tests {
 
   #[test]
   fn the_kernel_refuses_to_resolve_a_node_outside_the_input_grant() -> io::Result<()> {
-    let base = console_core_temporary_directories::private("console-input-grant")
-      .map_err(io::Error::other)?;
+    let base = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("console-input-grant"),
+    )
+    .map_err(io::Error::other)?;
     let inside = base.join("input");
     let outside = base.join("outside");
     std::fs::create_dir(&inside)?;

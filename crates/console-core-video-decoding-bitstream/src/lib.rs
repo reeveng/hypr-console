@@ -30,6 +30,11 @@
 //! large for an `i32` is [`BitError::TooLong`], where the fork wrapped it into
 //! the most negative number there is.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
 mod reading;
 mod units;
 pub mod video_usability_information;
@@ -47,7 +52,7 @@ pub use crate::writing::{BitWriter, Field};
 )]
 pub use console_core_computer_concepts::Bit as FlagBit;
 
-use std::fmt;
+use core::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BitError {
@@ -77,4 +82,4 @@ impl fmt::Display for BitError {
   }
 }
 
-impl std::error::Error for BitError {}
+impl core::error::Error for BitError {}

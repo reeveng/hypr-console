@@ -14,7 +14,7 @@ use console_program_runtime::{Limit, Subscribed, Wake, execute};
 use console_wallpaper::choose::{Selection, Set, Wanted};
 use console_wallpaper::covered::Covered;
 use console_wallpaper::keeping::{
-  Chosen, Going, Input, Observation, Rendered, Sun, WallpaperEffect, WallpaperEvent,
+  Chosen, Going, Input, Observation, PinnedFile, Rendered, Sun, WallpaperEffect, WallpaperEvent,
 };
 use console_wallpaper::units::UnixSeconds;
 use console_weather_client::conditions::{self, Weather};
@@ -58,7 +58,7 @@ fn observation(seconds: UnixSeconds, elapsed: u64, wanted: Wanted) -> Result<Scr
       elapsed: Duration::from_secs(elapsed),
       at: AT,
       wanted,
-      pinned_file: false,
+      pinned_file: PinnedFile::Missing,
       rules: Default::default(),
       covered: Covered::No,
     }),
@@ -167,7 +167,10 @@ fn a_runtime_timer_selects_dusk_and_shutdown_discards_the_pending_forecast() -> 
     pictures: &table.pictures,
     rule_directory: None,
   };
-  let finished = execute::<Sun, _>(&input, &mut simulation, Limit::Turns(40))?;
+  let finished = console_program_runtime::Effect::run(
+    execute::<Sun, _>(&input, Limit::Turns(40)),
+    &mut simulation,
+  )?;
 
   assert_eq!(
     finished.state.showing,
@@ -211,7 +214,7 @@ fn a_rule_saved_while_the_daemon_is_running_changes_the_wallpaper() -> Result<()
       elapsed: Duration::from_secs(1),
       at: AT,
       wanted: Wanted::default(),
-      pinned_file: false,
+      pinned_file: PinnedFile::Missing,
       rules: [("my-photo".to_string(), custom_rule)]
         .into_iter()
         .collect(),
@@ -240,7 +243,10 @@ fn a_rule_saved_while_the_daemon_is_running_changes_the_wallpaper() -> Result<()
     pictures: &table.pictures,
     rule_directory: Some(&directory),
   };
-  let finished = execute::<Sun, _>(&input, &mut simulation, Limit::Turns(40))?;
+  let finished = console_program_runtime::Effect::run(
+    execute::<Sun, _>(&input, Limit::Turns(40)),
+    &mut simulation,
+  )?;
 
   assert_eq!(
     finished.state.showing,
@@ -259,18 +265,18 @@ fn offline_retries_back_off_and_a_success_restores_the_normal_interval() -> Resu
     observation(SUNSET, 0, Wanted::default()),
   ];
 
-  for (id, at, weather) in [(1, 1, None), (2, 62, None), (3, 183, Some(Weather::Rain))] {
-    match (id > 1).then_some(()) {
-      ::core::option::Option::Some(()) => {
+  for (id, at, weather, status) in [
+    (1, 1, None, ExitStatus::Failure(Some(28))),
+    (2, 62, None, ExitStatus::Failure(Some(28))),
+    (3, 183, Some(Weather::Rain), ExitStatus::Success),
+  ] {
+    match id {
+      1 => {}
+      _retry => {
         expected.push(locate());
       }
-      ::core::option::Option::None => {}
     }
 
-    let status = match weather {
-      Some(_) => ExitStatus::Success,
-      None => ExitStatus::Failure(Some(28)),
-    };
     let Ok((asking, answer)) = attempt(id, Duration::from_secs(1), status);
     expected.extend([
       Ok(asking),
@@ -292,7 +298,10 @@ fn offline_retries_back_off_and_a_success_restores_the_normal_interval() -> Resu
     pictures: &[],
     rule_directory: None,
   };
-  let finished = execute::<Sun, _>(&input, &mut simulation, Limit::Turns(50))?;
+  let finished = console_program_runtime::Effect::run(
+    execute::<Sun, _>(&input, Limit::Turns(50)),
+    &mut simulation,
+  )?;
   let attempts: Vec<_> = simulation
     .events
     .iter()
@@ -370,7 +379,10 @@ fn a_pinned_picture_can_be_put_up_once_without_a_forecast() -> Result<(), Failur
     rule_directory: None,
   };
 
-  let finished = execute::<Sun, _>(&input, &mut simulation, Limit::Turns(10))?;
+  let finished = console_program_runtime::Effect::run(
+    execute::<Sun, _>(&input, Limit::Turns(10)),
+    &mut simulation,
+  )?;
 
   assert_eq!(finished.exit, Exit::Success);
   assert!(
@@ -396,7 +408,7 @@ fn an_imported_picture_can_be_pinned_without_a_catalog_entry() -> Result<(), Fai
         selection: Selection::Still,
         picture: "my-photo".to_string(),
       },
-      pinned_file: true,
+      pinned_file: PinnedFile::Available,
       rules: Default::default(),
       covered: Covered::No,
     }),
@@ -411,7 +423,10 @@ fn an_imported_picture_can_be_pinned_without_a_catalog_entry() -> Result<(), Fai
     rule_directory: None,
   };
 
-  let finished = execute::<Sun, _>(&input, &mut simulation, Limit::Turns(10))?;
+  let finished = console_program_runtime::Effect::run(
+    execute::<Sun, _>(&input, Limit::Turns(10)),
+    &mut simulation,
+  )?;
 
   assert_eq!(finished.exit, Exit::Success);
   simulation.finish()?;

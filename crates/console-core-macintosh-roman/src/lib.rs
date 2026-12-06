@@ -16,9 +16,9 @@ enum CodePointMatch {
 
 impl From<bool> for CodePointMatch {
   fn from(same: bool) -> Self {
-    match bool::then_some(same, ()) {
-      Some(()) => Self::Same,
-      None => Self::Different,
+    match same {
+      true => Self::Same,
+      false => Self::Different,
     }
   }
 }

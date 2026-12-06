@@ -38,7 +38,8 @@ use console_core_never::Never;
 use console_core_number_conversion::fitted;
 
 use crate::line::Value;
-use crate::{FELT, Record, monotonic_now, written_down};
+use crate::writing::Journal;
+use crate::{Effect, FELT, Record, TimingSources, written_down};
 
 const MONOTONIC: u32 = 1;
 pub const RESPONSE_BUDGET: Duration = Duration::from_millis(50);
@@ -101,9 +102,15 @@ pub struct Frames {
 }
 
 impl Frames {
-  pub fn shown(who: &str) -> Result<Frames, Never> {
-    let Ok(since) = monotonic_now();
+  #[must_use]
+  pub fn shown<Dependency: TimingSources>(who: &str) -> impl Effect<Frames, Never, Dependency> {
+    move |services: &mut Dependency| {
+      let Ok(since) = services.monotonic();
+      Self::shown_at(who, since)
+    }
+  }
 
+  fn shown_at(who: &str, since: Option<Duration>) -> Result<Frames, Never> {
     Ok(Frames {
       who: who.to_string(),
       since,
@@ -123,10 +130,13 @@ impl Frames {
     })
   }
 
-  pub fn painting(&self) -> Result<Painting, Never> {
-    let Ok(now) = monotonic_now();
+  #[must_use]
+  pub fn painting<Dependency: TimingSources>(&self) -> impl Effect<Painting, Never, Dependency> {
+    |services: &mut Dependency| {
+      let Ok(now) = services.monotonic();
 
-    Ok(Painting(now))
+      Ok(Painting(now))
+    }
   }
 
   pub fn late_frames(&self) -> Result<u64, Never> {
@@ -141,16 +151,21 @@ impl Frames {
     })
   }
 
-  pub fn handled_input(&mut self) -> Result<(), Never> {
-    match { ::core::primitive::bool::then_some(self.input.is_none(), ()) } {
-      ::core::option::Option::Some(()) => {
-        let Ok(now) = monotonic_now();
-        self.input = now;
+  #[must_use]
+  pub fn handled_input<Dependency: TimingSources>(
+    &mut self,
+  ) -> impl Effect<(), Never, Dependency> {
+    move |services: &mut Dependency| {
+      match self.input {
+        Some(_) => {}
+        None => {
+          let Ok(now) = services.monotonic();
+          self.input = now;
+        }
       }
-      ::core::option::Option::None => {}
-    }
 
-    Ok(())
+      Ok(())
+    }
   }
 
   pub fn end_input_turn(&mut self) -> Result<(), Never> {
@@ -164,10 +179,20 @@ impl Frames {
     Ok(())
   }
 
-  pub fn committed(
+  #[must_use]
+  pub fn committed<Dependency: TimingSources>(
     &mut self,
     painting: Painting,
     buffer: Buffer,
+  ) -> impl Effect<Option<Committed>, Never, Dependency> {
+    move |services: &mut Dependency| self.committed_with(painting, buffer, services)
+  }
+
+  fn committed_with(
+    &mut self,
+    painting: Painting,
+    buffer: Buffer,
+    services: &mut impl TimingSources,
   ) -> Result<Option<Committed>, Never> {
     self.frames = self.frames.saturating_add(1);
 
@@ -176,7 +201,7 @@ impl Frames {
       Buffer::Released => {}
     }
 
-    let Ok(now) = monotonic_now();
+    let Ok(now) = services.monotonic();
 
     Ok(match (painting.0, now) {
       (Some(began), Some(at)) => {
@@ -207,7 +232,21 @@ impl Frames {
     Ok(())
   }
 
-  pub fn presented(&mut self, committed: Committed, presented: Presented) -> Result<(), Never> {
+  #[must_use]
+  pub fn presented<Dependency: TimingSources + Journal>(
+    &mut self,
+    committed: Committed,
+    presented: Presented,
+  ) -> impl Effect<(), Never, Dependency> {
+    move |services: &mut Dependency| self.presented_with(committed, presented, services)
+  }
+
+  fn presented_with(
+    &mut self,
+    committed: Committed,
+    presented: Presented,
+    services: &mut (impl TimingSources + Journal),
+  ) -> Result<(), Never> {
     self.presented = self.presented.saturating_add(1);
 
     match ::core::primitive::bool::then_some(presented.clock == MONOTONIC, ()) {
@@ -224,7 +263,13 @@ impl Frames {
 
     match (self.presented, self.since) {
       (1, Some(since)) => {
-        let Ok(()) = first_presentation(&self.who, (since, committed.at), timed, presented.at);
+        let Ok(()) = first_presentation(
+          &self.who,
+          (since, committed.at),
+          timed,
+          presented.at,
+          services,
+        );
       }
       (1, None) | (0 | 2.., _) => {}
     }
@@ -254,7 +299,8 @@ impl Frames {
                 ("compositing".to_owned(), timed.composited),
               ],
               notes: Vec::new(),
-            });
+            })
+            .run(services);
           }
           ::core::option::Option::None => {}
         }
@@ -269,14 +315,19 @@ impl Frames {
       _ => {
         self.late = self.late.saturating_add(1);
 
-        late(&self.who, timed, missed)
+        late(&self.who, timed, missed, services)
       }
     }
   }
 
-  pub fn finish(mut self) -> Result<(), Never> {
+  #[must_use]
+  pub fn finish<Dependency: TimingSources + Journal>(self) -> impl Effect<(), Never, Dependency> {
+    move |services: &mut Dependency| self.finish_with(services)
+  }
+
+  fn finish_with(mut self, services: &mut (impl TimingSources + Journal)) -> Result<(), Never> {
     let Ok(()) = self.end_input_turn();
-    let Ok(now) = monotonic_now();
+    let Ok(now) = services.monotonic();
 
     let up = match (self.since, now) {
       (Some(since), Some(now_2)) => now_2.saturating_sub(since),
@@ -317,6 +368,7 @@ impl Frames {
         ("slowest_microseconds".to_string(), Value::Count(slowest)),
       ],
     })
+    .run(services)
   }
 }
 
@@ -325,8 +377,9 @@ fn first_presentation(
   (started, committed): (Duration, Duration),
   timed: Timed,
   presented: Duration,
+  services: &mut (impl TimingSources + Journal),
 ) -> Result<(), Never> {
-  let Ok(arrived) = monotonic_now();
+  let Ok(arrived) = services.monotonic();
   let Ok(refresh) = microseconds(timed.refresh);
   let preparing = committed
     .saturating_sub(started)
@@ -345,9 +398,15 @@ fn first_presentation(
     ],
     notes: vec![("refresh_microseconds".to_owned(), Value::Count(refresh))],
   })
+  .run(services)
 }
 
-fn late(who: &str, timed: Timed, missed: u64) -> Result<(), Never> {
+fn late(
+  who: &str,
+  timed: Timed,
+  missed: u64,
+  services: &mut (impl TimingSources + Journal),
+) -> Result<(), Never> {
   let Ok(refresh) = microseconds(timed.refresh);
 
   written_down(Record {
@@ -363,6 +422,7 @@ fn late(who: &str, timed: Timed, missed: u64) -> Result<(), Never> {
       ("refresh_microseconds".to_string(), Value::Count(refresh)),
     ],
   })
+  .run(services)
 }
 
 fn microseconds(took: Duration) -> Result<u64, Never> {
@@ -387,6 +447,7 @@ pub fn missed(timed: Timed) -> Result<u64, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::LocalTiming;
 
   const AT_144: Duration = Duration::from_nanos(6_944_444);
 
@@ -454,7 +515,7 @@ mod tests {
 
   #[test]
   fn a_frame_timed_on_a_clock_nobody_here_reads_is_counted_and_not_timed() {
-    let Ok(mut frames) = Frames::shown("a-panel");
+    let Ok(mut frames) = LocalTiming::run(Frames::shown("a-panel"));
     let committed = Committed {
       painted: Duration::from_millis(40),
       at: Duration::from_secs(5),
@@ -466,14 +527,17 @@ mod tests {
       refresh: AT_144,
     };
 
-    assert_eq!(frames.presented(committed, elsewhere), Ok(()));
+    assert_eq!(
+      LocalTiming::run(frames.presented(committed, elsewhere)),
+      Ok(())
+    );
     assert_eq!((frames.late, frames.slowest), (0, Duration::ZERO));
     assert_eq!(frames.responses, 0);
   }
 
   #[test]
   fn input_budget_includes_handling_and_presentation() {
-    let Ok(mut frames) = Frames::shown("test-panel");
+    let Ok(mut frames) = LocalTiming::run(Frames::shown("test-panel"));
     let committed = Committed {
       painted: Duration::from_millis(10),
       at: Duration::from_millis(40),
@@ -484,14 +548,14 @@ mod tests {
       at: RESPONSE_BUDGET,
       refresh: AT_144,
     };
-    let Ok(()) = frames.presented(committed, at_budget);
+    let Ok(()) = LocalTiming::run(frames.presented(committed, at_budget));
     assert_eq!((frames.responses, frames.over_budget), (1, 0));
 
     let late = Presented {
       at: Duration::from_millis(63),
       ..at_budget
     };
-    let Ok(()) = frames.presented(committed, late);
+    let Ok(()) = LocalTiming::run(frames.presented(committed, late));
     assert_eq!((frames.responses, frames.over_budget), (2, 1));
     assert_eq!(frames.slowest_response, Duration::from_millis(63));
   }

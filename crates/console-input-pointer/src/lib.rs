@@ -73,9 +73,9 @@ pub enum Where {
 
 impl From<bool> for Where {
   fn from(on_screen: bool) -> Self {
-    match bool::then_some(on_screen, ()) {
-      Some(()) => Self::OnTheScreen,
-      None => Self::OffIt,
+    match on_screen {
+      true => Self::OnTheScreen,
+      false => Self::OffIt,
     }
   }
 }

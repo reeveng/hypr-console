@@ -17,6 +17,7 @@ mod build;
 mod building;
 mod buttons;
 mod confirmation;
+use confirmation::LocalConfirmation;
 mod device_command;
 mod enough;
 mod going;
@@ -46,12 +47,13 @@ use std::process::ExitCode;
 
 use crate::install::User;
 use building::Names;
+use console_concurrency::{Effect, HostWorkers, Worker, Workers};
 use console_core_arguments::{
   Command, Flag, Operands, Presence, Reason, Subcommand, Takes, ValidationError, read_with,
 };
 use console_core_atomic_writes::Stored;
-use console_core_external_programs::Program;
 use console_core_external_programs::dependencies::{self, Invocation};
+use console_core_external_programs::{LocalPrograms, Program};
 use console_core_internal_programs::InternalProgram;
 use console_core_iteration::Step;
 use console_core_never::Never;
@@ -60,6 +62,7 @@ use console_core_state_machine::SingleEffectMachine;
 use console_core_words::Words;
 use console_manifest_migrations::done::Outstanding;
 use console_manifest_migrations::sweeping::Timing;
+use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
 use console_operating_system_linux::program_runtime::{Cores, for_each};
 use console_package_manager::system::{self, PacmanOutput};
 use console_terminal_progress::Progress;
@@ -259,7 +262,8 @@ fn asked(words: &[String]) -> Result<Arguments, ValidationError> {
   let selected_root = match root {
     Some(explicit) => PathBuf::from(explicit),
     None => {
-      let Ok(installed) = console_repository::installed_root();
+      let Ok(installed) =
+        console_repository::LocalFiles::run(console_repository::installed_root());
       installed.to_path_buf()
     }
   };
@@ -306,12 +310,12 @@ fn main() -> ExitCode {
 
 #[must_use]
 fn doctor(arguments: &[OsString]) -> Result<ExitCode, Never> {
-  let result = dependencies::run(
+  let result = LocalPrograms::run(dependencies::run(
     Invocation::Doctor,
     arguments,
     &mut io::stdout().lock(),
     &mut io::stderr().lock(),
-  );
+  ));
 
   Ok(match result {
     Ok(status) => status,
@@ -442,7 +446,9 @@ fn manifest_command(words: &[String]) -> Result<ExitCode, Never> {
 }
 
 fn ordinary_root() -> Result<ExitCode, Never> {
-  let mounts = match std::fs::read(snapshot::MOUNTS) {
+  let mounts = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read(snapshot::MOUNTS),
+  ) {
     Ok(mounts) => mounts,
     Err(fault) => {
       console_core_logging::warn!("{}: {fault}", snapshot::MOUNTS);
@@ -468,7 +474,10 @@ fn ordinary_root() -> Result<ExitCode, Never> {
 
 fn read(root: &Path) -> Result<Manifest, Unapplied> {
   let at = root.join(manifest::MARK);
-  let held = std::fs::read_to_string(&at).map_err(|fault| Unapplied::Read(at.clone(), fault))?;
+  let held = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(&at),
+  )
+  .map_err(|fault| Unapplied::Read(at.clone(), fault))?;
   let read = Manifest::read(&held)?;
   let mine = quirks(root)?;
 
@@ -477,7 +486,8 @@ fn read(root: &Path) -> Result<Manifest, Unapplied> {
 
 fn quirks(root: &Path) -> Result<String, Unapplied> {
   let at = root.join(machines::AT);
-  let Ok(held) = console_core_atomic_writes::read(&at);
+  let Ok(held) =
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::read(&at));
 
   match held {
     Stored::Text(said) => machines::here(&said, Path::new(machines::FIRMWARE)),
@@ -546,19 +556,19 @@ fn list(manifest: &Manifest) -> Result<(), Never> {
 fn check(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
   let source = root.join("files");
   let Ok(whoever) = machine::whoever();
-  let Ok(have) = confirmation::to("reading packages", || {
-    let Ok(have) = system::installed();
+  let Ok(have) = LocalConfirmation::run(confirmation::to("reading packages", || {
+    let Ok(have) = system::LocalPacman::run(system::installed());
 
     have
-  });
-  let Ok(asked_for) = confirmation::to("reading wanted", || {
-    let Ok(asked_for) = system::explicit();
+  }));
+  let Ok(asked_for) = LocalConfirmation::run(confirmation::to("reading wanted", || {
+    let Ok(asked_for) = system::LocalPacman::run(system::explicit());
 
     asked_for
-  });
+  }));
   let Ok(named) = manifest.of(Section::Packages);
   let Ok(unlisted) = packages::missing_packages(named, &have);
-  let provided = match system::unmet_dependencies(&unlisted) {
+  let provided = match system::LocalPacman::run(system::unmet_dependencies(&unlisted)) {
     Ok(unmet) => {
       let unmet_names: std::collections::HashSet<&str> =
         unmet.iter().map(String::as_str).collect();
@@ -578,7 +588,7 @@ fn check(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
   let Ok(masked) = manifest.of(Section::Masked);
 
   let drift = [
-    confirmation::to("packages", || {
+    LocalConfirmation::run(confirmation::to("packages", || {
       let Ok(drift) = under("packages", named, |package| {
         let held = match provided.contains(package.as_str()).then_some(()) {
           Some(()) => packages::PackageState::Ok,
@@ -594,10 +604,10 @@ fn check(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
       });
 
       drift
-    }),
-    confirmation::to("built", || {
+    })),
+    LocalConfirmation::run(confirmation::to("built", || {
       let Ok(drift) = under("built", built, |name| {
-        let Ok(state) = build::state(root, name);
+        let Ok(state) = console_core_atomic_writes::LocalFiles::run(build::state(root, name));
         let Ok(settled) = state.up_to_date();
         let Ok(said) = state.name();
         let Ok(live) = build::live(name);
@@ -606,8 +616,8 @@ fn check(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
       });
 
       drift
-    }),
-    confirmation::to("files", || {
+    })),
+    LocalConfirmation::run(confirmation::to("files", || {
       let Ok(drift) = under("files", files, |path| {
         let Ok(written) = manifest.write_policy(path);
         let Ok(state) = install::state(&source, path, User(whoever), written);
@@ -618,14 +628,14 @@ fn check(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
       });
 
       drift
-    }),
+    })),
     units_drift(services),
     masked_drift(masked),
-    confirmation::to("left", || {
+    LocalConfirmation::run(confirmation::to("left", || {
       let Ok(drift) = left_drift(root, manifest, whoever);
 
       drift
-    }),
+    })),
   ]
   .into_iter()
   .map(|drift| {
@@ -655,7 +665,7 @@ fn check(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
 }
 
 fn units_drift(services: &[String]) -> Result<u32, Never> {
-  confirmation::to("services", || {
+  LocalConfirmation::run(confirmation::to("services", || {
     let Ok(drift) = under("services", services, |unit| {
       let Ok((enabled, active)) = machine::unit_state(unit);
       let ok = match ::core::primitive::bool::then_some(
@@ -670,7 +680,7 @@ fn units_drift(services: &[String]) -> Result<u32, Never> {
     });
 
     drift
-  })
+  }))
 }
 
 fn left_drift(root: &Path, manifest: &Manifest, whoever: &str) -> Result<u32, Never> {
@@ -833,23 +843,23 @@ fn pruned(root: &Path, manifest: &Manifest, whoever: &str) -> Result<(), Unappli
 }
 
 fn masked_drift(masked: &[String]) -> Result<u32, Never> {
-  confirmation::to("masked", || {
+  LocalConfirmation::run(confirmation::to("masked", || {
     let Ok(drift) = under("masked", masked, |unit| {
       let Ok((enabled, _)) = machine::unit_state(unit);
       let ok = match ::core::primitive::bool::then_some(enabled == "masked", ()) {
         ::core::option::Option::Some(()) => UpToDate::Yes,
         ::core::option::Option::None => UpToDate::No,
       };
-      let said = match ::core::primitive::bool::then_some(enabled.is_empty(), ()) {
-        ::core::option::Option::Some(()) => "not masked".to_string(),
-        ::core::option::Option::None => enabled,
+      let said = match enabled.len() {
+        0 => "not masked".to_string(),
+        1.. => enabled,
       };
 
       (ok, said, unit.clone())
     });
 
     drift
-  })
+  }))
 }
 
 fn front(standing: &buttons::Standing) -> Result<(), Never> {
@@ -978,7 +988,9 @@ impl Drop for Updating {
 }
 
 fn the_battery() -> Result<console_battery::Charge, Never> {
-  let said = console_operating_system_linux::battery::charge()?;
+  let said = console_operating_system_linux::battery::LocalBattery::run(
+    console_operating_system_linux::battery::charge(),
+  )?;
 
   console_battery::Charge::of(&said)
 }
@@ -1008,7 +1020,8 @@ fn the_levels() -> Result<console_battery::Levels, Never> {
   let Ok(home) = machine::home_path(User(whoever));
   let Ok(at) = console_defaults::under(&home);
 
-  let Ok(held) = console_core_atomic_writes::read(&at);
+  let Ok(held) =
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::read(&at));
 
   match held {
     console_core_atomic_writes::Stored::Text(said) => {
@@ -1025,6 +1038,33 @@ fn the_levels() -> Result<console_battery::Levels, Never> {
       Ok(Levels::default())
     }
   }
+}
+
+fn leftover_paths(claimed: &[String], user: &str) -> Result<Vec<String>, Never> {
+  let mut leftovers = Vec::new();
+
+  for live in claimed {
+    let Ok(on) = install::on_machine(live, User(user));
+    let at = Path::new(&on);
+    let Ok(staged) = laying::staged(at);
+    let Ok(kept_2) = laying::backup_path(at);
+
+    let over = [staged, kept_2].into_iter().flatten().any(|beside| {
+      match console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::link_metadata(beside),
+      ) {
+        Ok(_leftover) => true,
+        Err(_no_accessible_leftover) => false,
+      }
+    });
+
+    match ::core::primitive::bool::then_some(over, ()) {
+      ::core::option::Option::Some(()) => leftovers.push(live.clone()),
+      ::core::option::Option::None => {}
+    }
+  }
+
+  Ok(leftovers)
 }
 
 fn health_check(root: &Path, manifest: &Manifest) -> Result<health::Standing, Unapplied> {
@@ -1045,7 +1085,9 @@ fn health_check(root: &Path, manifest: &Manifest) -> Result<health::Standing, Un
     None => None,
   };
 
-  let Ok(plan) = console_core_atomic_writes::read(Path::new(machine::PLAN));
+  let Ok(plan) = console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::read(
+    Path::new(machine::PLAN),
+  ));
 
   match plan {
     console_core_atomic_writes::Stored::Absent => {}
@@ -1074,25 +1116,8 @@ fn health_check(root: &Path, manifest: &Manifest) -> Result<health::Standing, Un
     }))
     .collect();
 
-  for live in &claimed {
-    let Ok(on) = install::on_machine(live, User(user));
-    let at = Path::new(&on);
-    let Ok(staged) = laying::staged(at);
-    let Ok(kept_2) = laying::backup_path(at);
-
-    let over =
-      [staged, kept_2].into_iter().flatten().any(|beside| {
-        match std::fs::symlink_metadata(beside) {
-          Ok(_leftover) => true,
-          Err(_no_accessible_leftover) => false,
-        }
-      });
-
-    match ::core::primitive::bool::then_some(over, ()) {
-      ::core::option::Option::Some(()) => standing.leftovers.push(live.clone()),
-      ::core::option::Option::None => {}
-    }
-  }
+  let Ok(leftovers) = leftover_paths(&claimed, user);
+  standing.leftovers = leftovers;
 
   for live in files {
     let Ok(written) = manifest.write_policy(live);
@@ -1109,7 +1134,7 @@ fn health_check(root: &Path, manifest: &Manifest) -> Result<health::Standing, Un
   }
 
   for name in built {
-    let Ok(state) = build::state(root, name);
+    let Ok(state) = console_core_atomic_writes::LocalFiles::run(build::state(root, name));
     let Ok(settled) = state.up_to_date();
 
     match ::core::primitive::bool::then_some(settled == UpToDate::No, ()) {
@@ -1245,16 +1270,21 @@ fn health(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
   };
   let kind = "health";
 
-  let Ok(card) = console_notifications::saying::StatePath::new(kind);
+  let Ok(card) =
+    console_core_places::LocalPlaces::run(console_notifications::saying::StatePath::new(kind));
 
   let Ok(said) = standing.problem();
 
   let (summary, body) = match said {
     Some((summary, body)) => (summary, body),
     None => {
-      let Ok(()) = console_notifications::saying::withdraw(&card);
-      let Ok(counting) = console_notifications::saying::StatePath::counting(kind);
-      let Ok(()) = counting.forget();
+      let Ok(()) = console_notifications::LocalNotifications::run(
+        console_notifications::saying::withdraw(&card),
+      );
+      let Ok(counting) = console_core_places::LocalPlaces::run(
+        console_notifications::saying::StatePath::counting(kind),
+      );
+      let Ok(()) = console_core_atomic_writes::LocalFiles::run(counting.forget());
 
       println!(
         "{GREEN}health{OFF} this machine is what the manifest says, and every piece of it is up"
@@ -1273,9 +1303,13 @@ fn health(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
       body: &body,
     },
   );
-  let Ok(()) = console_notifications::saying::journal(&said_2);
-  let Ok(counting) = console_notifications::saying::StatePath::counting(kind);
-  let Ok(again) = counting.again();
+  let Ok(()) = console_notifications::LocalNotifications::run(
+    console_notifications::saying::journal(&said_2),
+  );
+  let Ok(counting) = console_core_places::LocalPlaces::run(
+    console_notifications::saying::StatePath::counting(kind),
+  );
+  let Ok(again) = console_core_atomic_writes::LocalFiles::run(counting.again());
   let Ok(once) = console_notifications::saying::once(
     console_notifications::saying::Content {
       summary: &summary,
@@ -1286,7 +1320,9 @@ fn health(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
 
   match once {
     Some(notification) => {
-      let Ok(()) = console_notifications::saying::raise_kept(notification, &card);
+      let Ok(()) = console_notifications::LocalNotifications::run(
+        console_notifications::saying::raise_kept(notification, &card),
+      );
     }
     None => {}
   }
@@ -1362,7 +1398,7 @@ fn apply(asked: Apply<'_>) -> Result<(), Unapplied> {
     ::core::option::Option::None => {}
   }
 
-  let _alone = alone::taking()?;
+  let _alone = alone::LocalSocket::run(alone::taking())?;
 
   let manifest_root = match switch_from {
     Some(candidate) => candidate,
@@ -1374,11 +1410,13 @@ fn apply(asked: Apply<'_>) -> Result<(), Unapplied> {
     build::Programs::Compile => {}
     build::Programs::Prebuilt => {
       let Ok(names) = manifest.builds();
-      build::verify_prebuilt(manifest_root, names)?;
+      console_core_atomic_writes::LocalFiles::run(build::verify_prebuilt(manifest_root, names))?;
     }
   }
 
-  let Ok(inhibited) = console_awake::inhibit(console_awake::InhibitReason::FromStopping);
+  let Ok(inhibited) = console_awake::LocalInhibitor::run(console_awake::inhibit(
+    console_awake::InhibitReason::FromStopping,
+  ));
   let _staying = match inhibited {
     console_awake::InhibitResult::Acquired(held) => Some(held),
     console_awake::InhibitResult::Failed(said) => {
@@ -1399,7 +1437,7 @@ fn apply(asked: Apply<'_>) -> Result<(), Unapplied> {
   pruned(root, manifest, whoever)?;
 
   let Ok(saying) = Updating::started();
-  let Ok(applying) = confirmation::started();
+  let Ok(applying) = LocalConfirmation::run(confirmation::started());
   let Ok(mut going) = going::Going::starting();
 
   install_generation(asked, &mut going)?;
@@ -1484,23 +1522,29 @@ fn install_generation(
 }
 
 fn switch_checkout(root: &Path, candidate: &Path, managed: &Path) -> Result<(), Unapplied> {
-  match std::fs::symlink_metadata(root) {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::link_metadata(root),
+  ) {
     Ok(_) => {}
     Err(fault) => match (root == managed, fault.kind()) {
       (true, std::io::ErrorKind::NotFound) => {
-        return console_core_atomic_writes::rename_without_overwriting(candidate, root)
-          .map_err(Unapplied::CheckoutSwitch);
+        return console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::rename_without_overwriting(candidate, root),
+        )
+        .map_err(Unapplied::CheckoutSwitch);
       }
       _ => return Err(Unapplied::CheckoutSwitch(fault)),
     },
   }
 
   let Ok(mut exchange) = Program::Mv.command();
-  let exchanged = exchange
-    .args(["--exchange", "--no-copy", "-T", "--"])
-    .arg(candidate)
-    .arg(root)
-    .status()
+  let exchanged = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    exchange
+      .args(["--exchange", "--no-copy", "-T", "--"])
+      .arg(candidate)
+      .arg(root),
+  )
     .map_err(Unapplied::CheckoutSwitch)?;
 
   match ::core::primitive::bool::then_some(exchanged.success(), ()) {
@@ -1616,7 +1660,8 @@ fn select_boot(config: &Path, selection: boots::Selection) -> Result<(), Unappli
   match selection {
     boots::Selection::Clear => one_shot(None),
     boots::Selection::Snapshot(generations::SnapshotNumber(number)) => {
-      let Ok(held) = console_core_atomic_writes::read(config);
+      let Ok(held) =
+        console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::read(config));
       let said = match held {
         Stored::Text(said) => said,
         Stored::Absent => return Err(Unapplied::NoBootEntry(number)),
@@ -1643,7 +1688,8 @@ fn one_shot(identifier: Option<&str>) -> Result<(), Unapplied> {
   let Ok(command) = console_boot_entries::one_shot(identifier);
   let Ok(program) = command.program.name();
   let mut starting = std::process::Command::new(program);
-  let Ok(answered) = machine::capture(starting.args(&command.arguments));
+  let Ok(answered) =
+    machine::LocalCommands::run(machine::capture(starting.args(&command.arguments)));
 
   match answered.ran {
     Ran::Fine => Ok(()),
@@ -1653,22 +1699,24 @@ fn one_shot(identifier: Option<&str>) -> Result<(), Unapplied> {
 
 fn timed(going: going::Going, applying: std::time::Instant, whoever: &str) -> Result<(), Never> {
   let Ok(stages) = going.finish();
-  let Ok(took) = confirmation::ended("apply", applying);
+  let Ok(took) = LocalConfirmation::run(confirmation::ended("apply", applying));
 
   let Ok(home) = machine::home_path(User(whoever));
 
-  confirmation::record_timings(&home, &stages, took)
+  LocalConfirmation::run(confirmation::record_timings(&home, &stages, took))
 }
 
 fn on_the_ordinary_root() -> Result<(), Unapplied> {
   let mounts = Path::new(snapshot::MOUNTS);
 
-  let said = match std::fs::read_to_string(mounts) {
+  let said = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(mounts),
+  ) {
     Ok(said) => said,
     Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => return Ok(()),
-        ::core::option::Option::None => return Err(Unapplied::Read(mounts.to_path_buf(), fault)),
+      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => return Ok(()),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Unapplied::Read(mounts.to_path_buf(), fault)),
       }
     }
   };
@@ -1730,28 +1778,29 @@ fn packages_held(
   let Ok(named) = manifest.of(Section::Packages);
   let Ok(wanted) = packages::for_install(named, programs);
   let Ok(have) = going.through(going::READING, || {
-    let Ok(have) = system::installed();
+    let Ok(have) = system::LocalPacman::run(system::installed());
 
     have
   });
   let Ok(asked_for) = going.through(going::WANTED, || {
-    let Ok(asked_for) = system::explicit();
+    let Ok(asked_for) = system::LocalPacman::run(system::explicit());
 
     asked_for
   });
   let Ok(unlisted) = packages::missing_packages(&wanted, &have);
-  let missing = system::unmet_dependencies(&unlisted).map_err(Unapplied::PackageCheck)?;
+  let missing = system::LocalPacman::run(system::unmet_dependencies(&unlisted))
+    .map_err(Unapplied::PackageCheck)?;
   let Ok(installed) = going.during(going::PACKAGES, |moving| {
-    match ::core::primitive::bool::then_some(missing.is_empty(), ()) {
-      ::core::option::Option::Some(()) => return true,
-      ::core::option::Option::None => {}
+    match missing.len() {
+      0 => return true,
+      1.. => {}
     }
 
     let Ok(many) = fitted::<_, u32>(missing.len());
     let Ok(()) = moving.say(&format!("{YELLOW}installing{OFF} {}", missing.join(" ")));
 
     let mut fetching = Fetching { moving, done: 0 };
-    let installed = system::install_with(
+    let installed = system::LocalPacman::run(system::install_with(
       missing.iter().map(String::as_str),
       &mut fetching,
       |progress, line, said| {
@@ -1788,7 +1837,7 @@ fn packages_held(
 
         Ok(())
       },
-    );
+    ));
 
     installed.is_ok_and(|status| status.success())
   });
@@ -1800,14 +1849,14 @@ fn packages_held(
 
   let Ok(borrowed) = packages::borrowed(&wanted, &have, &asked_for);
   let Ok(kept) = going.through(going::KEEPING, || {
-    match ::core::primitive::bool::then_some(borrowed.is_empty(), ()) {
-      ::core::option::Option::Some(()) => return true,
-      ::core::option::Option::None => {}
+    match borrowed.len() {
+      0 => return true,
+      1.. => {}
     }
 
     println!("{YELLOW}keeping{OFF} {}", borrowed.join(" "));
 
-    system::mark_explicit(borrowed).is_ok_and(|status| status.success())
+    system::LocalPacman::run(system::mark_explicit(borrowed)).is_ok_and(|status| status.success())
   });
 
   match ::core::primitive::bool::then_some(kept, ()) {
@@ -1879,7 +1928,10 @@ fn started_services(
   use service_startup::{Checked, Effect, Report, Startup, State};
 
   const MAX_EFFECTS_WITH_RESTORE: u32 = 4;
-  let Ok(cores) = console_operating_system_linux::cpu::cores();
+  let Ok(cores) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::cpu::cores(),
+    &mut console_operating_system_linux::cpu::LocalTopology,
+  );
   let Ok(first) = Startup::initialize(&(), None);
   let outcome = Startup::run_effects(
     first,
@@ -2027,14 +2079,14 @@ fn mask_units(manifest: &Manifest) -> Result<(), Never> {
 
 fn commit(root: &Path) -> Result<String, Never> {
   let Ok(git) = Program::Git.name();
-  let Ok(asked) = machine::run(&[
+  let Ok(asked) = machine::LocalCommands::run(machine::run(&[
     git,
     "-C",
     &root.display().to_string(),
     "rev-parse",
     "--short",
     "HEAD",
-  ]);
+  ]));
 
   Ok(asked.out)
 }
@@ -2043,9 +2095,9 @@ fn marked(root: &Path) -> Result<String, Never> {
   let Ok(said) = commit(root);
 
   Ok(
-    match ::core::primitive::bool::then_some(said.is_empty(), ()) {
-      ::core::option::Option::Some(()) => console_boot_entries::APPLY.to_string(),
-      ::core::option::Option::None => format!("{} {said}", console_boot_entries::APPLY),
+    match said.len() {
+      0 => console_boot_entries::APPLY.to_string(),
+      1.. => format!("{} {said}", console_boot_entries::APPLY),
     },
   )
 }
@@ -2088,7 +2140,15 @@ fn packed_the_add_on() -> Result<(), Never> {
   let home = format!("HOME=/home/{whom}");
   let Ok(runuser) = Program::Runuser.name();
   let Ok(env) = Program::Env.name();
-  let Ok(_) = machine::run_seen(&[runuser, "-u", whom, "--", env, &home, "console-web"]);
+  let Ok(_) = machine::LocalCommands::run(machine::run_seen(&[
+    runuser,
+    "-u",
+    whom,
+    "--",
+    env,
+    &home,
+    "console-web",
+  ]));
 
   Ok(())
 }
@@ -2097,7 +2157,9 @@ fn pressed_the_wallpapers(root: &Path) -> Result<(), Never> {
   println!("{YELLOW}pressing{OFF} the wallpapers the table names and this has not");
 
   let Ok(renderer) = InternalProgram::WallpaperRender.path();
-  let Ok(_) = machine::see(std::process::Command::new(renderer).current_dir(root));
+  let Ok(_) = machine::LocalCommands::run(machine::see(
+    std::process::Command::new(renderer).current_dir(root),
+  ));
 
   Ok(())
 }
@@ -2108,7 +2170,7 @@ fn told_the_browsers() -> Result<(), Never> {
   let Ok(whoever) = machine::whoever();
   let home = format!("HOME=/home/{whoever}");
   let Ok(env) = Program::Env.name();
-  let Ok(_) = machine::run_seen(&[env, &home, "console-engine"]);
+  let Ok(_) = machine::LocalCommands::run(machine::run_seen(&[env, &home, "console-engine"]));
 
   Ok(())
 }
@@ -2166,7 +2228,9 @@ fn restarted_by(source: &Path, unit: &str, written: &[String]) -> Result<Restart
     Ok(from) => from,
     Err(_invalid_unit_path) => return Ok(Restart::Wanted),
   };
-  let held = match console_core_atomic_writes::read_text(&from) {
+  let held = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::read_text(&from),
+  ) {
     Ok(said) => said,
     Err(_unreadable) => return Ok(Restart::Wanted),
   };
@@ -2297,7 +2361,7 @@ fn changed_artifacts(
       .iter()
       .copied()
       .filter(|name| {
-        let Ok(state) = build::state(root, *name);
+        let Ok(state) = console_core_atomic_writes::LocalFiles::run(build::state(root, *name));
         let Ok(settled) = state.up_to_date();
 
         settled == UpToDate::No
@@ -2355,7 +2419,7 @@ fn compile<'a>(
     .into_iter()
     .chain(how.iter().map(String::as_str))
     .collect();
-  let built = cargo(root, &arguments, moving)?;
+  let built = cargo(root, &arguments, moving).run(&mut LocalCargo)?;
 
   match ::core::primitive::bool::then_some(built.success(), ()) {
     ::core::option::Option::Some(()) => Ok(()),
@@ -2363,12 +2427,62 @@ fn compile<'a>(
   }
 }
 
-fn cargo(
+enum CargoColor {
+  Always,
+  Automatic,
+}
+
+trait CargoServices: Workers<StartError = io::Error> {
+  fn color(&mut self) -> Result<CargoColor, Never>;
+
+  fn launch(&mut self, command: &mut std::process::Command) -> io::Result<BoundToParent>;
+}
+
+struct LocalCargo;
+
+impl Workers for LocalCargo {
+  type StartError = io::Error;
+
+  fn parallelism(&self) -> Result<std::num::NonZeroU32, Never> {
+    HostWorkers.parallelism()
+  }
+
+  fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
+    HostWorkers.start(name, work)
+  }
+}
+
+impl CargoServices for LocalCargo {
+  fn color(&mut self) -> Result<CargoColor, Never> {
+    use std::io::IsTerminal;
+
+    Ok(match io::stderr().is_terminal().then_some(()) {
+      Some(()) => CargoColor::Always,
+      None => CargoColor::Automatic,
+    })
+  }
+
+  fn launch(&mut self, command: &mut std::process::Command) -> io::Result<BoundToParent> {
+    alongside().run(command)
+  }
+}
+
+#[must_use]
+fn cargo<'build, Dependency: CargoServices>(
+  root: &'build Path,
+  arguments: &'build [&'build str],
+  moving: &'build mut going::Moving,
+) -> impl Effect<std::process::ExitStatus, Unapplied, Dependency> {
+  move |services: &mut Dependency| cargo_with(root, arguments, moving, services)
+}
+
+fn cargo_with(
   root: &Path,
   arguments: &[&str],
   moving: &mut going::Moving,
+  services: &mut impl CargoServices,
 ) -> Result<std::process::ExitStatus, Unapplied> {
-  use std::io::{BufRead, BufReader, IsTerminal};
+  use std::io::BufReader;
 
   let (program, rest) = match arguments.split_first() {
     Some((program, rest)) => (program, rest),
@@ -2381,14 +2495,17 @@ fn cargo(
     .current_dir(root)
     .stderr(std::process::Stdio::piped());
 
-  match ::core::primitive::bool::then_some(std::io::stderr().is_terminal(), ()) {
-    ::core::option::Option::Some(()) => {
+  let Ok(color) = services.color();
+
+  match color {
+    CargoColor::Always => {
       starting.args(["--color", "always"]);
     }
-    ::core::option::Option::None => {}
+    CargoColor::Automatic => {}
   }
 
-  let mut child = console_operating_system_linux::program_lifetime::alongside(&mut starting)
+  let mut child = services
+    .launch(&mut starting)
     .map_err(Unapplied::CargoUnrun)?;
 
   let Ok(erring) = child.take_stderr();
@@ -2396,14 +2513,23 @@ fn cargo(
   match erring {
     Some(said) => {
       let (say, heard) = std::sync::mpsc::sync_channel(64);
-      let reading = std::thread::spawn(move || {
-        for line in BufReader::new(said).lines().map_while(Result::ok) {
-          match say.send(line) {
-            Ok(()) => {}
-            Err(_closed) => break,
+      let output = console_operating_system_linux::program_lifetime::TimedReader::new(
+        std::os::fd::OwnedFd::from(said),
+        std::time::Duration::from_secs(1_800),
+      )
+      .map_err(Unapplied::CargoProgress)?;
+      let reading = services
+        .start("cargo progress".to_owned(), move || {
+          let Ok(lines) = console_core_bounded_reads::text_lines(BufReader::new(output), 1_048_576);
+
+          for line in lines.map_while(Result::ok) {
+            match say.send(line) {
+              Ok(()) => {}
+              Err(_closed) => break,
+            }
           }
-        }
-      });
+        })
+        .map_err(Unapplied::CargoProgress)?;
       let _disconnected = console_core_iteration::iterate(
         (&mut *moving, 0.0, String::new()),
         |(moving_2, steps, crate_name)| {
@@ -2430,14 +2556,7 @@ fn cargo(
         },
       );
 
-      #[cfg_attr(
-        dylint_lib = "explicit057_no_unbounded_wait",
-        expect(
-          explicit057_no_unbounded_wait,
-          reason = "the loop has observed channel disconnection, so the sole sender and its stderr reader have already stopped"
-        )
-      )]
-      match reading.join() {
+      match services.join(reading) {
         Ok(()) => {}
         Err(_reader_panicked) => eprintln!("console: the cargo progress reader panicked"),
       }
@@ -2445,7 +2564,8 @@ fn cargo(
     None => {}
   }
 
-  child.wait().map_err(Unapplied::CargoUnwaited)
+  console_operating_system_linux::program_lifetime::LiveClock::run(child.wait())
+    .map_err(Unapplied::CargoUnwaited)
 }
 
 fn write(
@@ -2509,7 +2629,7 @@ fn rebuttoned(_root: &Path, _manifest: &Manifest) -> Result<(), Unapplied> {
 }
 
 fn save(root: &Path, manifest: &Manifest, asked: &[String]) -> Result<(), Unapplied> {
-  let _alone = alone::taking()?;
+  let _alone = alone::LocalSocket::run(alone::taking())?;
   let source = root.join("files");
   let Ok(whoever) = machine::whoever();
   let Ok(files) = manifest.of(Section::Files);
@@ -2527,12 +2647,12 @@ fn save(root: &Path, manifest: &Manifest, asked: &[String]) -> Result<(), Unappl
     asked_2 => asked_2.to_vec(),
   };
 
-  match ::core::primitive::bool::then_some(wanted.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match wanted.len() {
+    0 => {
       println!("Nothing differs from the source.");
       return Ok(());
     }
-    ::core::option::Option::None => {}
+    1.. => {}
   }
 
   let mut taken: Vec<PathBuf> = Vec::new();
@@ -2542,23 +2662,27 @@ fn save(root: &Path, manifest: &Manifest, asked: &[String]) -> Result<(), Unappl
     let Ok(on) = install::on_machine(&declared, User(whoever));
     let into = install::source_of(&source, &declared)?;
 
-    let held = match console_core_atomic_writes::read_bytes(Path::new(&on)) {
+    let held = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::read_bytes(Path::new(&on)),
+    ) {
       Ok(held) => held,
       Err(fault) => {
-        match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ())
+        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
         {
-          ::core::option::Option::Some(()) => {
+          ::core::cmp::Ordering::Equal => {
             println!("{RED}not on the machine{OFF} {path}");
             continue;
           }
-          ::core::option::Option::None => return Err(Unapplied::At(path.clone(), fault)),
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Unapplied::At(path.clone(), fault)),
         }
       }
     };
     let Ok(content) = install::content_as_declared(&held, User(whoever));
 
-    console_core_atomic_writes::whole_with_folders(&into, &content)
-      .map_err(|fault| Unapplied::Saving(path.clone(), fault))?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+      &into, &content,
+    ))
+    .map_err(|fault| Unapplied::Saving(path.clone(), fault))?;
     println!("{YELLOW}saved{OFF} {path}");
     taken.push(into);
   }
@@ -2576,7 +2700,7 @@ enum Root {
 
 fn nix_is_root() -> Result<Root, Never> {
   let Ok(id) = Program::Id.name();
-  let Ok(said) = machine::run(&[id, "-u"]);
+  let Ok(said) = machine::LocalCommands::run(machine::run(&[id, "-u"]));
 
   Ok(
     match ::core::primitive::bool::then_some(said.out == "0", ()) {
@@ -2668,25 +2792,45 @@ mod tests {
   #[test]
   fn a_first_release_adds_its_checkout_alongside_existing_configuration()
   -> Result<(), Box<dyn std::error::Error>> {
-    let area = console_core_temporary_directories::private("console-first-checkout")?;
+    let area = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("console-first-checkout"),
+    )?;
     let configuration = area.join("console");
     let live = configuration.join(".release");
     let candidate = area.join("candidate");
     let settings = configuration.join("settings.conf");
-    std::fs::create_dir(&configuration)?;
-    console_core_atomic_writes::whole(&settings, b"existing settings")?;
-    std::fs::create_dir(&candidate)?;
-    console_core_atomic_writes::whole(&candidate.join("desktop.conf"), b"release manifest")?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(&configuration),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &settings,
+      b"existing settings",
+    ))?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(&candidate),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &candidate.join("desktop.conf"),
+      b"release manifest",
+    ))?;
 
     switch_checkout(&live, &candidate, &live)?;
 
-    let preserved = std::fs::read_to_string(&settings)?;
-    let installed = std::fs::read_to_string(live.join("desktop.conf"))?;
+    let preserved = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&settings),
+    )?;
+    let installed = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(live.join("desktop.conf")),
+    )?;
     assert_eq!(preserved, "existing settings");
     assert_eq!(installed, "release manifest");
-    let retired = std::fs::symlink_metadata(&candidate);
+    let retired = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::link_metadata(&candidate),
+    );
     assert!(matches!(retired, Err(fault) if fault.kind() == std::io::ErrorKind::NotFound));
-    std::fs::remove_dir_all(area)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(area),
+    )?;
     Ok(())
   }
 

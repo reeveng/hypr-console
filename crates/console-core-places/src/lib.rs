@@ -102,7 +102,7 @@ pub mod session;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::Stored;
+use console_core_atomic_writes::{Effect, LocalFiles, Stored};
 use console_core_never::Never;
 use console_core_words::Words;
 
@@ -111,6 +111,44 @@ pub const DATA: &str = "/usr/local/share:/usr/share";
 pub const APPLICATIONS: &str = "applications";
 
 pub const APPLICATION: &str = "console";
+
+pub trait Locations {
+  fn variable(&mut self, name: &str) -> Result<Option<OsString>, Never>;
+
+  fn variable_text(&mut self, name: &str) -> Result<Option<String>, Never>;
+
+  fn user_id(&mut self) -> Result<u32, Never>;
+
+  fn user_directories(&mut self, at: &Path) -> Result<Stored, Never>;
+}
+
+pub struct LocalPlaces;
+
+impl LocalPlaces {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl Locations for LocalPlaces {
+  fn variable(&mut self, name: &str) -> Result<Option<OsString>, Never> {
+    env_os(name)
+  }
+
+  fn variable_text(&mut self, name: &str) -> Result<Option<String>, Never> {
+    env_var(name)
+  }
+
+  fn user_id(&mut self) -> Result<u32, Never> {
+    Ok(rustix::process::getuid().as_raw())
+  }
+
+  fn user_directories(&mut self, at: &Path) -> Result<Stored, Never> {
+    LocalFiles::run(console_core_atomic_writes::read(at))
+  }
+}
 
 #[cfg_attr(
   dylint_lib = "explicit026_env_read_once",
@@ -142,28 +180,40 @@ fn env_os(name: &str) -> Result<Option<OsString>, Never> {
   Ok(std::env::var_os(name))
 }
 
-pub fn home() -> Result<Option<PathBuf>, Never> {
-  let Ok(configured) = env_os("HOME");
+#[must_use]
+pub fn home<LocationService: Locations>() -> impl Effect<Option<PathBuf>, Never, LocationService>
+{
+  |locations: &mut LocationService| {
+    let Ok(configured) = locations.variable(HOME);
 
-  Ok(configured.map(PathBuf::from))
+    Ok(configured.map(PathBuf::from))
+  }
 }
 
+pub const HOME: &str = "HOME";
+
 pub fn set_home(command: &mut std::process::Command, directory: &Path) -> Result<(), Never> {
-  command.env("HOME", directory);
+  command.env(HOME, directory);
 
   Ok(())
 }
 
-pub fn login_name() -> Result<Option<OsString>, Never> {
-  env_os("LOGNAME")
+#[must_use]
+pub fn login_name<LocationService: Locations>()
+-> impl Effect<Option<OsString>, Never, LocationService> {
+  |locations: &mut LocationService| locations.variable("LOGNAME")
 }
 
-pub fn sudo_invoker() -> Result<Option<OsString>, Never> {
-  env_os("SUDO_UID")
+#[must_use]
+pub fn sudo_invoker<LocationService: Locations>()
+-> impl Effect<Option<OsString>, Never, LocationService> {
+  |locations: &mut LocationService| locations.variable("SUDO_UID")
 }
 
-pub fn wayland_display() -> Result<Option<OsString>, Never> {
-  env_os("WAYLAND_DISPLAY")
+#[must_use]
+pub fn wayland_display<LocationService: Locations>()
+-> impl Effect<Option<OsString>, Never, LocationService> {
+  |locations: &mut LocationService| locations.variable("WAYLAND_DISPLAY")
 }
 
 pub struct VideoComputePaths {
@@ -171,38 +221,58 @@ pub struct VideoComputePaths {
   pub shader: PathBuf,
 }
 
-pub fn video_compute() -> Result<Option<VideoComputePaths>, Never> {
-  let Ok(worker) = env_os("CONSOLE_VIDEO_VULKAN_WORKER");
-  let Ok(shader) = env_os("CONSOLE_VIDEO_COLOUR_SPIRV");
+#[must_use]
+pub fn video_compute<LocationService: Locations>()
+-> impl Effect<Option<VideoComputePaths>, Never, LocationService> {
+  |locations: &mut LocationService| {
+    let Ok(worker) = locations.variable("CONSOLE_VIDEO_VULKAN_WORKER");
+    let Ok(shader) = locations.variable("CONSOLE_VIDEO_COLOUR_SPIRV");
 
-  Ok(match (worker, shader) {
-    (Some(worker_path), Some(shader_path)) => Some(VideoComputePaths {
-      worker: PathBuf::from(worker_path),
-      shader: PathBuf::from(shader_path),
-    }),
-    (None, _) | (_, None) => None,
-  })
+    Ok(match (worker, shader) {
+      (Some(worker_path), Some(shader_path)) => Some(VideoComputePaths {
+        worker: PathBuf::from(worker_path),
+        shader: PathBuf::from(shader_path),
+      }),
+      (None, _) | (_, None) => None,
+    })
+  }
 }
 
-pub fn runtime() -> Result<Option<PathBuf>, Never> {
-  let said = env_var("XDG_RUNTIME_DIR")?;
+#[must_use]
+pub fn runtime<LocationService: Locations>()
+-> impl Effect<Option<PathBuf>, Never, LocationService> {
+  |locations: &mut LocationService| {
+    let Ok(said) = locations.variable_text("XDG_RUNTIME_DIR");
 
-  Ok(said.map(PathBuf::from).filter(|at| at.is_absolute()))
+    Ok(said.map(PathBuf::from).filter(|at| at.is_absolute()))
+  }
 }
 
-pub fn runtime_or_user() -> Result<PathBuf, Never> {
-  let Ok(configured) = runtime();
+#[must_use]
+pub fn runtime_or_user<LocationService: Locations>()
+-> impl Effect<PathBuf, Never, LocationService> {
+  |locations: &mut LocationService| {
+    let Ok(configured) = runtime().run(locations);
 
-  Ok(match configured {
-    Some(directory) => directory,
-    None => PathBuf::from(format!("/run/user/{}", rustix::process::getuid().as_raw())),
-  })
+    Ok(match configured {
+      Some(directory) => directory,
+      None => {
+        let Ok(user) = locations.user_id();
+
+        PathBuf::from(format!("/run/user/{user}"))
+      }
+    })
+  }
 }
 
-pub fn application_runtime() -> Result<Option<PathBuf>, Never> {
-  let runtime = runtime()?;
+#[must_use]
+pub fn application_runtime<LocationService: Locations>()
+-> impl Effect<Option<PathBuf>, Never, LocationService> {
+  |locations: &mut LocationService| {
+    let Ok(runtime) = runtime().run(locations);
 
-  Ok(runtime.map(|at| at.join(APPLICATION)))
+    Ok(runtime.map(|at| at.join(APPLICATION)))
+  }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Words)]
@@ -221,11 +291,16 @@ impl Base {
   pub const EVERY: [Base; 4] = [Base::Configuration, Base::State, Base::Share, Base::Cache];
 
   #[doc = "Reads the configured XDG value as a filesystem path."]
-  pub fn configured(self) -> Result<Option<PathBuf>, Never> {
-    let Ok(name) = self.called();
-    let Ok(value) = env_os(name);
+  #[must_use]
+  pub fn configured<LocationService: Locations>(
+    self,
+  ) -> impl Effect<Option<PathBuf>, Never, LocationService> {
+    move |locations: &mut LocationService| {
+      let Ok(name) = self.called();
+      let Ok(value) = locations.variable(name);
 
-    Ok(value.map(PathBuf::from))
+      Ok(value.map(PathBuf::from))
+    }
   }
 
   pub fn resolve(
@@ -241,20 +316,28 @@ impl Base {
     }
   }
 
-  pub fn user(self) -> Result<Option<PathBuf>, Never> {
-    let home = home()?;
+  #[must_use]
+  pub fn user<LocationService: Locations>(
+    self,
+  ) -> impl Effect<Option<PathBuf>, Never, LocationService> {
+    move |locations: &mut LocationService| {
+      let Ok(home) = home().run(locations);
+      let Ok(called) = self.called();
+      let Ok(said) = locations.variable_text(called);
 
-    let Ok(called) = self.called();
-
-    let said = env_var(called)?;
-
-    self.resolve(home.as_deref(), said.as_deref())
+      self.resolve(home.as_deref(), said.as_deref())
+    }
   }
 
-  pub fn ours(self) -> Result<Option<PathBuf>, Never> {
-    let hers = self.user()?;
+  #[must_use]
+  pub fn ours<LocationService: Locations>(
+    self,
+  ) -> impl Effect<Option<PathBuf>, Never, LocationService> {
+    move |locations: &mut LocationService| {
+      let Ok(hers) = self.user().run(locations);
 
-    Ok(hers.map(|at| at.join(APPLICATION)))
+      Ok(hers.map(|at| at.join(APPLICATION)))
+    }
   }
 
   pub fn under(self, home: &Path) -> Result<PathBuf, Never> {
@@ -347,12 +430,20 @@ impl Folder {
     })
   }
 
-  pub fn under(self, home: &Path) -> Result<PathBuf, Never> {
+  #[must_use]
+  pub fn under<LocationService: Locations>(
+    self,
+    home: &Path,
+  ) -> impl Effect<PathBuf, Never, LocationService> {
+    move |locations: &mut LocationService| self.resolve_under(home, locations)
+  }
+
+  fn resolve_under<L: Locations>(self, home: &Path, locations: &mut L) -> Result<PathBuf, Never> {
     let Ok(configuration) = Base::Configuration.under(home);
 
     let at = configuration.join(USER_DIRS);
 
-    let Ok(read) = console_core_atomic_writes::read(&at);
+    let Ok(read) = locations.user_directories(&at);
 
     let held = match read {
       Stored::Text(held) => held,
@@ -386,12 +477,17 @@ impl Folder {
     })
   }
 
-  pub fn user(self) -> Result<Option<PathBuf>, Never> {
-    let home = home()?;
+  #[must_use]
+  pub fn user<LocationService: Locations>(
+    self,
+  ) -> impl Effect<Option<PathBuf>, Never, LocationService> {
+    move |locations: &mut LocationService| {
+      let Ok(home) = home().run(locations);
 
-    match home {
-      Some(home_2) => self.under(&home_2).map(Some),
-      None => Ok(None),
+      match home {
+        Some(home_2) => self.under(&home_2).run(locations).map(Some),
+        None => Ok(None),
+      }
     }
   }
 }
@@ -402,11 +498,18 @@ pub fn books_under(home: &Path) -> Result<PathBuf, Never> {
   Ok(home.join(BOOKS))
 }
 
-pub fn user_folders_under(home: &Path) -> Result<Vec<PathBuf>, Never> {
+#[must_use]
+pub fn user_folders_under<LocationService: Locations>(
+  home: &Path,
+) -> impl Effect<Vec<PathBuf>, Never, LocationService> {
+  move |locations: &mut LocationService| folders_under(home, locations)
+}
+
+fn folders_under<L: Locations>(home: &Path, locations: &mut L) -> Result<Vec<PathBuf>, Never> {
   let mut kept: Vec<PathBuf> = Vec::new();
 
   for folder in Folder::EVERY {
-    let Ok(at) = folder.under(home);
+    let Ok(at) = folder.under(home).run(locations);
 
     kept.push(at);
   }
@@ -421,13 +524,17 @@ pub fn user_folders_under(home: &Path) -> Result<Vec<PathBuf>, Never> {
   Ok(kept)
 }
 
-pub fn user_folders() -> Result<Vec<PathBuf>, Never> {
-  let home = home()?;
+#[must_use]
+pub fn user_folders<LocationService: Locations>()
+-> impl Effect<Vec<PathBuf>, Never, LocationService> {
+  |locations: &mut LocationService| {
+    let Ok(home) = home().run(locations);
 
-  Ok(match home {
-    Some(home_2) => user_folders_under(&home_2)?,
-    None => Vec::new(),
-  })
+    match home {
+      Some(home_2) => user_folders_under(&home_2).run(locations),
+      None => Ok(Vec::new()),
+    }
+  }
 }
 
 pub fn data_under(
@@ -462,40 +569,57 @@ fn shared_directories<'a>(
   )
 }
 
-pub fn shared_data() -> Result<Vec<PathBuf>, Never> {
-  let shared = env_var("XDG_DATA_DIRS")?;
-  let Ok(directories) = shared_directories(shared.as_deref(), DATA);
+#[must_use]
+pub fn shared_data<LocationService: Locations>()
+-> impl Effect<Vec<PathBuf>, Never, LocationService> {
+  |locations: &mut LocationService| {
+    let Ok(shared) = locations.variable_text("XDG_DATA_DIRS");
+    let Ok(directories) = shared_directories(shared.as_deref(), DATA);
 
-  Ok(directories.collect())
+    Ok(directories.collect())
+  }
 }
 
-pub fn data() -> Result<Vec<PathBuf>, Never> {
-  let Ok(user) = Base::Share.user();
-  let Ok(shared) = shared_data();
+#[must_use]
+pub fn data<LocationService: Locations>() -> impl Effect<Vec<PathBuf>, Never, LocationService> {
+  |locations: &mut LocationService| {
+    let Ok(user) = Base::Share.user().run(locations);
+    let Ok(shared) = shared_data().run(locations);
 
-  Ok(user.into_iter().chain(shared).collect())
+    Ok(user.into_iter().chain(shared).collect())
+  }
 }
 
-pub fn configuration() -> Result<Vec<PathBuf>, Never> {
-  let Ok(user) = Base::Configuration.user();
-  let shared = env_var("XDG_CONFIG_DIRS")?;
-  let Ok(directories) = shared_directories(shared.as_deref(), "/etc/xdg");
+#[must_use]
+pub fn configuration<LocationService: Locations>()
+-> impl Effect<Vec<PathBuf>, Never, LocationService> {
+  |locations: &mut LocationService| {
+    let Ok(user) = Base::Configuration.user().run(locations);
+    let Ok(shared) = locations.variable_text("XDG_CONFIG_DIRS");
+    let Ok(directories) = shared_directories(shared.as_deref(), "/etc/xdg");
 
-  Ok(user.into_iter().chain(directories).collect())
+    Ok(user.into_iter().chain(directories).collect())
+  }
 }
 
-pub fn current_desktop() -> Result<Option<String>, Never> {
-  env_var("XDG_CURRENT_DESKTOP")
+#[must_use]
+pub fn current_desktop<LocationService: Locations>()
+-> impl Effect<Option<String>, Never, LocationService> {
+  |locations: &mut LocationService| locations.variable_text("XDG_CURRENT_DESKTOP")
 }
 
 pub fn applications_under(data: &[PathBuf]) -> Result<Vec<PathBuf>, Never> {
   Ok(data.iter().map(|at| at.join(APPLICATIONS)).collect())
 }
 
-pub fn applications() -> Result<Vec<PathBuf>, Never> {
-  let data = data()?;
+#[must_use]
+pub fn applications<LocationService: Locations>()
+-> impl Effect<Vec<PathBuf>, Never, LocationService> {
+  |locations: &mut LocationService| {
+    let Ok(data) = data().run(locations);
 
-  applications_under(&data)
+    applications_under(&data)
+  }
 }
 
 #[cfg(test)]
@@ -570,15 +694,24 @@ mod tests {
   #[test]
   fn a_folder_that_is_the_home_itself_is_not_one_she_keeps_things_in()
   -> Result<(), Box<dyn std::error::Error>> {
-    let home = console_core_temporary_directories::fresh("places-kept")?;
+    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("places-kept"),
+    )?;
     let Ok(told) = Base::Configuration.under(&home);
 
-    std::fs::create_dir_all(&told)?;
-    console_core_atomic_writes::whole(&told.join(USER_DIRS), b"XDG_DESKTOP_DIR=\"$HOME/\"\n")?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(&told),
+    )?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &told.join(USER_DIRS),
+      b"XDG_DESKTOP_DIR=\"$HOME/\"\n",
+    ))?;
 
-    let Ok(kept) = user_folders_under(&home);
+    let Ok(kept) = LocalPlaces::run(user_folders_under(&home));
 
-    std::fs::remove_dir_all(&home)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&home),
+    )?;
 
     assert!(kept.contains(&home.join("Books")), "{kept:?}");
     assert!(kept.contains(&home.join("Music")), "{kept:?}");

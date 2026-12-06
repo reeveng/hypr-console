@@ -55,7 +55,11 @@
 //! asking both have to mean the same thing by it, and neither should carry the
 //! other to find out.
 
-use std::os::unix::net::UnixDatagram;
+use console_core_atomic_writes::LocalFiles;
+use console_operating_system_linux::{
+  run_shared,
+  unix_datagram::{self, LocalDatagrams},
+};
 use std::path::PathBuf;
 
 use console_core_never::Never;
@@ -122,13 +126,11 @@ pub fn homeward() -> Result<PathBuf, Error> {
 
 pub fn send_to_home(said: PadInput) -> Result<(), Error> {
   let at = homeward()?;
-  let socket = UnixDatagram::unbound().map_err(Error::Unbound)?;
+  let socket = LocalDatagrams::run(unix_datagram::unbound()).map_err(Error::Unbound)?;
 
   let Ok(word) = said.word();
 
-  socket
-    .send_to(word.as_bytes(), &at)
-    .map(|_| ())
+  run_shared(unix_datagram::send_to(word.as_bytes(), &at), &socket)
     .map_err(|fault| Error::Sending(at, fault))
 }
 
@@ -165,10 +167,14 @@ fn marked(marker: Marker) -> Result<Presence, Never> {
     Err(_no_runtime_directory) => return Ok(Presence::Absent),
   };
 
-  Ok(match std::fs::metadata(path) {
-    Ok(_marker) => Presence::Present,
-    Err(_unavailable_marker) => Presence::Absent,
-  })
+  Ok(
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(path),
+    ) {
+      Ok(_marker) => Presence::Present,
+      Err(_unavailable_marker) => Presence::Absent,
+    },
+  )
 }
 
 fn note(marker: Marker) -> Result<PathBuf, Error> {
@@ -190,23 +196,27 @@ fn write_note(marker: Marker, said: Note) -> Result<(), Error> {
   let note = note(marker)?;
 
   match note.parent() {
-    Some(above) => {
-      std::fs::create_dir_all(above).map_err(|fault| Error::Making(above.to_path_buf(), fault))?
-    }
+    Some(above) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      above,
+    ))
+    .map_err(|fault| Error::Making(above.to_path_buf(), fault))?,
     None => {}
   }
 
   match said {
     Note::Message(word) => {
-      console_core_atomic_writes::whole(&note, word.as_bytes()).map_err(Error::Writing)
+      LocalFiles::run(console_core_atomic_writes::whole(&note, word.as_bytes()))
+        .map_err(Error::Writing)
     }
-    Note::Closed => match std::fs::remove_file(&note) {
+    Note::Closed => match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(&note),
+    ) {
       Ok(()) => Ok(()),
       Err(fault) => {
-        match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ())
+        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
         {
-          ::core::option::Option::Some(()) => Ok(()),
-          ::core::option::Option::None => Err(Error::Removing(note, fault)),
+          ::core::cmp::Ordering::Equal => Ok(()),
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Error::Removing(note, fault)),
         }
       }
     },

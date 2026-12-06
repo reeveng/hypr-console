@@ -10,7 +10,7 @@ use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_u32;
 use console_core_parallel_execution::Workers;
-use console_draw_painting::text::FontCatalog;
+use console_draw_painting::text::{FontCatalog, LocalFontEnvironment};
 use console_input_keyboard::configuration::Configuration;
 use console_wayland::buffer::PreparedFrame;
 use console_wayland::scale::Scale;
@@ -107,11 +107,11 @@ impl Opening {
 
 impl PaintOpening {
   fn paint(self) -> io::Result<Ready> {
-    let Ok((fonts, painted)) = FontCatalog::discover_with(|| {
+    let Ok((fonts, painted)) = LocalFontEnvironment::run(FontCatalog::discover_with(|| {
       PreparedFrame::paint(self.device, |pixels| {
         self.view.paint(&self.configuration, pixels, self.device)
       })
-    });
+    }));
     let pixels = painted?;
 
     Ok(Ready {

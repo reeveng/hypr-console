@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_color::palette::LocalPalette;
 use console_core_color::{
   Oklch,
   palette::{self, Wearing},
@@ -143,9 +144,9 @@ pub(crate) enum ToolbarChange {
 
 impl From<bool> for ToolbarChange {
   fn from(changed: bool) -> Self {
-    match changed.then_some(()) {
-      Some(()) => Self::Different,
-      None => Self::Unchanged,
+    match changed {
+      true => Self::Different,
+      false => Self::Unchanged,
     }
   }
 }
@@ -213,7 +214,7 @@ pub struct Toolbar {
 
 impl Toolbar {
   pub fn with_renderers(renderers: &'static [Renderer]) -> Result<Self, palette::PaletteError> {
-    let wearing = theme::current()?;
+    let wearing = theme::LocalPalette::run(theme::current())?;
     let Ok(toolbar) = Self::with_palette(renderers, wearing);
 
     Ok(toolbar)
@@ -278,7 +279,7 @@ impl Toolbar {
   }
 
   pub(crate) fn refresh_palette(&mut self) -> Result<(), Never> {
-    match Wearing::worn() {
+    match LocalPalette::run(Wearing::worn()) {
       Ok(palette) => self.palette = palette,
       Err(fault) => console_core_logging::debug!("Keeping the previous browser palette: {fault}"),
     }

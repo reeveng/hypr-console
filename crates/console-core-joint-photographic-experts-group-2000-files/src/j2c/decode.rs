@@ -36,13 +36,13 @@ pub(crate) fn decode<'a>(
   let Ok(mut reader) = BitReader::new(data);
   let tiles = tile::parse(&mut reader, header)?;
 
-  match ::core::primitive::bool::then_some(tiles.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match tiles.len() {
+    0 => {
       return Err(<crate::error::DecodeError as ::core::convert::From<
         crate::error::TileError,
       >>::from(TileError::Invalid));
     }
-    ::core::option::Option::None => {}
+    1.. => {}
   }
 
   let initial = tiles.first().ok_or(TileError::Invalid)?;
@@ -473,7 +473,8 @@ fn store<'a>(
   let level = levels
     .wrapping_sub(1)
     .wrapping_sub(header.skipped_resolution_levels);
-  let Ok(resolution) = ResolutionTile::new(component_tile, level);
+  let Ok(found) = ResolutionTile::new(component_tile, level);
+  let resolution = found.ok_or(TileError::Invalid)?;
   let Ok(width) = header.size_data.image_width();
   let Ok(height) = header.size_data.image_height();
   let grid = ImageReferenceGrid {

@@ -13,6 +13,7 @@ use console_control_center::{
   CAPTURE_TEXT, CLOSE, EDGE, Labels, SCREENSHOT, SCREENSHOT_AREA, Sheet, Swipe, TASK_MANAGER,
   Tapped, classify_swipe, hit_test, render, sheet,
 };
+use console_core_color::palette::LocalPalette;
 use console_core_color::palette::Wearing;
 use console_core_fonts::TextStyle;
 use console_core_geometry::{Point, Rectangle, Size};
@@ -90,7 +91,7 @@ fn main() -> ExitCode {
     ::core::option::Option::None => {}
   }
 
-  let wearing = match Wearing::worn() {
+  let wearing = match LocalPalette::run(Wearing::worn()) {
     Ok(wearing) => wearing,
     Err(why) => {
       eprintln!("console-control-center: no palette: {why}");
@@ -99,7 +100,7 @@ fn main() -> ExitCode {
     }
   };
 
-  let mut surface = match Surface::connect() {
+  let mut surface = match Surface::run(Surface::connect()) {
     Ok(surface) => surface,
     Err(why) => {
       eprintln!("console-control-center: {why}");
@@ -166,7 +167,7 @@ fn round(
   requests: Option<&UnixDatagram>,
 ) -> Result<Showing, SurfaceError> {
   let waiting = requests.map(AsFd::as_fd);
-  surface.wait(waiting.as_slice(), None)?;
+  surface.perform(Surface::wait(waiting.as_slice(), None))?;
 
   match surface.closed() {
     Ok(Closed::Yes) => return Err(SurfaceError::Hung),
@@ -481,25 +482,28 @@ fn step(
 
       Next::Stay
     }
-    (Showing::Edge { from: Some(from) }, PointerEvent::Moved { at }) => {
-      let Ok(swipe) = classify_swipe(*from, at);
+    (Showing::Edge { from }, PointerEvent::Moved { at }) => {
+      let start = match *from {
+        Some(start) => start,
+        None => return Ok(Next::Stay),
+      };
+      let Ok(swipe) = classify_swipe(start, at);
 
       match swipe {
-        Swipe::Down => Next::Open,
+        Swipe::Down => {
+          *from = None;
+
+          Next::Open
+        }
         Swipe::Up | Swipe::Neither => Next::Stay,
       }
     }
-    (Showing::Edge { from }, PointerEvent::Up) => match from.take() {
-      Some(_) => Next::Open,
-      None => Next::Stay,
-    },
-    (Showing::Edge { from }, PointerEvent::Left) => {
+    (Showing::Edge { from }, PointerEvent::Up | PointerEvent::Left) => {
       *from = None;
 
       Next::Stay
     }
-    (Showing::Edge { from: None }, PointerEvent::Moved { .. })
-    | (Showing::Edge { .. }, PointerEvent::Scrolled { .. } | PointerEvent::Pinched { .. }) => {
+    (Showing::Edge { .. }, PointerEvent::Scrolled { .. } | PointerEvent::Pinched { .. }) => {
       Next::Stay
     }
     (Showing::Sheet { at, .. }, PointerEvent::Down { at: down }) => {
@@ -625,7 +629,8 @@ fn send_capture(
 
 fn screen_region(region: Rectangle<i32>) -> Result<Rectangle<i64>, std::io::Error> {
   let layers =
-    console_compositor::ask(console_compositor::Layers).map_err(std::io::Error::other)?;
+    console_compositor::LocalCompositor::run(console_compositor::ask(console_compositor::Layers))
+      .map_err(std::io::Error::other)?;
   let Ok(namespace) = focus::Layer::ScreenSelection.namespace();
   let Ok(frame) = console_onscreen::layer_state(&layers, namespace);
   let frame_2 =
@@ -641,9 +646,9 @@ fn screen_region(region: Rectangle<i32>) -> Result<Rectangle<i64>, std::io::Erro
 }
 
 fn edge(surface: &mut Surface) -> Result<Showing, SurfaceError> {
-  let Ok(()) = surface.hide();
+  let Ok(()) = surface.perform(Surface::hide());
 
-  surface.show(&Wanted {
+  surface.perform(Surface::show(&Wanted {
     namespace: CONTROL_CENTER.to_string(),
     anchor: Anchor::Top,
     size: Size {
@@ -654,7 +659,7 @@ fn edge(surface: &mut Surface) -> Result<Showing, SurfaceError> {
     keyboard: Keyboard::Declines,
     room: Room::Over,
     under: Under::None,
-  })?;
+  }))?;
 
   paint(surface, &[])?;
 
@@ -662,7 +667,7 @@ fn edge(surface: &mut Surface) -> Result<Showing, SurfaceError> {
 }
 
 fn refresh_colors(wearing: &mut Wearing) -> Result<(), Never> {
-  match Wearing::worn() {
+  match LocalPalette::run(Wearing::worn()) {
     Ok(current) => *wearing = current,
     Err(fault) => {
       console_core_logging::warn!("console-control-center: refreshing theme: {fault}")
@@ -725,9 +730,9 @@ fn select(
 }
 
 fn open_overlay(surface: &mut Surface, namespace: &str) -> Result<(), SurfaceError> {
-  let Ok(()) = surface.hide();
+  let Ok(()) = surface.perform(Surface::hide());
 
-  surface.show(&Wanted {
+  surface.perform(Surface::show(&Wanted {
     namespace: namespace.to_string(),
     anchor: Anchor::Whole,
     size: Size {
@@ -738,7 +743,7 @@ fn open_overlay(surface: &mut Surface, namespace: &str) -> Result<(), SurfaceErr
     keyboard: Keyboard::Takes,
     room: Room::Over,
     under: Under::None,
-  })
+  }))
 }
 
 fn paint_sheet(
@@ -896,16 +901,17 @@ fn paint(surface: &mut Surface, shapes: &[Shape]) -> Result<(), SurfaceError> {
   };
 
   let Ok(painting) = console_draw_painting::painter(points, shapes, "console-control-center");
-  surface.redraw(painting)
+  surface.perform(Surface::redraw(painting))
 }
 
 fn start(program: InternalProgram) -> Result<(), Never> {
-  let Ok(mut starting) = program.command();
+  let Ok(mut starting) =
+    console_core_internal_programs::LocalInternalPrograms::run(program.command());
   let Ok(named) = program.name();
 
   let _ = starting.stdout(Stdio::null());
 
-  match console_program_lifetime::let_go(&mut starting) {
+  match console_program_lifetime::Effect::run(console_program_lifetime::let_go(), &mut starting) {
     Ok(_it_outlives_the_sheet) => {}
     Err(why) => eprintln!("console-control-center: {named}: {why}"),
   }
@@ -920,13 +926,25 @@ mod tests {
   use console_draw_surface::fingers::{Fingers, Touch};
 
   #[test]
-  fn clicking_the_top_edge_opens_the_sheet() {
+  fn only_a_downward_swipe_opens_the_sheet_from_the_top_edge() {
     let mut showing = Showing::Edge { from: None };
-    assert_eq!(
-      step(&mut showing, PointerEvent::Down { at: (50.0, 3.0) }, None),
-      Ok(Next::Stay)
-    );
-    assert_eq!(step(&mut showing, PointerEvent::Up, None), Ok(Next::Open));
+    let press = PointerEvent::Down { at: (50.0, 3.0) };
+    let events = [
+      (press, Next::Stay),
+      (PointerEvent::Up, Next::Stay),
+      (press, Next::Stay),
+      (PointerEvent::Moved { at: (110.0, 8.0) }, Next::Stay),
+      (PointerEvent::Up, Next::Stay),
+      (press, Next::Stay),
+      (PointerEvent::Moved { at: (50.0, 30.0) }, Next::Stay),
+      (PointerEvent::Moved { at: (50.0, 60.0) }, Next::Open),
+      (PointerEvent::Moved { at: (50.0, 100.0) }, Next::Stay),
+      (PointerEvent::Up, Next::Stay),
+    ];
+
+    for (event, expected) in events {
+      assert_eq!(step(&mut showing, event, None), Ok(expected));
+    }
   }
 
   #[test]

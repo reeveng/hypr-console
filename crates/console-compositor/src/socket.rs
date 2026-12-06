@@ -23,12 +23,16 @@
 //! longer. The controller asks from inside its loop, and a loop blocked behind
 //! a hung compositor is a pad that stops reading sticks as well.
 
+use console_core_places::{LocalPlaces, Locations};
+use console_operating_system_linux::unix_stream::LocalSocket;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use console_core_words::Words;
 use console_operating_system_linux::unix_stream::{Within, connect};
+
+use crate::Effect;
 
 pub const PATIENCE: Duration = Duration::from_secs(1);
 
@@ -120,21 +124,56 @@ impl std::fmt::Display for SocketError {
 
 impl std::error::Error for SocketError {}
 
-pub fn socket(which: Socket) -> Result<PathBuf, Unplaced> {
-  let Ok(runtime) = console_core_places::runtime();
-  let Ok(instance) = crate::instance();
+pub trait Connection {
+  type Places: Locations;
 
-  let runtime_3 = match runtime {
-    Some(runtime_2) => runtime_2,
-    None => return Err(Unplaced::Sessionless),
-  };
-  let signature = match instance {
-    Some(signature) => signature,
-    None => return Err(Unplaced::Compositorless),
-  };
-  let directory = instance_directory(&runtime_3, &signature)?;
+  fn locations(&mut self) -> &mut Self::Places;
 
-  Ok(directory.join(which))
+  fn exchange(&mut self, at: &Path, line: &str) -> Result<Vec<u8>, SocketError>;
+}
+
+pub struct LocalCompositor(LocalPlaces);
+
+impl LocalCompositor {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self::default())
+  }
+}
+
+impl Default for LocalCompositor {
+  fn default() -> Self {
+    Self(LocalPlaces)
+  }
+}
+
+impl Connection for LocalCompositor {
+  type Places = LocalPlaces;
+
+  fn locations(&mut self) -> &mut Self::Places {
+    &mut self.0
+  }
+
+  fn exchange(&mut self, at: &Path, line: &str) -> Result<Vec<u8>, SocketError> {
+    exchange(at, line)
+  }
+}
+
+#[must_use]
+pub fn socket<CompositorConnection: Connection>(
+  which: Socket,
+) -> impl Effect<PathBuf, Unplaced, CompositorConnection> {
+  move |connection: &mut CompositorConnection| {
+    let locations = connection.locations();
+    let Ok(configured_runtime) = console_core_places::runtime().run(locations);
+    let Ok(instance) = crate::instance().run(locations);
+    let runtime = configured_runtime.ok_or(Unplaced::Sessionless)?;
+    let signature = instance.ok_or(Unplaced::Compositorless)?;
+    let directory = instance_directory(&runtime, &signature)?;
+
+    Ok(directory.join(which))
+  }
 }
 
 pub fn instance_directory(runtime: &Path, signature: &str) -> Result<PathBuf, Unplaced> {
@@ -143,22 +182,41 @@ pub fn instance_directory(runtime: &Path, signature: &str) -> Result<PathBuf, Un
   Ok(runtime.join(DIRECTORY).join(name))
 }
 
-pub fn send(line: &str) -> Result<Vec<u8>, SocketError> {
-  let at = socket(Socket::Requests).map_err(SocketError::Unplaced)?;
+#[must_use]
+pub fn send<CompositorConnection: Connection>(
+  line: &str,
+) -> impl Effect<Vec<u8>, SocketError, CompositorConnection> {
+  move |connection: &mut CompositorConnection| {
+    let at = socket(Socket::Requests)
+      .run(connection)
+      .map_err(SocketError::Unplaced)?;
 
-  send_at(&at, line)
+    send_at(&at, line).run(connection)
+  }
 }
 
-pub fn send_at(at: &Path, line: &str) -> Result<Vec<u8>, SocketError> {
-  let stream = connect(at).map_err(|fault| SocketError::Unreachable(at.to_path_buf(), fault))?;
-  let mut timed = Within::new(&stream, PATIENCE)
+#[must_use]
+pub fn send_at<CompositorConnection: Connection>(
+  at: &Path,
+  line: &str,
+) -> impl Effect<Vec<u8>, SocketError, CompositorConnection> {
+  move |connection: &mut CompositorConnection| connection.exchange(at, line)
+}
+
+fn exchange(at: &Path, line: &str) -> Result<Vec<u8>, SocketError> {
+  let stream = connect(at)
+    .run(&mut LocalSocket)
     .map_err(|fault| SocketError::Unreachable(at.to_path_buf(), fault))?;
+  let mut timed = console_operating_system_linux::unix_stream::SystemMonotonicClock::run(
+    Within::new(&stream, PATIENCE),
+  )
+  .map_err(|fault| SocketError::Unreachable(at.to_path_buf(), fault))?;
 
   timed
     .write_all(line.as_bytes())
     .map_err(|fault| SocketError::Unwritten(at.to_path_buf(), fault))?;
 
-  console_core_bounded_reads::bytes(timed, ANSWER_BYTES)
+  console_core_bounded_reads::run(timed, console_core_bounded_reads::bytes(ANSWER_BYTES))
     .map_err(std::io::Error::from)
     .map_err(|fault| SocketError::Unread(at.to_path_buf(), fault))
 }

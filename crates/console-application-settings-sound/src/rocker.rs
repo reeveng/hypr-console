@@ -14,10 +14,13 @@ use std::ffi::OsStr;
 use std::io;
 
 use console_core_arguments::Subcommand;
-use console_core_external_programs::Program;
+pub use console_core_external_programs::LocalPrograms;
+use console_core_external_programs::{Effect, Program, Programs};
 use console_core_never::Never;
 use console_core_words::Words;
 use console_sound_effects::SoundEffects;
+pub use console_sound_effects::preview::LocalPreview;
+use console_sound_effects::preview::PreviewServices;
 
 use crate::sound::{VolumeStep, volume_argument};
 use console_application_settings_controls::level::{Muted, Step, apply_step};
@@ -89,35 +92,49 @@ pub fn asks(press: ButtonPress, device: &str, current: i32) -> Result<Vec<Vec<St
   Ok(requests)
 }
 
-pub fn sound_server(arguments: &[impl AsRef<OsStr>]) -> io::Result<String> {
-  let Ok(mut asking) = Program::Pactl.command();
-  let said = asking.env("LC_ALL", "C").args(arguments).output()?;
+#[must_use]
+pub fn sound_server<Dependency: Programs>(
+  arguments: &[impl AsRef<OsStr>],
+) -> impl Effect<String, io::Error, Dependency> {
+  move |programs: &mut Dependency| {
+    let Ok(mut asking) = Program::Pactl.command();
+    let said = programs.capture(asking.env("LC_ALL", "C").args(arguments))?;
 
-  match ::core::primitive::bool::then_some(said.status.success(), ()) {
-    ::core::option::Option::Some(()) => String::from_utf8(said.stdout).map_err(io::Error::other),
-    ::core::option::Option::None => {
-      let diagnostic = String::from_utf8(said.stderr).map_err(io::Error::other)?;
+    match said.status.code() {
+      Some(0) => {
+        String::from_utf8(said.stdout).map_err(io::Error::other)
+      }
+      Some(_) | None => {
+        let diagnostic = String::from_utf8(said.stderr).map_err(io::Error::other)?;
 
-      Err(io::Error::other(diagnostic))
+        Err(io::Error::other(diagnostic))
+      }
     }
   }
 }
 
-pub fn preview(sink: &str, muted: Muted, level: Option<i64>) -> Result<(), Never> {
-  let Ok(effects) = SoundEffects::current();
+#[must_use]
+pub fn preview<Dependency: PreviewServices>(
+  sink: &str,
+  muted: Muted,
+  level: Option<i64>,
+) -> impl Effect<(), Never, Dependency> {
+  move |services: &mut Dependency| {
+    let Ok(effects) = SoundEffects::current().run(services.settings());
 
-  match (effects, muted, level, sink) {
-    (SoundEffects::On, Muted::No, Some(1..), "") => {}
-    (SoundEffects::On, Muted::No, Some(1..), output) => {
-      match console_sound_effects::play_volume(output) {
-        Ok(()) => {}
-        Err(fault) => console_core_logging::warn!("could not play the volume preview: {fault}"),
+    match (effects, muted, level, sink) {
+      (SoundEffects::On, Muted::No, Some(1..), "") => {}
+      (SoundEffects::On, Muted::No, Some(1..), output) => {
+        match console_sound_effects::play_volume(output).run(services) {
+          Ok(()) => {}
+          Err(fault) => console_core_logging::warn!("could not play the volume preview: {fault}"),
+        }
       }
+      _silent => {}
     }
-    _silent => {}
-  }
 
-  Ok(())
+    Ok(())
+  }
 }
 
 pub fn volume_label(level: Option<&str>, muted: Muted) -> Result<String, Never> {

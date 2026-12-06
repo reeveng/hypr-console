@@ -1626,6 +1626,13 @@ struct Subsampling {
   vertical_step: u16,
 }
 
+#[cfg_attr(
+  dylint_lib = "explicit004_no_panic",
+  expect(
+    explicit004_no_panic,
+    reason = "the fixed quantization tables are generated in static initialization, where incompatible dimensions fail compilation"
+  )
+)]
 const fn subsampled<const N: usize, const M: usize>(
   src: &[u8; N],
   sampling: Subsampling,
@@ -1669,6 +1676,13 @@ const fn subsampled<const N: usize, const M: usize>(
   Ok(dst)
 }
 
+#[cfg_attr(
+  dylint_lib = "explicit004_no_panic",
+  expect(
+    explicit004_no_panic,
+    reason = "the fixed quantization tables are generated in static initialization, where incompatible dimensions fail compilation"
+  )
+)]
 const fn transposed<const N: usize, const M: usize>(
   src: &[u8; N],
   shape: Size<u16>,
@@ -1695,6 +1709,13 @@ const fn transposed<const N: usize, const M: usize>(
   Ok(dst)
 }
 
+#[cfg_attr(
+  dylint_lib = "explicit004_no_panic",
+  expect(
+    explicit004_no_panic,
+    reason = "the fixed quantization tables are generated in static initialization, where incompatible dimensions fail compilation"
+  )
+)]
 const fn untriangled<const N: usize, const M: usize>(
   src: &[u8; N],
   size: u16,

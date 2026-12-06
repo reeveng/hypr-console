@@ -15,6 +15,7 @@
 //! ask. That is the whole reason for keeping them: the programs are new, and
 //! what a person meets is meant not to be.
 
+use console_core_atomic_writes::LocalFiles;
 use std::error::Error;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
@@ -47,10 +48,16 @@ impl AsRef<Path> for FixturePath<'_> {
 
 impl Subscriber {
   fn new(named: &str) -> Result<Self, Failure> {
-    let here = console_core_temporary_directories::fresh(&format!("legion-saying-{named}"))?;
+    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(&format!("legion-saying-{named}")),
+    )?;
 
-    std::fs::create_dir_all(here.join("bin"))?;
-    std::fs::create_dir_all(here.join("run"))?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      here.join("bin"),
+    ))?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      here.join("run"),
+    ))?;
 
     let listening = Subscriber { here };
     let Ok(logger) = Program::Logger.name();
@@ -66,18 +73,21 @@ impl Subscriber {
     let output = self.path(into)?;
     let script = format!("#!/bin/sh\necho \"$@\" >> {}\n", output.display());
 
-    console_core_atomic_writes::whole_with_permissions(
+    LocalFiles::run(console_core_atomic_writes::whole_with_permissions(
       &at,
       script.as_bytes(),
       std::fs::Permissions::from_mode(0o755),
-    )?;
+    ))?;
 
     Ok(())
   }
 
   fn run(&self, program: &str, arguments: &[&str], result: Option<&str>) -> Result<(), Failure> {
     let mut command = self.command(program, arguments, result)?;
-    let _status = command.status()?;
+    let _status = console_program_lifetime::Effect::run(
+      console_program_lifetime::wait_for_exit(),
+      &mut command,
+    )?;
 
     Ok(())
   }
@@ -144,7 +154,7 @@ impl Subscriber {
 
   fn read(&self, what: &str) -> Result<String, Failure> {
     let at = self.path(what)?;
-    let contents = console_core_atomic_writes::text_or_empty(&at)?;
+    let contents = LocalFiles::run(console_core_atomic_writes::text_or_empty(&at))?;
 
     Ok(contents)
   }
@@ -159,7 +169,9 @@ impl Subscriber {
 
 impl Drop for Subscriber {
   fn drop(&mut self) {
-    let _cleanup_cannot_fail_the_notification_test = std::fs::remove_dir_all(&self.here);
+    let _cleanup_cannot_fail_the_notification_test = LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&self.here),
+    );
   }
 }
 
@@ -168,14 +180,17 @@ fn a_failed_journal_command_reports_the_original_message_on_stderr() -> Result<(
   let listening = Subscriber::new("unwritten")?;
   let Ok(logger) = Program::Logger.name();
   let at = listening.program(logger)?;
-  console_core_atomic_writes::whole_with_permissions(
+  LocalFiles::run(console_core_atomic_writes::whole_with_permissions(
     &at,
     b"#!/bin/sh\necho 'not delivered'\nexit 1\n",
     std::fs::Permissions::from_mode(0o755),
-  )?;
+  ))?;
 
   let mut result = listening.command(SAY, &["example", "the original fault", "details"], None)?;
-  let output = result.output()?;
+  let output = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    &mut result,
+  )?;
   let stderr = String::from_utf8(output.stderr)?;
   let shown = listening.counted("shown")?;
 
@@ -187,9 +202,7 @@ fn a_failed_journal_command_reports_the_original_message_on_stderr() -> Result<(
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn an_orbit_crash_report_stays_queued_until_accepted() -> Result<(), Failure> {
-  let listening = Subscriber::new("orbit")?;
+fn write_upload_receiver(listening: &Subscriber) -> Result<(), Failure> {
   let Ok(curl) = Program::Curl.name();
   let at = listening.program(curl)?;
   let receiver = br#"#!/bin/sh
@@ -203,14 +216,26 @@ do
 done
 printf '%s' "$TEST_HTTP_STATUS"
 "#;
-  console_core_atomic_writes::whole_with_permissions(
+  LocalFiles::run(console_core_atomic_writes::whole_with_permissions(
     &at,
     receiver,
     std::fs::Permissions::from_mode(0o755),
-  )?;
+  ))?;
+
+  Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_orbit_crash_report_stays_queued_until_accepted() -> Result<(), Failure> {
+  let listening = Subscriber::new("orbit")?;
+  write_upload_receiver(&listening)?;
   let dsn = "https://feedface@orbit.invalid/errors/1";
   let mut crash = listening.command(REPORT_CRASH, &["example.service"], Some("core-dump"))?;
-  let without_reporting = crash.status()?;
+  let without_reporting = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    &mut crash,
+  )?;
   let runtime_reports = listening.here.join("run/console/error-reports");
   let state = listening.here.join("state");
 
@@ -218,20 +243,30 @@ printf '%s' "$TEST_HTTP_STATUS"
   assert_missing(&runtime_reports)?;
   assert_missing(&state)?;
 
-  console_core_atomic_writes::whole(
+  LocalFiles::run(console_core_atomic_writes::whole(
     &state,
     b"the reporting process cannot create a directory here",
+  ))?;
+  let stopped = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    crash.env("ORBIT_ERROR_DSN", dsn),
   )?;
-  let stopped = crash.env("ORBIT_ERROR_DSN", dsn).status()?;
-  let queued = std::fs::metadata(runtime_reports)?;
+  let queued = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata(runtime_reports),
+  )?;
 
   assert!(stopped.success());
   assert!(queued.is_dir());
-  std::fs::remove_file(state)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(state),
+  )?;
 
   let mut upload = listening.command(UPLOAD, &[], None)?;
   upload.env("ORBIT_ERROR_DSN", dsn);
-  let offline = upload.env("TEST_HTTP_STATUS", "000").status()?;
+  let offline = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    upload.env("TEST_HTTP_STATUS", "000"),
+  )?;
   assert!(offline.success());
   let report = listening.read("run/received")?;
   assert_crash_envelope(&report)?;
@@ -241,15 +276,25 @@ printf '%s' "$TEST_HTTP_STATUS"
   assert!(authorization.contains("sentry_key=feedface"));
   assert_eq!(endpoint, "https://orbit.invalid/errors/api/1/envelope/");
 
-  std::fs::remove_file(listening.here.join("run/received"))?;
-  let accepted = upload.env("TEST_HTTP_STATUS", "200").status()?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(listening.here.join("run/received")),
+  )?;
+  let accepted = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    upload.env("TEST_HTTP_STATUS", "200"),
+  )?;
   let resent = listening.read("run/received")?;
 
   assert!(accepted.success());
   assert_eq!(resent, report);
 
-  std::fs::remove_file(listening.here.join("run/received"))?;
-  let empty = upload.status()?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(listening.here.join("run/received")),
+  )?;
+  let empty = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    &mut upload,
+  )?;
   let remaining = listening.read("run/received")?;
 
   assert!(empty.success());
@@ -260,21 +305,24 @@ printf '%s' "$TEST_HTTP_STATUS"
 
 #[cfg(target_os = "linux")]
 fn assert_missing(at: &Path) -> Result<(), Failure> {
-  match std::fs::symlink_metadata(at) {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::link_metadata(at),
+  ) {
     Ok(_present) => Err(Failure::from(format!(
       "unexpected fixture {}",
       at.display()
     ))),
     Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => Ok(()),
-        ::core::option::Option::None => Err(Failure::from(fault)),
+      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => Ok(()),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Failure::from(fault)),
       }
     }
   }
 }
 
 #[cfg(target_os = "linux")]
+#[cfg(test)]
 fn assert_crash_envelope(report: &str) -> Result<(), Failure> {
   #[derive(serde::Deserialize)]
   #[serde(deny_unknown_fields)]

@@ -228,12 +228,12 @@ pub const CHECKS: [&Check; 69] = [
 
 pub fn select(words: &[String]) -> Result<Vec<&'static Check>, Never> {
   Ok(
-    match ::core::primitive::bool::then_some(words.is_empty(), ()) {
-      ::core::option::Option::Some(()) => CHECKS
+    match words.len() {
+      0 => CHECKS
         .into_iter()
         .filter(|check| check.name != architecture::MAPPED.name)
         .collect(),
-      ::core::option::Option::None => CHECKS
+      1.. => CHECKS
         .into_iter()
         .filter(|check| check.named_by(words) == Ok(Named::Yes))
         .collect(),

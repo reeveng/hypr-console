@@ -8,7 +8,9 @@
 
 use std::cmp::Ordering;
 
-use console_core_audio_decoding_free_lossless_audio_codec_and_vorbis_headers::flac::read_coded_number;
+use console_core_audio_decoding_free_lossless_audio_codec_and_vorbis_headers::flac::{
+  read_block_size, read_coded_number,
+};
 use console_core_audio_decoding_interfaces::errors::{Error, Result, decode_error};
 use console_core_byte_streams::{Checksum, MonitorStream, ReadBytes};
 use console_core_checksums::crc8::Crc8Ccitt;
@@ -58,9 +60,9 @@ pub enum Plausible {
 
 impl From<bool> for Plausible {
   fn from(header: bool) -> Self {
-    match bool::then_some(header, ()) {
-      Some(()) => Self::Header,
-      None => Self::Noise,
+    match header {
+      true => Self::Header,
+      false => Self::Noise,
     }
   }
 }
@@ -134,38 +136,6 @@ fn block_sequence<B: ReadBytes>(
       }
     }
   }
-}
-
-fn block_size<B: ReadBytes>(encoded: u32, reader: &mut B) -> Result<u16> {
-  Ok(match encoded {
-    0x1 => 192,
-    0x2 => 576,
-    0x3 => 1152,
-    0x4 => 2304,
-    0x5 => 4608,
-    0x6 => {
-      let size = reader.read_u8()?;
-
-      u16::from(size).saturating_add(1)
-    }
-    0x7 => {
-      let size = reader.read_be_u16()?;
-
-      match size {
-        0xffff => return decode_error("flac: block size not allowed to be greater than 65535"),
-        size_2 => size_2.saturating_add(1),
-      }
-    }
-    0x8 => 256,
-    0x9 => 512,
-    0xa => 1024,
-    0xb => 2048,
-    0xc => 4096,
-    0xd => 8192,
-    0xe => 16384,
-    0xf => 32768,
-    _ => return decode_error("flac: block size set to reserved value"),
-  })
 }
 
 fn sample_rate<B: ReadBytes>(encoded: u32, reader: &mut B) -> Result<Option<u32>> {
@@ -247,7 +217,7 @@ pub fn read_frame_header<B: ReadBytes>(reader: &mut B, sync: u16) -> Result<Fram
   }
 
   let block_sequence = block_sequence(strategy, &mut reader_crc8)?;
-  let block_num_samples = block_size(
+  let block_num_samples = read_block_size(
     u32::from((desc & 0xf000).wrapping_shr(12)),
     &mut reader_crc8,
   )?;

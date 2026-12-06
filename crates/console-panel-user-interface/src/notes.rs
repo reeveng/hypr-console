@@ -8,15 +8,68 @@
 //! None of it is required to work. A file that cannot be read or written is a
 //! panel that opens the way it did before there was one.
 
+use console_core_atomic_writes::{Effect, LocalFiles, Reader, Writer, filesystem};
 use console_core_never::Never;
-use console_core_places::{APPLICATION, Base};
+use console_core_places::{APPLICATION, Base, LocalPlaces, Locations};
 use std::ffi::OsStr;
+use std::fs::File;
+use std::io;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Note<'a> {
   pub program: &'a str,
   pub called: &'a str,
+}
+
+pub trait PanelStorage {
+  type Places: Locations;
+  type Files: filesystem::FileSystem + Reader + Writer;
+
+  fn places(&mut self) -> &mut Self::Places;
+
+  fn files(&mut self) -> &mut Self::Files;
+
+  fn lock_for_save(&mut self, file: &File) -> io::Result<()>;
+}
+
+pub struct LocalNotes {
+  places: LocalPlaces,
+  files: LocalFiles,
+}
+
+impl LocalNotes {
+  pub(crate) fn new() -> Result<Self, Never> {
+    Ok(Self {
+      places: LocalPlaces,
+      files: LocalFiles,
+    })
+  }
+
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    let Ok(mut storage) = Self::new();
+    effect.run(&mut storage)
+  }
+}
+
+impl PanelStorage for LocalNotes {
+  type Places = LocalPlaces;
+  type Files = LocalFiles;
+
+  fn places(&mut self) -> &mut Self::Places {
+    &mut self.places
+  }
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.files
+  }
+
+  fn lock_for_save(&mut self, file: &File) -> io::Result<()> {
+    rustix::fs::flock(file, rustix::fs::FlockOperation::LockExclusive)?;
+    Ok(())
+  }
 }
 
 pub(crate) struct NoteFile<'a>(&'a OsStr);
@@ -40,10 +93,15 @@ impl AsRef<Path> for NoteFile<'_> {
   }
 }
 
-pub fn beside(note: Note<'_>) -> Result<Option<PathBuf>, Never> {
-  let state = Base::State.user()?;
+#[must_use]
+pub fn beside<Dependency: Locations>(
+  note: Note<'_>,
+) -> impl Effect<Option<PathBuf>, Never, Dependency> {
+  move |places: &mut Dependency| {
+    let state = Base::State.user().run(places)?;
 
-  under(state.as_deref(), note)
+    under(state.as_deref(), note)
+  }
 }
 
 fn under(state: Option<&Path>, note: Note<'_>) -> Result<Option<PathBuf>, Never> {
@@ -59,8 +117,16 @@ fn under(state: Option<&Path>, note: Note<'_>) -> Result<Option<PathBuf>, Never>
   )
 }
 
-pub fn write(note: Note<'_>, said: &str) -> Result<(), Never> {
-  let Ok(beside) = beside(note);
+#[must_use]
+pub fn write<Dependency: PanelStorage>(
+  note: Note<'_>,
+  said: &str,
+) -> impl Effect<(), Never, Dependency> {
+  move |storage: &mut Dependency| write_with(note, said, storage)
+}
+
+fn write_with(note: Note<'_>, said: &str, storage: &mut impl PanelStorage) -> Result<(), Never> {
+  let Ok(beside) = beside(note).run(storage.places());
 
   let path = match beside {
     Some(path) => path,
@@ -72,7 +138,7 @@ pub fn write(note: Note<'_>, said: &str) -> Result<(), Never> {
     None => return Ok(()),
   };
 
-  match std::fs::create_dir_all(holding) {
+  match filesystem::create_folders(holding).run(storage.files()) {
     Ok(_) => {}
     Err(fault) => {
       console_core_logging::warn!(
@@ -84,7 +150,7 @@ pub fn write(note: Note<'_>, said: &str) -> Result<(), Never> {
     }
   }
 
-  match console_core_atomic_writes::whole(&path, said.as_bytes()) {
+  match console_core_atomic_writes::whole(&path, said.as_bytes()).run(storage.files()) {
     Ok(()) => {}
     Err(fault) => console_core_logging::warn!(
       "console: {}: keeping a panel's note: {fault}",
@@ -95,20 +161,29 @@ pub fn write(note: Note<'_>, said: &str) -> Result<(), Never> {
   Ok(())
 }
 
-pub fn read(note: Note<'_>) -> Result<Option<String>, Never> {
-  let Ok(beside) = beside(note);
+#[must_use]
+pub fn read<Dependency: PanelStorage>(
+  note: Note<'_>,
+) -> impl Effect<Option<String>, Never, Dependency> {
+  move |storage: &mut Dependency| {
+    let Ok(beside) = beside(note).run(storage.places());
 
-  let path = match beside {
-    Some(path) => path,
-    None => return Ok(None),
-  };
+    let path = match beside {
+      Some(path) => path,
+      None => return Ok(None),
+    };
 
-  let said = match std::fs::read_to_string(path) {
-    Ok(said) => said,
-    Err(_unreadable) => return Ok(None),
-  };
-
-  Ok(Some(said))
+    match filesystem::read_text(&path).run(storage.files()) {
+      Ok(text) => Ok(Some(text)),
+      Err(fault) => match ::core::cmp::Ord::cmp(&::core::convert::identity(fault.kind()), &::core::convert::identity(std::io::ErrorKind::NotFound)) {
+        ::core::cmp::Ordering::Equal => Ok(None),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          console_core_logging::debug!("reading the panel note at {}: {fault}", path.display());
+          Ok(None)
+        }
+      },
+    }
+  }
 }
 
 #[cfg(test)]

@@ -72,10 +72,18 @@
 //! it out, which is the honest cost: the program that asked for it is the one
 //! that knows what it means.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
+
 pub mod background_job;
 pub mod effect;
 pub mod event;
 pub mod file_changes;
+mod file_path;
 pub mod subscription;
 
 pub use effect::{
@@ -86,4 +94,5 @@ pub use event::{
   Answer, Change, Choice, Elapsed, Event, EventGroup, ExitStatus, WriteAnswer, WriteFailure,
   WriteStage,
 };
+pub use file_path::FilePath;
 pub use subscription::{Subscription, Timer};

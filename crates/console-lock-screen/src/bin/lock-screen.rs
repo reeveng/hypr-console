@@ -24,7 +24,9 @@
 //! the person whose session is locked.
 
 use std::process::ExitCode;
+use std::time::Instant;
 
+use console_core_color::palette::LocalPalette;
 use console_core_color::palette::{self, Wearing, WearingError};
 use console_core_geometry::Point;
 use console_core_geometry::Size;
@@ -32,6 +34,7 @@ use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_shapes::{Edge, Panel, Round, Shape};
 use console_core_state_machine::{Machine, Transition};
+use console_core_time::MonotonicClock;
 use console_draw_painting::{Rendered, painter};
 use console_draw_surface::{Closed, Lock, Surface, SurfaceError, Unlocked};
 use console_lock_screen::{LockScreen, Method, PATTERN_UNAVAILABLE, respond};
@@ -46,6 +49,7 @@ use console_login_window::stored_pattern::{Hash, PatternAttempts, StoredPattern}
 use console_program_contract::{Effect, Event, Exit};
 use console_status_bar::clock::{self, Standing};
 use console_status_bar::showing;
+use console_waiting::clock::SystemMonotonicClock;
 
 const WHO: &str = "lock-screen";
 const NO_UNLOCK_METHOD: u8 = 78;
@@ -126,7 +130,8 @@ fn show_lock() -> core::result::Result<ExitCode, Never> {
     minimum: console_core_logging::Severity::Info,
     write: |record| eprintln!("{}", record.message),
   };
-  let _installed = console_core_logging::install(&JOURNAL);
+  let _installed =
+    console_core_logging::LocalLogging::run(console_core_logging::install(&JOURNAL));
   let Ok(ran) = ran();
 
   Ok(match ran {
@@ -152,7 +157,10 @@ fn ran() -> Result<Result<(), LockScreenError>, Never> {
 
   match chosen {
     LockScreen::Off => {
-      return Ok(console_readiness::ready().map_err(LockScreenError::Ready));
+      return Ok(
+        console_readiness::LocalServiceManager::run(console_readiness::ready())
+          .map_err(LockScreenError::Ready),
+      );
     }
     LockScreen::On => {}
   }
@@ -180,7 +188,7 @@ fn ran() -> Result<Result<(), LockScreenError>, Never> {
 }
 
 fn worn() -> Result<(Wearing, showing::Wearing), WearingError> {
-  let spent = palette::spent()?;
+  let spent = LocalPalette::run(palette::spent())?;
   let ring = Wearing::out_of(&spent)?;
   let bar = showing::Wearing::out_of(&spent)?;
 
@@ -188,9 +196,9 @@ fn worn() -> Result<(Wearing, showing::Wearing), WearingError> {
 }
 
 fn lock(hash: Option<&Hash>, opening: Status, unlock: Unlock) -> Result<(), LockScreenError> {
-  let connected = Surface::connect();
+  let connected = Surface::run(Surface::connect());
   let mut surface = connected.map_err(LockScreenError::Surface)?;
-  let locking = surface.lock(WHO);
+  let locking = surface.perform(Surface::lock(WHO));
   let lock = locking.map_err(LockScreenError::Surface)?;
 
   match lock {
@@ -204,9 +212,9 @@ fn lock(hash: Option<&Hash>, opening: Status, unlock: Unlock) -> Result<(), Lock
     bar: &bar,
   };
   let Ok(Transition { state, effects: _ }) = Greeter::initial_transition(&opening, None);
-  let Ok(standing) = clock::current();
-  let Ok(read_out) = bar::read_all();
-  let Ok(greeting) = answered(
+  let Ok(standing) = clock::LocalClock::run(clock::current());
+  let Ok(read_out) = bar::LocalBar::run(bar::read_all());
+  let Ok(greeting) = SystemMonotonicClock::run(answered(
     Answering {
       state,
       welcomed: Welcomed::No,
@@ -214,7 +222,7 @@ fn lock(hash: Option<&Hash>, opening: Status, unlock: Unlock) -> Result<(), Lock
     },
     read_out,
     hash,
-  );
+  ));
   let nothing_drawn = showing::Rendered {
     shapes: Vec::new(),
     room: Size {
@@ -285,7 +293,7 @@ fn round(
 
   match (lock, notified) {
     (Lock::Acquired, Notified::No) => {
-      let readied = console_readiness::ready();
+      let readied = console_readiness::LocalServiceManager::run(console_readiness::ready());
 
       readied.map_err(LockScreenError::Ready)?;
 
@@ -298,7 +306,7 @@ fn round(
 
   match (lock, greeting.welcomed) {
     (Lock::Acquired, Welcomed::Yes) => {
-      let unlocking = surface.unlock();
+      let unlocking = surface.perform(Surface::unlock());
       let unlocked = unlocking.map_err(LockScreenError::Surface)?;
 
       match unlocked {
@@ -310,14 +318,14 @@ fn round(
     | (Lock::Waiting | Lock::Denied, Welcomed::Yes | Welcomed::No) => {}
   }
 
-  let Ok(patience) = clock::until_the_minute_turns();
-  let waited = surface.wait(
+  let Ok(patience) = clock::LocalClock::run(clock::until_the_minute_turns());
+  let waited = surface.perform(Surface::wait(
     &({
       let Ok(explicit_value) = unlock.descriptors();
       explicit_value
     }),
     Some(patience),
-  );
+  ));
 
   waited.map_err(LockScreenError::Surface)?;
 
@@ -407,9 +415,9 @@ fn round(
     ::core::option::Option::None => {}
   }
 
-  let Ok((standing_2, read_out)) = bar::again(standing);
+  let Ok((standing_2, read_out)) = bar::LocalBar::run(bar::again(standing));
   events.extend(read_out);
-  let Ok(greeting_2) = answered(greeting, events, hash);
+  let Ok(greeting_2) = SystemMonotonicClock::run(answered(greeting, events, hash));
 
   Ok(Step::Again(LockBehavior {
     surface,
@@ -429,14 +437,24 @@ struct Answering {
   attempts: PatternAttempts,
 }
 
-fn answered(
+#[must_use]
+fn answered<'clock, Dependency: MonotonicClock<Instant = Instant>>(
   answering: Answering,
   events: Vec<GreeterEvent>,
   hash: Option<&Hash>,
+) -> impl console_core_time::Effect<Answering, Never, &'clock Dependency> {
+  move |clock: &mut &'clock Dependency| answered_with(answering, events, hash, *clock)
+}
+
+fn answered_with(
+  answering: Answering,
+  events: Vec<GreeterEvent>,
+  hash: Option<&Hash>,
+  clock: &impl MonotonicClock<Instant = Instant>,
 ) -> Result<Answering, Never> {
   let unanswered = answering.clone();
   let ended = iterate((answering, events), |(answering_2, events_2)| {
-    answering_round(answering_2, events_2, hash)
+    answering_round(answering_2, events_2, hash, clock)
   });
 
   Ok(match ended {
@@ -451,6 +469,7 @@ fn answering_round(
   answering: Answering,
   events: Vec<GreeterEvent>,
   hash: Option<&Hash>,
+  clock: &impl MonotonicClock<Instant = Instant>,
 ) -> Result<AnsweringRound, Never> {
   let (answering_2, replies) = events.into_iter().fold(
     (answering, Vec::new()),
@@ -471,12 +490,13 @@ fn answering_round(
       for effect in effects {
         match effect {
           Effect::Custom(GreeterEffect::Send(said)) => {
-            let Ok(reply) = respond(&said, hash, &mut attempts, std::time::Instant::now());
+            let Ok(now) = clock.now();
+            let Ok(reply) = respond(&said, hash, &mut attempts, now);
 
             replies.extend(reply.map(GreeterEvent::Received));
           }
           Effect::Custom(GreeterEffect::Bar(asked)) => {
-            let Ok(heard) = bar::carried(asked);
+            let Ok(heard) = bar::LocalBar::run(bar::carried(asked));
 
             replies.extend(heard);
           }
@@ -574,7 +594,7 @@ fn draw(surface: &mut Surface, drawing: Drawing<'_>) -> Result<showing::Rendered
     Some(shapes_2) => {
       let Ok(painting) = painter(logical_3, shapes_2, "lock-screen");
 
-      match surface.redraw(painting) {
+      match surface.perform(Surface::redraw(painting)) {
         Ok(()) => {}
         Err(fault) => {
           let Ok(()) = rendered.forget();

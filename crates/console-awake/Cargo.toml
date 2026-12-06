@@ -15,7 +15,9 @@ console-core-external-programs.workspace = true
 console-core-internal-programs.workspace = true
 rustix.workspace = true
 console-core-never.workspace = true
+console-core-time.workspace = true
 console-core-words.workspace = true
+console-waiting.workspace = true
 
 [lints]
 workspace = true

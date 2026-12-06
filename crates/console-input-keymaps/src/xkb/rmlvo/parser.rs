@@ -172,11 +172,11 @@ fn expand_escapes(
         let lo = ident.span.lo.saturating_add(offset).saturating_sub(1);
         let Ok(()) = expand_escape(map, diagnostics, lo, c, &mut res);
       }
-      ::core::option::Option::None => match ::core::primitive::bool::then_some(c == b'%', ()) {
-        ::core::option::Option::Some(()) => {
+      ::core::option::Option::None => match c {
+        b'%' => {
           last_was_percent = true;
         }
-        ::core::option::Option::None => {
+        _ => {
           res.push(c);
         }
       },

@@ -108,9 +108,9 @@ pub(crate) fn read_context<T: Copy, const N: usize>(
   let position = u8::try_from(coordinate).map_err(|_invalid_coordinate| EINVAL)?;
   let Ok(index) = console_core_number_conversion::index(position);
 
-  match (index < N).then_some(()) {
-    Some(()) => Ok(*storage.index(index)),
-    None => Err(EINVAL),
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(index), &::core::convert::identity(N)) {
+    ::core::cmp::Ordering::Less => Ok(*storage.index(index)),
+    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => Err(EINVAL),
   }
 }
 
@@ -270,9 +270,9 @@ fn filter_for_reference(
 ) -> Rav1dResult<Rav1dFilterMode> {
   let [first_reference, second_reference] = &block.r#ref;
   let first = read_context(first_reference, position)?;
-  let has_reference = match ::core::primitive::bool::then_some(first == wanted, ()) {
-    ::core::option::Option::Some(()) => true,
-    ::core::option::Option::None => {
+  let has_reference = match ::core::cmp::Ord::cmp(&::core::convert::identity(first), &::core::convert::identity(wanted)) {
+    ::core::cmp::Ordering::Equal => true,
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
       let second = read_context(second_reference, position)?;
       second == wanted
     }
@@ -538,11 +538,11 @@ pub(crate) fn get_poc_diff(
   order_hint_n_bits: u8,
   comparison: OrderHintComparison,
 ) -> Result<i32, console_core_never::Never> {
-  match ::core::primitive::bool::then_some(order_hint_n_bits == 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match order_hint_n_bits {
+    0 => {
       return Ok(0);
     }
-    ::core::option::Option::None => {}
+    _ => {}
   }
 
   let mask = i32::wrapping_shl(1, {
@@ -792,12 +792,12 @@ fn segment_from_neighbor(
 ) -> Rav1dResult<SegmentId> {
   let Ok(length) = console_core_number_conversion::fixed_index(map.len());
 
-  match (offset < length).then_some(()) {
-    Some(()) => {
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(offset), &::core::convert::identity(length)) {
+    ::core::cmp::Ordering::Less => {
       let Ok(position) = console_core_number_conversion::index(offset);
       Ok(*map.index(position))
     }
-    None => Err(EINVAL),
+    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => Err(EINVAL),
   }
 }
 
@@ -822,9 +822,9 @@ fn segment_from_corner(
     (true, _, _) | (_, true, _) | (_, _, true) => 1,
     (false, false, false) => 0,
   };
-  let prediction = match ::core::primitive::bool::then_some(top == corner, ()) {
-    ::core::option::Option::Some(()) => top,
-    ::core::option::Option::None => left,
+  let prediction = match ::core::cmp::Ord::cmp(&::core::convert::identity(top), &::core::convert::identity(corner)) {
+    ::core::cmp::Ordering::Equal => top,
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => left,
   };
   Ok((prediction, context))
 }
@@ -1398,15 +1398,15 @@ mod left_split_parity {
         assert_eq!(luma, want);
         assert_eq!(chroma, want_uv);
 
-        match ::core::primitive::bool::then_some(want | want_uv != 0, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::Ord::cmp(&::core::convert::identity(want | want_uv), &::core::convert::identity(0)) {
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
             {
               let numeric_amount = 1;
               let numeric_target = &mut (nonzero);
               *numeric_target = i32::wrapping_add(*numeric_target, numeric_amount);
             };
           }
-          ::core::option::Option::None => {
+          ::core::cmp::Ordering::Equal => {
             {
               let numeric_amount = 1;
               let numeric_target = &mut (zero);

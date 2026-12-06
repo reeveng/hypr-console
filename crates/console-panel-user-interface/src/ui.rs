@@ -10,7 +10,7 @@ pub use console_panel_user_interface_field::field;
 pub use console_panel_user_interface_list::list;
 
 pub mod theme {
-  pub use console_panel_user_interface_theme::theme::{Ink, Surface, current};
+  pub use console_panel_user_interface_theme::theme::{Ink, LocalPalette, Surface, current};
 }
 
 pub use crate::{activity, canvas, icons, marks, page, storefront, strip, window};

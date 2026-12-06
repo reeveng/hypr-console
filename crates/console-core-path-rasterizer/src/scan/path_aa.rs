@@ -4,6 +4,8 @@ use core::ops::Range;
 
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
+#[cfg(all(not(feature = "std"), feature = "no-std-float"))]
+use console_core_paths::NoStdFloat;
 
 use super::path::Scan;
 use crate::alpha_runs::{AlphaRuns, Coverage, RunOffset};

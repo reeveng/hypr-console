@@ -20,7 +20,7 @@ use console_core_subtitle_files::{Cue, Seconds, Written};
 use console_core_video_decoding::Codec;
 
 use crate::{FramesPerSecond, Sound};
-use console_core_byte_sources::{ByteSource, FileSource};
+use console_core_byte_sources::{ByteSource, FileSource, SourceErrorKind};
 
 const EBML: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
 
@@ -129,11 +129,11 @@ pub(crate) fn read(opened: &FileSource) -> Result<Option<Read>, ContainerFault> 
     Ok(()) => {}
     Err(fault) => {
       return match ::core::primitive::bool::then_some(
-        fault.kind() == std::io::ErrorKind::UnexpectedEof,
+        fault.kind() == SourceErrorKind::UnexpectedEof,
         (),
       ) {
         ::core::option::Option::Some(()) => Ok(None),
-        ::core::option::Option::None => Err(ContainerFault::Unread(fault)),
+        ::core::option::Option::None => Err(ContainerFault::Unread(std::io::Error::from(fault))),
       };
     }
   }

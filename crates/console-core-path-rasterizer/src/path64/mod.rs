@@ -33,9 +33,9 @@ pub(super) enum BoundsCheck {
 
 impl From<bool> for BoundsCheck {
   fn from(within: bool) -> Self {
-    match within.then_some(()) {
-      Some(()) => Self::Within,
-      None => Self::Outside,
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
     }
   }
 }

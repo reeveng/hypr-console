@@ -253,9 +253,9 @@ fn take_block<'a>(remaining: &mut &'a [u8]) -> Result<Option<Block<'a>>, Error> 
   let prefix = match remaining.first_chunk::<6>() {
     Some(prefix) => prefix,
     None => {
-      return match ::core::primitive::bool::then_some(remaining.is_empty(), ()) {
-        ::core::option::Option::Some(()) => Ok(None),
-        ::core::option::Option::None => Err(Error::Length),
+      return match remaining.len() {
+        0 => Ok(None),
+        1.. => Err(Error::Length),
       };
     }
   };

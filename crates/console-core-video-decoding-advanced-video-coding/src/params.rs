@@ -213,12 +213,12 @@ fn parse_scaling_list<const N: usize>(r: &mut BitReader) -> Result<Option<[u8; N
       ::core::option::Option::None => {}
     }
 
-    *item = match ::core::primitive::bool::then_some(next == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    *item = match next {
+      0 => {
         let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u8>(last);
         numeric_value
       }
-      ::core::option::Option::None => {
+      _ => {
         let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u8>(next);
         numeric_value
       }
@@ -922,15 +922,15 @@ impl Sps {
     let Ok(own_chroma_array_type) = self.chroma_array_type();
 
     Ok(
-      match ::core::primitive::bool::then_some(own_chroma_array_type == 0, ()) {
-        ::core::option::Option::Some(()) => (
+      match own_chroma_array_type {
+        0 => (
           1,
           u32::wrapping_sub(
             2,
             u32::from(matches!(self.frame_mbs_only, FrameCoding::FrameOnly)),
           ),
         ),
-        ::core::option::Option::None => (
+        _ => (
           sub_w,
           u32::wrapping_mul(
             sub_h,

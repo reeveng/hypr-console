@@ -10,6 +10,7 @@ name = "stream-privacy"
 path = "src/main.rs"
 
 [dependencies]
+console-program-lifetime.workspace = true
 console-bus.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-bounded-reads.workspace = true

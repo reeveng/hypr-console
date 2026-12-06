@@ -4,11 +4,13 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use console_core_number_conversion::fixed_index;
+use console_core_time::{MonotonicClock, monotonic_time};
+use console_waiting::clock::SystemMonotonicClock;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-  ActiveWorkspace, Clients, Monitor, Monitors, Query, Question, Window, Workspace, Workspaces,
-  answer, batch, socket,
+  ActiveWorkspace, Clients, Effect, Monitor, Monitors, Query, Question, Window, Workspace,
+  Workspaces, answer, batch, socket,
 };
 
 pub use crate::batch::Error;
@@ -51,76 +53,113 @@ pub enum QueryPlan {
   Separate,
 }
 
-pub fn capture_with(plan: QueryPlan) -> Result<Snapshot, Error> {
-  let at = socket::socket(socket::Socket::Requests)
-    .map_err(|fault| Error::Socket(socket::SocketError::Unplaced(fault)))?;
+#[must_use]
+pub fn capture_with<CompositorConnection: socket::Connection>(
+  plan: QueryPlan,
+) -> impl Effect<Snapshot, Error, CompositorConnection> {
+  move |connection: &mut CompositorConnection| {
+    let at = socket::socket(socket::Socket::Requests)
+      .run(connection)
+      .map_err(|fault| Error::Socket(socket::SocketError::Unplaced(fault)))?;
 
-  capture_at(&at, plan).map(|(snapshot, _timing)| snapshot)
-}
-
-#[cfg_attr(
-  all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
-  expect(
-    explicit039_no_reading_the_clock,
-    reason = "these observations measure the socket and decoder at the I/O boundary"
-  )
-)]
-pub fn capture_at(at: &Path, plan: QueryPlan) -> Result<(Snapshot, Timing), Error> {
-  match plan {
-    QueryPlan::Batch => {
-      let began = Instant::now();
-      let bytes = batch::read_at(at, &QUESTIONS)?;
-      let socket = began.elapsed();
-      let decoding = Instant::now();
-      let snapshot = decode_batch(&bytes)?;
-      let Ok(reply_bytes) = fixed_index(bytes.len());
-      let timing = Timing {
-        socket,
-        decode: decoding.elapsed(),
-        requests: 1,
-        bytes: reply_bytes,
-      };
-
-      Ok((snapshot, timing))
-    }
-    QueryPlan::Separate => {
-      let mut timing = Timing::default();
-      let front = separate(at, ActiveWorkspace, &mut timing)?;
-      let workspaces = separate(at, Workspaces, &mut timing)?;
-      let clients = separate(at, Clients, &mut timing)?;
-      let monitors = separate(at, Monitors, &mut timing)?;
-      let snapshot = Snapshot {
-        front,
-        workspaces,
-        clients,
-        monitors,
-      };
-
-      Ok((snapshot, timing))
-    }
+    capture_at(&at, plan)
+      .run(connection)
+      .map(|(snapshot, _timing)| snapshot)
   }
 }
 
-#[cfg_attr(
-  all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
-  expect(
-    explicit039_no_reading_the_clock,
-    reason = "each direct query is timed at its socket and decoder boundaries"
-  )
-)]
-fn separate<Q: Question>(at: &Path, question: Q, timing: &mut Timing) -> Result<Q::Reply, Error> {
-  let Ok(line) = Q::ASKED.line();
-  let began = Instant::now();
-  let bytes = socket::send_at(at, &line).map_err(Error::Socket)?;
-  timing.socket = timing.socket.saturating_add(began.elapsed());
-  timing.requests = timing.requests.saturating_add(1);
-  let Ok(reply_bytes) = fixed_index(bytes.len());
-  timing.bytes = timing.bytes.saturating_add(reply_bytes);
+#[must_use]
+pub fn capture_at<CompositorConnection: socket::Connection>(
+  at: &Path,
+  plan: QueryPlan,
+) -> impl Effect<(Snapshot, Timing), Error, CompositorConnection> {
+  capture_at_with_clock(at, plan, &SystemMonotonicClock)
+}
 
-  let decoding = Instant::now();
-  let Ok(text) = answer::text(&bytes);
-  let reply = crate::read(question, &text).map_err(Error::Question)?;
-  timing.decode = timing.decode.saturating_add(decoding.elapsed());
+#[doc = "Capture a snapshot and measure each exchange and decode using the supplied clock."]
+#[must_use]
+pub fn capture_at_with_clock<CompositorConnection: socket::Connection>(
+  at: &Path,
+  plan: QueryPlan,
+  clock: &impl MonotonicClock<Instant = Instant>,
+) -> impl Effect<(Snapshot, Timing), Error, CompositorConnection> {
+  move |connection: &mut CompositorConnection| {
+    let mut timing = Timing::default();
+    let snapshot = match plan {
+      QueryPlan::Batch => timed_reply(
+        clock,
+        &mut timing,
+        |service: &mut CompositorConnection| batch::read_at(at, &QUESTIONS, service),
+        decode_batch,
+        connection,
+      )?,
+      QueryPlan::Separate => {
+        let front = separate(at, ActiveWorkspace, clock, &mut timing, connection)?;
+        let workspaces = separate(at, Workspaces, clock, &mut timing, connection)?;
+        let clients = separate(at, Clients, clock, &mut timing, connection)?;
+        let monitors = separate(at, Monitors, clock, &mut timing, connection)?;
+        Snapshot {
+          front,
+          workspaces,
+          clients,
+          monitors,
+        }
+      }
+    };
+
+    Ok((snapshot, timing))
+  }
+}
+
+fn separate<Q: Question, C: socket::Connection>(
+  at: &Path,
+  question: Q,
+  clock: &impl MonotonicClock<Instant = Instant>,
+  timing: &mut Timing,
+  connection: &mut C,
+) -> Result<Q::Reply, Error> {
+  let Ok(line) = Q::ASKED.line();
+
+  timed_reply(
+    clock,
+    timing,
+    |service: &mut C| {
+      socket::send_at(at, &line)
+        .run(service)
+        .map_err(Error::Socket)
+    },
+    |bytes| {
+      let Ok(text) = answer::text(bytes);
+      crate::read(question, &text).map_err(Error::Question)
+    },
+    connection,
+  )
+}
+
+fn timed_reply<T, C: socket::Connection>(
+  mut clock: &impl MonotonicClock<Instant = Instant>,
+  timing: &mut Timing,
+  request: impl Effect<Vec<u8>, Error, C>,
+  decode: impl FnOnce(&[u8]) -> Result<T, Error>,
+  connection: &mut C,
+) -> Result<T, Error> {
+  let Ok(began) = console_core_time::Effect::run(monotonic_time(), &mut clock);
+  let bytes = request.run(connection)?;
+  let Ok(received) = console_core_time::Effect::run(monotonic_time(), &mut clock);
+  let Ok(reply_bytes) = fixed_index(bytes.len());
+
+  let Ok(decoding) = console_core_time::Effect::run(monotonic_time(), &mut clock);
+  let reply = decode(&bytes)?;
+  let Ok(decoded) = console_core_time::Effect::run(monotonic_time(), &mut clock);
+
+  timing.socket = timing
+    .socket
+    .saturating_add(received.saturating_duration_since(began));
+  timing.decode = timing
+    .decode
+    .saturating_add(decoded.saturating_duration_since(decoding));
+  timing.requests = timing.requests.saturating_add(1);
+  timing.bytes = timing.bytes.saturating_add(reply_bytes);
 
   Ok(reply)
 }

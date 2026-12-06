@@ -130,9 +130,9 @@ impl Deploy {
           let Ok(put_back) = self.undo(lays);
 
           return Err(
-            match ::core::primitive::bool::then_some(put_back.is_empty(), ()) {
-              ::core::option::Option::Some(()) => fault,
-              ::core::option::Option::None => Unapplied::WentBack(Box::new(fault)),
+            match put_back.len() {
+              0 => fault,
+              1.. => Unapplied::WentBack(Box::new(fault)),
             },
           );
         }
@@ -232,7 +232,9 @@ mod tests {
   {
     use std::os::unix::fs::MetadataExt;
 
-    let here = console_core_temporary_directories::fresh("laying")?;
+    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("laying"),
+    )?;
 
     let live = here.join("a-program");
     let Ok(staged) = staged(&live);
@@ -240,30 +242,53 @@ mod tests {
     let staged_2 = staged.ok_or("nowhere to stage it")?;
     let backup_path_2 = backup_path.ok_or("nowhere to keep it")?;
 
-    console_core_atomic_writes::whole(&live, b"the one that is running")?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &live,
+      b"the one that is running",
+    ))?;
 
-    let before = std::fs::metadata(&live)?;
+    let before = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&live),
+    )?;
     let was = before.ino();
 
     std::fs::hard_link(&live, &backup_path_2)?;
-    console_core_atomic_writes::whole(&staged_2, b"the new one")?;
-    std::fs::rename(&staged_2, &live)?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &staged_2,
+      b"the new one",
+    ))?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::rename(
+      &staged_2, &live,
+    ))?;
 
-    let now = std::fs::read(&live)?;
-    let aside = std::fs::read(&backup_path_2)?;
-    let kept_as = std::fs::metadata(&backup_path_2)?;
+    let now = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(&live),
+    )?;
+    let aside = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(&backup_path_2),
+    )?;
+    let kept_as = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&backup_path_2),
+    )?;
 
     assert_eq!(now, b"the new one");
     assert_eq!(aside, b"the one that is running");
     assert_eq!(kept_as.ino(), was);
 
-    std::fs::rename(&backup_path_2, &live)?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::rename(
+      &backup_path_2,
+      &live,
+    ))?;
 
-    let back = std::fs::metadata(&live)?;
+    let back = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&live),
+    )?;
 
     assert_eq!(back.ino(), was);
 
-    std::fs::remove_dir_all(&here)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&here),
+    )?;
 
     Ok(())
   }
@@ -271,7 +296,9 @@ mod tests {
   #[test]
   fn no_file_is_laid_down_by_copying_it() -> Result<(), Failure> {
     let machine = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/machine.rs");
-    let held = std::fs::read_to_string(machine)?;
+    let held = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(machine),
+    )?;
     let copies: Vec<&str> = held
       .lines()
       .filter(|line| !line.trim_start().starts_with("//"))

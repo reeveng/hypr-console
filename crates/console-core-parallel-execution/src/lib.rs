@@ -5,48 +5,130 @@
 //! `start` returns. An error means the executor discarded the job before
 //! starting it.
 
-use std::io;
-use std::num::NonZeroU32;
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::boxed::Box;
+use alloc::string::String;
+use core::error::Error;
+use core::fmt;
+use core::num::NonZeroU32;
 
 use console_core_never::Never;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Failed;
 
-type Join = Box<dyn FnOnce() -> Result<(), Failed> + Send + Sync>;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerState {
+  Finished,
+  Pending,
+}
+
+trait Completion: Send + Sync {
+  fn state(&self) -> Result<WorkerState, Never>;
+
+  fn join(self: Box<Self>) -> Result<(), Failed>;
+}
+
+struct Work<Handle, Join> {
+  handle: Handle,
+  state: fn(&Handle) -> Result<WorkerState, Never>,
+  join: Join,
+}
+
+impl<Handle, Join> Completion for Work<Handle, Join>
+where
+  Handle: Send + Sync,
+  Join: FnOnce(Handle) -> Result<(), Failed> + Send + Sync,
+{
+  fn state(&self) -> Result<WorkerState, Never> {
+    (self.state)(&self.handle)
+  }
+
+  fn join(self: Box<Self>) -> Result<(), Failed> {
+    (self.join)(self.handle)
+  }
+}
 
 pub struct Worker {
-  join: Join,
+  completion: Box<dyn Completion>,
 }
 
 impl Worker {
   pub fn new(
     join: impl FnOnce() -> Result<(), Failed> + Send + Sync + 'static,
   ) -> Result<Self, Never> {
+    Self::with_completion((), |_| Ok(WorkerState::Pending), move |()| join())
+  }
+
+  pub fn with_completion<Handle: Send + Sync + 'static>(
+    handle: Handle,
+    state: fn(&Handle) -> Result<WorkerState, Never>,
+    join: impl FnOnce(Handle) -> Result<(), Failed> + Send + Sync + 'static,
+  ) -> Result<Self, Never> {
     Ok(Self {
-      join: Box::new(join),
+      completion: Box::new(Work {
+        handle,
+        state,
+        join,
+      }),
     })
   }
 
+  #[doc = "Report whether the provider can confirm that work has ended."]
+  pub fn state(&self) -> Result<WorkerState, Never> {
+    self.completion.state()
+  }
+
   pub fn join(self) -> Result<(), Failed> {
-    (self.join)()
+    self.completion.join()
   }
 }
 
 pub trait Workers {
+  type StartError: Error;
+
   fn parallelism(&self) -> Result<NonZeroU32, Never>;
 
-  fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> io::Result<Worker>;
+  fn start(
+    &self,
+    name: String,
+    work: impl FnOnce() + Send + 'static,
+  ) -> Result<Worker, Self::StartError>;
+
+  fn join(&self, worker: Worker) -> Result<(), Failed> {
+    worker.join()
+  }
 }
 
 pub struct Serial;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IndependentWorkUnavailable;
+
+impl fmt::Display for IndependentWorkUnavailable {
+  fn fmt(&self, into: &mut fmt::Formatter<'_>) -> fmt::Result {
+    into.write_str("this executor cannot start an independent worker")
+  }
+}
+
+impl Error for IndependentWorkUnavailable {}
+
 impl Workers for Serial {
+  type StartError = IndependentWorkUnavailable;
+
   fn parallelism(&self) -> Result<NonZeroU32, Never> {
     Ok(NonZeroU32::MIN)
   }
 
-  fn start(&self, _name: String, _work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
-    Err(io::Error::from(io::ErrorKind::Unsupported))
+  fn start(
+    &self,
+    _name: String,
+    _work: impl FnOnce() + Send + 'static,
+  ) -> Result<Worker, Self::StartError> {
+    Err(IndependentWorkUnavailable)
   }
 }

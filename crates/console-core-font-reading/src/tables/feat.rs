@@ -1,6 +1,6 @@
 //! The [feature name](https://developer.apple.com/fonts/TrueType-Reference-Manual/RM06/Chap6feat.html) table.
 
-include!("../../generated/generated_feat.rs");
+include!("../../../../generated/console-core-font-reading/generated_feat.rs");
 
 impl Feat<'_> {
   #[must_use]
@@ -57,13 +57,13 @@ impl FeatureName {
   pub fn default_setting_index(&self) -> u16 {
     let Ok(feature_flags) = self.feature_flags();
 
-    match ::core::primitive::bool::then_some(feature_flags & 0x4000 != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match feature_flags & 0x4000 {
+      0 => 0,
+      _ => {
         let Ok(own_feature_flags) = self.feature_flags();
 
         own_feature_flags & 0xFF
       }
-      ::core::option::Option::None => 0,
     }
   }
 }

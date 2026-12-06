@@ -80,9 +80,9 @@ pub enum Presence {
 
 impl From<bool> for Presence {
   fn from(present: bool) -> Self {
-    match bool::then_some(present, ()) {
-      Some(()) => Self::Present,
-      None => Self::Absent,
+    match present {
+      true => Self::Present,
+      false => Self::Absent,
     }
   }
 }
@@ -104,9 +104,9 @@ pub enum Emptiness {
 
 impl From<bool> for Emptiness {
   fn from(empty: bool) -> Self {
-    match bool::then_some(empty, ()) {
-      Some(()) => Self::Empty,
-      None => Self::NonEmpty,
+    match empty {
+      true => Self::Empty,
+      false => Self::NonEmpty,
     }
   }
 }
@@ -119,9 +119,9 @@ pub enum Overlap {
 
 impl From<bool> for Overlap {
   fn from(intersecting: bool) -> Self {
-    match bool::then_some(intersecting, ()) {
-      Some(()) => Self::Intersecting,
-      None => Self::Disjoint,
+    match intersecting {
+      true => Self::Intersecting,
+      false => Self::Disjoint,
     }
   }
 }

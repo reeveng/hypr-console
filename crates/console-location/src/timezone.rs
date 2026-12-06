@@ -28,11 +28,14 @@
 //! one thing kept: a zone's name in the defaults, which is still not an
 //! address. With nothing chosen the clock's zone answers, as it always has.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use console_core_atomic_writes::Stored;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, LocalFiles, Reader, Stored};
 use console_core_finite_numbers::FiniteF64;
 use console_core_never::Never;
+use console_defaults::{LocalDefaults, Store};
 
 use crate::{Coordinates, Latitude, Longitude};
 
@@ -58,7 +61,19 @@ impl CachedLocation {
     Ok(CachedLocation(None))
   }
 
-  pub fn here(&mut self, now: Instant) -> Result<Coordinates, Never> {
+  #[must_use]
+  pub fn here<Settings: Store, Files: FileSystem + Reader>(
+    &mut self,
+    now: Instant,
+  ) -> impl Effect<Coordinates, Never, (Settings, Files)> {
+    move |services: &mut (Settings, Files)| self.read(now, services)
+  }
+
+  fn read(
+    &mut self,
+    now: Instant,
+    services: &mut (impl Store, impl FileSystem + Reader),
+  ) -> Result<Coordinates, Never> {
     match self.0 {
       Some((asked, at)) => match ::core::primitive::bool::then_some(
         now.saturating_duration_since(asked) < KEEP_FOR,
@@ -70,7 +85,7 @@ impl CachedLocation {
       None => {}
     }
 
-    let at = locate()?;
+    let at = locate().run(services)?;
 
     self.0 = Some((now, at));
 
@@ -80,13 +95,26 @@ impl CachedLocation {
 
 const CHOSEN: &str = "location";
 
-pub fn current() -> Result<Option<String>, Never> {
-  let told = console_defaults::setting(CHOSEN)?;
+pub struct LocalTimezone;
 
-  Ok(told.filter(|zone| !zone.is_empty()))
+impl LocalTimezone {
+  pub fn run<Value, Error>(
+    effect: impl Effect<Value, Error, (LocalDefaults, LocalFiles)>,
+  ) -> Result<Value, Error> {
+    effect.run(&mut (LocalDefaults, LocalFiles))
+  }
 }
 
-pub fn choose(zone: Option<Zone<'_>>) -> Result<(), Never> {
+#[must_use]
+pub fn current<Dependency: Store>() -> impl Effect<Option<String>, Never, Dependency> {
+  |settings: &mut Dependency| {
+    let told = console_defaults::setting(CHOSEN).run(settings)?;
+    Ok(told.filter(|zone| !zone.is_empty()))
+  }
+}
+
+#[must_use]
+pub fn choose<Dependency: Store>(zone: Option<Zone<'_>>) -> impl Effect<(), Never, Dependency> {
   let value = match zone {
     Some(zone_2) => zone_2.0,
     None => "",
@@ -95,12 +123,16 @@ pub fn choose(zone: Option<Zone<'_>>) -> Result<(), Never> {
   console_defaults::set(console_defaults::Setting { key: CHOSEN, value })
 }
 
-pub fn place() -> Result<Option<String>, Never> {
-  let chosen = current()?;
+#[must_use]
+pub fn place<Settings: Store, Files: FileSystem>()
+-> impl Effect<Option<String>, Never, (Settings, Files)> {
+  |(settings, files): &mut (Settings, Files)| {
+    let chosen = current().run(settings)?;
 
-  match chosen {
-    Some(chosen_2) => Ok(Some(chosen_2)),
-    None => zone(),
+    match chosen {
+      Some(chosen_2) => Ok(Some(chosen_2)),
+      None => zone().run(files),
+    }
   }
 }
 
@@ -115,11 +147,16 @@ pub fn zones(table: &str) -> Result<Vec<String>, Never> {
   )
 }
 
-pub fn every_zone() -> Result<Vec<String>, Never> {
+#[must_use]
+pub fn every_zone<Dependency: Reader>() -> impl Effect<Vec<String>, Never, Dependency> {
+  |files: &mut Dependency| listed_zones(files)
+}
+
+fn listed_zones(files: &mut impl Reader) -> Result<Vec<String>, Never> {
   let mut every = Vec::new();
 
   for named in ZONES {
-    let Ok(held) = console_core_atomic_writes::read(std::path::Path::new(named));
+    let Ok(held) = console_core_atomic_writes::read(Path::new(named)).run(files);
 
     match held {
       Stored::Text(table) => {
@@ -142,17 +179,28 @@ pub fn every_zone() -> Result<Vec<String>, Never> {
   Ok(every)
 }
 
-pub fn locate() -> Result<Coordinates, Never> {
-  let at = known_location()?;
-
-  Ok(match at {
-    Some(location) => location,
-    None => NOWHERE,
-  })
+#[must_use]
+pub fn locate<Settings: Store, Files: FileSystem + Reader>()
+-> impl Effect<Coordinates, Never, (Settings, Files)> {
+  |services: &mut (Settings, Files)| {
+    let at = known_location().run(services)?;
+    Ok(match at {
+      Some(location) => location,
+      None => NOWHERE,
+    })
+  }
 }
 
-pub fn known_location() -> Result<Option<Coordinates>, Never> {
-  let zone = place()?;
+#[must_use]
+pub fn known_location<Settings: Store, Files: FileSystem + Reader>()
+-> impl Effect<Option<Coordinates>, Never, (Settings, Files)> {
+  |services: &mut (Settings, Files)| read_location(services)
+}
+
+fn read_location(
+  services: &mut (impl Store, impl FileSystem + Reader),
+) -> Result<Option<Coordinates>, Never> {
+  let zone = place().run(services)?;
 
   let zone_3 = match zone {
     Some(zone_2) => zone_2,
@@ -160,7 +208,7 @@ pub fn known_location() -> Result<Option<Coordinates>, Never> {
   };
 
   for named in ZONES {
-    let Ok(held) = console_core_atomic_writes::read(std::path::Path::new(named));
+    let Ok(held) = console_core_atomic_writes::read(Path::new(named)).run(&mut services.1);
 
     let table = match held {
       Stored::Text(table) => table,
@@ -183,8 +231,13 @@ pub fn known_location() -> Result<Option<Coordinates>, Never> {
   Ok(None)
 }
 
-pub fn zone() -> Result<Option<String>, Never> {
-  let at = match std::fs::read_link(CLOCK) {
+#[must_use]
+pub fn zone<Dependency: FileSystem>() -> impl Effect<Option<String>, Never, Dependency> {
+  |files: &mut Dependency| read_zone(files)
+}
+
+fn read_zone(files: &mut impl FileSystem) -> Result<Option<String>, Never> {
+  let at = match filesystem::read_link(Path::new(CLOCK)).run(files) {
     Ok(at) => at,
     Err(fault)
       if matches!(
@@ -351,9 +404,9 @@ fn degrees(said: &str) -> Result<Option<f64>, Never> {
   };
 
   let seconds: f64 = match rest.get(2..) {
-    Some(said_2) => match ::core::primitive::bool::then_some(said_2.is_empty(), ()) {
-      ::core::option::Option::Some(()) => 0.0,
-      ::core::option::Option::None => match said_2.parse::<FiniteF64>() {
+    Some(said_2) => match said_2.len() {
+      0 => 0.0,
+      1.. => match said_2.parse::<FiniteF64>() {
         Ok(seconds) => f64::from(seconds),
         Err(_not_a_finite_number) => return Ok(None),
       },
@@ -465,7 +518,7 @@ mod tests {
 
   #[test]
   fn this_machine_says_where_it_is() {
-    let Ok(asking) = locate();
+    let Ok(asking) = LocalTimezone::run(locate());
 
     assert!(asking.latitude.0.abs() <= 90.0);
     assert!(asking.longitude.0.abs() <= 180.0);
@@ -476,20 +529,23 @@ mod tests {
     let Ok(mut kept) = CachedLocation::none();
     let now = Instant::now();
 
-    assert_eq!(kept.here(now), kept.here(now));
+    assert_eq!(
+      LocalTimezone::run(kept.here(now)),
+      LocalTimezone::run(kept.here(now))
+    );
   }
 
   #[test]
   fn an_answer_old_enough_is_asked_for_again() {
     let Ok(mut kept) = CachedLocation::none();
     let now = Instant::now();
-    let Ok(first) = kept.here(now);
+    let Ok(first) = LocalTimezone::run(kept.here(now));
 
     let later = match now.checked_add(KEEP_FOR) {
       Some(later) => later,
       None => now,
     };
 
-    assert_eq!(kept.here(later), Ok(first));
+    assert_eq!(LocalTimezone::run(kept.here(later)), Ok(first));
   }
 }

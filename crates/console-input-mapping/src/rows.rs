@@ -308,7 +308,7 @@ pub fn row(part: &Part) -> Result<Row, Never> {
     Some(Effect::Run(arguments)) => Row::new(&part.does, Aside(&aside), Handler::Run(arguments)),
     Some(Effect::Dispatch(action)) => {
       let Ok(handler) = Handler::call(move |_| {
-        let Ok(result) = action.dispatch();
+        let Ok(result) = console_compositor::LocalCompositor::run(action.dispatch());
 
         match result {
           DispatchResult::Success => {}

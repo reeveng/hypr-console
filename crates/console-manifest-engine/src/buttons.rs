@@ -8,6 +8,7 @@
 //! machine. What is here is the machine: the bus, the kernel's list of devices,
 //! and the table in someone's home.
 
+use console_core_atomic_writes::LocalFiles;
 use std::path::Path;
 
 use console_core_never::Never;
@@ -43,9 +44,9 @@ pub struct Standing {
 impl Standing {
   pub fn up_to_date(&self) -> Result<UpToDate, Never> {
     Ok(
-      match ::core::primitive::bool::then_some(self.missing.is_empty(), ()) {
-        ::core::option::Option::Some(()) => UpToDate::Yes,
-        ::core::option::Option::None => UpToDate::No,
+      match self.missing.len() {
+        0 => UpToDate::Yes,
+        1.. => UpToDate::No,
       },
     )
   }
@@ -66,7 +67,9 @@ impl Standing {
 }
 
 pub fn check_buttons(_root: &Path, home: &str) -> Result<Standing, Never> {
-  let devices = match std::fs::read_to_string(DEVICES) {
+  let devices = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(DEVICES),
+  ) {
     Ok(said) => said,
 
     Err(fault) => {
@@ -76,13 +79,15 @@ pub fn check_buttons(_root: &Path, home: &str) -> Result<Standing, Never> {
   };
 
   let Ok(asking) = capabilities_command();
-  let Ok(asked) = machine::run(&asking);
+  let Ok(asked) = machine::LocalCommands::run(machine::run(&asking));
   let Ok(front) = Front::of(Read {
     said: &asked.out,
     devices: &devices,
   });
   let Ok(at) = path_in(Path::new(home));
-  let told = match std::fs::metadata(&at) {
+  let told = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata(&at),
+  ) {
     Ok(_router_file) => true,
     Err(_router_unavailable) => false,
   };
@@ -180,7 +185,7 @@ fn here(front: &Front, binding: &Binding) -> Result<Has, Never> {
 
 pub fn wrote_router() -> Result<Option<String>, Never> {
   let Ok(asking) = capabilities_command();
-  let Ok(asked) = machine::run(&asking);
+  let Ok(asked) = machine::LocalCommands::run(machine::run(&asking));
   let Ok(front) = Front::of(Read {
     said: &asked.out,
     devices: "",
@@ -193,14 +198,14 @@ pub fn wrote_router() -> Result<Option<String>, Never> {
 
   let Ok(router) = Router::of(&capabilities);
 
-  match ::core::primitive::bool::then_some(!router.without.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match router.without.len() {
+    1.. => {
       println!(
         "this device sends buttons this desktop has no word for, so nothing can be put on them: {}",
         router.without.join(", ")
       );
     }
-    ::core::option::Option::None => {}
+    0 => {}
   }
 
   let live = format!("{PROFILES}{FILE}");
@@ -208,7 +213,10 @@ pub fn wrote_router() -> Result<Option<String>, Never> {
   let Ok(yaml) = router.yaml();
 
   Ok(
-    match console_core_atomic_writes::whole(std::path::Path::new(&live), yaml.as_bytes()) {
+    match LocalFiles::run(console_core_atomic_writes::whole(
+      std::path::Path::new(&live),
+      yaml.as_bytes(),
+    )) {
       Ok(()) => Some(live),
       Err(fault) => {
         eprintln!("{live}: {fault}");
@@ -230,17 +238,20 @@ pub fn again(worn: Option<String>, still_here: impl Fn(&str) -> bool) -> Result<
 
 pub fn wear_again() -> Result<(), Never> {
   let Ok(wearing) = profile_path_command();
-  let Ok(worn) = machine::run(&wearing);
+  let Ok(worn) = machine::LocalCommands::run(machine::run(&wearing));
   let Ok(one) = one_said(&worn.out);
   let Ok(path) = again(one, |path| {
-    std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file())
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::metadata(
+      path,
+    ))
+    .is_ok_and(|metadata| metadata.is_file())
   });
   let Ok(asking) = load_profile_command(&path);
   let arguments: Vec<&str> = asking.iter().map(String::as_str).collect();
 
   println!("the pad is reading {path} again");
 
-  let Ok(_) = machine::run(&arguments);
+  let Ok(_) = machine::LocalCommands::run(machine::run(&arguments));
 
   Ok(())
 }
@@ -248,7 +259,9 @@ pub fn wear_again() -> Result<(), Never> {
 pub fn read(home: &str) -> Result<Tasks, Never> {
   let Ok(at) = path_in(Path::new(home));
 
-  let said = match std::fs::read_to_string(&at) {
+  let said = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(&at),
+  ) {
     Ok(said) => said,
     Err(_unreadable) => return Tasks::none(),
   };

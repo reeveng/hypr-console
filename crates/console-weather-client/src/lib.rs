@@ -12,3 +12,7 @@
 
 pub mod conditions;
 pub mod forecast;
+
+pub use console_core_effect::portable::Effect;
+
+pub struct Local;

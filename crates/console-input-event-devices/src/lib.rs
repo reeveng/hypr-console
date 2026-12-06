@@ -1,5 +1,10 @@
 //! Input codes, events, and the interpretation of button and touch frames.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
 pub mod codes;
 pub mod event;
 pub mod keys;

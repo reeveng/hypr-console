@@ -1,6 +1,6 @@
 //! The [Font Variations](https://docs.microsoft.com/en-us/typography/opentype/spec/fvar) table
 
-include!("../../generated/generated_fvar.rs");
+include!("../../../../generated/console-core-font-reading/generated_fvar.rs");
 
 #[path = "./instance_record.rs"]
 mod instance_record;
@@ -162,12 +162,12 @@ impl<'a> Fvar<'a> {
 
     let Ok(version) = avar_3.version();
 
-    match ::core::primitive::bool::then_some(version == MajorMinor::VERSION_1_0, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(version), &::core::convert::identity(MajorMinor::VERSION_1_0)) {
+      ::core::cmp::Ordering::Equal => {
         let Ok(()) = to_normalized_coords(fixed_coords, normalized);
         return;
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
     }
 
     let var_store = avar_3.var_store();

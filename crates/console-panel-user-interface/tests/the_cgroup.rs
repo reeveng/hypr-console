@@ -19,6 +19,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use console_core_never::Never;
+use console_operating_system_linux::systemd::LocalSystemd;
 use console_operating_system_linux::systemd::{Scopes, in_a_scope_of_its_own, scopes};
 
 type Failure = Box<dyn std::error::Error>;
@@ -35,7 +36,7 @@ const MOVES: Duration = Duration::from_secs(5);
 
 #[test]
 fn a_launched_program_is_in_a_scope_of_its_own() -> Result<(), Failure> {
-  let Ok(available) = scopes();
+  let Ok(available) = LocalSystemd::run(scopes());
 
   match available {
     Scopes::Available => {}
@@ -47,7 +48,7 @@ fn a_launched_program_is_in_a_scope_of_its_own() -> Result<(), Failure> {
   }
 
   let arguments = vec![String::from("sleep"), String::from(HELD)];
-  let Ok((_, wrapped)) = in_a_scope_of_its_own(None, &arguments);
+  let Ok((_, wrapped)) = LocalSystemd::run(in_a_scope_of_its_own(None, &arguments));
   let (program, rest) = wrapped
     .split_first()
     .ok_or("the scope wrapped the program in nothing")?;
@@ -69,7 +70,10 @@ fn a_launched_program_is_in_a_scope_of_its_own() -> Result<(), Failure> {
   let pid = child.id();
   let Ok(cgroup) = wait_for_cgroup(pid);
   let _the_sleep_may_already_have_ended = child.kill();
-  let _exit = child.wait()?;
+  let _exit = console_program_lifetime::Children::wait(
+      &mut console_program_lifetime::LocalChildren,
+      &mut child,
+    )?;
   let observed = cgroup.ok_or(format!(
     "/proc/{pid}/cgroup could not be read, though the program was given {HELD} seconds \
          to be there. Something ended it early, and this test has asked nothing."
@@ -103,11 +107,12 @@ fn moved(cgroup: &str) -> Result<Moved, Never> {
 
 fn wait_for_cgroup(pid: u32) -> Result<Option<String>, Never> {
   let Ok(patience) = console_waiting::Schedule::of(MOVES);
-  let found = console_waiting::until_some(patience, || {
-    let Ok(now) = read_cgroup(pid);
+  let found =
+    console_waiting::clock::LiveClock::run(console_waiting::until_some(patience, || {
+      let Ok(now) = read_cgroup(pid);
 
-    Ok(now.filter(|now_2| moved(now_2) == Ok(Moved::Yes)))
-  });
+      Ok(now.filter(|now_2| moved(now_2) == Ok(Moved::Yes)))
+    }));
 
   match found {
     Ok(Some(found_2)) => Ok(Some(found_2)),
@@ -117,7 +122,9 @@ fn wait_for_cgroup(pid: u32) -> Result<Option<String>, Never> {
 
 fn read_cgroup(pid: u32) -> Result<Option<String>, Never> {
   let at = format!("/proc/{pid}/cgroup");
-  let said = match std::fs::read_to_string(at) {
+  let said = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(at),
+  ) {
     Ok(said) => said,
     Err(_ended) => return Ok(None),
   };

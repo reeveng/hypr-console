@@ -38,4 +38,4 @@ pub mod delivery {
   pub use console_operating_system_linux::notification::*;
 }
 
-pub use saying::{Application, notify};
+pub use saying::{Application, LocalNotifications, notify};

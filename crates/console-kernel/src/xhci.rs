@@ -8,7 +8,6 @@
 //! event segment table base, which can trigger a DMA read immediately.
 
 mod legacy;
-mod pci;
 mod regs;
 mod ring;
 
@@ -18,14 +17,19 @@ use core::mem::offset_of;
 use core::ptr;
 
 use console_core_never::Never;
+use console_core_state_machine::portable::Effect;
 
+use console_kernel::amd_vi_tables::PhysicalPages;
 use console_kernel::usb_keyboard::{BootReport, Endpoint};
 
+use crate::pci::{self, Function, LocalConfiguration, Master, Scope};
 use crate::{acpi, amd_vi, ivrs};
 
-use self::pci::{Function, Master, Scope};
 use self::regs::*;
-use self::ring::{Mapping, Quadword, RING_LENGTH, Ring, Trb, read32, write32};
+use self::ring::{
+  LocalControllerMemory, Mapping, Quadword, RING_LENGTH, Ring, Trb, copy_buffer, cycle_count,
+  read32, write32,
+};
 
 const PAGE_BYTES: u64 = 4096;
 const BAR_BYTES: u64 = 0x4000;
@@ -156,11 +160,13 @@ impl Platform {
       Machine::Virtual => Self::Virtual,
       Machine::Physical => Self::Unavailable,
     };
-    let acpi_root = match root {
+    let mut hardware_description = match root {
       Some(value) => value,
       None => return Ok(fallback),
     };
-    let reported = acpi_root.ivrs().map_err(Error::Acpi);
+    let reported = acpi::input_output_virtualization_table()
+      .run(&mut hardware_description)
+      .map_err(Error::Acpi);
     let tables = reported?;
     let table = match tables {
       Some(table) => table,
@@ -187,7 +193,7 @@ impl Platform {
     }
   }
 
-  fn map(&mut self, pci: Function, pages: amd_vi::Pages) -> Result<Mapping, Error> {
+  fn map(&mut self, pci: Function, pages: PhysicalPages) -> Result<Mapping, Error> {
     let Ok(requester) = pci.requester();
     let cpu = pages.base;
     let bus = match self {
@@ -223,7 +229,49 @@ impl Platform {
   }
 }
 
-pub(super) fn open(
+pub(super) trait KeyboardController {
+  fn open(
+    &mut self,
+    root: Option<acpi::Root>,
+    machine: Machine,
+  ) -> Result<Option<Keyboard>, Error>;
+
+  fn close(&mut self, keyboard: Keyboard) -> Result<(), Error>;
+}
+
+pub(super) struct LocalKeyboardController;
+
+impl LocalKeyboardController {
+  pub(super) fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl KeyboardController for LocalKeyboardController {
+  fn open(
+    &mut self,
+    root: Option<acpi::Root>,
+    machine: Machine,
+  ) -> Result<Option<Keyboard>, Error> {
+    open_controller(root, machine)
+  }
+
+  fn close(&mut self, keyboard: Keyboard) -> Result<(), Error> {
+    keyboard.close_controller()
+  }
+}
+
+#[must_use]
+pub(super) fn open<Controller: KeyboardController>(
+  root: Option<acpi::Root>,
+  machine: Machine,
+) -> impl Effect<Option<Keyboard>, Error, Controller> {
+  move |controller: &mut Controller| controller.open(root, machine)
+}
+
+fn open_controller(
   root: Option<acpi::Root>,
   machine: Machine,
 ) -> Result<Option<Keyboard>, Error> {
@@ -233,7 +281,8 @@ pub(super) fn open(
     Platform::Virtual => Scope::Emulated,
     Platform::Unavailable => return Ok(None),
   };
-  let discovered = pci::controllers(scope).map_err(|_excess| Error::TooManyControllers);
+  let discovered =
+    LocalConfiguration::run(pci::controllers(scope)).map_err(|_excess| Error::TooManyControllers);
   let controllers = discovered?;
 
   let Ok(functions) = controllers.all();
@@ -305,21 +354,25 @@ struct Geometry {
 
 impl Geometry {
   fn probe(pci: Function) -> Result<Self, Error> {
-    let Ok(assigned) = pci.bar();
+    let Ok(assigned) = LocalConfiguration::run(pci.bar());
     let address = assigned.ok_or(Error::Registers)?;
-    let Ok(()) = pci.memory_space();
-    let Ok(header) = read32(address.saturating_add(CAP_CAPLENGTH));
+    let Ok(()) = LocalConfiguration::run(pci.memory_space());
+    let Ok(header) = LocalControllerMemory::run(read32(address.saturating_add(CAP_CAPLENGTH)));
     let [length, _, _, _] = header.to_le_bytes();
-    let Ok(topology) = read32(address.saturating_add(CAP_HCSPARAMS1));
+    let Ok(topology) = LocalControllerMemory::run(read32(address.saturating_add(CAP_HCSPARAMS1)));
     let [slots, _, _, ports] = topology.to_le_bytes();
-    let Ok(parameters) = read32(address.saturating_add(CAP_HCCPARAMS1));
-    let Ok(secondary) = read32(address.saturating_add(CAP_HCSPARAMS2));
+    let Ok(parameters) =
+      LocalControllerMemory::run(read32(address.saturating_add(CAP_HCCPARAMS1)));
+    let Ok(secondary) =
+      LocalControllerMemory::run(read32(address.saturating_add(CAP_HCSPARAMS2)));
     let count = (secondary.wrapping_shr(21) & 0x1f).wrapping_shl(5) | secondary.wrapping_shr(27);
     let scratch_count = u16::try_from(count).map_err(|_too_many| Error::Registers);
     let scratchpads = scratch_count?;
-    let Ok(doorbell_offset) = read32(address.saturating_add(CAP_DBOFF));
+    let Ok(doorbell_offset) =
+      LocalControllerMemory::run(read32(address.saturating_add(CAP_DBOFF)));
     let doorbells = u64::from(doorbell_offset & !3);
-    let Ok(runtime_offset) = read32(address.saturating_add(CAP_RTSOFF));
+    let Ok(runtime_offset) =
+      LocalControllerMemory::run(read32(address.saturating_add(CAP_RTSOFF)));
     let runtime = u64::from(runtime_offset & !0x1f);
     let interrupter = runtime.saturating_add(32);
     let registers_used = u64::from(length)
@@ -341,7 +394,8 @@ impl Geometry {
     }
 
     let operational = address.saturating_add(u64::from(length));
-    let Ok(page_sizes) = read32(operational.saturating_add(OP_PAGESIZE));
+    let Ok(page_sizes) =
+      LocalControllerMemory::run(read32(operational.saturating_add(OP_PAGESIZE)));
 
     match page_sizes & 1 {
       0 => return Err(Error::Registers),
@@ -380,15 +434,15 @@ impl Controller {
       base: properties.base,
       parameters: properties.parameters,
     };
-    let () = ownership.claim()?;
-    let Ok(()) = pci.bus_master(Master::Disabled);
+    let () = LocalControllerMemory::run(ownership.claim())?;
+    let Ok(()) = LocalConfiguration::run(pci.bus_master(Master::Disabled));
     let bytes =
       FIXED_DMA_BYTES.saturating_add(u64::from(properties.scratchpads).saturating_mul(4096));
     let memory = amd_vi::reserve(bytes).map_err(Error::Dma);
     let physical = memory?;
     let dma = platform.map(
       pci,
-      amd_vi::Pages {
+      PhysicalPages {
         base: physical,
         bytes,
       },
@@ -433,7 +487,7 @@ impl Controller {
     match controller.start() {
       Ok(()) => Ok(controller),
       Err(error) => {
-        let Ok(()) = pci.bus_master(Master::Disabled);
+        let Ok(()) = LocalConfiguration::run(pci.bus_master(Master::Disabled));
 
         Err(error)
       }
@@ -454,9 +508,9 @@ impl Controller {
       expected: USBSTS_HALTED,
     };
     wait("controller ready", &[ready])?;
-    let Ok(()) = write32(command, 0);
+    let Ok(()) = LocalControllerMemory::run(write32(command, 0));
     wait("controller halt", &[halted])?;
-    let Ok(()) = write32(command, USBCMD_RESET);
+    let Ok(()) = LocalControllerMemory::run(write32(command, USBCMD_RESET));
     let reset = Condition {
       register: command,
       mask: USBCMD_RESET,
@@ -464,27 +518,38 @@ impl Controller {
     };
     wait("controller reset", &[reset, ready])?;
 
-    let Ok(()) = write32(self.operational.saturating_add(OP_CONFIG), 1);
-    let Ok(()) = write32(self.operational.saturating_add(OP_DNCTRL), 0);
+    let Ok(()) =
+      LocalControllerMemory::run(write32(self.operational.saturating_add(OP_CONFIG), 1));
+    let Ok(()) =
+      LocalControllerMemory::run(write32(self.operational.saturating_add(OP_DNCTRL), 0));
     let Ok(contexts) = self.dma.at(Dma::CONTEXT_ADDRESSES);
-    let Ok(()) = Quadword(self.operational.saturating_add(OP_DCBAAP)).write(contexts.bus);
+    let Ok(()) = LocalControllerMemory::run(
+      Quadword(self.operational.saturating_add(OP_DCBAAP)).write(contexts.bus),
+    );
     let Ok(()) = self.prepare_scratchpads();
     let Ok(command_head) = self.commands.dequeue();
-    let Ok(()) = Quadword(self.operational.saturating_add(OP_CRCR))
-      .write(command_head | CRCR_RING_CYCLE_STATE);
+    let Ok(()) = LocalControllerMemory::run(
+      Quadword(self.operational.saturating_add(OP_CRCR))
+        .write(command_head | CRCR_RING_CYCLE_STATE),
+    );
     let Ok(segment) = self.dma.at(Dma::SEGMENTS);
     let Ok(event_head) = self.events.dequeue();
-    let Ok(()) = Quadword(segment.cpu).write(event_head);
-    let Ok(()) = write32(segment.cpu.saturating_add(8), RING_LENGTH);
-    let Ok(()) = write32(self.interrupter.saturating_add(IR_ERSTSZ), 1);
-    let Ok(()) = Quadword(self.interrupter.saturating_add(IR_ERDP)).write(event_head);
-    let Ok(()) = self.pci.bus_master(Master::Enabled);
-    let Ok(()) = Quadword(self.interrupter.saturating_add(IR_ERSTBA)).write(segment.bus);
-    let Ok(()) = write32(
+    let Ok(()) = LocalControllerMemory::run(Quadword(segment.cpu).write(event_head));
+    let Ok(()) = LocalControllerMemory::run(write32(segment.cpu.saturating_add(8), RING_LENGTH));
+    let Ok(()) =
+      LocalControllerMemory::run(write32(self.interrupter.saturating_add(IR_ERSTSZ), 1));
+    let Ok(()) = LocalControllerMemory::run(
+      Quadword(self.interrupter.saturating_add(IR_ERDP)).write(event_head),
+    );
+    let Ok(()) = LocalConfiguration::run(self.pci.bus_master(Master::Enabled));
+    let Ok(()) = LocalControllerMemory::run(
+      Quadword(self.interrupter.saturating_add(IR_ERSTBA)).write(segment.bus),
+    );
+    let Ok(()) = LocalControllerMemory::run(write32(
       self.interrupter.saturating_add(IR_IMAN),
       IMAN_INTERRUPT_PENDING,
-    );
-    let Ok(()) = write32(command, USBCMD_RUN);
+    ));
+    let Ok(()) = LocalControllerMemory::run(write32(command, USBCMD_RUN));
     let running = Condition {
       register: status,
       mask: USBSTS_HALTED,
@@ -509,21 +574,22 @@ impl Controller {
       let address = pages
         .bus
         .saturating_add(u64::from(index).saturating_mul(PAGE_BYTES));
-      let Ok(()) = Quadword(entry.cpu).write(address);
+      let Ok(()) = LocalControllerMemory::run(Quadword(entry.cpu).write(address));
     }
 
-    Quadword(contexts.cpu).write(addresses.bus)
+    LocalControllerMemory::run(Quadword(contexts.cpu).write(addresses.bus))
   }
 
   fn halt(&self) -> Result<(), Error> {
-    let Ok(()) = write32(self.operational.saturating_add(OP_USBCMD), 0);
+    let Ok(()) =
+      LocalControllerMemory::run(write32(self.operational.saturating_add(OP_USBCMD), 0));
     let halted = Condition {
       register: self.operational.saturating_add(OP_USBSTS),
       mask: USBSTS_HALTED,
       expected: USBSTS_HALTED,
     };
     let stopped = wait("USB DMA stop", &[halted]);
-    let Ok(()) = self.pci.bus_master(Master::Disabled);
+    let Ok(()) = LocalConfiguration::run(self.pci.bus_master(Master::Disabled));
 
     stopped
   }
@@ -533,28 +599,31 @@ impl Controller {
       .doorbells
       .saturating_add(u64::from(pipe.slot).saturating_mul(4));
 
-    write32(address, u32::from(pipe.endpoint))
+    LocalControllerMemory::run(write32(address, u32::from(pipe.endpoint)))
   }
 
   fn next_event(&mut self) -> Result<Option<Trb>, Error> {
-    let Ok(status) = read32(self.operational.saturating_add(OP_USBSTS));
+    let Ok(status) =
+      LocalControllerMemory::run(read32(self.operational.saturating_add(OP_USBSTS)));
 
     match status & (USBSTS_HOST_SYSTEM_ERROR | USBSTS_HOST_CONTROLLER_ERROR) {
       0 => {}
       _ => return Err(Error::Controller),
     }
 
-    let Ok(event) = self.events.pop();
+    let Ok(event) = LocalControllerMemory::run(self.events.pop());
 
     match event {
       Some(_) => {
         let Ok(head) = self.events.dequeue();
-        let Ok(()) = Quadword(self.interrupter.saturating_add(IR_ERDP))
-          .write(head | ERDP_EVENT_HANDLER_BUSY);
-        let Ok(()) = write32(
+        let Ok(()) = LocalControllerMemory::run(
+          Quadword(self.interrupter.saturating_add(IR_ERDP))
+            .write(head | ERDP_EVENT_HANDLER_BUSY),
+        );
+        let Ok(()) = LocalControllerMemory::run(write32(
           self.interrupter.saturating_add(IR_IMAN),
           IMAN_INTERRUPT_PENDING,
-        );
+        ));
       }
       None => {}
     }
@@ -571,16 +640,16 @@ impl Controller {
   ) -> Result<u8, Error> {
     let Ok(command) = trb_type_field(kind);
     let Ok(target) = trb_slot_field(slot);
-    let Ok([address]) = self.commands.append([Trb {
+    let Ok([address]) = LocalControllerMemory::run(self.commands.append([Trb {
       parameter: context,
       status: 0,
       control: command | target,
-    }]);
+    }]));
     let Ok(()) = self.ring_doorbell(Pipe {
       slot: 0,
       endpoint: 0,
     });
-    let Ok(started) = timestamp();
+    let Ok(started) = LocalControllerMemory::run(cycle_count());
 
     for _poll in 0..TIMEOUT_CYCLES {
       let next = self.next_event()?;
@@ -592,7 +661,7 @@ impl Controller {
         None => {}
       }
 
-      let Ok(now) = timestamp();
+      let Ok(now) = LocalControllerMemory::run(cycle_count());
 
       match ::core::primitive::bool::then_some(now.wrapping_sub(started) >= TIMEOUT_CYCLES, ()) {
         ::core::option::Option::Some(()) => break,
@@ -640,7 +709,7 @@ impl Controller {
           status: 0,
           control: status_stage | TRB_IOC | TRB_DIR_IN,
         };
-        let Ok([_, last]) = self.control.append([setup, status]);
+        let Ok([_, last]) = LocalControllerMemory::run(self.control.append([setup, status]));
 
         ControlTransfer {
           data: None,
@@ -661,7 +730,8 @@ impl Controller {
           status: 0,
           control: status_stage | TRB_IOC,
         };
-        let Ok([_, data_address, last]) = self.control.append([setup, data, status]);
+        let Ok([_, data_address, last]) =
+          LocalControllerMemory::run(self.control.append([setup, data, status]));
 
         ControlTransfer {
           data: Some(data_address),
@@ -673,7 +743,7 @@ impl Controller {
   }
 
   fn await_control(&mut self, pipe: Pipe, transfer: ControlTransfer) -> Result<u32, Error> {
-    let Ok(started) = timestamp();
+    let Ok(started) = LocalControllerMemory::run(cycle_count());
     let mut transferred = transfer.length;
 
     for _poll in 0..TIMEOUT_CYCLES {
@@ -687,7 +757,7 @@ impl Controller {
         ControlProgress::Complete => return Ok(transferred),
       }
 
-      let Ok(now) = timestamp();
+      let Ok(now) = LocalControllerMemory::run(cycle_count());
 
       match ::core::primitive::bool::then_some(now.wrapping_sub(started) >= TIMEOUT_CYCLES, ()) {
         ::core::option::Option::Some(()) => break,
@@ -745,7 +815,7 @@ impl Controller {
 
   fn reset_port(&self, port: u8) -> Result<Option<u8>, Error> {
     let Ok(reg) = self.port(port);
-    let Ok(before) = read32(reg);
+    let Ok(before) = LocalControllerMemory::run(read32(reg));
     let Ok(speed) = port_speed(before);
 
     match ::core::primitive::bool::then_some(before & PORTSC_CONNECTED != 0 && speed <= 3, ()) {
@@ -753,17 +823,17 @@ impl Controller {
       ::core::option::Option::None => return Ok(None),
     }
 
-    let Ok(()) = write32(
+    let Ok(()) = LocalControllerMemory::run(write32(
       reg,
       (before & !PORT_WRITE_ACTIONS) | PORTSC_POWER | PORTSC_RESET,
-    );
+    ));
     let reset = Condition {
       register: reg,
       mask: PORTSC_RESET,
       expected: 0,
     };
     wait("USB root port reset", &[reset])?;
-    let Ok(after) = read32(reg);
+    let Ok(after) = LocalControllerMemory::run(read32(reg));
     let Ok(reported_speed) = port_speed(after);
     let connected = PORTSC_CONNECTED | PORTSC_ENABLED;
 
@@ -785,7 +855,7 @@ impl Controller {
     self.control = control;
     let Ok(contexts) = self.dma.at(Dma::CONTEXT_ADDRESSES);
     let Ok(device_context) = contexts.at(u64::from(device.slot).saturating_mul(8));
-    let Ok(()) = Quadword(device_context.cpu).write(output.bus);
+    let Ok(()) = LocalControllerMemory::run(Quadword(device_context.cpu).write(output.bus));
     let Ok(()) = self.slot_context(
       device,
       SlotContext {
@@ -818,9 +888,10 @@ impl Controller {
       ::core::option::Option::Some(()) => Ok(()),
       ::core::option::Option::None => {
         let Ok(()) = clear_page(input.cpu);
-        let Ok(()) = write32(input.cpu.saturating_add(4), 1_u32.wrapping_shl(1));
+        let Ok(()) =
+          LocalControllerMemory::run(write32(input.cpu.saturating_add(4), 1_u32.wrapping_shl(1)));
         let at = input.cpu.saturating_add(endpoint_offset).saturating_add(4);
-        let Ok(()) = write32(at, u32::from(actual).wrapping_shl(16));
+        let Ok(()) = LocalControllerMemory::run(write32(at, u32::from(actual).wrapping_shl(16)));
         let _evaluated = self.command(
           "update control packet size",
           TRB_EVALUATE_CONTEXT,
@@ -916,7 +987,7 @@ impl Controller {
     }
 
     let Ok(buffer) = self.dma.at(Dma::BUFFER);
-    let Ok(()) = copy_buffer(buffer.cpu, dest);
+    let Ok(()) = LocalControllerMemory::run(copy_buffer(buffer.cpu, dest));
 
     Ok(())
   }
@@ -924,16 +995,17 @@ impl Controller {
   fn slot_context(&self, device: Device, context: SlotContext) -> Result<(), Never> {
     let Ok(input) = self.dma.at(Dma::INPUT_CONTEXT);
     let Ok(()) = clear_page(input.cpu);
-    let Ok(()) = write32(input.cpu.saturating_add(4), context.updates);
+    let Ok(()) =
+      LocalControllerMemory::run(write32(input.cpu.saturating_add(4), context.updates));
     let slot = input.cpu.saturating_add(self.context_size);
     let speed = u32::from(device.speed).wrapping_shl(20);
     let entries = u32::from(context.last_endpoint).wrapping_shl(27);
-    let Ok(()) = write32(slot, speed | entries);
+    let Ok(()) = LocalControllerMemory::run(write32(slot, speed | entries));
 
-    write32(
+    LocalControllerMemory::run(write32(
       slot.saturating_add(4),
       u32::from(device.port).wrapping_shl(16),
-    )
+    ))
   }
 
   fn endpoint_context(&self, endpoint: EndpointContext) -> Result<(), Never> {
@@ -944,14 +1016,16 @@ impl Controller {
       EndpointKind::Control => (EP_TYPE_CONTROL, 8),
       EndpointKind::InterruptIn => (EP_TYPE_INTERRUPT_IN, packet | packet.wrapping_shl(16)),
     };
-    let Ok(()) = write32(at, u32::from(endpoint.interval).wrapping_shl(16));
-    let Ok(()) = write32(
+    let Ok(()) =
+      LocalControllerMemory::run(write32(at, u32::from(endpoint.interval).wrapping_shl(16)));
+    let Ok(()) = LocalControllerMemory::run(write32(
       at.saturating_add(4),
       packet.wrapping_shl(16) | kind.wrapping_shl(3) | 3_u32.wrapping_shl(1),
-    );
-    let Ok(()) = Quadword(at.saturating_add(8)).write(endpoint.dequeue | 1);
+    ));
+    let Ok(()) =
+      LocalControllerMemory::run(Quadword(at.saturating_add(8)).write(endpoint.dequeue | 1));
 
-    write32(at.saturating_add(16), transfer)
+    LocalControllerMemory::run(write32(at.saturating_add(16), transfer))
   }
 }
 
@@ -1076,8 +1150,9 @@ impl Pipe {
 
 impl Drop for Controller {
   fn drop(&mut self) {
-    let Ok(()) = write32(self.operational.saturating_add(OP_USBCMD), 0);
-    let Ok(()) = self.pci.bus_master(Master::Disabled);
+    let Ok(()) =
+      LocalControllerMemory::run(write32(self.operational.saturating_add(OP_USBCMD), 0));
+    let Ok(()) = LocalConfiguration::run(self.pci.bus_master(Master::Disabled));
   }
 }
 
@@ -1094,7 +1169,14 @@ impl Keyboard {
     })
   }
 
-  pub(super) fn close(self) -> Result<(), Error> {
+  #[must_use]
+  pub(super) fn close<Controller: KeyboardController>(
+    self,
+  ) -> impl Effect<(), Error, Controller> {
+    move |controller: &mut Controller| controller.close(self)
+  }
+
+  fn close_controller(self) -> Result<(), Error> {
     let Self {
       controller,
       mut platform,
@@ -1107,11 +1189,11 @@ impl Keyboard {
   fn request(&mut self) -> Result<(), Never> {
     let Ok(buffer) = self.controller.dma.at(Dma::BUFFER);
     let Ok(normal) = trb_type_field(TRB_NORMAL);
-    let Ok([address]) = self.controller.reports.append([Trb {
+    let Ok([address]) = LocalControllerMemory::run(self.controller.reports.append([Trb {
       parameter: buffer.bus,
       status: BootReport::BYTES,
       control: normal | TRB_IOC | TRB_ISP,
-    }]);
+    }]));
     self.pending = address;
 
     self.controller.ring_doorbell(Pipe {
@@ -1120,9 +1202,14 @@ impl Keyboard {
     })
   }
 
-  pub(super) fn poll(&mut self) -> Result<Option<[u8; BootReport::LENGTH]>, Error> {
+  #[must_use]
+  pub(super) fn poll() -> impl Effect<Option<[u8; BootReport::LENGTH]>, Error, Self> {
+    Self::poll_report
+  }
+
+  fn poll_report(&mut self) -> Result<Option<[u8; BootReport::LENGTH]>, Error> {
     let Ok(port) = self.controller.port(self.device.port);
-    let Ok(state) = read32(port);
+    let Ok(state) = LocalControllerMemory::run(read32(port));
 
     match state & PORTSC_CONNECTED {
       0 => return Err(Error::Disconnected),
@@ -1159,7 +1246,7 @@ impl Keyboard {
         0 => {
           let mut report = [0; BootReport::LENGTH];
           let Ok(buffer) = self.controller.dma.at(Dma::BUFFER);
-          let Ok(()) = copy_buffer(buffer.cpu, &mut report);
+          let Ok(()) = LocalControllerMemory::run(copy_buffer(buffer.cpu, &mut report));
 
           Some(report)
         }
@@ -1218,7 +1305,7 @@ fn clear_page(address: u64) -> Result<(), Never> {
     reason = "copying a completed DMA report uses volatile reads from the controller's owned window"
   )
 )]
-fn copy_buffer(address: u64, dest: &mut [u8]) -> Result<(), Never> {
+fn copy_buffer_locally(address: u64, dest: &mut [u8]) -> Result<(), Never> {
   for (byte_address, out) in (address..).zip(dest) {
     let at = usize::from_le_bytes(byte_address.to_le_bytes());
     // SAFETY: completion was acquired from the event ring before this read.
@@ -1236,7 +1323,7 @@ fn copy_buffer(address: u64, dest: &mut [u8]) -> Result<(), Never> {
     reason = "the TSC instruction supplies a deadline on this boot CPU"
   )
 )]
-fn timestamp() -> Result<u64, Never> {
+fn timestamp_locally() -> Result<u64, Never> {
   // SAFETY: all polling runs on the boot CPU and the x86-64 target has a TSC.
   Ok(unsafe { _rdtsc() })
 }
@@ -1249,11 +1336,11 @@ struct Condition {
 }
 
 fn wait(stage: &'static str, conditions: &[Condition]) -> Result<(), Error> {
-  let Ok(started) = timestamp();
+  let Ok(started) = LocalControllerMemory::run(cycle_count());
 
   for _poll in 0..TIMEOUT_CYCLES {
     let ready = conditions.iter().all(|wanted| {
-      let Ok(value) = read32(wanted.register);
+      let Ok(value) = LocalControllerMemory::run(read32(wanted.register));
 
       value & wanted.mask == wanted.expected
     });
@@ -1263,7 +1350,7 @@ fn wait(stage: &'static str, conditions: &[Condition]) -> Result<(), Error> {
       ::core::option::Option::None => {}
     }
 
-    let Ok(now) = timestamp();
+    let Ok(now) = LocalControllerMemory::run(cycle_count());
 
     match ::core::primitive::bool::then_some(now.wrapping_sub(started) >= TIMEOUT_CYCLES, ()) {
       ::core::option::Option::Some(()) => break,

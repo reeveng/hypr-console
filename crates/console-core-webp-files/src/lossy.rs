@@ -31,6 +31,9 @@
 //! level has the frame's deltas added before it is held between 0 and 63, not
 //! after.
 
+#[cfg(not(any(feature = "std", test)))]
+use alloc::{boxed::Box, vec::Vec};
+
 use console_core_boolean_decoding::Booleans;
 use console_core_geometry::Size;
 use console_core_never::Never;

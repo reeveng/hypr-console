@@ -22,7 +22,7 @@
 
 use std::process::ExitCode;
 
-use console_actor::{Actor, BootError, Booted};
+use console_actor::{Actor, Booted};
 use console_core_arguments::{Command, read};
 use console_core_never::Never;
 use console_core_state_machine::Machine;
@@ -97,9 +97,9 @@ impl Card {
       actor,
       scope,
       effects: _,
-    } = match console_actor::boot::<M>(input) {
+    } = match console_actor::HostWorkers::run(console_actor::boot::<M, _>(input)) {
       Ok(booted) => booted,
-      Err(fault) => return Card::fallen(&fault),
+      Err(fault) => return Card::unavailable(&fault),
     };
 
     let Ok(card) = Card::new(move || {
@@ -108,10 +108,12 @@ impl Card {
       pages_2
     });
 
-    card.shutting(Box::new(move || scope.close()))
+    card.shutting(Box::new(move || {
+      console_actor::HostWorkers::run(scope.close())
+    }))
   }
 
-  fn fallen(fault: &BootError) -> Result<Self, Never> {
+  pub fn unavailable(fault: &impl std::fmt::Display) -> Result<Self, Never> {
     let said = fault.to_string();
 
     Card::new(move || {
@@ -199,7 +201,7 @@ pub fn opened(asked: &[String], panel: Panel) -> Result<ExitCode, Never> {
     crate::picker::Alone::Yes => {}
   }
 
-  let Ok(drawn) = crate::handoff::stood_in(panel.who, asked);
+  let Ok(drawn) = crate::handoff::LocalHandoff::run(crate::handoff::stood_in(panel.who, asked));
 
   match drawn {
     crate::handoff::DrawnBy::ByTheHost => {}

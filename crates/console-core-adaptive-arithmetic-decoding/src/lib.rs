@@ -34,9 +34,9 @@ pub enum Exhaustion {
 
 impl From<bool> for Exhaustion {
   fn from(overrun: bool) -> Self {
-    match bool::then_some(overrun, ()) {
-      Some(()) => Self::Overrun,
-      None => Self::WithinAllowance,
+    match overrun {
+      true => Self::Overrun,
+      false => Self::WithinAllowance,
     }
   }
 }
@@ -48,9 +48,9 @@ enum Refill {
 
 impl From<bool> for Refill {
   fn from(required: bool) -> Self {
-    match bool::then_some(required, ()) {
-      Some(()) => Self::Required,
-      None => Self::Buffered,
+    match required {
+      true => Self::Required,
+      false => Self::Buffered,
     }
   }
 }
@@ -63,9 +63,9 @@ enum DecisionSymbol {
 
 impl From<bool> for DecisionSymbol {
   fn from(is_lps: bool) -> Self {
-    match bool::then_some(is_lps, ()) {
-      Some(()) => Self::LeastProbable,
-      None => Self::MostProbable,
+    match is_lps {
+      true => Self::LeastProbable,
+      false => Self::MostProbable,
     }
   }
 }
@@ -86,9 +86,9 @@ enum Termination {
 
 impl From<bool> for Termination {
   fn from(end: bool) -> Self {
-    match bool::then_some(end, ()) {
-      Some(()) => Self::End,
-      None => Self::Continue,
+    match end {
+      true => Self::End,
+      false => Self::Continue,
     }
   }
 }

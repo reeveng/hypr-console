@@ -18,12 +18,16 @@
 //! and is looking at the bar to see whether it worked. So what is watched is
 //! all three together, and [`Standing`] is the three of them as one answer.
 
-use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use console_defaults::LocalDefaults;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
-use console_core_external_programs::Program;
 use console_core_never::Never;
+use console_core_time::wall_time;
 use console_default_applications::clock::{self, Clock};
+use console_operating_system_linux::Effect;
+use console_operating_system_linux::calendar::{self, LinuxClock};
 
 const ZONE: &str = "/etc/localtime";
 
@@ -36,35 +40,58 @@ pub struct Standing {
   told: Duration,
 }
 
-fn since(when: SystemTime) -> Result<Duration, Never> {
-  Ok(match when.duration_since(UNIX_EPOCH) {
-    Ok(since) => since,
-    Err(_a_machine_that_thinks_it_is_before_1970) => Duration::ZERO,
-  })
+pub trait ClockServices {
+  fn elapsed(&mut self) -> Result<Duration, Never>;
+
+  fn changed(&mut self, at: &Path) -> Result<Duration, Never>;
+
+  fn settings_path(&mut self) -> Result<Option<PathBuf>, Never>;
+
+  fn clock_format(&mut self) -> Result<Clock, Never>;
+
+  fn formatted(&mut self, shape: &str) -> io::Result<String>;
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit039_no_reading_the_clock",
-  allow(
-    explicit039_no_reading_the_clock,
-    reason = "what time it is, which is what this draws: the reading is the answer rather than a decision taken from one, and an instant handed in would be the caller answering the question this exists to ask"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit077_no_ambient_randomness",
-  allow(
-    explicit077_no_ambient_randomness,
-    reason = "what time it is, which is what this draws: the reading is the answer rather than a decision taken from one"
-  )
-)]
-fn minute() -> Result<u64, Never> {
-  let Ok(since) = since(SystemTime::now());
+pub struct LocalClock;
 
-  Ok(since.as_secs().saturating_div(MINUTE))
+impl LocalClock {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
+}
+
+impl ClockServices for LocalClock {
+  fn elapsed(&mut self) -> Result<Duration, Never> {
+    let Ok(sample) = wall_time().run(&mut &LinuxClock);
+    sample.since_epoch_or_zero()
+  }
+
+  fn changed(&mut self, at: &Path) -> Result<Duration, Never> {
+    changed(at)
+  }
+
+  fn settings_path(&mut self) -> Result<Option<PathBuf>, Never> {
+    LocalDefaults::run(console_defaults::where_())
+  }
+
+  fn clock_format(&mut self) -> Result<Clock, Never> {
+    clock::LocalDefaults::run(clock::clock())
+  }
+
+  fn formatted(&mut self, shape: &str) -> io::Result<String> {
+    calendar::formatted(shape).run(&mut calendar::Local)
+  }
+}
+
+fn since(when: SystemTime) -> Result<Duration, Never> {
+  let Ok(sample) = calendar::from_system_time(when);
+  sample.since_epoch_or_zero()
 }
 
 fn changed(at: &Path) -> Result<Duration, Never> {
-  let held = match std::fs::metadata(at) {
+  let held = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata(at),
+  ) {
     Ok(held) => held,
     Err(_nothing_there_yet_to_have_changed) => return Ok(Duration::ZERO),
   };
@@ -77,71 +104,60 @@ fn changed(at: &Path) -> Result<Duration, Never> {
   since(when)
 }
 
-fn settings_changed() -> Result<Duration, Never> {
-  let Ok(at) = console_defaults::where_();
+#[must_use]
+pub fn current<Dependency: ClockServices>() -> impl Effect<Standing, Never, Dependency> {
+  |services: &mut Dependency| {
+    let Ok(since) = services.elapsed();
+    let minute = since.as_secs().saturating_div(MINUTE);
+    let Ok(zone) = services.changed(Path::new(ZONE));
+    let Ok(at) = services.settings_path();
+    let Ok(told) = match at {
+      Some(at_2) => services.changed(&at_2),
+      None => Ok(Duration::ZERO),
+    };
 
-  match at {
-    Some(at_2) => changed(&at_2),
-    None => Ok(Duration::ZERO),
+    Ok(Standing { minute, zone, told })
   }
 }
 
-pub fn current() -> Result<Standing, Never> {
-  let Ok(minute) = minute();
-  let Ok(zone) = changed(Path::new(ZONE));
-  let Ok(told) = settings_changed();
+#[must_use]
+pub fn until_the_minute_turns<Dependency: ClockServices>()
+-> impl Effect<Duration, Never, Dependency> {
+  |services: &mut Dependency| {
+    let Ok(since) = services.elapsed();
+    let seconds = since.as_secs();
+    let into = seconds.saturating_sub(seconds.saturating_div(MINUTE).saturating_mul(MINUTE));
 
-  Ok(Standing { minute, zone, told })
+    Ok(Duration::from_secs(MINUTE.saturating_sub(into)))
+  }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit039_no_reading_the_clock",
-  allow(
-    explicit039_no_reading_the_clock,
-    reason = "what time it is, which is what this draws: the reading is the answer rather than a decision taken from one, and an instant handed in would be the caller answering the question this exists to ask"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit077_no_ambient_randomness",
-  allow(
-    explicit077_no_ambient_randomness,
-    reason = "what time it is, which is what this draws: the reading is the answer rather than a decision taken from one"
-  )
-)]
-pub fn until_the_minute_turns() -> Result<Duration, Never> {
-  let Ok(since) = since(SystemTime::now());
-  let seconds = since.as_secs();
-  let into = seconds.saturating_sub(seconds.saturating_div(MINUTE).saturating_mul(MINUTE));
-
-  Ok(Duration::from_secs(MINUTE.saturating_sub(into)))
+#[must_use]
+pub fn format_time<Dependency: ClockServices>(
+  clock: Clock,
+) -> impl Effect<String, Never, Dependency> {
+  move |services: &mut Dependency| formatted(clock, services)
 }
 
-pub fn format_time(clock: Clock) -> Result<String, Never> {
+fn formatted(clock: Clock, services: &mut impl ClockServices) -> Result<String, Never> {
   let Ok(shape) = clock.shape();
 
-  let Ok(mut command) = Program::Date.command();
-
-  let output = match command.arg(format!("+{shape}")).output() {
-    Ok(output) => output,
+  Ok(match services.formatted(&shape) {
+    Ok(reading) => reading.trim().to_owned(),
     Err(fault) => {
       console_core_logging::warn!("could not read the current time: {fault}");
-      return Ok(String::new());
-    }
-  };
-
-  Ok(match std::str::from_utf8(&output.stdout) {
-    Ok(text) => text.trim().to_owned(),
-    Err(fault) => {
-      console_core_logging::warn!("date returned a time format that is not UTF-8: {fault}");
       String::new()
     }
   })
 }
 
-pub fn now() -> Result<String, Never> {
-  let Ok(clock) = clock::clock();
+#[must_use]
+pub fn now<Dependency: ClockServices>() -> impl Effect<String, Never, Dependency> {
+  |services: &mut Dependency| {
+    let Ok(clock) = services.clock_format();
 
-  format_time(clock)
+    format_time(clock).run(services)
+  }
 }
 
 pub fn time_only(reading: &str) -> Result<&str, Never> {
@@ -154,7 +170,7 @@ mod tests {
 
   #[test]
   fn the_wait_for_the_minute_is_never_nothing_and_never_more_than_a_minute() {
-    let Ok(until) = until_the_minute_turns();
+    let Ok(until) = LocalClock::run(until_the_minute_turns());
 
     assert!(
       until > Duration::ZERO,
@@ -165,8 +181,8 @@ mod tests {
 
   #[test]
   fn the_clock_is_the_minute_the_zone_and_the_shape_someone_chose() {
-    let Ok(one) = current();
-    let Ok(again) = current();
+    let Ok(one) = LocalClock::run(current());
+    let Ok(again) = LocalClock::run(current());
 
     assert_eq!(one, again, "two readings a moment apart disagreed");
   }

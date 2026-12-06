@@ -1,8 +1,8 @@
 //! Open a path or URL with the desktop's default application.
 
-use std::os::unix::process::CommandExt;
 use std::process::ExitCode;
 
+use console_core_external_programs::{Effect, replace_process};
 use console_default_applications::opening;
 
 fn main() -> ExitCode {
@@ -11,7 +11,7 @@ fn main() -> ExitCode {
   match targets.as_slice() {
     [target] => {
       let Ok(mut command) = opening::command(target);
-      let fault = command.exec();
+      let Err(fault) = replace_process().run(&mut command);
 
       eprintln!("console-open: {fault}");
     }

@@ -81,7 +81,7 @@ fn build_sub_band(
   storage: &mut DecompositionStorage<'_>,
   coefficient_cursor: &mut u64,
 ) -> Result<u64> {
-  let Ok(rect) = resolution.sub_band_rect(sub_band_type);
+  let rect = resolution.sub_band_rect(sub_band_type)?;
   let Ok(width) = rect.width();
   let Ok(height) = rect.height();
   let length = u64::from(width).wrapping_mul(u64::from(height));
@@ -136,9 +136,9 @@ fn build_precincts(
     });
 
     let Ok(width) = sub_band_rect.width();
-    let code_blocks_x = match ::core::primitive::bool::then_some(width == 0, ()) {
-      ::core::option::Option::Some(()) => 0,
-      ::core::option::Option::None => {
+    let code_blocks_x = match width {
+      0 => 0,
+      _ => {
         let Ok(code_block_area_width) = code_block_area.width();
 
         code_block_area_width.wrapping_div(block_width)
@@ -146,9 +146,9 @@ fn build_precincts(
     };
 
     let Ok(height) = sub_band_rect.height();
-    let code_blocks_y = match ::core::primitive::bool::then_some(height == 0, ()) {
-      ::core::option::Option::Some(()) => 0,
-      ::core::option::Option::None => {
+    let code_blocks_y = match height {
+      0 => 0,
+      _ => {
         let Ok(code_block_area_height) = code_block_area.height();
 
         code_block_area_height.wrapping_div(block_height)

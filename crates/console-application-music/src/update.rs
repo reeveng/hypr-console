@@ -188,9 +188,9 @@ fn decide(
     },
 
     MusicEvent::Back => {
-      match ::core::primitive::bool::then_some(state.typed.trim().is_empty(), ()) {
-        ::core::option::Option::Some(()) => Transition::without_effects(state.clone()),
-        ::core::option::Option::None => Transition::new(
+      match state.typed.trim().as_bytes() {
+        [] => Transition::without_effects(state.clone()),
+        [_, ..] => Transition::new(
           Standing {
             typed: String::new(),
             ..state.clone()
@@ -300,9 +300,9 @@ fn decide(
 
 pub fn closes(state: &Standing) -> Result<Closes, Never> {
   Ok(
-    match ::core::primitive::bool::then_some(state.typed.trim().is_empty(), ()) {
-      ::core::option::Option::Some(()) => Closes::Yes,
-      ::core::option::Option::None => Closes::No,
+    match state.typed.trim().as_bytes() {
+      [] => Closes::Yes,
+      [_, ..] => Closes::No,
     },
   )
 }

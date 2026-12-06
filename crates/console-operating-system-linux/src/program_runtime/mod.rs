@@ -57,29 +57,31 @@ pub mod commands;
 pub mod compute;
 mod executables;
 mod jobs;
+mod reaper;
 
 pub use console_concurrency::{Cores, for_each};
 
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
-use std::time::{Instant, SystemTime};
+use std::time::Instant;
 
 use commands::Timing;
+use console_concurrency::{HostWorkers, Worker, Workers};
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Unwritten;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use console_core_state_machine::{EffectDependencies, Machine};
+use console_core_time::{MonotonicClock, UnixTime, WallClock, monotonic_time, wall_time};
 use console_program_contract::{
   Answer, Choice, Command, Effect, Elapsed, Event, Exit, ExitStatus, FileWrite, Notification,
   Prompt, Subscription, Task, Timer, WriteAnswer, WriteFailure, WriteStage,
 };
-use console_program_lifetime::threads;
 use console_program_runtime::commands::{Launch, Streams};
-use console_program_runtime::{
-  Completed, ExecutionError, Invocation, Limit, Platform, Wake, provide,
-};
+use console_program_runtime::{Completed, ExecutionError, Invocation, Limit, Platform, Wake};
+use console_waiting::clock::SystemMonotonicClock;
 
 use crate::events::subscription::{self, Received, Subscriptions};
 use jobs::Tasks;
@@ -89,34 +91,39 @@ pub struct Clock {
 }
 
 pub struct Time {
-  pub wall: SystemTime,
+  pub wall: UnixTime,
   pub monotonic: Instant,
   pub elapsed: Elapsed,
 }
 
-impl Clock {
-  #[cfg_attr(
-    dylint_lib = "explicit039_no_reading_the_clock",
-    allow(
-      explicit039_no_reading_the_clock,
-      reason = "the platform samples both clocks for interpreters; decisions take the sample as an input"
-    )
-  )]
-  #[cfg_attr(
-    all(dylint_lib = "explicit077_no_ambient_randomness", not(test)),
-    expect(
-      explicit077_no_ambient_randomness,
-      reason = "the Linux platform samples wall time once and hands the result to the interpreter as an input"
-    )
-  )]
-  pub fn sample(&self) -> Result<Time, Never> {
-    let monotonic = Instant::now();
+impl MonotonicClock for Clock {
+  type Instant = Instant;
 
-    Ok(Time {
-      wall: SystemTime::now(),
-      monotonic,
-      elapsed: monotonic.saturating_duration_since(self.began),
-    })
+  fn now(&self) -> Result<Instant, Never> {
+    console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock)
+  }
+}
+
+impl Clock {
+  fn started() -> Result<Self, Never> {
+    let Ok(began) = console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock);
+    Ok(Self { began })
+  }
+
+  #[must_use]
+  pub fn sample<'clock, Dependency: WallClock>(
+    &self,
+  ) -> impl crate::Effect<Time, Never, &'clock Dependency> {
+    move |clock: &mut &'clock Dependency| {
+      let Ok(monotonic) = console_core_time::Effect::run(monotonic_time(), &mut &*self);
+      let Ok(wall) = console_core_time::Effect::run(wall_time(), clock);
+
+      Ok(Time {
+        wall,
+        monotonic,
+        elapsed: monotonic.saturating_duration_since(self.began),
+      })
+    }
   }
 }
 
@@ -211,18 +218,38 @@ struct Linux<'a, C: Interpreter> {
   clock: Clock,
 }
 
-pub fn run<M, C>(called: &str, input: &M::Input, interpreter: &mut C) -> Result<ExitCode, Never>
+#[must_use]
+pub fn run<Subject, Context>(
+  called: &str,
+  input: &Subject::Input,
+) -> impl crate::Effect<ExitCode, Never, Context>
 where
-  M: Machine<Request = Event<C::Event>, Effect = Effect<C::Effect>>,
-  C: Interpreter<Event: Send + 'static>,
+  Subject: Machine<Request = Event<Context::Event>, Effect = Effect<Context::Effect>>,
+  Context: Interpreter<Event: Send + 'static>,
 {
-  match execute::<M, C>(called, input, interpreter) {
-    Ok(completed) => ended(called, completed.exit),
-    Err(error) => ended(called, Exit::Failure(error.to_string())),
+  move |interpreter: &mut Context| {
+    let program = execute::<Subject, Context>(called, input);
+
+    match console_program_runtime::Effect::run(program, interpreter) {
+      Ok(completed) => ended(called, completed.exit),
+      Err(error) => ended(called, Exit::Failure(error.to_string())),
+    }
   }
 }
 
-pub fn execute<M, C>(
+#[must_use]
+pub fn execute<Subject, Context>(
+  called: &str,
+  input: &Subject::Input,
+) -> impl crate::Effect<Completed<Subject::State>, ExecutionError<Context::Error>, Context>
+where
+  Subject: Machine<Request = Event<Context::Event>, Effect = Effect<Context::Effect>>,
+  Context: Interpreter<Event: Send + 'static>,
+{
+  move |interpreter: &mut Context| drive::<Subject, Context>(called, input, interpreter)
+}
+
+fn drive<M, C>(
   called: &str,
   input: &M::Input,
   interpreter: &mut C,
@@ -231,24 +258,18 @@ where
   M: Machine<Request = Event<C::Event>, Effect = Effect<C::Effect>>,
   C: Interpreter<Event: Send + 'static>,
 {
-  let Ok(subscriber) = subscription::connect(&[]);
+  let Ok(subscriber) = subscription::LocalSubscriptions::run(subscription::connect(&[]));
   let Ok((subscriptions, pool)) = subscriber.split();
   let Ok(room) = index(ARRIVING);
   let (telling, arrived) = sync_channel::<Arrived<C::Event>>(room);
-  let carrying = telling.clone();
+  let forwarder = HostWorkers::run(forwarding(pool, telling.clone())).map_err(|fault| {
+    ExecutionError::ServiceStart {
+      service: "program event forwarding",
+      detail: fault.to_string(),
+    }
+  })?;
 
-  let Ok(()) = threads::let_go(std::thread::spawn(move || {
-    let Ok(()) = forward_pool(pool, carrying);
-  }));
-
-  #[cfg_attr(
-    dylint_lib = "explicit039_no_reading_the_clock",
-    allow(
-      explicit039_no_reading_the_clock,
-      reason = "the Linux platform owns the monotonic clock handed to the common execution loop"
-    )
-  )]
-  let began = Instant::now();
+  let Ok(clock) = Clock::started();
   let Ok(commands) = commands::Linux::new(Timing::Inherited);
   let mut platform = Linux {
     called,
@@ -259,12 +280,34 @@ where
     jobs: Tasks::default(),
     commands,
     listening: Subscribed::No,
-    clock: Clock { began },
+    clock,
   };
 
-  let Ok(program) = provide::<M, _>(input, &mut platform, Limit::Unbounded);
+  let program = console_program_runtime::execute::<M, _>(input, Limit::Unbounded);
 
-  program.run()
+  let result = console_program_runtime::Effect::run(program, &mut platform);
+  drop(platform);
+
+  match HostWorkers.join(forwarder) {
+    Ok(()) => {}
+    Err(console_concurrency::Failed) => {
+      console_core_logging::warn!("the program event forwarding worker failed before it could be joined");
+    }
+  }
+
+  result
+}
+
+#[must_use]
+fn forwarding<E: Send + 'static, Dependency: Workers>(
+  pool: Receiver<Received>,
+  carrying: SyncSender<Arrived<E>>,
+) -> impl crate::Effect<Worker, Dependency::StartError, Dependency> {
+  move |workers: &mut Dependency| {
+    workers.start("program event forwarding".to_string(), move || {
+      let Ok(()) = forward_pool(pool, carrying);
+    })
+  }
 }
 
 #[cfg_attr(
@@ -290,7 +333,8 @@ fn forward_pool<E>(
 
 impl<C: Interpreter> console_program_runtime::Clock for Linux<'_, C> {
   fn elapsed(&self) -> Result<Elapsed, Never> {
-    Ok(self.clock.began.elapsed())
+    let Ok(now) = console_core_time::Effect::run(monotonic_time(), &mut &self.clock);
+    Ok(now.saturating_duration_since(self.clock.began))
   }
 }
 
@@ -408,15 +452,16 @@ impl<C: Interpreter<Event: Send + 'static>> Platform for Linux<'_, C> {
         vec![Event::Chosen(choice)]
       }
       Effect::Spawn(command) => {
-        match console_program_runtime::commands::spawn(
-          &mut self.commands,
+        let spawn = console_program_runtime::commands::spawn(
           command,
           Streams {
             stdout: console_program_runtime::commands::Stream::Discard,
             stderr: console_program_runtime::commands::Stream::Inherit,
           },
           Launch::Application,
-        ) {
+        );
+
+        match console_program_runtime::Effect::run(spawn, &mut self.commands) {
           Ok(()) => {}
           Err(fault) => eprintln!("{}: nothing started: {fault}", self.called),
         }
@@ -492,24 +537,24 @@ fn run_command(
   command: &Command,
   streams: Streams,
 ) -> Result<Answer, Never> {
-  Ok(
-    match console_program_runtime::commands::run(platform, command, streams) {
-      Ok(answer) => answer,
-      Err(fault) => {
-        let Ok(name) = command.program.name();
+  let run = console_program_runtime::commands::run(command, streams);
 
-        eprintln!("{called}: {name} did not run: {fault}");
+  Ok(match console_program_runtime::Effect::run(run, platform) {
+    Ok(answer) => answer,
+    Err(fault) => {
+      let Ok(name) = command.program.name();
 
-        Answer {
-          job: None,
-          command: command.clone(),
-          output: String::new(),
-          error_output: fault.to_string(),
-          status: ExitStatus::Failure(None),
-        }
+      eprintln!("{called}: {name} did not run: {fault}");
+
+      Answer {
+        job: None,
+        command: command.clone(),
+        output: String::new(),
+        error_output: fault.to_string(),
+        status: ExitStatus::Failure(None),
       }
-    },
-  )
+    }
+  })
 }
 
 #[cfg_attr(
@@ -534,6 +579,13 @@ fn chose(prompt: &Prompt) -> Result<Choice, Never> {
   let mut said = String::new();
   let terminal = std::io::stdin();
 
+  #[cfg_attr(
+    dylint_lib = "explicit057_no_unbounded_wait",
+    expect(
+      explicit057_no_unbounded_wait,
+      reason = "the interactive prompt waits for the user's line; a timeout must not be reported as a choice, because callers can start recording on any choice"
+    )
+  )]
   match terminal.read_line(&mut said) {
     Ok(0) => Ok(prompt.default),
     Err(_the_terminal_failed) => Ok(prompt.default),
@@ -550,24 +602,28 @@ fn parse_choice(said: &str, default: Choice) -> Result<Choice, Never> {
 }
 
 fn wrote(called: &str, write: &FileWrite) -> Result<WriteAnswer, Never> {
-  let result =
-    console_core_atomic_writes::whole(&write.path, write.contents.as_ref()).map_err(|fault| {
-      let stage = match &fault {
-        Unwritten::Making(_, _) => WriteStage::Create,
-        Unwritten::Filling(_, _) => WriteStage::Fill,
-        Unwritten::Settling(_, _) => WriteStage::SyncFile,
-        Unwritten::Moving(_, _) => WriteStage::Replace,
-        Unwritten::Keeping(_, _) => WriteStage::PreserveMetadata,
-        Unwritten::Naming(_, _) => WriteStage::SyncDirectory,
-        Unwritten::Cleaning(_, _, _) => WriteStage::Cleanup,
-      };
-      eprintln!("{called}: {}: {fault}", write.path.display());
+  let path: &std::path::Path = write.path.as_ref();
+  let result = LocalFiles::run(console_core_atomic_writes::whole(
+    path,
+    write.contents.as_ref(),
+  ))
+  .map_err(|fault| {
+    let stage = match &fault {
+      Unwritten::Making(_, _) => WriteStage::Create,
+      Unwritten::Filling(_, _) => WriteStage::Fill,
+      Unwritten::Settling(_, _) => WriteStage::SyncFile,
+      Unwritten::Moving(_, _) => WriteStage::Replace,
+      Unwritten::Keeping(_, _) => WriteStage::PreserveMetadata,
+      Unwritten::Naming(_, _) => WriteStage::SyncDirectory,
+      Unwritten::Cleaning(_, _, _) => WriteStage::Cleanup,
+    };
+    eprintln!("{called}: {}: {fault}", path.display());
 
-      WriteFailure {
-        stage,
-        detail: fault.to_string(),
-      }
-    });
+    WriteFailure {
+      stage,
+      detail: fault.to_string(),
+    }
+  });
 
   Ok(WriteAnswer {
     path: write.path.clone(),
@@ -583,7 +639,8 @@ fn notify(
   let Ok(command) = crate::notification::Options::default()
     .effect(&notification.summary, notification.body.as_deref());
   let previous = std::mem::replace(&mut platform.timing, Timing::Background);
-  let delivered = console_program_runtime::commands::run(platform, &command, Streams::INHERIT);
+  let run = console_program_runtime::commands::run(&command, Streams::INHERIT);
+  let delivered = console_program_runtime::Effect::run(run, platform);
   platform.timing = previous;
 
   match delivered {
@@ -600,29 +657,43 @@ fn notify(
 mod write_tests {
   use super::*;
   use console_core_bytes::Bytes;
+  use console_program_contract::FilePath;
+  use std::ffi::OsStr;
+  use std::os::unix::ffi::OsStrExt;
 
   #[test]
   fn a_write_reply_reports_the_target_and_the_stage_that_failed()
   -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::fresh("linux-write-reply")?;
-    let path = folder.join("report");
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("linux-write-reply"),
+    )?;
+    #[cfg_attr(
+      dylint_lib = "explicit086_no_climbing_join",
+      expect(
+        explicit086_no_climbing_join,
+        reason = "this fixed test filename contains a non-UTF-8 byte but no slash or parent component"
+      )
+    )]
+    let path = folder.join(OsStr::from_bytes(b"report-\xff"));
     let binary = [0x00, 0x80, 0xff];
     let Ok(payload) = Bytes::copy_from_slice(&binary);
     let answer = wrote(
       "test",
       &FileWrite {
-        path: path.clone(),
+        path: FilePath::from(path.clone()),
         contents: payload,
       },
     )?;
     assert_eq!(
       answer,
       WriteAnswer {
-        path: path.clone(),
+        path: FilePath::from(path.clone()),
         result: Ok(())
       }
     );
-    let contents = std::fs::read(&path)?;
+    let contents = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(&path),
+    )?;
 
     assert_eq!(contents, binary);
 
@@ -630,11 +701,14 @@ mod write_tests {
     let failed = wrote(
       "test",
       &FileWrite {
-        path: missing.clone(),
+        path: FilePath::from(missing.clone()),
         contents: Bytes::from("unsaved".to_string()),
       },
     )?;
-    assert_eq!(failed.path, missing);
+    assert_eq!(
+      failed.path,
+      console_program_contract::FilePath::from(missing)
+    );
     assert!(matches!(
       failed.result,
       Err(WriteFailure {

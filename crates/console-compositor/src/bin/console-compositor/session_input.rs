@@ -1,9 +1,11 @@
+use console_core_atomic_writes::LocalFiles;
 use std::io;
 use std::path::Path;
 
 use console_concurrency::for_each;
 use console_core_never::Never;
 use console_core_places::Base;
+use console_core_places::LocalPlaces;
 use console_input_alphabets::wearing;
 
 #[derive(Clone, Copy)]
@@ -41,7 +43,7 @@ impl Preference {
       )
     )]
     let path = folder.join(name);
-    let bytes = match console_core_atomic_writes::read_prefix(&path, 16) {
+    let bytes = match LocalFiles::run(console_core_atomic_writes::read_prefix(&path, 16)) {
       Ok(bytes) => bytes,
       Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
         Some(()) => return Ok(None),
@@ -75,10 +77,10 @@ impl Preference {
 }
 
 pub(super) fn script() -> Result<String, Never> {
-  let Ok(account) = console_core_places::home();
-  let Ok(configuration) = Base::Configuration.ours();
+  let Ok(account) = LocalPlaces::run(console_core_places::home());
+  let Ok(configuration) = LocalPlaces::run(Base::Configuration.ours());
   let selected = account.as_deref().and_then(|directory| {
-    let Ok(saved) = wearing::physical_layout(directory);
+    let Ok(saved) = LocalFiles::run(wearing::physical_layout(directory));
     saved.filter(|name| !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_lowercase()))
   });
   let layout = match selected.as_deref() {
@@ -101,7 +103,10 @@ pub(super) fn script() -> Result<String, Never> {
 }
 
 fn read_preferences(directory: &Path) -> Result<Vec<String>, Never> {
-  let Ok(cores) = console_operating_system_linux::cpu::cores();
+  let Ok(cores) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::cpu::cores(),
+    &mut console_operating_system_linux::cpu::LocalTopology,
+  );
   let results = match for_each(cores, &PREFERENCES, |preference| preference.read(directory)) {
     Ok(results) => results,
     Err(fault) => {

@@ -23,9 +23,9 @@ pub struct Found {
 
 impl Found {
   pub fn aside(&self) -> Result<String, Never> {
-    match ::core::primitive::bool::then_some(self.within.as_os_str().is_empty(), ()) {
-      ::core::option::Option::Some(()) => listing::aside(&self.thing),
-      ::core::option::Option::None => Ok(self.within.display().to_string()),
+    match self.within.as_os_str().len() {
+      0 => listing::aside(&self.thing),
+      1.. => Ok(self.within.display().to_string()),
     }
   }
 
@@ -80,9 +80,9 @@ pub fn under(
   word: &str,
   read: &dyn Fn(&Path) -> Result<Vec<Entry>, Never>,
 ) -> Result<Vec<Found>, Never> {
-  match ::core::primitive::bool::then_some(word.trim().is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Ok(Vec::new()),
-    ::core::option::Option::None => {}
+  match word.trim().as_bytes() {
+    [] => return Ok(Vec::new()),
+    [_, ..] => {}
   }
 
   let looking = Looking {
@@ -147,9 +147,9 @@ impl Looking<'_> {
     Ok(match walked_4 {
       ControlFlow::Break(walked_5) => Step::Halt(walked_5.found),
       ControlFlow::Continue(walked_6) => {
-        match ::core::primitive::bool::then_some(walked_6.deeper.is_empty(), ()) {
-          ::core::option::Option::Some(()) => Step::Halt(walked_6.found),
-          ::core::option::Option::None => Step::Again(walked_6),
+        match walked_6.deeper.len() {
+          0 => Step::Halt(walked_6.found),
+          1.. => Step::Again(walked_6),
         }
       }
     })
@@ -353,9 +353,9 @@ mod tests {
       let Ok(file) = Entry::file("notes.txt", 1);
 
       Ok(
-        match ::core::primitive::bool::then_some(at.as_os_str().len() < 4000, ()) {
-          ::core::option::Option::Some(()) => vec![folder, file],
-          ::core::option::Option::None => Vec::new(),
+        match at.as_os_str().len().cmp(&4000) {
+          ::core::cmp::Ordering::Less => vec![folder, file],
+          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => Vec::new(),
         },
       )
     };

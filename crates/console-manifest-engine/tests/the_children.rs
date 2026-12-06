@@ -26,12 +26,15 @@
 //! `ffmpeg` decoding a wallpaper is that, and so is the `notify-send` that is
 //! asked a question with a timeout on it. What is kept is what has to be
 //! answered for, and keeping one means naming the type.
+//! The bounded command provider owns temporary child handles for the duration
+//! of the command and its timeout cleanup.
 
 mod reading;
 
 use reading::{Failure, missing, naming, read};
 
-const EXCUSED: [&str; 6] = [
+const EXCUSED: [&str; 7] = [
+  "console-core-processes",
   "console-program-lifetime",
   "console-operating-system-linux",
   "console-test-desktop",
@@ -56,7 +59,7 @@ fn nothing_holds_a_child_without_saying_how_long_for() -> Result<(), Failure> {
 
 #[test]
 fn the_lifetime_types_still_declare_their_guarantees() -> Result<(), Failure> {
-  let said = read("crates/console-program-lifetime/src/lib.rs")?;
+  let said = read("crates/console-program-lifetime/src/process.rs")?;
   let native = read("crates/console-operating-system-linux/src/program_lifetime/mod.rs")?;
   let forks = read("crates/console-operating-system-linux/src/program_lifetime/forks.rs")?;
 

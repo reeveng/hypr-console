@@ -795,12 +795,12 @@ impl SegmentId {
   }
 
   pub fn min() -> core::result::Result<Self, console_core_never::Never> {
-    let Ok(id) = InRange::constant(0);
+    let Ok(id) = InRange::constant::<0>();
     Ok(Self { id })
   }
 
   pub fn max() -> core::result::Result<Self, console_core_never::Never> {
-    let Ok(id) = InRange::constant(Self::COUNT.wrapping_sub(1));
+    let Ok(id) = InRange::constant::<{ Self::COUNT.wrapping_sub(1) }>();
     Ok(Self { id })
   }
 }

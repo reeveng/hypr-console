@@ -79,7 +79,7 @@ type InstalledMonospaceFont = (String, String, Arc<[u8]>, u32);
 
 fn installed_monospace_font() -> Result<InstalledMonospaceFont, Box<dyn std::error::Error>> {
     let mut fonts = usvg::console_core_font_database::Database::new();
-    fonts.load_system_fonts();
+    let Ok(()) = usvg::console_core_font_database::LocalFontSources::run(fonts.load_system_fonts());
     let face = fonts
         .faces()
         .find(|face| {

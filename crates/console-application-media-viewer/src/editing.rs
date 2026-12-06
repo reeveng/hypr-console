@@ -32,7 +32,8 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::Unwritten;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, LocalFiles, Unwritten, Writer};
 use console_core_geometry::{Point, Size};
 use console_core_joint_photographic_experts_group_files::{JpegError, Quality};
 use console_core_never::Never;
@@ -40,7 +41,7 @@ use console_core_number_conversion::{index, whole_u32};
 use console_core_portable_network_graphics_files::PngError;
 use console_core_words::Words;
 use console_panel_user_interface::zoom::{Framed, Zoomed};
-use console_pictures::{Bitmap, Format, FullSize};
+use console_pictures::{Bitmap, Format, FullSize, LocalPictureSources, PictureSources};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
 pub enum Edit {
@@ -256,11 +257,17 @@ fn edited_from(stem: &OsStr) -> Result<&OsStr, Never> {
   })
 }
 
-fn beside(
+enum NameAvailability {
+  Occupied,
+  Free,
+}
+
+fn beside<Names, Failure>(
   at: &Path,
   written: Written,
-  taken: impl Fn(&Path) -> bool,
-) -> Result<Option<PathBuf>, Never> {
+  names: &mut Names,
+  availability: impl Fn(&mut Names, &Path) -> Result<NameAvailability, Failure>,
+) -> Result<Option<PathBuf>, Failure> {
   let stem = match at.file_stem() {
     Some(stem) => stem,
     None => return Ok(None),
@@ -268,20 +275,24 @@ fn beside(
   let Ok(from) = edited_from(stem);
   let Ok(ending) = ending(at, written);
 
-  Ok(
-    (1..=u32::MAX)
-      .map(|count| {
-        let suffix = match count {
-          1 => format!("{EDITED}.{ending}"),
-          _ => format!("{EDITED} {count}.{ending}"),
-        };
-        let mut named = from.to_os_string();
-        named.push(suffix);
+  for count in 1..=u32::MAX {
+    let suffix = match count {
+      1 => format!("{EDITED}.{ending}"),
+      _ => format!("{EDITED} {count}.{ending}"),
+    };
+    let mut filename = from.to_os_string();
+    filename.push(suffix);
+    let candidate = at.with_file_name(filename);
 
-        at.with_file_name(named)
-      })
-      .find(|named| !taken(named)),
-  )
+    let available = availability(names, &candidate)?;
+
+    match available {
+      NameAvailability::Occupied => {}
+      NameAvailability::Free => return Ok(Some(candidate)),
+    }
+  }
+
+  Ok(None)
 }
 
 #[derive(Debug)]
@@ -289,6 +300,7 @@ pub enum EditError {
   Unsupported(PathBuf),
   Rejected(PathBuf, Format),
   Unnamed(PathBuf),
+  CheckingName(PathBuf, std::io::Error),
   Jpeg(PathBuf, JpegError),
   Png(PathBuf, PngError),
   Unwritten(Unwritten),
@@ -308,6 +320,9 @@ impl std::fmt::Display for EditError {
         )
       }
       EditError::Unnamed(at) => write!(to, "{}: no name is left beside it", at.display()),
+      EditError::CheckingName(at, fault) => {
+        write!(to, "{}: checking the edit name: {fault}", at.display())
+      }
       EditError::Jpeg(into, fault) => write!(to, "{}: writing the JPEG: {fault}", into.display()),
       EditError::Png(into, fault) => write!(to, "{}: writing the PNG: {fault}", into.display()),
       EditError::Unwritten(fault) => write!(to, "{fault}"),
@@ -332,12 +347,58 @@ fn encoded(bitmap: &Bitmap, written: (Written, &Path)) -> Result<Vec<u8>, EditEr
   }
 }
 
-pub fn saved(
+pub trait EditServices {
+  type Pictures: PictureSources;
+  type Files: FileSystem + Writer;
+
+  fn pictures(&mut self) -> &mut Self::Pictures;
+
+  fn files(&mut self) -> &mut Self::Files;
+}
+
+pub struct LocalEdits {
+  pictures: LocalPictureSources,
+  files: LocalFiles,
+}
+
+impl LocalEdits {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self {
+      pictures: LocalPictureSources,
+      files: LocalFiles,
+    })
+  }
+}
+
+impl EditServices for LocalEdits {
+  type Pictures = LocalPictureSources;
+  type Files = LocalFiles;
+
+  fn pictures(&mut self) -> &mut Self::Pictures {
+    &mut self.pictures
+  }
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.files
+  }
+}
+
+#[must_use]
+pub fn saved<Dependency: EditServices>(
   cores: console_concurrency::Cores,
   at: &Path,
   change: Change,
+) -> impl Effect<PathBuf, EditError, Dependency> {
+  move |services: &mut Dependency| save_with(cores, at, change, services)
+}
+
+fn save_with(
+  cores: console_concurrency::Cores,
+  at: &Path,
+  change: Change,
+  services: &mut impl EditServices,
 ) -> Result<PathBuf, EditError> {
-  let Ok(read) = console_pictures::full_size(cores, at);
+  let Ok(read) = console_pictures::full_size(cores, at).run(services.pictures());
 
   let (format, bitmap) = match read {
     FullSize::Decoded(format, bitmap) => (format, bitmap),
@@ -346,7 +407,17 @@ pub fn saved(
   };
 
   let Ok(written) = written(format);
-  let Ok(named) = beside(at, written, Path::exists);
+  let named = beside(at, written, services.files(), |files, candidate| {
+    match filesystem::link_metadata(candidate).run(files) {
+      Ok(_existing) => Ok(NameAvailability::Occupied),
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        std::cmp::Ordering::Equal => Ok(NameAvailability::Free),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+          Err(EditError::CheckingName(candidate.to_path_buf(), fault))
+        }
+      },
+    }
+  })?;
 
   let into = match named {
     Some(into) => into,
@@ -356,8 +427,9 @@ pub fn saved(
   let Ok(changed) = changed(&bitmap, change);
   let bytes = encoded(&changed, (written, &into))?;
 
-  console_core_atomic_writes::whole_without_overwriting(&into, &bytes)
-    .map_err(EditError::Unwritten)?;
+  let recorded =
+    console_core_atomic_writes::whole_without_overwriting(&into, &bytes).run(services.files());
+  recorded.map_err(EditError::Unwritten)?;
 
   Ok(into)
 }
@@ -369,9 +441,18 @@ mod tests {
   use super::*;
   use console_panel_user_interface::zoom::Zoom;
 
+  impl From<bool> for NameAvailability {
+    fn from(occupied: bool) -> Self {
+      match occupied {
+        true => Self::Occupied,
+        false => Self::Free,
+      }
+    }
+  }
+
   fn free_name(at: &str, written: Written, taken: &[&str]) -> Result<Option<String>, Never> {
-    let Ok(named) = beside(Path::new(at), written, |asked| {
-      taken.iter().any(|taken_2| Path::new(taken_2) == asked)
+    let Ok(named) = beside(Path::new(at), written, &mut &taken, |names, asked| {
+      Ok::<_, Never>(NameAvailability::from(names.iter().any(|named| Path::new(named) == asked)))
     });
 
     Ok(named.and_then(|path| path.to_str().map(str::to_owned)))
@@ -380,8 +461,8 @@ mod tests {
   #[test]
   fn a_versioned_edit_preserves_a_native_stem() {
     let at = Path::new(OsStr::from_bytes(b"/p/beach\xff edited 3.png"));
-    let Ok(named) = beside(at, Written::Png, |candidate| {
-      candidate.as_os_str().as_bytes() == b"/p/beach\xff edited.png"
+    let Ok(named) = beside(at, Written::Png, &mut (), |_, candidate| {
+      Ok::<_, Never>(NameAvailability::from(candidate.as_os_str().as_bytes() == b"/p/beach\xff edited.png"))
     });
     let bytes = named.as_deref().map(Path::as_os_str).map(OsStr::as_bytes);
 
@@ -618,7 +699,9 @@ mod tests {
   #[test]
   fn an_edit_is_a_new_file_and_the_picture_it_came_from_is_untouched()
   -> Result<(), Box<dyn Error>> {
-    let folder = console_core_temporary_directories::fresh("viewer-editing")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("viewer-editing"),
+    )?;
     let at = folder.join("wide.png");
     let size = Size {
       width: 40,
@@ -629,17 +712,25 @@ mod tests {
       &console_core_portable_network_graphics_files::Picture { size, bytes: rgba },
     )?;
 
-    console_core_atomic_writes::whole(&at, &png)?;
+    LocalFiles::run(console_core_atomic_writes::whole(&at, &png))?;
 
-    let before = std::fs::read(&at)?;
+    let before = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(&at),
+    )?;
     let Ok(cores) = console_concurrency::Cores::one();
-    let once = saved(cores, &at, Change::RotateRight)?;
-    let twice = saved(cores, &at, Change::RotateRight)?;
-    let after = std::fs::read(&at)?;
-    let written = std::fs::read(&once)?;
+    let once = LocalEdits::run(saved(cores, &at, Change::RotateRight))?;
+    let twice = LocalEdits::run(saved(cores, &at, Change::RotateRight))?;
+    let after = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(&at),
+    )?;
+    let written = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(&once),
+    )?;
     let turned = console_core_portable_network_graphics_files::measured(&written)?;
 
-    std::fs::remove_dir_all(&folder)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &folder,
+    ))?;
 
     assert_eq!(
       before, after,
@@ -661,7 +752,9 @@ mod tests {
 
   #[test]
   fn a_jpeg_comes_back_a_jpeg() -> Result<(), Box<dyn Error>> {
-    let folder = console_core_temporary_directories::fresh("viewer-editing-jpeg")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("viewer-editing-jpeg"),
+    )?;
     let at = folder.join("beach.jpg");
     let size = Size {
       width: 32,
@@ -674,14 +767,18 @@ mod tests {
       quality,
     )?;
 
-    console_core_atomic_writes::whole(&at, &jpeg)?;
+    LocalFiles::run(console_core_atomic_writes::whole(&at, &jpeg))?;
 
     let Ok(cores) = console_concurrency::Cores::one();
-    let into = saved(cores, &at, Change::RotateLeft)?;
-    let written = std::fs::read(&into)?;
+    let into = LocalEdits::run(saved(cores, &at, Change::RotateLeft))?;
+    let written = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(&into),
+    )?;
     let turned = console_core_joint_photographic_experts_group_files::measured(&written)?;
 
-    std::fs::remove_dir_all(&folder)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &folder,
+    ))?;
 
     assert_eq!(into, folder.join("beach edited.jpg"));
     assert_eq!(
@@ -698,20 +795,29 @@ mod tests {
   #[test]
   fn a_format_nothing_here_reads_is_refused_and_nothing_is_written() -> Result<(), Box<dyn Error>>
   {
-    let folder = console_core_temporary_directories::fresh("viewer-editing-heic")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("viewer-editing-heic"),
+    )?;
     let at = folder.join("phone.HEIC");
 
-    console_core_atomic_writes::whole(&at, b"\0\0\0\x18ftypheic\0\0\0\0mif1heic")?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &at,
+      b"\0\0\0\x18ftypheic\0\0\0\0mif1heic",
+    ))?;
 
     let Ok(cores) = console_concurrency::Cores::one();
-    let refused = saved(cores, &at, Change::Flip);
-    let listing = std::fs::read_dir(&folder)?;
+    let refused = LocalEdits::run(saved(cores, &at, Change::Flip));
+    let listing = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_directory(&folder),
+    )?;
     let left = listing
       .map(|entry| entry.map(|entry_2| entry_2.path()))
       .collect::<Result<Vec<PathBuf>, std::io::Error>>();
     let left_2 = left?;
 
-    std::fs::remove_dir_all(&folder)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &folder,
+    ))?;
 
     assert!(
       matches!(refused, Err(EditError::Unsupported(_))),

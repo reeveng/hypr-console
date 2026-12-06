@@ -1,5 +1,6 @@
 //! FLAC's metadata and frame-header fields shared by decoders and containers.
 
+use console_core_audio_decoding_interfaces::errors::{Result, decode_error};
 use console_core_byte_streams::ReadBytes;
 
 pub mod metadata;
@@ -28,4 +29,36 @@ pub fn read_coded_number<B: ReadBytes>(src: &mut B) -> std::io::Result<Option<u6
   }
 
   Ok(Some(state))
+}
+
+pub fn read_block_size<B: ReadBytes>(encoded: u32, reader: &mut B) -> Result<u16> {
+  Ok(match encoded {
+    0x1 => 192,
+    0x2 => 576,
+    0x3 => 1152,
+    0x4 => 2304,
+    0x5 => 4608,
+    0x6 => {
+      let size = reader.read_u8()?;
+
+      u16::from(size).saturating_add(1)
+    }
+    0x7 => {
+      let size = reader.read_be_u16()?;
+
+      match size {
+        0xffff => return decode_error("flac: block size not allowed to be greater than 65535"),
+        size_2 => size_2.saturating_add(1),
+      }
+    }
+    0x8 => 256,
+    0x9 => 512,
+    0xa => 1024,
+    0xb => 2048,
+    0xc => 4096,
+    0xd => 8192,
+    0xe => 16384,
+    0xf => 32768,
+    _ => return decode_error("flac: block size set to reserved value"),
+  })
 }

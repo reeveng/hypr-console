@@ -47,7 +47,7 @@ enum Signature {
 }
 
 fn playback_status(name: &str) -> io::Result<Status> {
-  let reply = cli::capture(&[
+  let reply = console_core_external_programs::LocalPrograms::run(cli::capture(&[
     "--user",
     "--timeout=1s",
     "--json=short",
@@ -56,14 +56,20 @@ fn playback_status(name: &str) -> io::Result<Status> {
     OBJECT,
     PLAYER,
     "PlaybackStatus",
-  ])?;
+  ]))?;
   let status: Reply = serde_json::from_str(&reply)?;
 
   Ok(status.data)
 }
 
 pub fn run(playback: Playback) -> io::Result<()> {
-  let running = cli::capture(&["--user", "--no-legend", "--full", "--acquired", "list"])?;
+  let running = console_core_external_programs::LocalPrograms::run(cli::capture(&[
+    "--user",
+    "--no-legend",
+    "--full",
+    "--acquired",
+    "list",
+  ]))?;
   let players = running.lines().filter_map(|line| {
     let name = line.split_whitespace().next()?;
 
@@ -86,7 +92,7 @@ pub fn run(playback: Playback) -> io::Result<()> {
     None => return Ok(()),
   };
   let Ok(method) = playback.method();
-  let _reply = cli::capture(&[
+  let _reply = console_core_external_programs::LocalPrograms::run(cli::capture(&[
     "--user",
     "--timeout=1s",
     "--auto-start=no",
@@ -95,7 +101,7 @@ pub fn run(playback: Playback) -> io::Result<()> {
     OBJECT,
     PLAYER,
     method,
-  ])?;
+  ]))?;
 
   Ok(())
 }

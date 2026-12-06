@@ -43,9 +43,9 @@ pub enum EntryKind {
 
 impl From<bool> for EntryKind {
   fn from(jump: bool) -> Self {
-    match bool::then_some(jump, ()) {
-      Some(()) => Self::Jump,
-      None => Self::Value,
+    match jump {
+      true => Self::Jump,
+      false => Self::Value,
     }
   }
 }
@@ -195,9 +195,9 @@ enum Description {
 
 impl From<bool> for Description {
   fn from(consistent: bool) -> Self {
-    match bool::then_some(consistent, ()) {
-      Some(()) => Self::Consistent,
-      None => Self::LengthMismatch,
+    match consistent {
+      true => Self::Consistent,
+      false => Self::LengthMismatch,
     }
   }
 }

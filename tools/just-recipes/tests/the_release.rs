@@ -110,7 +110,9 @@ struct Fixture {
 
 impl Fixture {
   fn new() -> Result<Self, Box<dyn Error>> {
-    let directory = console_core_temporary_directories::private("publish-release-test")?;
+    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("publish-release-test"),
+    )?;
     let fixture = Self {
       source: directory.join("private"),
       checkout: directory.join("public checkout"),

@@ -1,5 +1,5 @@
-error: `if` leaves an outcome implicit: the path not taken has no name here
-  --> $DIR/bool_match.rs:5:5
+warning: `if` leaves an outcome implicit: the path not taken has no name here
+  --> $DIR/bool_match.rs:8:5
    |
 LL | /     if wide {
 LL | |         9
@@ -10,26 +10,15 @@ LL | |         0
 LL | |     }
    | |_____^
    |
-   = note: `#[deny(explicit019_no_if)]` on by default
-help: name both outcomes in a match
+   = help: match on an enum that names the outcomes
+note: the lint level is defined here
+  --> $DIR/bool_match.rs:5:9
    |
-LL ~     match ::core::primitive::bool::then_some(wide, ()) {
-LL +         ::core::option::Option::Some(()) => {
-LL +             9
-LL +         },
-LL +         ::core::option::Option::None => match request {
-LL +             Some((left, right)) => {
-LL +                 left + right
-LL +             },
-LL +             ::core::option::Option::None => {
-LL +                 0
-LL +             },
-LL +         },
-LL +     }
-   |
+LL | #![warn(explicit019_no_if)]
+   |         ^^^^^^^^^^^^^^^^^
 
-error: `if` leaves an outcome implicit: the path not taken has no name here
-  --> $DIR/bool_match.rs:7:12
+warning: `if` leaves an outcome implicit: the path not taken has no name here
+  --> $DIR/bool_match.rs:10:12
    |
 LL |       } else if let Some((left, right)) = request {
    |  ____________^
@@ -41,8 +30,8 @@ LL | |     }
    |
    = help: match on an enum that names the outcomes
 
-error: `if` leaves an outcome implicit: the path not taken has no name here
-  --> $DIR/bool_match.rs:15:5
+warning: `if` leaves an outcome implicit: the path not taken has no name here
+  --> $DIR/bool_match.rs:18:5
    |
 LL | /     if let Ok(number) = request.ok_or(()) {
 LL | |         return number;
@@ -59,8 +48,8 @@ LL +         ::core::result::Result::Err(_) => {},
 LL +     }
    |
 
-error: `if` leaves an outcome implicit: the path not taken has no name here
-  --> $DIR/bool_match.rs:22:5
+warning: `if` leaves an outcome implicit: the path not taken has no name here
+  --> $DIR/bool_match.rs:25:5
    |
 LL | /     if (left
 LL | |         && right) || left
@@ -69,39 +58,20 @@ LL | |         return 1;
 LL | |     }
    | |_____^
    |
-help: name both outcomes in a match
-   |
-LL ~     match {
-LL +         ::core::primitive::bool::then_some((left
-LL +         && right) || left, ())
-LL +     } {
-LL +         ::core::option::Option::Some(()) => {
-LL +             return 1;
-LL +         },
-LL +         ::core::option::Option::None => {},
-LL +     }
-   |
+   = help: match on an enum that names the outcomes
 
-error: `if` leaves an outcome implicit: the path not taken has no name here
-  --> $DIR/bool_match.rs:43:5
+warning: `if` leaves an outcome implicit: the path not taken has no name here
+  --> $DIR/bool_match.rs:46:5
    |
 LL | /     if flag {
 LL | |         return 1;
 LL | |     }
    | |_____^
    |
-help: name both outcomes in a match
-   |
-LL ~     match ::core::primitive::bool::then_some(flag, ()) {
-LL +         ::core::option::Option::Some(()) => {
-LL +             return 1;
-LL +         },
-LL +         ::core::option::Option::None => {},
-LL +     }
-   |
+   = help: match on an enum that names the outcomes
 
-error: `if` leaves an outcome implicit: the path not taken has no name here
-  --> $DIR/bool_match.rs:51:5
+warning: `if` leaves an outcome implicit: the path not taken has no name here
+  --> $DIR/bool_match.rs:54:5
    |
 LL | /     if value.is_some() {
 LL | |         value.take()
@@ -110,34 +80,18 @@ LL | |         None
 LL | |     }
    | |_____^
    |
-help: name both outcomes in a match
-   |
-LL ~     match value {
-LL +         ::core::option::Option::Some(_) => {
-LL +             value.take()
-LL +         },
-LL +         ::core::option::Option::None => {
-LL +             None
-LL +         },
-LL +     }
-   |
+   = help: match on an enum that names the outcomes
 
-error: `if` leaves an outcome implicit: the path not taken has no name here
-  --> $DIR/bool_match.rs:59:5
+warning: `if` leaves an outcome implicit: the path not taken has no name here
+  --> $DIR/bool_match.rs:62:5
    |
 LL |     if let None = value { 0 } else { 1 }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-help: name both outcomes in a match
-   |
-LL ~     match value {
-LL +         None => { 0 },
-LL +         ::core::option::Option::Some(_) => { 1 },
-LL +     }
-   |
+   = help: match on an enum that names the outcomes
 
-error: a match over a boolean needs an enum that names the outcomes
-  --> $DIR/bool_match.rs:63:5
+warning: a match over a boolean needs an enum that names the outcomes
+  --> $DIR/bool_match.rs:66:5
    |
 LL | /     match count > 2 {
 LL | |         false => 0,
@@ -152,24 +106,16 @@ LL ~         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => 0,
 LL ~         ::core::cmp::Ordering::Greater => count,
    |
 
-error: `if` leaves an outcome implicit: the path not taken has no name here
-  --> $DIR/bool_match.rs:70:5
+warning: `if` leaves an outcome implicit: the path not taken has no name here
+  --> $DIR/bool_match.rs:73:5
    |
 LL |     if Default::default() { 1 } else { 0 }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-help: name both outcomes in a match
-   |
-LL ~     match {
-LL +         ::core::primitive::bool::then_some(Default::default(), ())
-LL +     } {
-LL +         ::core::option::Option::Some(()) => { 1 },
-LL +         ::core::option::Option::None => { 0 },
-LL +     }
-   |
+   = help: match on an enum that names the outcomes
 
-error: a match over a boolean needs an enum that names the outcomes
-  --> $DIR/bool_match.rs:74:5
+warning: a match over a boolean needs an enum that names the outcomes
+  --> $DIR/bool_match.rs:77:5
    |
 LL | /     match !value.is_none() {
 LL | |         true => 1,
@@ -177,15 +123,10 @@ LL | |         false => 0,
 LL | |     }
    | |_____^
    |
-help: match the outcomes directly
-   |
-LL ~     match value {
-LL ~         ::core::option::Option::Some(_) => 1,
-LL ~         ::core::option::Option::None => 0,
-   |
+   = help: match on an enum that names the outcomes
 
-error: `if` leaves an outcome implicit: the path not taken has no name here
-  --> $DIR/bool_match.rs:81:5
+warning: `if` leaves an outcome implicit: the path not taken has no name here
+  --> $DIR/bool_match.rs:84:5
    |
 LL | /     if value.is_err() {
 LL | |         value = Ok(String::from("recovered"));
@@ -202,22 +143,16 @@ LL +         ::core::result::Result::Ok(_) => {},
 LL +     }
    |
 
-error: `if` leaves an outcome implicit: the path not taken has no name here
-  --> $DIR/bool_match.rs:88:5
+warning: `if` leaves an outcome implicit: the path not taken has no name here
+  --> $DIR/bool_match.rs:91:5
    |
 LL |     if value.is_some() { 1 } else { 0 }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-help: name both outcomes in a match
-   |
-LL ~     match value {
-LL +         ::core::option::Option::Some(_) => { 1 },
-LL +         ::core::option::Option::None => { 0 },
-LL +     }
-   |
+   = help: match on an enum that names the outcomes
 
-error: a match over a boolean needs an enum that names the outcomes
-  --> $DIR/bool_match.rs:93:5
+warning: a match over a boolean needs an enum that names the outcomes
+  --> $DIR/bool_match.rs:96:5
    |
 LL | /     match Decision(&dropped).ask() {
 LL | |         true => assert!(!dropped.get()),
@@ -225,15 +160,10 @@ LL | |         false => assert!(!dropped.get()),
 LL | |     }
    | |_____^
    |
-help: match the outcomes directly
-   |
-LL ~     match ::core::primitive::bool::then_some(Decision(&dropped).ask(), ()) {
-LL ~         ::core::option::Option::Some(()) => assert!(!dropped.get()),
-LL ~         ::core::option::Option::None => assert!(!dropped.get()),
-   |
+   = help: match on an enum that names the outcomes
 
-error: `if` leaves an outcome implicit: the path not taken has no name here
-  --> $DIR/bool_match.rs:102:17
+warning: `if` leaves an outcome implicit: the path not taken has no name here
+  --> $DIR/bool_match.rs:105:17
    |
 LL |       let value = if Decision(&dropped).ask() {
    |  _________________^
@@ -244,20 +174,7 @@ LL | |         0
 LL | |     };
    | |_____^
    |
-help: name both outcomes in a match
-   |
-LL ~     let value = match {
-LL +         ::core::primitive::bool::then_some(Decision(&dropped).ask(), ())
-LL +     } {
-LL +         ::core::option::Option::Some(()) => {
-LL +             assert!(dropped.get());
-LL +             3
-LL +         },
-LL +         ::core::option::Option::None => {
-LL +             0
-LL +         },
-LL ~     };
-   |
+   = help: match on an enum that names the outcomes
 
-error: aborting due to 14 previous errors
+warning: 14 warnings emitted
 

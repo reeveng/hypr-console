@@ -616,9 +616,9 @@ fn newly(
 
       *found_2 = now.difference(before).copied().collect();
 
-      let lighting = match ::core::primitive::bool::then_some(found_2.is_empty(), ()) {
-        ::core::option::Option::Some(()) => Lit::Nowhere,
-        ::core::option::Option::None => Lit::Somewhere,
+      let lighting = match found_2.len() {
+        0 => Lit::Nowhere,
+        1.. => Lit::Somewhere,
       };
 
       Ok(

@@ -43,9 +43,9 @@ enum Comparison {
 
 impl From<bool> for Comparison {
   fn from(equal: bool) -> Self {
-    match bool::then_some(equal, ()) {
-      Some(()) => Self::Equal,
-      None => Self::Different,
+    match equal {
+      true => Self::Equal,
+      false => Self::Different,
     }
   }
 }

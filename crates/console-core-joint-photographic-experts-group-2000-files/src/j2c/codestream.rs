@@ -323,13 +323,13 @@ impl ComponentInfo {
           .first()
           .map(|s| (s.exponent, s.mantissa))
           .ok_or(ValidationError::MissingStepSize)?;
-        let n_b = match ::core::primitive::bool::then_some(resolution == 0, ()) {
-          ::core::option::Option::Some(()) => {
+        let n_b = match resolution {
+          0 => {
             match console_core_number_conversion::wrapped::<u8, u16>(n_ll) {
               Ok(converted) => converted,
             }
           }
-          ::core::option::Option::None => u16::wrapping_sub(
+          _ => u16::wrapping_sub(
             u16::wrapping_add(
               match console_core_number_conversion::wrapped::<u8, u16>(n_ll) {
                 Ok(converted) => converted,
@@ -437,9 +437,9 @@ impl CodingStyleFlags {
     &self,
   ) -> core::result::Result<crate::states::Precincts, console_core_never::Never> {
     Ok(
-      match ::core::primitive::bool::then_some((self.raw & 0x01) != 0, ()) {
-        ::core::option::Option::Some(()) => crate::states::Precincts::Explicit,
-        ::core::option::Option::None => crate::states::Precincts::Default,
+      match self.raw & 0x01 {
+        0 => crate::states::Precincts::Default,
+        _ => crate::states::Precincts::Explicit,
       },
     )
   }
@@ -448,9 +448,9 @@ impl CodingStyleFlags {
     &self,
   ) -> core::result::Result<crate::states::SopMarkers, console_core_never::Never> {
     Ok(
-      match ::core::primitive::bool::then_some((self.raw & 0x02) != 0, ()) {
-        ::core::option::Option::Some(()) => crate::states::SopMarkers::Permitted,
-        ::core::option::Option::None => crate::states::SopMarkers::Excluded,
+      match self.raw & 0x02 {
+        0 => crate::states::SopMarkers::Excluded,
+        _ => crate::states::SopMarkers::Permitted,
       },
     )
   }
@@ -459,9 +459,9 @@ impl CodingStyleFlags {
     &self,
   ) -> core::result::Result<crate::states::EphMarkers, console_core_never::Never> {
     Ok(
-      match ::core::primitive::bool::then_some((self.raw & 0x04) != 0, ()) {
-        ::core::option::Option::Some(()) => crate::states::EphMarkers::Required,
-        ::core::option::Option::None => crate::states::EphMarkers::Absent,
+      match self.raw & 0x04 {
+        0 => crate::states::EphMarkers::Absent,
+        _ => crate::states::EphMarkers::Required,
       },
     )
   }
@@ -827,11 +827,11 @@ fn size_marker_inner(
     ::core::option::Option::None => {}
   }
 
-  match ::core::primitive::bool::then_some(csiz == 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match csiz {
+    0 => {
       return Ok(None);
     }
-    ::core::option::Option::None => {}
+    _ => {}
   }
 
   let Ok(parsed) = read_component_sizes(reader, csiz);

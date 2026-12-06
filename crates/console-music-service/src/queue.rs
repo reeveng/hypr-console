@@ -145,7 +145,8 @@ struct Call {
 }
 
 fn called(call: Call) -> Result<Message, ConnectionError> {
-  let mut bus = Bus::session()?;
+  let mut bus =
+    console_bus::connection::Effect::run(Bus::session(), &mut console_bus::connection::LocalBus)?;
   let Ok(asked) = Message::call(&Whom {
     to: answers::NAME,
     at: answers::OBJECT,
@@ -153,7 +154,7 @@ fn called(call: Call) -> Result<Message, ConnectionError> {
     calling: call.method,
   });
   let Ok(message) = asked.carrying(call.signature, call.values);
-  let answer = bus.call(&message)?;
+  let answer = console_bus::connection::Effect::run(Bus::call(&message), &mut bus)?;
 
   match answer.kind {
     Kind::Answer => Ok(answer),

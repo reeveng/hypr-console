@@ -47,7 +47,6 @@ pub enum Word {
   HomeScreen,
   Columns,
   Rows,
-  IconSize,
 
   PowerMode,
   LowPower,
@@ -107,7 +106,6 @@ impl Localized for Word {
       Word::HomeScreen => "Home Screen",
       Word::Columns => "Columns",
       Word::Rows => "Rows",
-      Word::IconSize => "Icon Size",
       Word::SizeSmallest => "Smallest",
       Word::SizeSmaller => "Smaller",
       Word::SizeDefault => "Default",
@@ -144,7 +142,7 @@ impl Localized for Word {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_localization::text;
+  use console_core_localization::{LocalLocale, text};
   use console_core_never::Never;
 
   #[test]
@@ -152,7 +150,7 @@ mod tests {
     let Ok(every) = every();
 
     for word in every {
-      let Ok(said) = text(&word);
+      let Ok(said) = LocalLocale::run(text(&word));
 
       assert!(!said.is_empty(), "something says nothing");
       assert!(
@@ -177,7 +175,7 @@ mod tests {
 
   #[test]
   fn a_switch_names_the_thing_and_leaves_its_state_to_the_switch() {
-    let Ok(night) = text(&Word::NightShift);
+    let Ok(night) = LocalLocale::run(text(&Word::NightShift));
 
     assert!(
       !night.to_lowercase().contains(" on") && !night.to_lowercase().contains(" off"),
@@ -221,7 +219,6 @@ mod tests {
       Word::HomeScreen,
       Word::Columns,
       Word::Rows,
-      Word::IconSize,
       Word::PowerMode,
       Word::LowPower,
       Word::Automatic,

@@ -230,7 +230,7 @@ fn a_stop_pending_when_backoff_ends_prevents_the_next_attempt() {
   )
 )]
 fn shutdown_deadline_aborts_a_process_with_an_uncooperative_worker() -> std::io::Result<()> {
-  use console_waiting::{clock::LiveClock, until_some_handed_on_result};
+  use console_waiting::{clock::LiveClock, until_some_handed_result};
   use std::os::unix::process::ExitStatusExt;
   use std::process::Command;
   use std::sync::mpsc::{Receiver, sync_channel};
@@ -259,19 +259,23 @@ fn shutdown_deadline_aborts_a_process_with_an_uncooperative_worker() -> std::io:
       let (tell, running) = sync_channel(1);
       let Ok(mut scope) = Scope::with_shutdown_budget(Duration::from_millis(50));
       let in_cleanup = mode == "cleanup";
-      scope.fork_scoped((), (), move || {
-        let _sent = tell.try_send(());
-        let blocked = StuckCleanup(ignored);
+      console_program_lifetime::threads::LocalThreads::run(scope.fork_scoped(
+        (),
+        (),
+        move || {
+          let _sent = tell.try_send(());
+          let blocked = StuckCleanup(ignored);
 
-        match in_cleanup.then_some(()) {
-          Some(()) => CLEANUP.with(|slot| {
-            slot.set(Some(blocked));
-          }),
-          None => drop(blocked),
-        }
+          match in_cleanup.then_some(()) {
+            Some(()) => CLEANUP.with(|slot| {
+              slot.set(Some(blocked));
+            }),
+            None => drop(blocked),
+          }
 
-        Exit::<(), Never>::Success(())
-      })?;
+          Exit::<(), Never>::Success(())
+        },
+      ))?;
       running
         .recv_timeout(Duration::from_secs(2))
         .map_err(std::io::Error::other)?;
@@ -293,15 +297,16 @@ fn shutdown_deadline_aborts_a_process_with_an_uncooperative_worker() -> std::io:
           .env(CHILD, mode)
           .spawn()?;
         let Ok(mut clock) = LiveClock::started();
-        let status = until_some_handed_on_result(&mut clock, patience, &mut child, |process| {
-          process.try_wait()
-        })?;
+        let status = console_waiting::Effect::run(
+          until_some_handed_result(patience, &mut child, |process| process.try_wait()),
+          &mut clock,
+        )?;
 
         match status {
           Some(exited) => assert_eq!(exited.signal(), Some(SIGABRT), "{mode}"),
           None => {
             child.kill()?;
-            let _reaped = child.wait()?;
+            let _reaped = console_core_processes::commands::wait_child(&mut child, std::time::Duration::from_secs(10))?;
 
             return Err(std::io::Error::other(
               "the hung worker outlived the shutdown deadline",

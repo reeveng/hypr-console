@@ -33,7 +33,6 @@ console-core-arguments.workspace = true
 console-core-never.workspace = true
 console-core-electronic-publication-files.workspace = true
 console-core-markup-tokens.workspace = true
-console-core-iteration.workspace = true
 console-events.workspace = true
 console-program-contract.workspace = true
 console-core-number-conversion.workspace = true
@@ -45,6 +44,7 @@ console-core-portable-document-text.workspace = true
 console-core-state-machine.workspace = true
 console-core-zip-files.workspace = true
 console-core-text-boundaries.workspace = true
+console-input-keyboard = { path = "../console-input-keyboard", default-features = false }
 console-input-text.workspace = true
 console-panel-user-interface.workspace = true
 console-pictures.workspace = true

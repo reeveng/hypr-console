@@ -99,11 +99,11 @@ impl BasicEdgeBuilder {
       ::core::option::Option::None => {}
     }
 
-    match ::core::primitive::bool::then_some(builder.edges.len() < 2, ()) {
-      ::core::option::Option::Some(()) => {
+    match builder.edges.len().cmp(&2) {
+      ::core::cmp::Ordering::Less => {
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
     }
 
     Ok(Some(builder.edges))

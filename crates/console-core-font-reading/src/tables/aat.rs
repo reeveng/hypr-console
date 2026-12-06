@@ -2,7 +2,7 @@
 //!
 //! See <https://developer.apple.com/fonts/TrueType-Reference-Manual/RM06/Chap6Tables.html>
 
-include!("../../generated/generated_aat.rs");
+include!("../../../../generated/console-core-font-reading/generated_aat.rs");
 
 pub mod class {
   pub const END_OF_TEXT: u8 = 0;
@@ -505,11 +505,11 @@ impl StateTable<'_> {
   pub fn class(&self, glyph_id: GlyphId16) -> Result<u8, ReadError> {
     let Ok(glyph_id_2) = glyph_id.to_u16();
 
-    match ::core::primitive::bool::then_some(glyph_id_2 == 0xFFFF, ()) {
-      ::core::option::Option::Some(()) => {
+    match glyph_id_2 {
+      0xFFFF => {
         return Ok(class::DELETED_GLYPH);
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let value_19 = glyph_id_2;
@@ -615,11 +615,11 @@ impl<'a> FontRead<'a> for StateTable<'a> {
       migrated_value
     };
 
-    match ::core::primitive::bool::then_some(n_classes == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match n_classes {
+      0 => {
         return Err(ReadError::MalformedData("empty AAT state table"));
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let class_table = header.class_table()?;
@@ -683,15 +683,15 @@ where
 
     let glyph_id_2: u16 = value_30.try_into().map_err(|_| ReadError::OutOfBounds)?;
 
-    match ::core::primitive::bool::then_some(glyph_id_2 == 0xFFFF, ()) {
-      ::core::option::Option::Some(()) => {
+    match glyph_id_2 {
+      0xFFFF => {
         return Ok({
           let Ok(migrated_value) =
             console_core_number_conversion::wrapped::<_, u16>(class::DELETED_GLYPH);
           migrated_value
         });
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     self.class_table.value(glyph_id_2)

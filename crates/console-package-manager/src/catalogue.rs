@@ -2,17 +2,85 @@
 
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::process::Command;
 
-use console_core_external_programs::Installed;
+use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_external_programs::{Effect, Installed, LocalPrograms, Programs};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 
 use crate::user::{self, Installable, Profile, ProfileEntry};
 use crate::{flatpak, system, tools};
+
+pub trait PackageServices {
+  type Nix: user::NixService;
+  type Pacman: system::PacmanService;
+  type Flatpak: Programs;
+  type Mise: tools::ToolService;
+  type Files: filesystem::FileSystem;
+
+  fn nix(&mut self) -> &mut Self::Nix;
+
+  fn pacman(&mut self) -> &mut Self::Pacman;
+
+  fn flatpak(&mut self) -> &mut Self::Flatpak;
+
+  fn mise(&mut self) -> &mut Self::Mise;
+
+  fn files(&mut self) -> &mut Self::Files;
+}
+
+pub struct LocalPackages {
+  nix: user::LocalNix,
+  pacman: system::LocalPacman,
+  flatpak: LocalPrograms,
+  mise: tools::LocalTools,
+  files: LocalFiles,
+}
+
+impl LocalPackages {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self {
+      nix: user::LocalNix::default(),
+      pacman: system::LocalPacman::default(),
+      flatpak: LocalPrograms,
+      mise: tools::LocalTools::default(),
+      files: LocalFiles,
+    })
+  }
+}
+
+impl PackageServices for LocalPackages {
+  type Nix = user::LocalNix;
+  type Pacman = system::LocalPacman;
+  type Flatpak = LocalPrograms;
+  type Mise = tools::LocalTools;
+  type Files = LocalFiles;
+
+  fn nix(&mut self) -> &mut Self::Nix {
+    &mut self.nix
+  }
+
+  fn pacman(&mut self) -> &mut Self::Pacman {
+    &mut self.pacman
+  }
+
+  fn flatpak(&mut self) -> &mut Self::Flatpak {
+    &mut self.flatpak
+  }
+
+  fn mise(&mut self) -> &mut Self::Mise {
+    &mut self.mise
+  }
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.files
+  }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Manager {
@@ -42,25 +110,32 @@ impl Manager {
     })
   }
 
-  pub fn availability(self) -> Result<Installed, Never> {
-    match self {
-      Self::Nix => user::availability(),
-      Self::Pacman => system::applications::availability(),
-      Self::Flatpak => flatpak::availability(),
-      Self::Mise => tools::applications::availability(),
-      Self::Aur => system::applications::aur_availability(),
+  #[must_use]
+  pub fn availability<Services: PackageServices>(
+    self,
+  ) -> impl Effect<Installed, Never, Services> {
+    move |services: &mut Services| match self {
+      Self::Nix => user::availability().run(services.nix()),
+      Self::Pacman => system::applications::availability().run(services.pacman()),
+      Self::Flatpak => flatpak::availability().run(services.flatpak()),
+      Self::Mise => tools::applications::availability().run(services.mise()),
+      Self::Aur => system::applications::aur_availability().run(services.pacman()),
     }
   }
 
-  pub fn search_remote(self, query: &str) -> io::Result<Matches> {
-    match self {
+  #[must_use]
+  pub fn search_remote<Services: PackageServices>(
+    self,
+    query: &str,
+  ) -> impl Effect<Matches, io::Error, Services> {
+    move |services: &mut Services| match self {
       Self::Nix => {
-        let packages = user::search(query)?;
+        let packages = user::search(query).run(services.nix())?;
         let Ok(results) = nix_results(packages, query);
 
         Ok(results)
       }
-      Self::Aur => aur_results(query),
+      Self::Aur => aur_results(services, query),
       Self::Pacman | Self::Flatpak | Self::Mise => Err(io::Error::new(
         io::ErrorKind::InvalidInput,
         "This manager uses the cached catalogue.",
@@ -115,40 +190,49 @@ impl Source {
     }
   }
 
-  pub fn install(
+  #[must_use]
+  pub fn install<Services: PackageServices>(
     &self,
     profile: &Profile,
     terminal: impl FnOnce() -> io::Result<Command>,
-  ) -> io::Result<()> {
-    match self {
-      Self::Nix(installable) => profile.install(installable),
+  ) -> impl Effect<(), io::Error, Services> {
+    move |services: &mut Services| match self {
+      Self::Nix(installable) => profile.install(installable).run(services.nix()),
       Self::Pacman(name) => {
         system::applications::change(name, system::applications::Change::Install)
+          .run(services.pacman())
       }
       Self::Aur(name) => {
         let command = terminal()?;
-        system::applications::aur_install(name, command)
+        system::applications::aur_install(name, command).run(services.pacman())
       }
-      Self::Flatpak(reference) => reference.install(),
-      Self::Mise { tool, .. } => tools::applications::install(tool),
+      Self::Flatpak(reference) => reference.install().run(services.flatpak()),
+      Self::Mise { tool, .. } => tools::applications::install(tool).run(services.mise()),
     }
   }
 
-  pub fn remove(&self, profile: &Profile, entry: Option<&ProfileEntry>) -> io::Result<()> {
-    match (self, entry) {
-      (Self::Nix(_), Some(profile_entry)) => profile.remove(profile_entry),
+  #[must_use]
+  pub fn remove<Services: PackageServices>(
+    &self,
+    profile: &Profile,
+    entry: Option<&ProfileEntry>,
+  ) -> impl Effect<(), io::Error, Services> {
+    move |services: &mut Services| match (self, entry) {
+      (Self::Nix(_), Some(profile_entry)) => profile.remove(profile_entry).run(services.nix()),
       (Self::Nix(_), None) => Err(io::Error::other("No Nix profile entry was found.")),
       (Self::Pacman(name) | Self::Aur(name), _) => {
         system::applications::change(name, system::applications::Change::Remove)
+          .run(services.pacman())
       }
-      (Self::Flatpak(reference), _) => reference.remove(),
+      (Self::Flatpak(reference), _) => reference.remove().run(services.flatpak()),
       (
         Self::Mise {
           tool,
           version: Some(version),
         },
         _,
-      ) => tools::applications::remove(tool, tools::applications::Version(version)),
+      ) => tools::applications::remove(tool, tools::applications::Version(version))
+        .run(services.mise()),
       (Self::Mise { version: None, .. }, _) => {
         Err(io::Error::other("No installed mise version was selected."))
       }
@@ -175,50 +259,109 @@ pub struct Registered {
   pub launcher: Option<PathBuf>,
 }
 
+type PackageIndex = BTreeMap<Manager, Vec<(String, Package)>>;
+
+#[derive(Default)]
+pub struct Available {
+  cached: PackageIndex,
+  arch_packages: BTreeSet<String>,
+}
+
+impl Available {
+  #[must_use]
+  pub fn read<Services: PackageServices>() -> impl Effect<Self, Never, Services> {
+    move |services: &mut Services| {
+      let Ok(detected) = Catalogue::detecting().run(services);
+      let mut available = Self::default();
+
+      for manager in detected.managers {
+        let Ok(()) = match manager {
+          Manager::Pacman => available.arch(services),
+          Manager::Flatpak => available.flatpak(services),
+          Manager::Mise => available.mise(services),
+          Manager::Nix | Manager::Aur => Ok(()),
+        };
+      }
+
+      Ok(available)
+    }
+  }
+}
+
 #[derive(Default)]
 pub struct Catalogue {
   managers: Vec<Manager>,
   pub installed: Vec<Registered>,
-  cached: BTreeMap<Manager, Vec<(String, Package)>>,
+  cached: PackageIndex,
   arch_packages: BTreeSet<String>,
+  available: Available,
 }
 
 impl Catalogue {
-  pub fn detecting() -> Result<Self, Never> {
-    let managers = Manager::ALL
-      .into_iter()
-      .filter(|source| {
-        let Ok(available) = source.availability();
+  #[must_use]
+  pub fn detecting<Services: PackageServices>() -> impl Effect<Self, Never, Services> {
+    move |services: &mut Services| {
+      let mut managers = Vec::new();
 
-        available == Installed::Yes
+      for source in Manager::ALL {
+        let Ok(available) = source.availability().run(services);
+
+        match available {
+          Installed::Yes => managers.push(source),
+          Installed::No => {}
+        }
+      }
+
+      Ok(Self {
+        managers,
+        ..Self::default()
       })
-      .collect();
-
-    Ok(Self {
-      managers,
-      ..Self::default()
-    })
+    }
   }
 
-  pub fn read() -> Result<Self, Never> {
-    let Ok(mut catalogue) = Self::detecting();
-
-    for manager in catalogue.managers.clone() {
-      match manager {
-        Manager::Pacman => {
-          let Ok(()) = arch(&mut catalogue);
-        }
-        Manager::Flatpak => {
-          let Ok(()) = flatpaks(&mut catalogue);
-        }
-        Manager::Mise => {
-          let Ok(()) = mise_tools(&mut catalogue);
-        }
-        Manager::Nix | Manager::Aur => {}
-      }
+  #[must_use]
+  pub fn read<Services: PackageServices>() -> impl Effect<Self, Never, Services> {
+    move |services: &mut Services| {
+      let Ok(mut catalogue) = Self::read_installed().run(services);
+      let Ok(available) = Available::read().run(services);
+      let Ok(()) = catalogue.set_available(available);
+      Ok(catalogue)
     }
+  }
 
-    Ok(catalogue)
+  #[must_use]
+  pub fn read_installed<Services: PackageServices>() -> impl Effect<Self, Never, Services> {
+    move |services: &mut Services| {
+      let Ok(mut catalogue) = Self::detecting().run(services);
+
+      for manager in catalogue.managers.clone() {
+        match manager {
+          Manager::Pacman => {
+            let Ok(()) = arch(services, &mut catalogue);
+          }
+          Manager::Flatpak => {
+            let Ok(()) = flatpaks(services, &mut catalogue);
+          }
+          Manager::Mise => {
+            let Ok(()) = mise_tools(services, &mut catalogue);
+          }
+          Manager::Nix | Manager::Aur => {}
+        }
+      }
+
+      Ok(catalogue)
+    }
+  }
+
+  pub fn set_available(&mut self, available: Available) -> Result<(), Never> {
+    self.available = available;
+    Ok(())
+  }
+
+  pub fn update_installed(&mut self, mut inventory: Self) -> Result<(), Never> {
+    inventory.available = std::mem::take(&mut self.available);
+    *self = inventory;
+    Ok(())
   }
 
   pub fn managers(&self) -> Result<&[Manager], Never> {
@@ -235,9 +378,14 @@ impl Catalogue {
     )
   }
 
-  pub fn search(&self, manager: Manager, query: &str) -> io::Result<Matches> {
-    match manager {
-      Manager::Nix | Manager::Aur => manager.search_remote(query),
+  #[must_use]
+  pub fn search<Services: PackageServices>(
+    &self,
+    manager: Manager,
+    query: &str,
+  ) -> impl Effect<Matches, io::Error, Services> {
+    move |services: &mut Services| match manager {
+      Manager::Nix | Manager::Aur => manager.search_remote(query).run(services),
       Manager::Pacman | Manager::Flatpak | Manager::Mise => {
         let Ok(results) = self.cached_matches(query, Some(manager));
 
@@ -254,12 +402,40 @@ impl Catalogue {
 
     let lower = query.to_lowercase();
     let words: Vec<_> = lower.split_whitespace().collect();
-    let candidates: Vec<_> = self
+    let installed: BTreeSet<_> = self
+      .installed
+      .iter()
+      .filter_map(|row| {
+        let Ok(identity) = AvailableIdentity::of(&row.package.source);
+        identity
+      })
+      .collect();
+    let available_candidates = self
+      .managers
+      .iter()
+      .filter(|source| manager.is_none_or(|requested| **source == requested))
+      .filter_map(|source| self.available.cached.get(source))
+      .flatten();
+    let local = self
       .cached
       .iter()
       .filter(|(source, _)| manager.is_none_or(|requested| **source == requested))
-      .flat_map(|(_, packages)| packages)
-      .filter(|(keywords, _)| words.iter().all(|word| keywords.contains(word)))
+      .flat_map(|(_, packages)| packages);
+    let matching =
+      |(keywords, _): &&(String, Package)| words.iter().all(|word| keywords.contains(word));
+    let available_matches =
+      available_candidates
+        .filter(matching)
+        .filter(|(_, row)| match &row.source {
+          Source::Pacman(name) => !self.arch_packages.contains(name),
+          source @ (Source::Nix(_) | Source::Aur(_) | Source::Flatpak(_) | Source::Mise { .. }) => {
+            let Ok(identity) = AvailableIdentity::of(source);
+            identity.is_none_or(|key| !installed.contains(&key))
+          }
+        });
+    let candidates: Vec<_> = local
+      .filter(matching)
+      .chain(available_matches)
       .map(|(_, package)| package)
       .collect();
     rank(candidates, query)
@@ -271,7 +447,9 @@ impl Catalogue {
     Ok(
       (self.managers.contains(&manager)
         && match &package.source {
-          Source::Aur(name) => !self.arch_packages.contains(name),
+          Source::Aur(name) => {
+            !self.arch_packages.contains(name) && !self.available.arch_packages.contains(name)
+          }
           Source::Nix(_) | Source::Pacman(_) | Source::Flatpak(_) | Source::Mise { .. } => true,
         })
       .then_some(()),
@@ -279,17 +457,32 @@ impl Catalogue {
   }
 
   fn index(&mut self, package: Package) -> Result<(), Never> {
-    let Ok(name) = package.source.name();
-    let Ok(manager) = package.source.manager();
-    let keywords = format!("{name} {} {}", package.title, package.description).to_lowercase();
-    self
-      .cached
-      .entry(manager)
-      .or_default()
-      .push((keywords, package));
-
-    Ok(())
+    index(&mut self.cached, package)
   }
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum AvailableIdentity<'a> {
+  Flatpak(flatpak::Installation, &'a str, &'a str),
+  Mise(&'a str),
+}
+
+impl<'a> AvailableIdentity<'a> {
+  fn of(source: &'a Source) -> Result<Option<Self>, Never> {
+    Ok(match source {
+      Source::Flatpak(app) => Some(Self::Flatpak(app.installation, &app.id, &app.branch)),
+      Source::Mise { tool, .. } => Some(Self::Mise(tool)),
+      Source::Nix(_) | Source::Pacman(_) | Source::Aur(_) => None,
+    })
+  }
+}
+
+fn index(index: &mut PackageIndex, package: Package) -> Result<(), Never> {
+  let Ok(name) = package.source.name();
+  let Ok(manager) = package.source.manager();
+  let keywords = format!("{name} {} {}", package.title, package.description).to_lowercase();
+  index.entry(manager).or_default().push((keywords, package));
+  Ok(())
 }
 
 pub fn name_in_profile(entry: &ProfileEntry) -> Result<Package, Never> {
@@ -303,18 +496,18 @@ pub fn name_in_profile(entry: &ProfileEntry) -> Result<Package, Never> {
   })
 }
 
-fn aur_results(query: &str) -> io::Result<Matches> {
+fn aur_results(services: &mut impl PackageServices, query: &str) -> io::Result<Matches> {
   match (query.chars().count() >= 3).then_some(()) {
     Some(()) => {}
     None => return Ok(Matches::default()),
   }
 
   let words: Vec<_> = query.split_whitespace().collect();
-  let names = system::applications::aur_search(&words)?;
-  let Ok(installed) = system::installed();
+  let names = system::applications::aur_search(&words).run(services.pacman())?;
+  let Ok(installed) = system::installed().run(services.pacman());
   let mut arch: BTreeSet<_> = installed.into_iter().collect();
 
-  match system::applications::repository_versions() {
+  match system::applications::repository_versions().run(services.pacman()) {
     Ok(available) => arch.extend(available.into_keys()),
     Err(fault) => console_core_logging::debug!(
       "could not compare AUR results with pacman repositories: {fault}"
@@ -392,7 +585,7 @@ fn package(source: Source, details: Details) -> Result<Package, Never> {
   })
 }
 
-fn desktop_fields(entry: &str) -> Result<BTreeMap<&str, &str>, Never> {
+pub fn desktop_fields(entry: &str) -> Result<BTreeMap<&str, &str>, Never> {
   Ok(
     entry
       .lines()
@@ -404,18 +597,18 @@ fn desktop_fields(entry: &str) -> Result<BTreeMap<&str, &str>, Never> {
   )
 }
 
-fn arch(external: &mut Catalogue) -> Result<(), Never> {
-  let versions = match system::applications::installed_versions() {
+fn arch(services: &mut impl PackageServices, external: &mut Catalogue) -> Result<(), Never> {
+  let versions = match system::applications::installed_versions().run(services.pacman()) {
     Ok(versions) => versions,
     Err(fault) => {
       console_core_logging::warn!("could not read pacman inventory: {fault}");
       BTreeMap::new()
     }
   };
-  let Ok(explicit) = system::explicit();
+  let Ok(explicit) = system::explicit().run(services.pacman());
   external.arch_packages.extend(versions.keys().cloned());
   let mut names: BTreeSet<_> = explicit.into_iter().collect();
-  let Ok(mut desktops) = desktop_apps();
+  let Ok(mut desktops) = desktop_apps(services);
   names.extend(desktops.keys().cloned());
 
   for name in names {
@@ -440,31 +633,32 @@ fn arch(external: &mut Catalogue) -> Result<(), Never> {
     external.installed.push(Registered { package, launcher });
   }
 
-  match system::applications::repository_versions() {
-    Ok(available) => {
-      external.arch_packages.extend(available.keys().cloned());
-
-      for (name, version) in available {
-        match versions.contains_key(&name).then_some(()) {
-          Some(()) => continue,
-          None => {}
-        }
-
-        let Ok(package) = package(
-          Source::Pacman(name.clone()),
-          Details {
-            title: name,
-            description: String::new(),
-            version,
-          },
-        );
-        let Ok(()) = external.index(package);
-      }
-    }
-    Err(fault) => console_core_logging::warn!("could not read pacman repositories: {fault}"),
-  }
-
   Ok(())
+}
+
+impl Available {
+  fn arch(&mut self, services: &mut impl PackageServices) -> Result<(), Never> {
+    match system::applications::repository_versions().run(services.pacman()) {
+      Ok(available) => {
+        self.arch_packages.extend(available.keys().cloned());
+
+        for (name, version) in available {
+          let Ok(package) = package(
+            Source::Pacman(name.clone()),
+            Details {
+              title: name,
+              description: String::new(),
+              version,
+            },
+          );
+          let Ok(()) = index(&mut self.cached, package);
+        }
+      }
+      Err(fault) => console_core_logging::warn!("could not read pacman repositories: {fault}"),
+    }
+
+    Ok(())
+  }
 }
 
 struct Desktop {
@@ -473,9 +667,9 @@ struct Desktop {
   path: std::path::PathBuf,
 }
 
-fn desktop_apps() -> Result<BTreeMap<String, Desktop>, Never> {
+fn desktop_apps(services: &mut impl PackageServices) -> Result<BTreeMap<String, Desktop>, Never> {
   let mut apps = BTreeMap::new();
-  let files = match system::applications::desktop_entries() {
+  let files = match system::applications::desktop_entries().run(services.pacman()) {
     Ok(files) => files,
     Err(fault) => {
       console_core_logging::warn!("could not read pacman desktop entries: {fault}");
@@ -484,7 +678,7 @@ fn desktop_apps() -> Result<BTreeMap<String, Desktop>, Never> {
   };
 
   for (owner, path) in files {
-    let text = match fs::read_to_string(&path) {
+    let text = match filesystem::read_text(&path).run(services.files()) {
       Ok(text) => text,
       Err(fault) => {
         console_core_logging::debug!("{}: {fault}", path.display());
@@ -521,33 +715,17 @@ fn desktop_apps() -> Result<BTreeMap<String, Desktop>, Never> {
   Ok(apps)
 }
 
-fn flatpaks(external: &mut Catalogue) -> Result<(), Never> {
+fn flatpaks(services: &mut impl PackageServices, external: &mut Catalogue) -> Result<(), Never> {
   for installation in [flatpak::Installation::User, flatpak::Installation::System] {
-    let installed = match flatpak::applications(installation, flatpak::Listing::Installed) {
+    let installed = match flatpak::applications(installation, flatpak::Listing::Installed)
+      .run(services.flatpak())
+    {
       Ok(installed) => installed,
       Err(fault) => {
         console_core_logging::warn!("could not read installed Flatpaks: {fault}");
         continue;
       }
     };
-    let local: BTreeSet<_> = installed
-      .iter()
-      .map(|app| (&app.reference.id, &app.reference.branch))
-      .collect();
-
-    match flatpak::applications(installation, flatpak::Listing::Available) {
-      Ok(available) => {
-        let uninstalled = available
-          .into_iter()
-          .filter(|app| !local.contains(&(&app.reference.id, &app.reference.branch)));
-
-        for app in uninstalled {
-          let Ok(package) = flatpak_package(app);
-          let Ok(()) = external.index(package);
-        }
-      }
-      Err(fault) => console_core_logging::warn!("could not read Flatpak catalogue: {fault}"),
-    }
 
     for app in installed {
       let Ok(package) = flatpak_package(app);
@@ -574,13 +752,13 @@ fn flatpak_package(app: flatpak::Application) -> Result<Package, Never> {
   )
 }
 
-fn mise_tools(external: &mut Catalogue) -> Result<(), Never> {
-  let mut known = BTreeSet::new();
-
-  match tools::applications::installed_versions() {
+fn mise_tools(
+  services: &mut impl PackageServices,
+  external: &mut Catalogue,
+) -> Result<(), Never> {
+  match tools::applications::installed_versions().run(services.mise()) {
     Ok(installed) => {
       for (tool, version) in installed {
-        let _new = known.insert(tool.clone());
         let source = Source::Mise {
           tool: tool.clone(),
           version: Some(version.clone()),
@@ -603,38 +781,107 @@ fn mise_tools(external: &mut Catalogue) -> Result<(), Never> {
     Err(fault) => console_core_logging::warn!("could not read installed mise tools: {fault}"),
   }
 
-  match tools::applications::registry() {
-    Ok(available) => {
-      for tool in available {
-        match known.contains(&tool).then_some(()) {
-          Some(()) => continue,
-          None => {}
-        }
+  Ok(())
+}
 
-        let source = Source::Mise {
-          tool: tool.clone(),
-          version: None,
-        };
-        let Ok(package) = package(
-          source,
-          Details {
-            title: tool,
-            description: String::new(),
-            version: String::new(),
-          },
-        );
-        let Ok(()) = external.index(package);
+impl Available {
+  fn flatpak(&mut self, services: &mut impl PackageServices) -> Result<(), Never> {
+    for installation in [flatpak::Installation::User, flatpak::Installation::System] {
+      match flatpak::applications(installation, flatpak::Listing::Available)
+        .run(services.flatpak())
+      {
+        Ok(available) => {
+          for app in available {
+            let Ok(package) = flatpak_package(app);
+            let Ok(()) = index(&mut self.cached, package);
+          }
+        }
+        Err(fault) => console_core_logging::warn!("could not read Flatpak catalogue: {fault}"),
       }
     }
-    Err(fault) => console_core_logging::warn!("could not read mise registry: {fault}"),
+
+    Ok(())
   }
 
-  Ok(())
+  fn mise(&mut self, services: &mut impl PackageServices) -> Result<(), Never> {
+    match tools::applications::registry().run(services.mise()) {
+      Ok(available) => {
+        for tool in available {
+          let source = Source::Mise {
+            tool: tool.clone(),
+            version: None,
+          };
+          let Ok(package) = package(
+            source,
+            Details {
+              title: tool,
+              description: String::new(),
+              version: String::new(),
+            },
+          );
+          let Ok(()) = index(&mut self.cached, package);
+        }
+      }
+      Err(fault) => console_core_logging::warn!("could not read mise registry: {fault}"),
+    }
+
+    Ok(())
+  }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn browse_cache_prefers_current_installed_versions_and_survives_inventory_refresh() {
+    let available_tool = Package {
+      source: Source::Mise {
+        tool: "node".to_owned(),
+        version: None,
+      },
+      title: "node".to_owned(),
+      description: String::new(),
+      version: String::new(),
+    };
+    let installed_tool = Package {
+      source: Source::Mise {
+        tool: "node".to_owned(),
+        version: Some("24".to_owned()),
+      },
+      version: "24".to_owned(),
+      ..available_tool.clone()
+    };
+    let mut catalogue = Catalogue {
+      managers: vec![Manager::Mise],
+      ..Catalogue::default()
+    };
+    let mut available = Available::default();
+    let Ok(()) = index(&mut available.cached, available_tool.clone());
+    let Ok(()) = catalogue.set_available(available);
+    let Ok(before) = catalogue.cached_matches("node", None);
+    assert_eq!(before.packages, [available_tool.clone()]);
+
+    let mut installed = Catalogue {
+      managers: vec![Manager::Mise],
+      installed: vec![Registered {
+        package: installed_tool.clone(),
+        launcher: None,
+      }],
+      ..Catalogue::default()
+    };
+    let Ok(()) = installed.index(installed_tool.clone());
+    let Ok(()) = catalogue.update_installed(installed);
+    let Ok(after) = catalogue.cached_matches("node", None);
+    assert_eq!(after.packages, [installed_tool]);
+
+    let Ok(()) = catalogue.update_installed(Catalogue {
+      managers: vec![Manager::Mise],
+      ..Catalogue::default()
+    });
+    let Ok(removed) = catalogue.cached_matches("node", None);
+    assert_eq!(removed.packages, [available_tool]);
+  }
 
   #[test]
   fn providers_return_the_same_result_type_and_keep_their_package_identity() -> io::Result<()> {
@@ -658,8 +905,8 @@ mod tests {
     };
     let Ok(()) = catalogue.index(pacman.clone());
     let Ok(()) = catalogue.index(flatpak.clone());
-    let system = catalogue.search(Manager::Pacman, "zen")?;
-    let user = catalogue.search(Manager::Flatpak, "zen")?;
+    let system = LocalPackages::run(catalogue.search(Manager::Pacman, "zen"))?;
+    let user = LocalPackages::run(catalogue.search(Manager::Flatpak, "zen"))?;
     let Ok(all) = catalogue.cached_matches("zen browser", None);
 
     assert_eq!(system.packages, [pacman]);

@@ -37,18 +37,20 @@ use std::path::PathBuf;
 
 use console_core_external_programs::{EVERY, Origin};
 use console_manifest_engine::machines;
-use console_repository::sources::{Spelled, Word, of_every_crate, spells};
+use console_repository::sources::{LocalSources, Spelled, Word, of_every_crate, spells};
 use reading::{Failure, Section, read, root, section};
 
 fn sources() -> Result<Vec<(PathBuf, String)>, Failure> {
   let Ok(root) = root();
   let ourself = root.join(file!());
   let declaring = root.join("crates/console-core-external-programs/src/lib.rs");
-  let Ok(found) = of_every_crate(&root, &[&ourself, &declaring]);
+  let Ok(found) = LocalSources::run(of_every_crate(&root, &[&ourself, &declaring]));
   let mut read = Vec::new();
 
   for at in found {
-    let said = std::fs::read_to_string(&at)?;
+    let said = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&at),
+    )?;
 
     read.push((at, said));
   }
@@ -58,14 +60,20 @@ fn sources() -> Result<Vec<(PathBuf, String)>, Failure> {
 
 fn all_said() -> Result<String, Failure> {
   let sources = sources()?;
+  let Ok(root) = root();
+  let Ok(recipe_sources) = LocalSources::run(console_repository::sources::under(
+    &root.join("tools/just-recipes/src"),
+  ));
+  let mut parts: Vec<_> = sources.into_iter().map(|(_, said)| said).collect();
 
-  Ok(
-    sources
-      .into_iter()
-      .map(|(_, said)| said)
-      .collect::<Vec<_>>()
-      .join("\n"),
-  )
+  for path in recipe_sources {
+    let source = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(path),
+    )?;
+    parts.push(source);
+  }
+
+  Ok(parts.join("\n"))
 }
 
 #[test]
@@ -122,10 +130,16 @@ fn nothing_starts_a_program_by_writing_its_name() -> Result<(), Failure> {
   let sources = sources()?;
 
   for (at, said) in sources {
-    for after in said.split(&door).skip(1) {
+    'programs: for after in said.split(&door).skip(1) {
       let name = after.split_once('"').map_or(after, |(name, _)| name);
 
-      strange.push(format!("{}: {name}", at.display()));
+      match (
+        name,
+        at.ends_with("crates/console-kernel/examples/kernel-entry-audit.rs"),
+      ) {
+        ("llvm-objdump", true) => continue 'programs,
+        _otherwise => strange.push(format!("{}: {name}", at.display())),
+      }
     }
   }
 

@@ -423,7 +423,10 @@ mod tests {
       width: 7,
       height: 5,
     };
-    let Ok(cores) = console_operating_system_linux::cpu::cores();
+    let Ok(cores) = console_operating_system_linux::Effect::run(
+      console_operating_system_linux::cpu::cores(),
+      &mut console_operating_system_linux::cpu::LocalTopology,
+    );
 
     for turn in [
       Turn::Upright,

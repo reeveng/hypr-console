@@ -67,12 +67,13 @@
 
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
+use console_core_places::LocalPlaces;
 use console_waiting::{Outcome, Ready, Schedule, until, until_some_handed};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 const NO_ONE_NAMED: &str = "";
@@ -122,22 +123,6 @@ enum Handover {
   dylint_lib = "explicit044_no_ambient_value",
   allow(
     explicit044_no_ambient_value,
-    reason = "a signal handler is handed nothing and can find nothing: the pid it passes on the signal to has to be somewhere the handler can read without a lock and without allocating"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "the POSIX handler reads the process id for this process current picker without taking a lock"
-  )
-)]
-static SHOWING: AtomicI32 = AtomicI32::new(0);
-
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  allow(
-    explicit044_no_ambient_value,
     reason = "the screen is taken before there is a panel or a stopwatch to hold the measurement, and it is read when the panel goes up; `opening`'s own head makes this argument for the four marks after it"
   )
 )]
@@ -164,20 +149,7 @@ impl Drop for Stopwatch {
 }
 
 pub fn register(pid: i32) -> Result<(), Never> {
-  SHOWING.store(pid, Ordering::SeqCst);
-  #[cfg_attr(
-    dylint_lib = "explicit058_contain_unsafe",
-    expect(
-      explicit058_contain_unsafe,
-      reason = "the picker registers a POSIX signal handler that only loads its target PID and calls the async-signal-safe kill syscall"
-    )
-  )]
-  let answering = {
-    // SAFETY: on_signal performs an atomic load and sends a POSIX signal.
-    unsafe { console_signals::install_handler(&console_signals::STOPPING, on_signal) }
-  };
-
-  match answering {
+  match console_signals::forward_stops_to(pid) {
     Ok(()) => {}
     Err(fault) => console_core_logging::warn!("console-panel: {fault}"),
   }
@@ -186,21 +158,7 @@ pub fn register(pid: i32) -> Result<(), Never> {
 }
 
 pub fn showing_nothing() -> Result<(), Never> {
-  SHOWING.store(0, Ordering::SeqCst);
-
-  Ok(())
-}
-
-extern "C" fn on_signal(_number: core::ffi::c_int) {
-  let pid = SHOWING.load(Ordering::SeqCst);
-
-  match rustix::process::Pid::from_raw(pid.max(0)) {
-    Some(pid_2) => {
-      let _the_chosen_process_may_already_have_exited =
-        rustix::process::kill_process(pid_2, rustix::process::Signal::TERM);
-    }
-    None => {}
-  }
+  console_signals::clear_stop_receiver()
 }
 
 pub fn where_() -> Result<PathBuf, Never> {
@@ -212,8 +170,8 @@ pub fn where_for(app: &str) -> Result<PathBuf, Never> {
 }
 
 fn locked(stem: &str) -> Result<PathBuf, Never> {
-  let Ok(runtime) = console_core_places::runtime_or_user();
-  let Ok(display) = console_core_places::wayland_display();
+  let Ok(runtime) = LocalPlaces::run(console_core_places::runtime_or_user());
+  let Ok(display) = LocalPlaces::run(console_core_places::wayland_display());
   let screen = display.as_deref().and_then(std::ffi::OsStr::to_str);
 
   under(&runtime, screen, stem)
@@ -221,9 +179,9 @@ fn locked(stem: &str) -> Result<PathBuf, Never> {
 
 fn under(runtime: &Path, screen: Option<&str>, stem: &str) -> Result<PathBuf, Never> {
   let screen_3 = match screen {
-    Some(screen_2) => match ::core::primitive::bool::then_some(screen_2.is_empty(), ()) {
-      ::core::option::Option::Some(()) => "no-screen-named",
-      ::core::option::Option::None => screen_2,
+    Some(screen_2) => match screen_2.len() {
+      0 => "no-screen-named",
+      1.. => screen_2,
     },
     None => "no-screen-named",
   };
@@ -282,24 +240,25 @@ enum Meanwhile {
 fn meanwhile(handle: &mut File) -> Result<Meanwhile, Never> {
   let Ok(patience) = Schedule::asking_every(COMING, BREATH);
 
-  let Ok(answer) = until_some_handed(patience, handle, |handle_2| {
-    let Ok(took) = take(handle_2);
+  let Ok(answer) =
+    console_waiting::clock::LiveClock::run(until_some_handed(patience, handle, |handle_2| {
+      let Ok(took) = take(handle_2);
 
-    match ::core::primitive::bool::then_some(took == Took::It, ()) {
-      ::core::option::Option::Some(()) => return Ok(Some(Meanwhile::Free)),
-      ::core::option::Option::None => {}
-    }
+      match ::core::primitive::bool::then_some(took == Took::It, ()) {
+        ::core::option::Option::Some(()) => return Ok(Some(Meanwhile::Free)),
+        ::core::option::Option::None => {}
+      }
 
-    let Ok(said) = read(handle_2);
-    let Ok((_pid, drawn)) = holder(&said);
+      let Ok(said) = read(handle_2);
+      let Ok((_pid, drawn)) = holder(&said);
 
-    Ok(
-      match ::core::primitive::bool::then_some(!drawn.is_empty(), ()) {
-        ::core::option::Option::Some(()) => Some(Meanwhile::Rendered),
-        ::core::option::Option::None => None,
-      },
-    )
-  });
+      Ok(
+        match drawn.len() {
+          1.. => Some(Meanwhile::Rendered),
+          0 => None,
+        },
+      )
+    }));
 
   Ok(match answer {
     Some(answer_2) => answer_2,
@@ -438,8 +397,9 @@ fn told_to_go(where_: &Path) -> Result<Away, Never> {
     ::core::option::Option::None => {}
   }
 
-  let Ok(()) =
-    console_operating_system_linux::program_lifetime::signal(pid, rustix::process::Signal::TERM);
+  let Ok(()) = console_operating_system_linux::program_lifetime::LocalSignals::run(
+    console_operating_system_linux::program_lifetime::signal(pid, rustix::process::Signal::TERM),
+  );
 
   Ok(Away::Notified)
 }
@@ -451,14 +411,16 @@ pub enum Away {
 }
 
 fn dismiss_resident() -> Result<Away, Never> {
-  Ok(match crate::handoff::dismiss_resident() {
-    Ok(()) => Away::Notified,
-    Err(fault) => {
-      console_core_logging::warn!("console-panel: dismissing the resident picker: {fault}");
+  Ok(
+    match crate::handoff::LocalHandoff::run(crate::handoff::dismiss_resident()) {
+      Ok(()) => Away::Notified,
+      Err(fault) => {
+        console_core_logging::warn!("console-panel: dismissing the resident picker: {fault}");
 
-      Away::None
-    }
-  })
+        Away::None
+      }
+    },
+  )
 }
 
 fn lock() -> Result<std::sync::MutexGuard<'static, Option<Holding>>, Never> {
@@ -509,7 +471,8 @@ pub fn alone_as(app: &str, asked: &[String]) -> Result<Alone, Never> {
       let Ok(()) = mark_drawn();
     }
     Alone::No => {
-      let Ok(_done) = console_compositor::focus_application(app);
+      let Ok(_done) =
+        console_compositor::LocalCompositor::run(console_compositor::focus_application(app));
     }
   }
 
@@ -573,8 +536,8 @@ fn choosing(name: &str, again: Again, handover: Handover, path: &Path) -> Result
     ::core::option::Option::None => {}
   }
 
-  match ::core::primitive::bool::then_some(holding.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match holding.len() {
+    0 => {
       let Ok(meanwhile) = meanwhile(&mut handle);
 
       match meanwhile {
@@ -583,7 +546,7 @@ fn choosing(name: &str, again: Again, handover: Handover, path: &Path) -> Result
         Meanwhile::Stuck => {}
       }
     }
-    ::core::option::Option::None => {}
+    1.. => {}
   }
 
   match (handover, holding == door_name) {
@@ -608,7 +571,10 @@ fn choosing(name: &str, again: Again, handover: Handover, path: &Path) -> Result
 
   match ::core::primitive::bool::then_some(holding == door_name, ()) {
     ::core::option::Option::Some(()) => {
-      let Ok(()) = crate::left_open::remember_directly(None, move || drop(handle));
+      let Ok(()) =
+        crate::left_open::LocalNotes::run(crate::left_open::remember_directly(None, move || {
+          drop(handle)
+        }));
 
       return Ok(Alone::No);
     }
@@ -681,8 +647,9 @@ fn freed_from_resident(handle: &File) -> Result<Outcome, Never> {
 }
 
 fn freed_from(handle: &File, pid: i32, name: &str) -> Result<Outcome, Never> {
-  let Ok(()) =
-    console_operating_system_linux::program_lifetime::signal(pid, rustix::process::Signal::TERM);
+  let Ok(()) = console_operating_system_linux::program_lifetime::LocalSignals::run(
+    console_operating_system_linux::program_lifetime::signal(pid, rustix::process::Signal::TERM),
+  );
 
   let Ok(asked) = given_up(handle, PATIENCE);
 
@@ -693,8 +660,9 @@ fn freed_from(handle: &File, pid: i32, name: &str) -> Result<Outcome, Never> {
 
   console_core_logging::warn!("{name}: {pid} would not give the screen up, and is taken off it");
 
-  let Ok(()) =
-    console_operating_system_linux::program_lifetime::signal(pid, rustix::process::Signal::KILL);
+  let Ok(()) = console_operating_system_linux::program_lifetime::LocalSignals::run(
+    console_operating_system_linux::program_lifetime::signal(pid, rustix::process::Signal::KILL),
+  );
 
   let Ok(taken) = given_up(handle, COMING);
 
@@ -734,7 +702,7 @@ pub fn taken_over() -> Result<(), Never> {
 fn given_up(handle: &File, patience: Duration) -> Result<Outcome, Never> {
   let Ok(patience_2) = Schedule::asking_every(patience, BREATH);
 
-  until(patience_2, || {
+  console_waiting::clock::LiveClock::run(until(patience_2, || {
     let Ok(got) = take(handle);
 
     Ok(
@@ -743,7 +711,7 @@ fn given_up(handle: &File, patience: Duration) -> Result<Outcome, Never> {
         ::core::option::Option::None => Ready::NotYet,
       },
     )
-  })
+  }))
 }
 
 fn take_ownership(

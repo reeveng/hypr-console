@@ -52,9 +52,9 @@ impl DeviceInfo {
 
   fn origin(&self) -> Result<Made, Never> {
     Ok(
-      match ::core::primitive::bool::then_some(self.phys.is_empty(), ()) {
-        ::core::option::Option::Some(()) => Made::Virtual,
-        ::core::option::Option::None => Made::Plugged,
+      match self.phys.len() {
+        0 => Made::Virtual,
+        1.. => Made::Plugged,
       },
     )
   }

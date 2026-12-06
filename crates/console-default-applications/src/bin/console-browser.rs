@@ -5,19 +5,22 @@
 //! chosen on the settings panel's Defaults tab. A name kept here would be a
 //! second answer, and the two would part company the day either of them moved.
 
+use console_core_places::LocalPlaces;
 use std::ffi::OsStr;
 use std::process::ExitCode;
 
-use console_applications::launch::{self, find_desktop_file};
+use console_applications::launch::find_desktop_file;
 use console_default_applications::{browsers, opening};
+use console_operating_system_linux::gio;
 
 const ANYWHERE: &str = "https://duckduckgo.com";
 
 fn main() -> ExitCode {
-  let found = match browsers::current() {
+  let found = match browsers::LocalPrograms::run(browsers::current()) {
     Ok(chosen) => {
-      let Ok(among) = console_core_places::applications();
-      let Ok(desktop_file) = find_desktop_file(&chosen, &among);
+      let Ok(among) = LocalPlaces::run(console_core_places::applications());
+      let Ok(desktop_file) =
+        console_core_atomic_writes::LocalFiles::run(find_desktop_file(&chosen, &among));
       desktop_file
     }
     Err(fault) => {
@@ -27,18 +30,11 @@ fn main() -> ExitCode {
     }
   };
 
-  let launched = match found {
-    Some(at) => {
-      let Ok(mut command) = launch::entry(&at);
-
-      command.status()
-    }
-    None => {
-      let Ok(mut command) = opening::command(OsStr::new(ANYWHERE));
-
-      command.status()
-    }
+  let Ok(mut command) = match found {
+    Some(at) => gio::launch_command(&at),
+    None => opening::command(OsStr::new(ANYWHERE)),
   };
+  let launched = console_program_lifetime::Effect::run(console_program_lifetime::wait_for_exit(), &mut command);
 
   match launched {
     Ok(status) => match ::core::primitive::bool::then_some(status.success(), ()) {
@@ -60,26 +56,34 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_atomic_writes::LocalFiles;
   use console_core_atomic_writes::whole;
   use std::error::Error;
   use std::path::PathBuf;
 
   fn somewhere(named: &str) -> Result<PathBuf, console_core_temporary_directories::Unmade> {
-    console_core_temporary_directories::fresh(&format!("browser-{named}"))
+    console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(&format!("browser-{named}")),
+    )
   }
 
   #[test]
   fn the_browser_the_machine_names_is_the_one_that_is_opened() -> Result<(), Box<dyn Error>> {
     let here = somewhere("named")?;
 
-    whole(&here.join("librewolf.desktop"), b"[Desktop Entry]\n")?;
+    LocalFiles::run(whole(&here.join("librewolf.desktop"), b"[Desktop Entry]\n"))?;
 
     assert_eq!(
-      find_desktop_file("librewolf.desktop", std::slice::from_ref(&here)),
+      console_core_atomic_writes::LocalFiles::run(find_desktop_file(
+        "librewolf.desktop",
+        std::slice::from_ref(&here)
+      )),
       Ok(Some(here.join("librewolf.desktop")))
     );
 
-    std::fs::remove_dir_all(&here)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &here,
+    ))?;
 
     Ok(())
   }
@@ -89,11 +93,16 @@ mod tests {
     let here = somewhere("gone")?;
 
     assert_eq!(
-      find_desktop_file("librewolf.desktop", std::slice::from_ref(&here)),
+      console_core_atomic_writes::LocalFiles::run(find_desktop_file(
+        "librewolf.desktop",
+        std::slice::from_ref(&here)
+      )),
       Ok(None)
     );
 
-    std::fs::remove_dir_all(&here)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &here,
+    ))?;
 
     Ok(())
   }
@@ -101,7 +110,10 @@ mod tests {
   #[test]
   fn a_machine_that_names_no_browser_at_all_opens_the_fallback() {
     assert_eq!(
-      find_desktop_file("", &[PathBuf::from("/usr/share/applications")]),
+      console_core_atomic_writes::LocalFiles::run(find_desktop_file(
+        "",
+        &[PathBuf::from("/usr/share/applications")]
+      )),
       Ok(None)
     );
   }
@@ -111,16 +123,26 @@ mod tests {
     let mine = somewhere("mine")?;
     let everyones = somewhere("everyones")?;
 
-    whole(&mine.join("firefox.desktop"), b"[Desktop Entry]\n")?;
-    whole(&everyones.join("firefox.desktop"), b"[Desktop Entry]\n")?;
+    LocalFiles::run(whole(&mine.join("firefox.desktop"), b"[Desktop Entry]\n"))?;
+    LocalFiles::run(whole(
+      &everyones.join("firefox.desktop"),
+      b"[Desktop Entry]\n",
+    ))?;
 
     assert_eq!(
-      find_desktop_file("firefox.desktop", &[mine.clone(), everyones.clone()]),
+      console_core_atomic_writes::LocalFiles::run(find_desktop_file(
+        "firefox.desktop",
+        &[mine.clone(), everyones.clone()]
+      )),
       Ok(Some(mine.join("firefox.desktop")))
     );
 
-    std::fs::remove_dir_all(&mine)?;
-    std::fs::remove_dir_all(&everyones)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &mine,
+    ))?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &everyones,
+    ))?;
 
     Ok(())
   }

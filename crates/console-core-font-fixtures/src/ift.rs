@@ -5,7 +5,7 @@
 
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use std::iter;
+use core::iter;
 
 use font_types::{Int24, Tag, Uint24};
 

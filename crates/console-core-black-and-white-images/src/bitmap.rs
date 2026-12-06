@@ -1,5 +1,8 @@
 //! Pixels held one to a byte, with every question about a place outside them answered white.
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 use console_core_facsimile_images::{Color, Decoder};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;

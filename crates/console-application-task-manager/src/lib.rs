@@ -2,14 +2,17 @@
 //! The card owns the selection actor. A confirmation captures a window's
 //! identity, and dispatches only while that window is still selected.
 
+use console_core_places::LocalPlaces;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use console_actor::{Actor, Closed, SendError};
 use console_applications::entry::{self, DesktopEntry, Worth};
+use console_applications::{DesktopFiles, LocalDesktopFiles};
 use console_compositor::events::{self, CompositorEvent};
 use console_compositor::{Clients, DispatchResult, Window, WindowAction};
 use console_core_arguments::{Command, Operands};
+use console_core_atomic_writes::{Effect, filesystem};
 use console_core_never::Never;
 use console_core_state_machine::{Machine, Queue};
 use console_panel_user_interface::card::{Card, Door};
@@ -36,12 +39,8 @@ struct Task {
   detail: String,
 }
 
-fn add_name(path: &Path, names: &mut BTreeMap<String, String>) -> Result<(), Never> {
-  let said = match std::fs::read_to_string(path) {
-    Ok(said) => said,
-    Err(_entry_unavailable) => return Ok(()),
-  };
-  let Ok(entry) = DesktopEntry::read(&said);
+fn add_name(path: &Path, said: &str, names: &mut BTreeMap<String, String>) -> Result<(), Never> {
+  let Ok(entry) = DesktopEntry::read(said);
   let Ok(worth) = entry.worth();
   let Ok(says) = entry.says();
 
@@ -67,16 +66,26 @@ fn add_name(path: &Path, names: &mut BTreeMap<String, String>) -> Result<(), Nev
   Ok(())
 }
 
-fn names() -> Result<BTreeMap<String, String>, Never> {
-  let mut names = BTreeMap::new();
-  let Ok(roots) = console_core_places::applications();
-  let Ok(paths) = entry::files(&roots);
+#[must_use]
+fn names<Dependency: DesktopFiles>(
+  roots: &[PathBuf],
+) -> impl Effect<BTreeMap<String, String>, Never, Dependency> {
+  move |desktop_files: &mut Dependency| {
+    let mut names = BTreeMap::new();
+    let Ok(paths) = entry::files(roots).run(desktop_files);
+    let (files, _directories) = desktop_files.files_and_directories();
 
-  for path in paths {
-    let Ok(()) = add_name(&path, &mut names);
+    for path in paths {
+      match filesystem::read_text(&path).run(files) {
+        Ok(said) => {
+          let Ok(()) = add_name(&path, &said, &mut names);
+        }
+        Err(_entry_unavailable) => continue,
+      }
+    }
+
+    Ok(names)
   }
-
-  Ok(names)
 }
 
 fn task(window: Window, names: &BTreeMap<String, String>) -> Result<Task, Never> {
@@ -112,9 +121,9 @@ enum WindowPresence {
 
 impl From<bool> for WindowPresence {
   fn from(open: bool) -> Self {
-    match bool::then_some(open, ()) {
-      Some(()) => Self::Open,
-      None => Self::Closed,
+    match open {
+      true => Self::Open,
+      false => Self::Closed,
     }
   }
 }
@@ -131,14 +140,14 @@ enum WindowActionOutcome {
 }
 
 fn act(action: WindowAction, target: &Task) -> Result<WindowActionOutcome, Never> {
-  let open = match console_compositor::ask(Clients) {
+  let open = match console_compositor::LocalCompositor::run(console_compositor::ask(Clients)) {
     Ok(open) => open,
     Err(_cannot_list_windows) => {
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Task Manager"),
         "Couldn’t read open windows",
         None,
-      );
+      ));
       return Ok(WindowActionOutcome::Failed);
     }
   };
@@ -146,26 +155,27 @@ fn act(action: WindowAction, target: &Task) -> Result<WindowActionOutcome, Never
 
   match present {
     WindowPresence::Closed => {
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Task Manager"),
         "That window has closed",
         None,
-      );
+      ));
       return Ok(WindowActionOutcome::Failed);
     }
     WindowPresence::Open => {}
   }
 
-  let Ok(outcome) = action.dispatch(&target.window.address);
+  let Ok(outcome) =
+    console_compositor::LocalCompositor::run(action.dispatch(&target.window.address));
 
   Ok(match outcome {
     DispatchResult::Success => WindowActionOutcome::Completed,
     DispatchResult::Failure(_could_not_dispatch) => {
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Task Manager"),
         "The compositor couldn’t complete that action",
         None,
-      );
+      ));
       WindowActionOutcome::Failed
     }
   })
@@ -224,7 +234,7 @@ fn placeholder(message: &str) -> Result<Vec<Row>, Never> {
 }
 
 fn task_rows(names: &BTreeMap<String, String>, selected: &Selection) -> Result<Vec<Row>, Never> {
-  let open = match console_compositor::ask(Clients) {
+  let open = match console_compositor::LocalCompositor::run(console_compositor::ask(Clients)) {
     Ok(open) => open,
     Err(_cannot_list_windows) => return placeholder("Couldn’t read open windows"),
   };
@@ -259,11 +269,12 @@ fn task_rows(names: &BTreeMap<String, String>, selected: &Selection) -> Result<V
       match selection.send(SelectionRequest::Choose(task.clone())) {
         Ok(_chosen) => showing.replace(2),
         Err(SendError::Closed | SendError::MachineDefect(_)) => {
-          let Ok(()) = console_notifications::notify(
-            console_notifications::Application("Task Manager"),
-            "Couldn’t select that window",
-            None,
-          );
+          let Ok(()) =
+            console_notifications::LocalNotifications::run(console_notifications::notify(
+              console_notifications::Application("Task Manager"),
+              "Couldn’t select that window",
+              None,
+            ));
         }
       }
     });
@@ -426,7 +437,8 @@ pub fn door(_asked: &[String]) -> Result<Door, Never> {
 
 pub fn card(_asked: &[String]) -> Result<Card, Never> {
   Card::supervised::<WindowSelection, _>((), |selected| {
-    let Ok(names) = names();
+    let Ok(roots) = LocalPlaces::run(console_core_places::applications());
+    let Ok(names) = LocalDesktopFiles::run(names(&roots));
     let browsing = selected.clone();
     let backing = selected.clone();
     let Ok(rows) = Rows::computed(move || {
@@ -503,7 +515,8 @@ mod tests {
     let second = open.get(1).ok_or("the second window should be open")?;
     let Ok(target) = task(first.clone(), &BTreeMap::new());
     let Ok(another) = task(second.clone(), &BTreeMap::new());
-    let console_actor::Booted { actor, scope, .. } = console_actor::boot::<WindowSelection>(())?;
+    let console_actor::Booted { actor, scope, .. } =
+      console_actor::HostWorkers::run(console_actor::boot::<WindowSelection, _>(()))?;
 
     let _chosen = actor.send(SelectionRequest::Choose(target.clone()))?;
     assert_eq!(confirmed_target(&target, &actor), Ok(WindowPresence::Open));
@@ -523,7 +536,7 @@ mod tests {
     );
 
     let _chosen_again = actor.send(SelectionRequest::Choose(target.clone()))?;
-    let Ok(()) = scope.close();
+    let Ok(()) = console_actor::HostWorkers::run(scope.close());
     assert_eq!(
       confirmed_target(&target, &actor),
       Ok(WindowPresence::Closed)

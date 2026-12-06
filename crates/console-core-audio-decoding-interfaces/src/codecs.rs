@@ -255,9 +255,9 @@ pub enum VerificationOutcome {
 
 impl From<bool> for VerificationOutcome {
   fn from(passed: bool) -> Self {
-    match bool::then_some(passed, ()) {
-      Some(()) => Self::Passed,
-      None => Self::Failed,
+    match passed {
+      true => Self::Passed,
+      false => Self::Failed,
     }
   }
 }

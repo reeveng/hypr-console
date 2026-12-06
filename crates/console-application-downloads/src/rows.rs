@@ -79,9 +79,9 @@ pub fn rows(
     ::core::option::Option::None => {}
   }
 
-  match ::core::primitive::bool::then_some(looked.found.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match looked.found.len() {
+    0 => {}
+    1.. => {
       let Ok(naming) = Row::naming(&looked.asked, Aside(""));
 
       rows.push(naming);

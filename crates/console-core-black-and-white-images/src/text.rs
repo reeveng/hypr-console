@@ -293,7 +293,7 @@ impl Source<'_, '_> {
 
 pub(crate) fn pick(
   selection: Selection,
-  custom: &mut std::slice::Iter<'_, &HuffmanTable>,
+  custom: &mut core::slice::Iter<'_, &HuffmanTable>,
 ) -> Result<HuffmanTable, DecodeError> {
   match selection {
     Selection::Standard(which) => HuffmanTable::standard(which),

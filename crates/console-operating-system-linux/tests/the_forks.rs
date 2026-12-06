@@ -208,7 +208,10 @@ fn ran(plan: &Plan, pressing: Pressing) -> Result<Vec<Logged>, Never> {
     kept: Vec::new(),
     pressing,
   };
-  let Ok(_code) = run::<Plan, Keeping>("forks", plan, &mut keeping);
+  let Ok(_code) = console_operating_system_linux::Effect::run(
+    run::<Plan, Keeping>("forks", plan),
+    &mut keeping,
+  );
 
   Ok(keeping.kept)
 }

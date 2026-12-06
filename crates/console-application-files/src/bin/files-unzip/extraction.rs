@@ -11,6 +11,8 @@ use console_application_files::places::Is;
 use console_application_files::unzipping::{self, Candidates, Lift};
 use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
 
+pub(super) const CONTENTS: &str = "contents";
+
 pub(super) struct Destination<'a> {
   pub(super) folder: &'a Path,
   pub(super) stem: &'a str,
@@ -125,7 +127,7 @@ impl<'a> Machine for Extraction<'a> {
         Ok(State::Finished(ExitCode::FAILURE))
       }
       (State::Extracting(staging), Report::Extracted(Ok(()))) => {
-        let Ok(()) = effects.offer(Effect::Inspect(staging.staging.clone()));
+        let Ok(()) = effects.offer(Effect::Inspect(staging.staging.join(CONTENTS)));
 
         Ok(State::Inspecting(staging))
       }
@@ -154,12 +156,13 @@ fn publication<'a>(
   effects: &mut Queue<Effect>,
 ) -> Result<State<'a>, Never> {
   let Ok(lift) = unzipping::lifting(entries);
+  let contents = staging.staging.join(CONTENTS);
   let source = match lift {
     Lift::TheFolderInside(name) => match ChildName::new(&name) {
-      Ok(child) => staging.staging.join(child),
+      Ok(child) => contents.join(child),
       Err(fault) => return failed(staging.staging, Failure::Detail(fault.to_string()), effects),
     },
-    Lift::None => staging.staging.clone(),
+    Lift::None => contents,
   };
 
   publish(Publication { staging, source }, effects)

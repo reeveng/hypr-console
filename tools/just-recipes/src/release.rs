@@ -1,14 +1,15 @@
 //! Publish a checked snapshot on top of the public repository's main branch.
 
 use std::fmt;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Output};
 
 use console_core_arguments::{Flag, Operands, Presence, Reason, Takes, ValidationError};
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_external_programs::Program;
 use console_core_never::Never;
+use console_program_lifetime::{Effect, capture_output, wait_for_exit};
 
 const MAIN: &str = "refs/heads/main";
 const WORKFLOW: &str = ".github/workflows/console-release.yml";
@@ -187,8 +188,8 @@ impl Scratch {
         .filter(|path| path.is_dir())
         .unwrap_or_else(|| base.to_path_buf()),
     };
-    let root = fs::canonicalize(root)?;
-    console_core_temporary_directories::private_under(&root, "hypr-console-release")
+    let root = LocalFiles::run(filesystem::canonicalize(root))?;
+    console_core_temporary_directories::LocalTemporaryDirectories::run(console_core_temporary_directories::private_under(&root, "hypr-console-release"))
       .map(Self)
       .map_err(ReleaseFault::Scratch)
   }
@@ -196,7 +197,7 @@ impl Scratch {
 
 impl Drop for Scratch {
   fn drop(&mut self) {
-    if let Err(fault) = fs::remove_dir_all(&self.0) {
+    if let Err(fault) = LocalFiles::run(filesystem::remove_folder_tree(&self.0)) {
       eprintln!(
         "could not remove release scratch directory {}: {fault}",
         self.0.display()
@@ -206,7 +207,7 @@ impl Drop for Scratch {
 }
 
 fn publish(release: Release) -> Result<ExitCode, ReleaseFault> {
-  let source = console_repository::root().map_err(ReleaseFault::Source)?;
+  let source = console_repository::LocalFiles::run(console_repository::root()).map_err(ReleaseFault::Source)?;
   let revision = release.revision.as_deref().unwrap_or("HEAD");
   let commit = resolve(&source, revision)?;
   let scratch = Scratch::create()?;
@@ -224,9 +225,9 @@ fn publish(release: Release) -> Result<ExitCode, ReleaseFault> {
   clone_public(&checkout, &public)?;
   require_new_tag(&public, &release.tag)?;
   let old_main = resolve(&public, "HEAD")?;
-  for entry in fs::read_dir(&export)? {
+  for entry in LocalFiles::run(filesystem::read_directory(&export))? {
     let entry = entry?;
-    fs::rename(entry.path(), public.join(entry.file_name()))?;
+    LocalFiles::run(filesystem::rename(entry.path(), public.join(entry.file_name())))?;
   }
   checked_git(git(&public).args(["add", "--force", "--all"]))?;
   let message = format!("Publish {}\n\nConsole-Source-Commit: {commit}", release.tag);
@@ -293,14 +294,14 @@ fn export_source(
     let identifiers = identifiers.canonicalize()?;
     cargo.arg("--private-identifiers").arg(identifiers);
   }
-  let status = cargo.status()?;
+  let status = wait_for_exit().run(&mut cargo)?;
   let code = status.code().and_then(|code| u8::try_from(code).ok());
 
   Ok(code.map(ExitCode::from).unwrap_or(ExitCode::FAILURE))
 }
 
 fn tag(release: Release) -> Result<ExitCode, ReleaseFault> {
-  let source = console_repository::root().map_err(ReleaseFault::Source)?;
+  let source = console_repository::LocalFiles::run(console_repository::root()).map_err(ReleaseFault::Source)?;
   let checkout = public_checkout(&source, release.repository.as_deref())?;
   let scratch = Scratch::create()?;
   let public = scratch.0.join("public");
@@ -311,9 +312,9 @@ fn tag(release: Release) -> Result<ExitCode, ReleaseFault> {
     None => resolve(&public, MAIN)?,
     Some(revision) => public_commit(&public, &checkout, revision)?,
   };
-  let workflow = git(&public)
-    .args(["cat-file", "-e", &format!("{commit}:{WORKFLOW}")])
-    .output()?;
+  let mut workflow = git(&public);
+  workflow.args(["cat-file", "-e", &format!("{commit}:{WORKFLOW}")]);
+  let workflow = capture_output().run(&mut workflow)?;
   if !workflow.status.success() {
     eprintln!(
       "Commit {commit} has no {WORKFLOW}. Pushing its tag will not build a GitHub release."
@@ -386,7 +387,9 @@ fn clone_public(checkout: &Path, snapshot: &Path) -> Result<(), ReleaseFault> {
 
 fn copy_identity(source: &Path, destination: &Path) -> Result<(), ReleaseFault> {
   for key in ["user.name", "user.email"] {
-    let reply = git(source).args(["config", "--get", key]).output()?;
+    let mut command = git(source);
+    command.args(["config", "--get", key]);
+    let reply = capture_output().run(&mut command)?;
     match reply.status.code() {
       Some(0) => {
         let value = text(reply)?;
@@ -411,9 +414,9 @@ fn remote_path(checkout: &Path, url: &str) -> PathBuf {
 
 fn require_new_tag(public: &Path, tag: &str) -> Result<(), ReleaseFault> {
   let reference = format!("refs/tags/{tag}");
-  let reply = git(public)
-    .args(["show-ref", "--exists", &reference])
-    .output()?;
+  let mut command = git(public);
+  command.args(["show-ref", "--exists", &reference]);
+  let reply = capture_output().run(&mut command)?;
   match reply.status.code() {
     Some(2) => Ok(()),
     Some(0) => Err(ReleaseFault::ExistingTag(tag.to_owned())),
@@ -470,7 +473,7 @@ fn text(output: Output) -> Result<String, ReleaseFault> {
 }
 
 fn checked_git(command: &mut Command) -> Result<Output, ReleaseFault> {
-  let output = command.output()?;
+  let output = capture_output().run(command)?;
   match output.status.success().then_some(()) {
     Some(()) => Ok(output),
     None => Err(git_failure(&output)),

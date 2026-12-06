@@ -652,12 +652,12 @@ impl<'a> skrifa::color::ColorPainter for GlyphPainter<'a> {
   }
 
   fn fill(&mut self, brush: Brush<'_>) {
-    match ::core::primitive::bool::then_some(self.clip_stack.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match self.clip_stack.len() {
+      0 => {
         console_core_logging::warn!("Unclipped COLR fills are not supported.");
         return;
       }
-      ::core::option::Option::None => {}
+      1.. => {}
     }
 
     let mut region: Option<console_core_paths::FloatRectangle> = None;

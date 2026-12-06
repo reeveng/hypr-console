@@ -62,6 +62,7 @@ pub(crate) struct Tables<'a, 'b, 'c> {
   pub(crate) map: &'a mut CodeMap,
   pub(crate) interner: &'a mut Interner,
   pub(crate) loader: &'a mut CodeLoader,
+  pub(crate) files: &'a mut dyn console_core_atomic_writes::filesystem::FileSystem,
   pub(crate) diagnostics: &'a mut DiagnosticSink<'b, 'c>,
   pub(crate) meaning_cache: &'a mut MeaningCache,
   pub(crate) remaining_runtime: &'a mut u64,
@@ -439,8 +440,8 @@ impl Walk<'_> {
         }
       };
 
-      match ::core::primitive::bool::then_some(*tables.remaining_runtime == 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match *tables.remaining_runtime {
+        0 => {
           let Ok(()) = tables.diagnostics.push(
             tables.map,
             DiagnosticKind::MaxRuntimeReached,
@@ -448,7 +449,7 @@ impl Walk<'_> {
           );
           return Ok(Stint::Stopped);
         }
-        ::core::option::Option::None => {}
+        _ => {}
       }
 
       *tables.remaining_runtime = tables.remaining_runtime.saturating_sub(1);
@@ -917,9 +918,9 @@ impl Expansions<'_, '_, '_> {
         None => break,
       };
       let after_colon = colon;
-      colon = match ::core::primitive::bool::then_some(b == b':', ()) {
-        ::core::option::Option::Some(()) => Colon::Present,
-        ::core::option::Option::None => Colon::Absent,
+      colon = match b {
+        b':' => Colon::Present,
+        _ => Colon::Absent,
       };
       let mode = match b {
         b'+' => Some(MergeMode::Override),
@@ -1093,9 +1094,9 @@ impl Expansions<'_, '_, '_> {
   }
 
   fn flush(&mut self, expansion: &mut Expansion<'_>, end: u32) -> Result<Flushed, Never> {
-    match ::core::primitive::bool::then_some(self.stash.is_empty(), ()) {
-      ::core::option::Option::Some(()) => return Ok(Flushed::Retained),
-      ::core::option::Option::None => {}
+    match self.stash.len() {
+      0 => return Ok(Flushed::Retained),
+      1.. => {}
     }
 
     let segment = expansion.segment;
@@ -1372,7 +1373,7 @@ fn create_lexer(
 ) -> Result<Option<Lexer>, Never> {
   let Ok(found) = tables
     .loader
-    .load(tables.interner, CodeType::Rules, path.val);
+    .load(tables.interner, CodeType::Rules, path.val, tables.files);
   let mut loaded = None;
 
   for candidate in found {

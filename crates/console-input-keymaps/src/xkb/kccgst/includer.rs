@@ -55,6 +55,7 @@ pub(crate) fn resolve_includes(
     map: tables.map,
     cache,
     loader: tables.loader,
+    files: tables.files,
     meaning_cache: tables.meaning_cache,
     remaining_runtime,
     active_includes: Default::default(),
@@ -85,6 +86,7 @@ struct Includer<'a, 'b, 'c> {
   map: &'a mut CodeMap,
   cache: &'a mut AstCache,
   loader: &'a mut CodeLoader,
+  files: &'a mut dyn console_core_atomic_writes::filesystem::FileSystem,
   meaning_cache: &'a mut MeaningCache,
   remaining_runtime: &'a mut u64,
   active_includes: HashSet<IncludeKey>,
@@ -345,6 +347,7 @@ impl Includer<'_, '_, '_> {
       diagnostics: self.diagnostics,
       map: self.map,
       loader: self.loader,
+      files: self.files,
       interner,
       meaning_cache: self.meaning_cache,
     };

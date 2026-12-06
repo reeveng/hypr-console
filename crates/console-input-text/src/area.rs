@@ -20,11 +20,15 @@
 //! separator, and a wrapped row never cuts an accent or joined emoji in half.
 //! Row bounds include their start and exclude their end.
 
-use std::ops::Range;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use core::ops::Range;
 
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_draw_surface::{KeyPress, Keysym};
+use console_input_key_symbols::{KeyPress, Keysym};
 
 use crate::boundaries;
 use crate::field::{Movement, TextField, Typed};
@@ -235,7 +239,7 @@ pub fn rows(text: &str, wrap: Wrap<'_>) -> Result<Vec<Row>, Never> {
     };
     let Ok(long) = boundaries::grapheme_count(said);
     let Ok(starts) = starts(said, &wrap(paragraph, said), long);
-    let ends = starts.iter().copied().skip(1).chain(std::iter::once(long));
+    let ends = starts.iter().copied().skip(1).chain(core::iter::once(long));
 
     for (start, end) in starts.iter().copied().zip(ends) {
       found.push(Row {
@@ -291,8 +295,9 @@ fn starts(said: &str, pieces: &[String], long: u32) -> Result<Vec<u32>, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use alloc::string::ToString;
   use console_core_text_boundaries::{ClusterKind, UnicodeSegmentation};
-  use std::num::{NonZero, NonZeroU8};
+  use core::num::{NonZero, NonZeroU8};
 
   const TWO: NonZeroU8 = NonZeroU8::MIN.saturating_add(1);
   const FOUR: NonZeroU8 = NonZeroU8::MIN.saturating_add(3);
@@ -303,9 +308,9 @@ mod tests {
       let Ok(graphemes) = said.graphemes(ClusterKind::Extended);
       let all: Vec<&str> = graphemes.collect();
 
-      match ::core::primitive::bool::then_some(all.is_empty(), ()) {
-        ::core::option::Option::Some(()) => vec![String::new()],
-        ::core::option::Option::None => all
+      match all.len() {
+        0 => vec![String::new()],
+        1.. => all
           .chunks(NonZero::from(letters).get())
           .map(|row| row.iter().copied().collect())
           .collect(),

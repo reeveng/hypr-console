@@ -5,6 +5,8 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::time::{Duration, Instant};
 
 use console_core_never::Never;
+use console_core_time::{Effect, MonotonicClock};
+use console_waiting::clock::SystemMonotonicClock;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::{Errno, read, write};
@@ -12,23 +14,59 @@ use rustix::io::{Errno, read, write};
 pub const EVERY: Duration = Duration::from_secs(10);
 pub const COMMAND: &str = "device-inhibit-heartbeat";
 
-pub fn run(
+pub trait HeartbeatService {
+  fn forward(
+    &mut self,
+    input: BorrowedFd<'_>,
+    output: BorrowedFd<'_>,
+    every: Duration,
+  ) -> io::Result<()>;
+}
+
+pub struct LocalHeartbeat<'clock>(pub &'clock dyn MonotonicClock<Instant = Instant>);
+
+impl LocalHeartbeat<'static> {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self(&SystemMonotonicClock))
+  }
+}
+
+impl HeartbeatService for LocalHeartbeat<'_> {
+  fn forward(
+    &mut self,
+    input: BorrowedFd<'_>,
+    output: BorrowedFd<'_>,
+    every: Duration,
+  ) -> io::Result<()> {
+    forward(input, output, every, self.0)
+  }
+}
+
+#[must_use]
+pub fn run<Dependency: HeartbeatService>(
   input: impl AsFd,
   output: impl AsFd,
   every: Duration,
-  now: impl Fn() -> Instant,
+) -> impl Effect<(), io::Error, Dependency> {
+  move |heartbeats: &mut Dependency| heartbeats.forward(input.as_fd(), output.as_fd(), every)
+}
+
+fn forward(
+  from: BorrowedFd<'_>,
+  to: BorrowedFd<'_>,
+  every: Duration,
+  clock: &dyn MonotonicClock<Instant = Instant>,
 ) -> io::Result<()> {
-  let from = input.as_fd();
-  let to = output.as_fd();
   let input_flags = fcntl_getfl(from)?;
   fcntl_setfl(from, input_flags | OFlags::NONBLOCK)?;
+  let Ok(last) = clock.now();
   let result = nonblocking_output(
     to,
     Heartbeats {
       from,
       every,
-      last: now(),
-      now,
+      last,
+      clock,
     },
   );
   let restored = fcntl_setfl(from, input_flags);
@@ -36,10 +74,7 @@ pub fn run(
   restored.map_err(io::Error::from)
 }
 
-fn nonblocking_output(
-  to: BorrowedFd<'_>,
-  mut heartbeats: Heartbeats<'_, impl Fn() -> Instant>,
-) -> io::Result<()> {
+fn nonblocking_output(to: BorrowedFd<'_>, mut heartbeats: Heartbeats<'_, '_>) -> io::Result<()> {
   let flags = fcntl_getfl(to)?;
   fcntl_setfl(to, flags | OFlags::NONBLOCK)?;
   let sent = heartbeats.try_for_each(|event| {
@@ -73,16 +108,17 @@ enum Pulse {
   Waiting,
 }
 
-struct Heartbeats<'fd, Clock> {
+struct Heartbeats<'fd, 'clock> {
   from: BorrowedFd<'fd>,
   every: Duration,
   last: Instant,
-  now: Clock,
+  clock: &'clock dyn MonotonicClock<Instant = Instant>,
 }
 
-impl<Clock: Fn() -> Instant> Heartbeats<'_, Clock> {
+impl Heartbeats<'_, '_> {
   fn wait(&mut self) -> io::Result<Option<Pulse>> {
-    let elapsed = (self.now)().saturating_duration_since(self.last);
+    let Ok(now) = self.clock.now();
+    let elapsed = now.saturating_duration_since(self.last);
     let timeout =
       Timespec::try_from(self.every.saturating_sub(elapsed)).map_err(io::Error::other)?;
     let mut readiness = [PollFd::new(&self.from, PollFlags::IN)];
@@ -109,7 +145,7 @@ impl<Clock: Fn() -> Instant> Heartbeats<'_, Clock> {
   }
 
   fn pulse(&mut self) -> Result<Pulse, Never> {
-    let current = (self.now)();
+    let Ok(current) = self.clock.now();
     let due = current.saturating_duration_since(self.last) >= self.every;
 
     Ok(match due.then_some(()) {
@@ -122,7 +158,7 @@ impl<Clock: Fn() -> Instant> Heartbeats<'_, Clock> {
   }
 }
 
-impl<Clock: Fn() -> Instant> Iterator for Heartbeats<'_, Clock> {
+impl Iterator for Heartbeats<'_, '_> {
   type Item = io::Result<Pulse>;
 
   fn next(&mut self) -> Option<Self::Item> {
@@ -167,7 +203,7 @@ mod tests {
     std::thread::scope(|scope| {
       let (finished, outcome) = sync_channel(1);
       let _worker = scope.spawn(move || {
-        let result = run(input, output, Duration::from_millis(20), Instant::now);
+        let result = LocalHeartbeat::run(run(input, output, Duration::from_millis(20)));
         let _fixture_finished = finished.send(result);
       });
       let pulses = received_pulses(&receiving);
@@ -188,7 +224,7 @@ mod tests {
     let (output, receiving) = UnixStream::pair()?;
     drop(receiving);
 
-    let fault = run(input, output, Duration::from_millis(20), Instant::now).unwrap_err();
+    let fault = LocalHeartbeat::run(run(input, output, Duration::from_millis(20))).unwrap_err();
     assert_eq!(fault.kind(), io::ErrorKind::BrokenPipe);
 
     Ok(())

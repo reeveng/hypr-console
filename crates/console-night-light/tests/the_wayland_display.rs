@@ -6,6 +6,7 @@
   )
 )]
 
+use console_core_atomic_writes::LocalFiles;
 use std::error::Error;
 use std::io::{self, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -16,7 +17,7 @@ use std::time::Duration;
 use console_concurrency::for_each;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_waiting::{Schedule, clock::LiveClock, until_some_handed_on_result};
+use console_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 type Failure = Box<dyn Error + Send + Sync>;
@@ -38,8 +39,11 @@ fn binary() -> Result<PathBuf, Never> {
 
 fn preference(home: &Path, value: &str) -> io::Result<()> {
   let Ok(setting) = console_night_light::at(home);
-  console_core_atomic_writes::whole_with_folders(&setting, value.as_bytes())
-    .map_err(io::Error::other)
+  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+    &setting,
+    value.as_bytes(),
+  ))
+  .map_err(io::Error::other)
 }
 
 fn daemon(binary: &Path, home: &Path) -> Result<Command, Never> {
@@ -56,15 +60,23 @@ fn daemon(binary: &Path, home: &Path) -> Result<Command, Never> {
 
 #[test]
 fn validates_options_and_skips_wayland_when_ordinary_is_selected() -> Result<(), Failure> {
-  let home = console_core_temporary_directories::fresh("night-light-ordinary")?;
+  let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh("night-light-ordinary"),
+  )?;
   preference(&home, "ordinary\n")?;
 
   let Ok(executable) = binary();
   let Ok(mut ordinary) = daemon(&executable, &home);
-  let status = ordinary.status()?;
+  let status = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    &mut ordinary,
+  )?;
   assert!(status.success());
   let Ok(mut invalid_run) = daemon(&executable, &home);
-  let invalid = invalid_run.args(["--temperature", "bad"]).output()?;
+  let invalid = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    invalid_run.args(["--temperature", "bad"]),
+  )?;
   let complaint = String::from_utf8(invalid.stderr)?;
   assert!(!invalid.status.success());
   assert!(complaint.contains("--temperature expects"));
@@ -80,7 +92,10 @@ enum Control {
 
 #[test]
 fn manages_output_hotplug_and_reports_an_existing_ctm_owner() -> Result<(), Failure> {
-  let Ok(cores) = console_operating_system_linux::cpu::cores();
+  let Ok(cores) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::cpu::cores(),
+    &mut console_operating_system_linux::cpu::LocalTopology,
+  );
   let Ok(executable) = binary();
   let results = for_each(cores, &[Control::Available, Control::Busy], |control| {
     exercise(&executable, *control)
@@ -98,7 +113,10 @@ struct Running(Child);
 impl Drop for Running {
   fn drop(&mut self) {
     let _exited = self.0.kill();
-    let _collected = self.0.wait();
+    let _collected = console_program_lifetime::Children::wait(
+      &mut console_program_lifetime::LocalChildren,
+      &mut self.0,
+    );
   }
 }
 
@@ -142,6 +160,7 @@ impl Wire {
       reason = "exercise sets the socket read timeout before handing the fixture a Wire"
     )
   )]
+  #[cfg(test)]
   fn receive(&mut self, expected: (u32, u16)) -> Result<Vec<u8>, Failure> {
     let mut object = [0; 4];
     let mut tag = [0; 4];
@@ -188,6 +207,7 @@ impl Wire {
     Ok(())
   }
 
+  #[cfg(test)]
   fn bind(&mut self, registry: u32, global: &Global) -> Result<u32, Failure> {
     let data = self.receive((registry, 0))?;
     let mut args = data
@@ -218,6 +238,7 @@ impl Wire {
     Ok(())
   }
 
+  #[cfg(test)]
   fn matrix(&mut self, manager: u32, outputs: &[u32]) -> Result<(), Failure> {
     for output in outputs {
       let data = self.receive((manager, 0))?;
@@ -237,12 +258,15 @@ impl Wire {
   }
 }
 
+#[cfg(test)]
 fn exercise(binary_path: &Path, control: Control) -> Result<(), Failure> {
   let label = match control {
     Control::Available => "night-light-available",
     Control::Busy => "night-light-busy",
   };
-  let home = console_core_temporary_directories::fresh(label)?;
+  let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh(label),
+  )?;
   preference(&home, "always\n")?;
   let listener = UnixListener::bind(home.join("wayland-warm"))?;
   listener.set_nonblocking(true)?;
@@ -303,6 +327,7 @@ fn handshake(wire: &mut Wire, control: Control) -> Result<DisplayObjects, Failur
   })
 }
 
+#[cfg(test)]
 fn hotplug(
   wire: &mut Wire,
   DisplayObjects {
@@ -322,10 +347,14 @@ fn hotplug(
   wire.matrix(manager, &[second])
 }
 
+#[cfg(test)]
 fn refused(child: &mut Child) -> Result<(), Failure> {
   let Ok(schedule) = Schedule::of(LIMIT);
   let Ok(mut clock) = LiveClock::started();
-  let ended = until_some_handed_on_result(&mut clock, schedule, child, Child::try_wait)?;
+  let ended = console_waiting::Effect::run(
+    until_some_handed_result(schedule, child, Child::try_wait),
+    &mut clock,
+  )?;
   let status = ended.ok_or("console-warm did not exit after CTM was blocked")?;
   let mut stderr = String::new();
   let pipe = child

@@ -18,6 +18,9 @@
 //! that is not interlaced is one pass that starts at the corner and steps one
 //! pixel at a time.
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::index;

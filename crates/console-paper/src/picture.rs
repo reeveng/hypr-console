@@ -26,6 +26,20 @@ struct FileVersion {
   changed: (i64, i64),
 }
 
+enum VersionMatch {
+  Same,
+  Different,
+}
+
+impl From<bool> for VersionMatch {
+  fn from(matches: bool) -> Self {
+    match matches {
+      true => Self::Same,
+      false => Self::Different,
+    }
+  }
+}
+
 impl FileVersion {
   fn read(metadata: &Metadata) -> Result<Self, Never> {
     Ok(Self {
@@ -215,19 +229,20 @@ impl Decode {
   pub fn prepare(self) -> io::Result<Prepared> {
     let (file, version) = open(&self.at)?;
 
-    match (self.shown == Some(version)).then_some(()) {
-      Some(()) => return Ok(Prepared::Reuse(self.motion)),
-      None => {}
+    match VersionMatch::from(self.shown == Some(version)) {
+      VersionMatch::Same => return Ok(Prepared::Reuse(self.motion)),
+      VersionMatch::Different => {}
     }
 
-    let bytes = console_core_bounded_reads::bytes(&file, MOST_FILE_BYTES)?;
+    let bytes =
+      console_core_bounded_reads::run(&file, console_core_bounded_reads::bytes(MOST_FILE_BYTES))?;
     playback_size(&bytes)?;
     let after = file.metadata()?;
     let Ok(observed) = FileVersion::read(&after);
 
-    match (observed == version).then_some(()) {
-      Some(()) => {}
-      None => return Err(io::Error::other("wallpaper changed during reading")),
+    match VersionMatch::from(observed == version) {
+      VersionMatch::Same => {}
+      VersionMatch::Different => return Err(io::Error::other("wallpaper changed during reading")),
     }
 
     let (size, pixels, content) = decode(bytes, self.ground)?;

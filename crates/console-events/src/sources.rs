@@ -102,6 +102,7 @@ use std::sync::mpsc::SyncSender;
 use std::time::Duration;
 
 use console_bus::cli;
+use console_bus::connection::Effect;
 use console_bus::connection::{Bus, ConnectionError};
 use console_bus::messages::Message;
 use console_core_bounded_reads::{Line, LineEnding, LinePart, ReadError};
@@ -110,7 +111,7 @@ use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_reconnect::{Round, retry_with};
 use console_core_text_encodings::decode;
-use console_operating_system_linux::latch::{self, Ready};
+use console_operating_system_linux::latch::{self, Ready, Wakeups};
 use console_operating_system_linux::program_lifetime::{
   BoundToParent, alongside, read_line_until,
 };
@@ -140,7 +141,9 @@ impl Worker {
   }
 
   pub(crate) fn fork_in(self, scope: &mut Workers, name: Origin) -> io::Result<()> {
-    scope.fork_scoped(name, self.stop, self.run)
+    console_program_lifetime::threads::LocalThreads::run(
+      scope.fork_scoped(name, self.stop, self.run),
+    )
   }
 }
 
@@ -191,10 +194,58 @@ pub fn handed_to(
   })
 }
 
-pub fn hold(event_group: &EventGroup, say: Publisher) -> io::Result<Subscribed> {
-  let Ok(clock) = LiveClock::started();
+pub trait SourceStarter {
+  fn clock(&mut self) -> Result<LiveClock, Never>;
 
-  hold_with(clock, event_group, say)
+  fn subscribe(
+    &mut self,
+    clock: LiveClock,
+    event_group: &EventGroup,
+    say: Publisher,
+  ) -> io::Result<Subscribed>;
+}
+
+pub struct LocalSources;
+
+impl LocalSources {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
+}
+
+impl SourceStarter for LocalSources {
+  fn clock(&mut self) -> Result<LiveClock, Never> {
+    LiveClock::started()
+  }
+
+  fn subscribe(
+    &mut self,
+    clock: LiveClock,
+    event_group: &EventGroup,
+    say: Publisher,
+  ) -> io::Result<Subscribed> {
+    hold_with(clock, event_group, say)
+  }
+}
+
+#[must_use]
+pub fn hold<Dependency: SourceStarter>(
+  event_group: &EventGroup,
+  say: Publisher,
+) -> impl Effect<Subscribed, io::Error, Dependency> {
+  move |sources: &mut Dependency| {
+    let Ok(clock) = sources.clock();
+    sources.subscribe(clock, event_group, say)
+  }
+}
+
+#[must_use]
+pub(crate) fn hold_at<Dependency: SourceStarter>(
+  clock: LiveClock,
+  event_group: &EventGroup,
+  say: Publisher,
+) -> impl Effect<Subscribed, io::Error, Dependency> {
+  move |sources: &mut Dependency| sources.subscribe(clock, event_group, say)
 }
 
 pub(crate) fn hold_with(
@@ -220,8 +271,12 @@ pub(crate) fn hold_with(
       say,
     )
     .map(Subscribed::Worker),
-    EventGroup::Wifi => crate::wifi::hold(clock, say).map(Subscribed::Worker),
-    EventGroup::Bluetooth => crate::bluetooth::hold(clock, say).map(Subscribed::Worker),
+    EventGroup::Wifi => {
+      latch::LocalWakeups::run(crate::wifi::hold(clock, say)).map(Subscribed::Worker)
+    }
+    EventGroup::Bluetooth => {
+      latch::LocalWakeups::run(crate::bluetooth::hold(clock, say)).map(Subscribed::Worker)
+    }
     EventGroup::Battery => command(
       clock,
       EventGroup::Battery,
@@ -261,7 +316,8 @@ pub(crate) fn hold_with(
     }
     EventGroup::Units => Ok(Subscribed::No),
     EventGroup::Path(folder) => match folder.is_absolute().then_some(()) {
-      Some(()) => crate::watching::watch(clock, folder.clone(), say).map(Subscribed::Worker),
+      Some(()) => latch::LocalWakeups::run(crate::watching::watch(clock, folder.clone(), say))
+        .map(Subscribed::Worker),
       None => Ok(Subscribed::No),
     },
   }
@@ -297,11 +353,20 @@ impl Outage {
   }
 }
 
-pub(crate) fn start(
+#[must_use]
+pub(crate) fn start<Dependency: Wakeups>(
   clock: LiveClock,
   once: impl FnMut(&OwnedFd) -> Attempt + Send + 'static,
+) -> impl Effect<Worker, io::Error, Dependency> {
+  move |wakeups: &mut Dependency| prepare_worker(clock, once, wakeups)
+}
+
+fn prepare_worker(
+  clock: LiveClock,
+  once: impl FnMut(&OwnedFd) -> Attempt + Send + 'static,
+  wakeups: &mut impl Wakeups,
 ) -> io::Result<Worker> {
-  let stop = latch::pipe()?;
+  let stop = latch::pipe().run(wakeups)?;
 
   let Ok(worker) = Worker::new(stop.saying, move || {
     let mut round = once;
@@ -337,11 +402,12 @@ pub(crate) fn start(
 }
 
 pub(crate) fn wait_for_retry(stopped: &OwnedFd, gap: Duration) -> io::Result<Ready> {
-  latch::wait(stopped.as_fd(), None, Some(gap))
+  latch::LocalWakeups::run(latch::wait(stopped.as_fd(), None, Some(gap)))
 }
 
 pub(crate) fn check_stop(stopped: &OwnedFd) -> Result<(), Cause<io::Error>> {
-  let ready = latch::wait(stopped.as_fd(), None, Some(Duration::ZERO)).map_err(Cause::Fail)?;
+  let ready = latch::LocalWakeups::run(latch::wait(stopped.as_fd(), None, Some(Duration::ZERO)))
+    .map_err(Cause::Fail)?;
 
   match ready {
     Ready::Elapsed | Ready::Readable => Ok(()),
@@ -349,13 +415,14 @@ pub(crate) fn check_stop(stopped: &OwnedFd) -> Result<(), Cause<io::Error>> {
   }
 }
 
-pub(crate) fn bus(
+#[must_use]
+pub(crate) fn bus<Dependency: Wakeups>(
   clock: LiveClock,
   group: EventGroup,
   say: Publisher,
   listen: impl Fn(&OwnedFd) -> Result<Bus, ConnectionError> + Send + 'static,
   event: impl Fn(&Message) -> Result<Option<String>, Never> + Send + 'static,
-) -> io::Result<Worker> {
+) -> impl Effect<Worker, io::Error, Dependency> {
   let mut outage = Outage::Unreported;
 
   start(clock, move |stopped| {
@@ -414,7 +481,7 @@ fn bus_events(
       Err(cause) => return Ok(Err(cause)),
     }
 
-    let message = bus.receive()?;
+    let message = Bus::receive().run(bus)?;
     *outage = Outage::Unreported;
     let Ok(rendered) = event(&message);
 
@@ -439,7 +506,7 @@ fn command(
 ) -> io::Result<Worker> {
   let mut outage = Outage::Unreported;
 
-  start(clock, move |stopped| {
+  latch::LocalWakeups::run(start(clock, move |stopped| {
     let Ok(mut asking) = command();
     asking.stdout(Stdio::piped()).stderr(Stdio::null());
     let program = asking.get_program();
@@ -448,7 +515,7 @@ fn command(
       None => format!("{program:?}"),
     };
 
-    let running = match alongside(&mut asking) {
+    let running = match console_operating_system_linux::Effect::run(alongside(), &mut asking) {
       Ok(running) => running,
       Err(fault) => {
         let Ok(round) = outage.retry(&about, format_args!("starting {name}: {fault}"));
@@ -459,7 +526,9 @@ fn command(
     let Ok(resource) = acquire_release(
       |_: &mut Outage| Ok(running),
       |mut child: BoundToParent, _exit: &Exit<Round, io::Error>| {
-        let _status = child.terminate_within(CHILD_CLEANUP_TIME)?;
+        let _status = console_operating_system_linux::program_lifetime::LiveClock::run(
+          child.terminate_within(CHILD_CLEANUP_TIME),
+        )?;
 
         Ok(())
       },
@@ -481,7 +550,9 @@ fn command(
         &about,
         &say,
         reporting,
-        |reading, frame| read_line_until(reading, frame, stopped.as_fd()),
+        |reading, frame| {
+          latch::LocalWakeups::run(read_line_until(reading, frame, stopped.as_fd()))
+        },
       ) {
         Ok(round) => Exit::Success(round),
         Err(cause) => Exit::Failure(cause),
@@ -492,7 +563,7 @@ fn command(
       Exit::Success(round) => Ok(round),
       Exit::Failure(cause) => Err(cause),
     }
-  })
+  }))
 }
 
 pub(crate) fn relay<Reader>(
@@ -606,7 +677,7 @@ mod tests {
       &mut Outage::Unreported,
       |input, frame| {
         let Ok(()) = frame.clear();
-        let read = frame.read(input)?;
+        let read = console_core_bounded_reads::Effect::run(frame.read(), input)?;
 
         Ok(Transfer::Complete(match read {
           Some(_) => LinePart::Complete,
@@ -620,7 +691,9 @@ mod tests {
   fn a_line_that_is_not_utf8_is_passed_on_and_so_is_every_line_after_it() -> std::io::Result<()> {
     let said: &[u8] =
       b"windowtitlev2>>5634f2a0,tradu\xe7\xe3ocoletiva.docx\nactivewindowv2>>5634f2a0\n";
-    let wake = console_operating_system_linux::latch::pipe()?;
+    let wake = console_operating_system_linux::latch::LocalWakeups::run(
+      console_operating_system_linux::latch::pipe(),
+    )?;
     let Ok((say, heard)) = crate::serving::publication_channel(wake.saying);
     let ended = passed_on(said, &say);
     let Ok(published) = heard.try_iter();
@@ -641,7 +714,9 @@ mod tests {
   #[test]
   fn a_line_is_passed_on_without_its_ending() -> std::io::Result<()> {
     let said: &[u8] = b"workspacev2>>2,2\r\nfocusedmonv2>>eDP-1,2";
-    let wake = console_operating_system_linux::latch::pipe()?;
+    let wake = console_operating_system_linux::latch::LocalWakeups::run(
+      console_operating_system_linux::latch::pipe(),
+    )?;
     let Ok((say, heard)) = crate::serving::publication_channel(wake.saying);
     let ended = passed_on(said, &say);
     let Ok(published) = heard.try_iter();

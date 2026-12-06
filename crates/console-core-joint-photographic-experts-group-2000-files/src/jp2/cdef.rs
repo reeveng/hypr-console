@@ -14,13 +14,13 @@ pub(crate) fn parse(boxes: &mut ImageBoxes, data: &[u8]) -> Result<()> {
   .ok_or(FormatError::InvalidBox)?;
   let Ok(count) = console_core_number_conversion::wrapped_index(checked_value);
 
-  match ::core::primitive::bool::then_some(count == 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match count {
+    0 => {
       return Err(<crate::error::DecodeError as ::core::convert::From<
         crate::error::FormatError,
       >>::from(FormatError::InvalidBox));
     }
-    ::core::option::Option::None => {}
+    _ => {}
   }
 
   let mut definitions =

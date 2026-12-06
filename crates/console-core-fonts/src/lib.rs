@@ -15,6 +15,13 @@
 //! crate that draws is a face that drifts the first time one of them is
 //! changed.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::string::{String, ToString};
+
 use console_core_never::Never;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -11,7 +11,6 @@
 //! desktop in front of you is reading them: `press a` clicks whatever the
 //! pointer is on.
 
-use std::io::BufRead;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -97,12 +96,12 @@ impl From<GamepadError> for Unemulated {
 fn run(asked: Arguments) -> Result<ExitCode, Unemulated> {
   let root = match &asked.root {
     Some(root) => root.clone(),
-    None => console_repository::root()?,
+    None => console_repository::LocalFiles::run(console_repository::root())?,
   };
 
   match &asked.effect {
     Action::Describe(buttons) => {
-      let profiles = every_profile(&root)?;
+      let profiles = console_input_gamepad::profile::LocalFiles::run(every_profile(&root))?;
 
       let Ok(()) = what(buttons, &profiles);
 
@@ -118,7 +117,7 @@ fn run(asked: Arguments) -> Result<ExitCode, Unemulated> {
 
   let descriptors = load_capture().map_err(Unemulated::NoDevices)?;
   let sink = Uinput::of(&descriptors).map_err(Unemulated::NoUinput)?;
-  let profiles = every_profile(&root)?;
+  let profiles = console_input_gamepad::profile::LocalFiles::run(every_profile(&root))?;
   let Ok(devices) = Devices::new(descriptors, sink);
 
   let Ok(clock) = LiveClock::started();
@@ -131,8 +130,10 @@ fn run(asked: Arguments) -> Result<ExitCode, Unemulated> {
       }
     }
     Action::Run(scenario) => {
-      let text = std::fs::read_to_string(scenario)
-        .map_err(|fault| Unemulated::Read(scenario.clone(), fault))?;
+      let text = console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::read_text(scenario),
+      )
+      .map_err(|fault| Unemulated::Read(scenario.clone(), fault))?;
       script::play(&mut go, &text)?;
     }
     Action::Interactive | Action::Describe(_) | Action::Devices => {
@@ -238,7 +239,9 @@ fn interactive<S: console_input_gamepad::devices::Sink>(
   println!("Devices are up. {}", where_.join(", "));
   println!("One command a line, or 'help'. Control-D stops.");
 
-  for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+  let Ok(lines) = console_core_bounded_reads::text_lines(std::io::stdin().lock(), 16_384);
+
+  for line in lines.map_while(Result::ok) {
     match line.trim() {
       "help" | "?" => println!("{VERBS}"),
       "quit" | "exit" => break,
@@ -278,16 +281,16 @@ fn what(
         }
       };
 
-      match ::core::primitive::bool::then_some(mappings.is_empty(), ()) {
-        ::core::option::Option::Some(()) => {
-          let does = match ::core::primitive::bool::then_some(profile.mappings.is_empty(), ()) {
-            ::core::option::Option::Some(()) => "passed through untouched",
-            ::core::option::Option::None => "nothing",
+      match mappings.len() {
+        0 => {
+          let does = match profile.mappings.len() {
+            0 => "passed through untouched",
+            1.. => "nothing",
           };
           println!("  {name:<9} {does}");
           continue 'over_profiles;
         }
-        ::core::option::Option::None => {}
+        1.. => {}
       }
 
       for mapping in mappings {

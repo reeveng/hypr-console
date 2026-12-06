@@ -198,9 +198,9 @@ fn holds_nothing(stage: &mut Device) -> CheckResult {
       let Ok(up) = host(seen);
 
       Ok(
-        match ::core::primitive::bool::then_some(up.is_empty(), ()) {
-          ::core::option::Option::Some(()) => Ready::NotYet,
-          ::core::option::Option::None => Ready::Yes,
+        match up.len() {
+          0 => Ready::NotYet,
+          1.. => Ready::Yes,
         },
       )
     },
@@ -218,9 +218,9 @@ fn holds_nothing(stage: &mut Device) -> CheckResult {
       let Ok(left) = host_children(seen);
 
       Ok(
-        match ::core::primitive::bool::then_some(left.is_empty(), ()) {
-          ::core::option::Option::Some(()) => Ready::Yes,
-          ::core::option::Option::None => Ready::NotYet,
+        match left.len() {
+          0 => Ready::Yes,
+          1.. => Ready::NotYet,
         },
       )
     },
@@ -266,9 +266,9 @@ fn left_nothing(stage: &mut Device) -> CheckResult {
       let Ok(up) = seen.menus();
 
       Ok(
-        match ::core::primitive::bool::then_some(up.is_empty(), ()) {
-          ::core::option::Option::Some(()) => Ready::Yes,
-          ::core::option::Option::None => Ready::NotYet,
+        match up.len() {
+          0 => Ready::Yes,
+          1.. => Ready::NotYet,
         },
       )
     },
@@ -285,9 +285,9 @@ fn left_nothing(stage: &mut Device) -> CheckResult {
       let Ok(left) = ended_under_the_bar(seen);
 
       Ok(
-        match ::core::primitive::bool::then_some(left.is_empty(), ()) {
-          ::core::option::Option::Some(()) => Ready::Yes,
-          ::core::option::Option::None => Ready::NotYet,
+        match left.len() {
+          0 => Ready::Yes,
+          1.. => Ready::NotYet,
         },
       )
     },

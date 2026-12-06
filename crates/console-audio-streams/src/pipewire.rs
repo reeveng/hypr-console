@@ -11,12 +11,14 @@ use console_core_external_programs::Program;
 use console_core_state_machine::Never;
 use console_program_lifetime::{Detached, let_go};
 
-use crate::{Pcm, Sample};
+use crate::{Effect, Pcm, Sample};
 
 #[cfg(target_os = "linux")]
 mod streams;
 #[cfg(target_os = "linux")]
-pub use streams::{Media, PlaybackApp, PlaybackStream, Recording, finish_recording, play_stream};
+pub use streams::{
+  AttachedAudio, Media, PlaybackApp, PlaybackStream, Recording, finish_recording, play_stream,
+};
 
 struct Output<'a> {
   target: Option<&'a str>,
@@ -97,10 +99,36 @@ fn playback(format: Pcm, output: Output<'_>) -> Result<Command, Never> {
   Ok(command)
 }
 
-pub fn record_wav(format: Pcm, output: &Path) -> io::Result<Detached> {
-  let Ok(mut command) = recording(format, output);
+pub trait AudioRecorder {
+  fn start_independent(&mut self, command: &mut Command) -> io::Result<Detached>;
+}
 
-  let_go(&mut command)
+pub struct LocalAudio;
+
+impl LocalAudio {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl AudioRecorder for LocalAudio {
+  fn start_independent(&mut self, command: &mut Command) -> io::Result<Detached> {
+    let_go().run(command)
+  }
+}
+
+#[must_use]
+pub fn record_wav<AudioService: AudioRecorder>(
+  format: Pcm,
+  output: &Path,
+) -> impl Effect<Detached, io::Error, AudioService> {
+  move |audio: &mut AudioService| {
+    let Ok(mut command) = recording(format, output);
+
+    audio.start_independent(&mut command)
+  }
 }
 
 fn recording(format: Pcm, output: &Path) -> Result<Command, Never> {

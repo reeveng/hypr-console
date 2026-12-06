@@ -30,7 +30,7 @@ impl Query {
       Self::Estimate(source) => estimate(source),
       Self::Installed(source) => installed(source),
       Self::NixOutputs(outputs) => {
-        let count = user::installed_size(outputs)?;
+        let count = user::LocalNix::run(user::installed_size(outputs))?;
         let Ok(size) = formatted(count);
         Ok(Some(format!("Installed package size  {size}")))
       }
@@ -48,7 +48,7 @@ impl Query {
 fn estimate(source: &Source) -> io::Result<Option<String>> {
   match source {
     Source::Nix(installable) => {
-      let estimate = installable.estimate()?;
+      let estimate = user::LocalNix::run(installable.estimate())?;
       Ok(match estimate {
         user::Estimate::Present => Some(String::from("Estimated extra disk space  0 B")),
         user::Estimate::Fetch { download, unpacked } => Some(format!(
@@ -61,12 +61,12 @@ fn estimate(source: &Source) -> io::Result<Option<String>> {
       })
     }
     Source::Pacman(package) => {
-      let sizes = system::applications::estimate(package)?;
+      let sizes = system::LocalPacman::run(system::applications::estimate(package))?;
       let Ok(text) = package_estimate(&sizes.installed, sizes.download.as_deref());
       Ok(Some(text))
     }
     Source::Flatpak(reference) => {
-      let sizes = reference.estimate()?;
+      let sizes = console_package_manager::flatpak::LocalPrograms::run(reference.estimate())?;
       Ok(sizes.map(|estimate| {
         let Ok(text) = package_estimate(&estimate.installed, estimate.download.as_deref());
         text
@@ -79,15 +79,19 @@ fn estimate(source: &Source) -> io::Result<Option<String>> {
 fn installed(source: &Source) -> io::Result<Option<String>> {
   let size = match source {
     Source::Pacman(package) | Source::Aur(package) => {
-      system::applications::installed_size(package)?
+      system::LocalPacman::run(system::applications::installed_size(package))?
     }
-    Source::Flatpak(reference) => reference.installed_size()?,
+    Source::Flatpak(reference) => {
+      console_package_manager::flatpak::LocalPrograms::run(reference.installed_size())?
+    }
     Source::Mise {
       tool,
       version: Some(version),
     } => {
-      let count =
-        tools::applications::installed_size(tool, tools::applications::Version(version))?;
+      let count = tools::LocalTools::run(tools::applications::installed_size(
+        tool,
+        tools::applications::Version(version),
+      ))?;
       let Ok(size) = formatted(count);
       size
     }

@@ -48,7 +48,7 @@ impl<R: Read + AsFd> Reader<R> {
   }
 
   pub fn read(&mut self) -> io::Result<Option<String>> {
-    match self.frame.read_part(&mut self.input) {
+    match console_core_bounded_reads::Effect::run(self.frame.read_part(), &mut self.input) {
       Ok(LinePart::Complete) => {
         let Ok(bytes) = self.frame.bytes();
         let line = std::str::from_utf8(bytes).map_err(io::Error::other)?;

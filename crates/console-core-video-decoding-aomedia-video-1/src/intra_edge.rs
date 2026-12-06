@@ -30,9 +30,9 @@ impl EdgeFlags {
   pub const ALL_TR_AND_BL: Self = Self(Self::ALL_LEFT_HAS_BOTTOM.0 | Self::ALL_TOP_HAS_RIGHT.0);
 
   pub(crate) fn availability(self, required: Self) -> Result<EdgeAvailability, Never> {
-    Ok(match (self.0 & required.0 == required.0).then_some(()) {
-      Some(()) => EdgeAvailability::Present,
-      None => EdgeAvailability::Absent,
+    Ok(match ::core::cmp::Ord::cmp(&::core::convert::identity(self.0 & required.0), &::core::convert::identity(required.0)) {
+      ::core::cmp::Ordering::Equal => EdgeAvailability::Present,
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => EdgeAvailability::Absent,
     })
   }
 
@@ -62,9 +62,9 @@ pub(crate) enum EdgeAvailability {
 
 impl From<bool> for EdgeAvailability {
   fn from(available: bool) -> Self {
-    match available.then_some(()) {
-      Some(()) => Self::Present,
-      None => Self::Absent,
+    match available {
+      true => Self::Present,
+      false => Self::Absent,
     }
   }
 }
@@ -247,6 +247,13 @@ const fn split_children(first: u8, kind: EdgeKind) -> Result<[EdgeIndex; 4], Nev
 }
 
 impl<const N_BRANCH: usize, const N_TIP: usize> IntraEdge<N_BRANCH, N_TIP> {
+  #[cfg_attr(
+    dylint_lib = "explicit004_no_panic",
+    expect(
+      explicit004_no_panic,
+      reason = "the two intra edge tables are generated in static initialization, where an inconsistent topology is a compile-time error"
+    )
+  )]
   const fn new(superblock: SuperblockSize) -> Result<Self, Never> {
     let mut nodes = Self {
       branch: [EdgeBranch::DEFAULT; N_BRANCH],

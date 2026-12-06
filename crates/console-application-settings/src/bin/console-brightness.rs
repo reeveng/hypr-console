@@ -40,6 +40,8 @@
 //! a daemon to read one anyway would be a unit failing in the journal of every
 //! device that is not this one.
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_places::LocalPlaces;
 use std::path::Path;
 use std::time::Duration;
 
@@ -137,7 +139,7 @@ fn main() -> std::process::ExitCode {
     None => {}
   }
 
-  let Ok(found) = screen::here();
+  let Ok(found) = LocalFiles::run(screen::here());
   let panel = match (asked, found) {
     (_, Some(panel)) => panel,
     (Brightness::Undim, None) => return std::process::ExitCode::SUCCESS,
@@ -148,7 +150,7 @@ fn main() -> std::process::ExitCode {
     }
   };
 
-  let Ok(reading) = panel.now();
+  let Ok(reading) = LocalFiles::run(panel.now());
 
   let now = match reading {
     Some(now) => now,
@@ -201,7 +203,7 @@ fn main() -> std::process::ExitCode {
 
   let Ok(going) = panel.step_from(now, way);
 
-  let Ok(moved) = panel.set(going);
+  let Ok(moved) = LocalFiles::run(panel.set(going));
 
   match moved {
     Moved::No => {
@@ -240,7 +242,7 @@ fn levels(home: &Path) -> Result<Option<learned::Levels>, Never> {
 }
 
 fn learn(panel: &Panel, going: i64) -> Result<(), Never> {
-  let Ok(home) = console_core_places::home();
+  let Ok(home) = LocalPlaces::run(console_core_places::home());
 
   let home_3 = match home {
     Some(home_2) => home_2,
@@ -281,7 +283,7 @@ fn switched_on() -> Result<std::process::ExitCode, Never> {
     None => return Ok(std::process::ExitCode::FAILURE),
   }
 
-  let Ok(home) = console_core_places::home();
+  let Ok(home) = LocalPlaces::run(console_core_places::home());
 
   let home_3 = match home {
     Some(home_2) => home_2,
@@ -303,7 +305,7 @@ enum DimState {
 }
 
 fn follow_or_not() -> Result<std::process::ExitCode, Never> {
-  let Ok(home) = console_core_places::home();
+  let Ok(home) = LocalPlaces::run(console_core_places::home());
 
   let home_3 = match home {
     Some(home_2) => home_2,
@@ -319,7 +321,9 @@ fn follow_or_not() -> Result<std::process::ExitCode, Never> {
   let Ok(other) = standing.other();
   let Ok(written) = other.as_str();
 
-  match at.parent().map(std::fs::create_dir_all) {
+  match at.parent().map(|directory| {
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(directory))
+  }) {
     Some(Err(fault)) => {
       eprintln!(
         "console-brightness: {}: {fault}, so nothing was changed",
@@ -331,7 +335,10 @@ fn follow_or_not() -> Result<std::process::ExitCode, Never> {
     Some(Ok(())) | None => {}
   }
 
-  match console_core_atomic_writes::whole(&at, format!("{written}\n").as_bytes()) {
+  match LocalFiles::run(console_core_atomic_writes::whole(
+    &at,
+    format!("{written}\n").as_bytes(),
+  )) {
     Ok(()) => {}
     Err(fault) => {
       eprintln!("console-brightness: {fault}, so nothing was changed");
@@ -341,7 +348,10 @@ fn follow_or_not() -> Result<std::process::ExitCode, Never> {
   }
 
   let Ok(mut asking) = Program::Systemctl.command();
-  let done = asking.args(["--user", "restart", UNIT]).status();
+  let done = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    asking.args(["--user", "restart", UNIT]),
+  );
 
   Ok(match done.map(|status| status.code()) {
     Ok(Some(0)) => std::process::ExitCode::SUCCESS,
@@ -361,26 +371,30 @@ fn follow_or_not() -> Result<std::process::ExitCode, Never> {
 }
 
 fn dimmed() -> Result<DimState, Never> {
-  let Ok(remembered) = remembered();
+  let Ok(remembered) = LocalPlaces::run(remembered());
 
   let kept = match remembered {
     Some(kept) => kept,
     None => return Ok(DimState::No),
   };
 
-  Ok(match std::fs::metadata(&kept) {
-    Ok(_metadata) => DimState::Yes,
-    Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => DimState::No,
-      None => {
-        eprintln!(
-          "console-brightness: could not check {}: {fault}",
-          kept.display()
-        );
-        DimState::No
-      }
+  Ok(
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&kept),
+    ) {
+      Ok(_metadata) => DimState::Yes,
+      Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
+        Some(()) => DimState::No,
+        None => {
+          eprintln!(
+            "console-brightness: could not check {}: {fault}",
+            kept.display()
+          );
+          DimState::No
+        }
+      },
     },
-  })
+  )
 }
 
 fn moved_to(sensor: &light::Sensor, acted: Option<Band>) -> Result<Option<Band>, Never> {
@@ -426,7 +440,7 @@ fn wear(panel: &Panel, home: &Path, band: Band) -> Result<(), Never> {
   let Ok(want) = panel.part(asked);
   let Ok(ceiling) = panel.ceiling();
   let Ok(floor) = panel.floor();
-  let Ok(moved) = panel.set(want.clamp(floor, ceiling));
+  let Ok(moved) = LocalFiles::run(panel.set(want.clamp(floor, ceiling)));
 
   match moved {
     Moved::Yes => {}
@@ -437,7 +451,7 @@ fn wear(panel: &Panel, home: &Path, band: Band) -> Result<(), Never> {
 }
 
 fn follow(panel: &Panel) -> Result<std::process::ExitCode, Never> {
-  let Ok(home) = console_core_places::home();
+  let Ok(home) = LocalPlaces::run(console_core_places::home());
 
   let home_3 = match home {
     Some(home_2) => home_2,
@@ -462,7 +476,10 @@ fn follow(panel: &Panel) -> Result<std::process::ExitCode, Never> {
   let Ok(patience) = Schedule::asking_every(ROUND, ASKING);
 
   let watched = console_core_iteration::iterate(None, |acted: Option<Band>| {
-    let Ok(found_2) = console_waiting::until_some(patience, || moved_to(&sensor, acted));
+    let Ok(found_2) =
+      console_waiting::clock::LiveClock::run(console_waiting::until_some(patience, || {
+        moved_to(&sensor, acted)
+      }));
 
     Ok(Step::<_, std::process::ExitCode>::Again(match found_2 {
       Some(band) => {
@@ -489,14 +506,14 @@ fn notify(panel: &Panel, going: i64) -> Result<(), Never> {
   })?;
   let notification_2 = notification.lasting(1500)?;
   let notification_3 = notification_2.valued(points)?;
-  let kept = StatePath::new("brightness")?;
-  let Ok(()) = raise_kept(notification_3, &kept);
+  let kept = console_core_places::LocalPlaces::run(StatePath::new("brightness"))?;
+  let Ok(()) = console_notifications::LocalNotifications::run(raise_kept(notification_3, &kept));
 
   Ok(())
 }
 
 fn dim(panel: &Panel, now: i64) -> Result<std::process::ExitCode, Never> {
-  let remembered = remembered()?;
+  let remembered = LocalPlaces::run(remembered())?;
 
   let kept = match remembered {
     Some(kept) => kept,
@@ -507,10 +524,10 @@ fn dim(panel: &Panel, now: i64) -> Result<std::process::ExitCode, Never> {
     }
   };
 
-  match console_core_atomic_writes::whole_without_overwriting(
+  match LocalFiles::run(console_core_atomic_writes::whole_without_overwriting(
     &kept,
     format!("{now}\n").as_bytes(),
-  ) {
+  )) {
     Ok(()) => {}
     Err(console_core_atomic_writes::Unwritten::Moving(_, fault)) => {
       match (fault.kind() == std::io::ErrorKind::AlreadyExists).then_some(()) {
@@ -535,7 +552,7 @@ fn dim(panel: &Panel, now: i64) -> Result<std::process::ExitCode, Never> {
   }
 
   let dimmed = panel.dimmed()?;
-  let moved = panel.set(dimmed)?;
+  let moved = LocalFiles::run(panel.set(dimmed))?;
 
   Ok(match moved {
     Moved::Yes => std::process::ExitCode::SUCCESS,
@@ -544,11 +561,12 @@ fn dim(panel: &Panel, now: i64) -> Result<std::process::ExitCode, Never> {
 }
 
 fn kept_at(kept: &std::path::Path) -> Result<Option<i64>, Never> {
-  console_core_atomic_writes::number(kept)
+  LocalFiles::run(console_core_atomic_writes::number(kept))
 }
 
 fn panel_on() -> Result<(), Never> {
-  let Ok(done) = console_compositor::DisplayPower::On.set();
+  let Ok(done) =
+    console_compositor::LocalCompositor::run(console_compositor::DisplayPower::On.set());
 
   match done {
     console_compositor::DispatchResult::Success => {}
@@ -561,7 +579,7 @@ fn panel_on() -> Result<(), Never> {
 }
 
 fn undim(panel: &Panel, now: i64) -> Result<std::process::ExitCode, Never> {
-  let remembered = remembered()?;
+  let remembered = LocalPlaces::run(remembered())?;
 
   let kept = match remembered {
     Some(kept) => kept,
@@ -570,7 +588,9 @@ fn undim(panel: &Panel, now: i64) -> Result<std::process::ExitCode, Never> {
 
   let was = kept_at(&kept)?;
 
-  match std::fs::remove_file(&kept) {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(&kept),
+  ) {
     Ok(()) => {}
     Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
       Some(()) => {}
@@ -588,7 +608,7 @@ fn undim(panel: &Panel, now: i64) -> Result<std::process::ExitCode, Never> {
 
   match back {
     Some(back_2) => {
-      let moved = panel.set(back_2)?;
+      let moved = LocalFiles::run(panel.set(back_2))?;
 
       Ok(match moved {
         Moved::Yes => std::process::ExitCode::SUCCESS,

@@ -57,6 +57,8 @@
 //! the internet gives comes back with a complaint and the only symptom is a
 //! setting that does nothing.
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_places::LocalPlaces;
 use std::process::ExitCode;
 
 use console_application_settings::screens::{Output, Unnamed};
@@ -127,14 +129,16 @@ impl Subcommand for Scale {
 }
 
 fn read_file(at: &std::path::Path) -> Result<String, Never> {
-  Ok(match console_core_atomic_writes::text_or_empty(at) {
-    Ok(message) => message,
-    Err(fault) => {
-      eprintln!("console-scale: {fault}");
+  Ok(
+    match LocalFiles::run(console_core_atomic_writes::text_or_empty(at)) {
+      Ok(message) => message,
+      Err(fault) => {
+        eprintln!("console-scale: {fault}");
 
-      String::new()
-    }
-  })
+        String::new()
+      }
+    },
+  )
 }
 
 fn standing() -> Result<ExitCode, Never> {
@@ -197,7 +201,7 @@ fn main() -> ExitCode {
     }
   };
 
-  let Ok(said) = console_core_places::home();
+  let Ok(said) = LocalPlaces::run(console_core_places::home());
 
   let home = match said {
     Some(home) => home,
@@ -229,7 +233,7 @@ fn main() -> ExitCode {
       return status;
     }
   };
-  let outputs = match console_compositor::ask(Outputs) {
+  let outputs = match console_compositor::LocalCompositor::run(console_compositor::ask(Outputs)) {
     Ok(outputs) => outputs,
     Err(fault) => {
       let Ok(status) = display::failed(&fault.to_string());
@@ -296,7 +300,9 @@ fn main() -> ExitCode {
   };
 
   match remembering.parent() {
-    Some(holding) => match std::fs::create_dir_all(holding) {
+    Some(holding) => match LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(holding),
+    ) {
       Ok(()) => {}
       Err(fault) => {
         let Ok(status) = display::failed(&format!("{}: {fault}", holding.display()));
@@ -317,7 +323,10 @@ fn main() -> ExitCode {
     ::core::result::Result::Ok(_) => {}
   }
 
-  match console_core_atomic_writes::whole(&remembering, format!("{said_2}\n").as_bytes()) {
+  match LocalFiles::run(console_core_atomic_writes::whole(
+    &remembering,
+    format!("{said_2}\n").as_bytes(),
+  )) {
     Err(fault) => {
       let Ok(status) = display::restored(previous, rule, output.id, &fault.to_string());
       return status;
@@ -328,7 +337,10 @@ fn main() -> ExitCode {
   drop(editing);
   let Ok(mut asking) = Program::Systemctl.command();
 
-  match asking.args(["--user", "restart", BAR, HOME]).status() {
+  match console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    asking.args(["--user", "restart", BAR, HOME]),
+  ) {
     Ok(status) => match status.code() {
       Some(0) => {}
       Some(_) | None => eprintln!("console-scale: restarting {BAR} and {HOME} returned {status}"),
@@ -401,7 +413,7 @@ fn applied(home: &std::path::Path) -> Result<ExitCode, Never> {
     }
   };
 
-  let outputs = match console_compositor::ask(Outputs) {
+  let outputs = match console_compositor::LocalCompositor::run(console_compositor::ask(Outputs)) {
     Ok(outputs) => outputs,
     Err(fault) => {
       eprintln!("console-scale: {fault}");
@@ -490,7 +502,9 @@ fn configuration<'a>(
 
 fn query_monitors() -> Result<Option<Vec<console_compositor::Monitor>>, Never> {
   Ok(
-    match console_compositor::ask(console_compositor::Monitors) {
+    match console_compositor::LocalCompositor::run(console_compositor::ask(
+      console_compositor::Monitors,
+    )) {
       Ok(monitors) => Some(monitors),
       Err(why) => {
         eprintln!("console-scale: {why}");

@@ -101,7 +101,7 @@ fn usvg_options_with_system_sans_serif() -> usvg::Options<'static> {
     let mut options = usvg::Options::default();
     let fallback_family = {
         let fontdb = options.fontdb_mut();
-        fontdb.load_system_fonts();
+        let Ok(()) = usvg::console_core_font_database::LocalFontSources::run(fontdb.load_system_fonts());
         PREFERRED_FAMILIES
             .iter()
             .find_map(|preferred| {

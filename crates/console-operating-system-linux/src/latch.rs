@@ -15,25 +15,70 @@ use std::time::Duration;
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 
+use crate::Effect;
+
 #[derive(Debug)]
 pub struct Latch {
   pub waiting: OwnedFd,
   pub saying: File,
 }
 
-pub fn pipe() -> Result<Latch, io::Error> {
-  let (waiting, writer) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK)?;
-  let saying = File::from(writer);
+pub trait Wakeups {
+  fn pipe(&mut self) -> io::Result<Latch>;
 
-  Ok(Latch { waiting, saying })
+  fn drain(&mut self, waiting: &OwnedFd) -> Result<(), Never>;
+
+  fn wait(
+    &mut self,
+    stopped: BorrowedFd<'_>,
+    input: Option<BorrowedFd<'_>>,
+    timeout: Option<Duration>,
+  ) -> io::Result<Ready>;
 }
 
-pub fn drain(waiting: &OwnedFd) -> Result<(), Never> {
-  let mut heard = [0_u8; 64];
+pub struct LocalWakeups;
 
-  let _read_or_already_empty = read(waiting, &mut heard);
+impl LocalWakeups {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
 
-  Ok(())
+impl Wakeups for LocalWakeups {
+  fn pipe(&mut self) -> io::Result<Latch> {
+    let (waiting, writer) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK)?;
+    let saying = File::from(writer);
+
+    Ok(Latch { waiting, saying })
+  }
+
+  fn drain(&mut self, waiting: &OwnedFd) -> Result<(), Never> {
+    let mut heard = [0_u8; 64];
+    let _read_or_already_empty = read(waiting, &mut heard);
+
+    Ok(())
+  }
+
+  fn wait(
+    &mut self,
+    stopped: BorrowedFd<'_>,
+    input: Option<BorrowedFd<'_>>,
+    timeout: Option<Duration>,
+  ) -> io::Result<Ready> {
+    wait_local(stopped, input, timeout)
+  }
+}
+
+#[must_use]
+pub fn pipe<Dependency: Wakeups>() -> impl Effect<Latch, io::Error, Dependency> {
+  Dependency::pipe
+}
+
+#[must_use]
+pub fn drain<Dependency: Wakeups>(waiting: &OwnedFd) -> impl Effect<(), Never, Dependency> {
+  move |wakeups: &mut Dependency| wakeups.drain(waiting)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,7 +89,16 @@ pub enum Ready {
 }
 
 #[doc = "A closed writer wakes every poll on the reader. Give stop priority over data."]
-pub fn wait(
+#[must_use]
+pub fn wait<Dependency: Wakeups>(
+  stopped: BorrowedFd<'_>,
+  input: Option<BorrowedFd<'_>>,
+  timeout: Option<Duration>,
+) -> impl Effect<Ready, io::Error, Dependency> {
+  move |wakeups: &mut Dependency| wakeups.wait(stopped, input, timeout)
+}
+
+fn wait_local(
   stopped: BorrowedFd<'_>,
   input: Option<BorrowedFd<'_>>,
   timeout: Option<Duration>,
@@ -100,19 +154,20 @@ mod tests {
     use std::os::fd::AsFd;
     use std::sync::mpsc::sync_channel;
 
-    let Latch { waiting, saying } = pipe()?;
+    let Latch { waiting, saying } = LocalWakeups::run(pipe())?;
     let (enter, entered) = sync_channel(1);
     let (finish, finished) = sync_channel(1);
-    let mut worker = Fiber::start(saying, move || {
-      let _recorded = enter.try_send(());
-      let waited = wait(waiting.as_fd(), None, Some(Duration::from_secs(4)));
-      let _recorded = finish.try_send(());
+    let mut worker =
+      console_program_lifetime::threads::LocalThreads::run(Fiber::start(saying, move || {
+        let _recorded = enter.try_send(());
+        let waited = LocalWakeups::run(wait(waiting.as_fd(), None, Some(Duration::from_secs(4))));
+        let _recorded = finish.try_send(());
 
-      match waited {
-        Ok(ready) => Exit::Success(ready),
-        Err(fault) => Exit::Failure(console_program_lifetime::threads::Cause::Fail(fault)),
-      }
-    })?;
+        match waited {
+          Ok(ready) => Exit::Success(ready),
+          Err(fault) => Exit::Failure(console_program_lifetime::threads::Cause::Fail(fault)),
+        }
+      }))?;
     let budget = Duration::from_secs(2);
     entered.recv_timeout(budget)?;
     let Ok(()) = worker.request_interrupt();
@@ -125,12 +180,12 @@ mod tests {
   #[test]
   fn a_byte_written_down_it_is_a_byte_the_loop_can_read() -> Result<(), Box<dyn std::error::Error>>
   {
-    let woken = pipe()?;
+    let woken = LocalWakeups::run(pipe())?;
     let mut saying = woken.saying;
 
     saying.write_all(&[1])?;
 
-    assert_eq!(drain(&woken.waiting), Ok(()));
+    assert_eq!(LocalWakeups::run(drain(&woken.waiting)), Ok(()));
 
     Ok(())
   }
@@ -138,9 +193,9 @@ mod tests {
   #[test]
   fn draining_one_no_one_wrote_to_answers_rather_than_waiting_for_a_byte()
   -> Result<(), Box<dyn std::error::Error>> {
-    let woken = pipe()?;
+    let woken = LocalWakeups::run(pipe())?;
 
-    assert_eq!(drain(&woken.waiting), Ok(()));
+    assert_eq!(LocalWakeups::run(drain(&woken.waiting)), Ok(()));
 
     Ok(())
   }

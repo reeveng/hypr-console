@@ -440,7 +440,7 @@ fn shared_system_fonts() -> &'static (
     )> = OnceLock::new();
     FONTS.get_or_init(|| {
         let mut database = usvg::console_core_font_database::Database::new();
-        database.load_system_fonts();
+        let Ok(()) = usvg::console_core_font_database::LocalFontSources::run(database.load_system_fonts());
         let selection = FontSelectionPolicy::from_database(&database);
         selection.configure_generics(&mut database);
         (Arc::new(database), Arc::new(selection))

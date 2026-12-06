@@ -1,5 +1,7 @@
 //! The length-prefixed UTF-8 fields shared by FLAC, Vorbis and Opus.
 
+use console_core_bytes::base64;
+
 use crate::bytes::Cursor;
 use crate::fault::Malformed;
 use crate::keys;
@@ -25,16 +27,15 @@ fn attachment(tag: &mut Tag, (key, value): (&str, &str)) -> Result<(), Malformed
 
   let picture = match kind {
     Some(Attachment::PictureBlock) => {
-      let decoded = data_encoding::BASE64
-        .decode(value.as_bytes())
-        .map_err(|_invalid| Malformed::Picture)?;
+      let decoded =
+        base64::decode_padded(value.as_bytes()).map_err(|_invalid| Malformed::Picture)?;
 
       picture::from_flac_block(&decoded)?
     }
     Some(Attachment::CoverArt) => {
-      let data = data_encoding::BASE64
-        .decode(value.as_bytes())
-        .map_err(|_invalid| Malformed::Picture)?;
+      let decoded =
+        base64::decode_padded(value.as_bytes()).map_err(|_invalid| Malformed::Picture)?;
+      let Ok(data) = decoded.into_vec();
       let Ok(mime_type) = picture::MimeType::sniffed(&data);
 
       picture::Picture {

@@ -131,7 +131,7 @@ pub(super) fn offer_song(row: Row, held: &Panel, title: &str, path: &Path) -> Re
 pub(super) fn edit(edit: &Edit, showing: &dyn Showing) -> Result<(), Never> {
   match edit {
     Edit::Insert { path, .. } => {
-      let Ok(playing) = player::about();
+      let Ok(playing) = player::LocalPlayer::run(player::about());
 
       match playing {
         player::About::Yes => {}
@@ -154,11 +154,11 @@ pub(super) fn edit(edit: &Edit, showing: &dyn Showing) -> Result<(), Never> {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!("could not edit the music queue: {fault}");
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Music"),
         "Could not update the queue",
         None,
-      );
+      ));
     }
   }
 

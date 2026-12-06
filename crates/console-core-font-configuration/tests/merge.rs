@@ -12,7 +12,9 @@ fn read_from(path: &str) -> Result<DirData, Never> {
 #[test]
 fn a_reset_takes_back_the_directories_before_it_and_keeps_the_ones_after() -> Result<(), Error> {
   let mut merged = FontConfig::default();
-  merged.merge_config("./test-conf/fonts.conf", &Bases::default())?;
+  console_core_atomic_writes::LocalFiles::run(
+    merged.merge_config("./test-conf/fonts.conf", &Bases::default()),
+  )?;
 
   let Ok(before) = read_from("/before/reset");
   let Ok(after) = read_from("/after/reset");
@@ -30,7 +32,9 @@ fn a_reset_takes_back_the_directories_before_it_and_keeps_the_ones_after() -> Re
 #[test]
 fn an_included_alias_is_merged_with_every_family_it_prefers() -> Result<(), Error> {
   let mut merged = FontConfig::default();
-  merged.merge_config("./test-conf/fonts.conf", &Bases::default())?;
+  console_core_atomic_writes::LocalFiles::run(
+    merged.merge_config("./test-conf/fonts.conf", &Bases::default()),
+  )?;
 
   assert!(merged.aliases.contains(&Alias {
     alias: String::from("serif"),

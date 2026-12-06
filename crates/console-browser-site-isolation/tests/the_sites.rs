@@ -86,7 +86,9 @@ fn received(
   let through = bootstrap(kernel, renderer)?;
   let message = kernel.read(renderer, through)?;
 
-  assert_eq!(message.bytes, named.to_vec());
+  (message.bytes == named)
+    .then_some(())
+    .ok_or(SiteIsolationError::UnexpectedMessage)?;
 
   match message.handles.as_slice() {
     [handle] => Ok(*handle),
@@ -879,7 +881,9 @@ fn received_after_a_frame(
 ) -> Result<HandleValue, SiteIsolationError> {
   let frame = received_bytes(kernel, renderer)?;
 
-  assert_eq!(frame, FRAME.to_vec());
+  (frame == FRAME)
+    .then_some(())
+    .ok_or(SiteIsolationError::UnexpectedMessage)?;
 
   received(kernel, renderer, MICROPHONE)
 }

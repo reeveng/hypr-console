@@ -67,7 +67,7 @@ fn main() -> ExitCode {
     }
   };
 
-  let Ok(opening) = subscribe();
+  let Ok((_subscriptions, opening)) = subscribe();
 
   let ended = console_core_iteration::iterate(
     String::new(),
@@ -87,12 +87,9 @@ fn main() -> ExitCode {
           match flushed {
             Ok(()) => {}
             Err(fault) => {
-              let code = match ::core::primitive::bool::then_some(
-                fault.kind() == std::io::ErrorKind::BrokenPipe,
-                (),
-              ) {
-                ::core::option::Option::Some(()) => ExitCode::SUCCESS,
-                ::core::option::Option::None => {
+              let code = match fault.kind().cmp(&std::io::ErrorKind::BrokenPipe) {
+                ::core::cmp::Ordering::Equal => ExitCode::SUCCESS,
+                ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
                   eprintln!("music-bar: could not write the playing track: {fault}");
 
                   ExitCode::FAILURE
@@ -137,17 +134,24 @@ fn main() -> ExitCode {
   }
 }
 
-fn subscribe() -> Result<std::sync::mpsc::Receiver<()>, Never> {
+fn subscribe() -> Result<
+  (
+    [console_events::subscription::Subscriptions; 2],
+    std::sync::mpsc::Receiver<()>,
+  ),
+  Never,
+> {
   let (say, heard) = sync_channel(1);
 
-  let Ok(()) = console_events::again::layers(say.clone());
-  let Ok(()) = console_events::again::about(&EventGroup::Player, player::worth_asking_after, say);
+  let Ok(layers) = console_events::again::layers(say.clone());
+  let Ok(player) =
+    console_events::again::about(&EventGroup::Player, player::worth_asking_after, say);
 
-  Ok(heard)
+  Ok(([layers, player], heard))
 }
 
 fn line(icon: &str) -> Result<String, Never> {
-  let asked = player::playing()?;
+  let asked = player::LocalPlayer::run(player::playing())?;
 
   let playing = match asked {
     Some(playing) => playing,

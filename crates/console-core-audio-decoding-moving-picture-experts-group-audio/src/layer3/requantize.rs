@@ -126,14 +126,14 @@ impl<B: ReadBitsLtr> Reading<'_, B> {
     linbits: Linbits,
     end: u32,
   ) -> Result<()> {
-    match ::core::primitive::bool::then_some(codebook.table.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match codebook.table.len() {
+      0 => {
         for _ in 0..end.saturating_sub(self.position).div_ceil(2) {
           self.push(0.0)?;
           self.push(0.0)?;
         }
       }
-      ::core::option::Option::None => {
+      1.. => {
         'pairs: for _ in 0..288u32 {
           match ::core::primitive::bool::then_some(
             self.position < end && self.bits_read < self.limit,

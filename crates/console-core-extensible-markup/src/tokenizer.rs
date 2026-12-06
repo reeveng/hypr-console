@@ -14,9 +14,9 @@ enum TextEncoding {
 
 impl From<bool> for TextEncoding {
   fn from(ascii: bool) -> Self {
-    match bool::then_some(ascii, ()) {
-      Some(()) => Self::Ascii,
-      None => Self::Unicode,
+    match ascii {
+      true => Self::Ascii,
+      false => Self::Unicode,
     }
   }
 }
@@ -39,9 +39,9 @@ enum Scan {
 
 impl From<bool> for Scan {
   fn from(keep: bool) -> Self {
-    match bool::then_some(keep, ()) {
-      Some(()) => Self::Advance,
-      None => Self::Stop,
+    match keep {
+      true => Self::Advance,
+      false => Self::Stop,
     }
   }
 }

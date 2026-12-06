@@ -37,7 +37,7 @@ jobs:
           printf 'BASE=%s\n' "$BASE" >> "$GITHUB_ENV"
 
       - name: Install pinned Rust toolchain
-        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustc-dev,llvm-tools-preview --target x86_64-unknown-uefi
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustc-dev,llvm-tools-preview --target x86_64-unknown-uefi,x86_64-unknown-none
 
       - name: Check unsafe Rust baseline
         shell: bash
@@ -48,6 +48,39 @@ jobs:
           rustc --edition=2024 -O -L "$sysroot/lib" -C "link-args=-Wl,-rpath,$sysroot/lib" \
             tools/unsafe-rust.rs -o target/unsafe-rust/check
           target/unsafe-rust/check "$BASE"
+
+      - name: Check portable libraries on bare metal
+        run: |
+          cargo check --locked --target x86_64-unknown-none --lib --no-default-features \
+            --features console-program-runtime/programs,console-core-portable-document-syntax/images \
+            -p console-application-calculator-configuration -p console-battery -p console-resource-usage \
+            -p console-application-calculator -p console-application-calendar -p console-application-camera \
+            -p console-core-time -p console-core-portable-pixmap-files -p console-panel-user-interface-frame \
+            -p console-core-electronic-publication-files -p console-core-extensible-markup-writer \
+            -p console-core-text-encodings -p console-core-subtitle-files -p console-core-vertical-orientation \
+            -p console-core-file-names -p console-core-finite-numbers -p console-core-fonts \
+            -p console-core-highlight -p console-core-screen-orientation -p console-core-walking \
+            -p console-core-facsimile-images -p console-core-picture-sizes -p console-core-postscript-tokens \
+            -p console-core-quick-response-codes -p console-core-boolean-decoding \
+            -p console-core-video-decoding-bitstream -p console-core-parallel-execution \
+            -p console-core-arguments -p console-core-external-programs -p console-core-internal-programs \
+            -p console-events-wire -p console-program-contract -p console-program-runtime \
+            -p console-input-event-devices -p console-input-text -p console-login-pattern \
+            -p console-core-black-and-white-images -p console-core-line-breaking -p console-core-font-fixtures \
+            -p console-core-cascading-style-sheets -p console-core-media-access-control-addresses \
+            -p console-core-character-maps -p console-core-portable-document-syntax \
+            -p console-core-number-conversion -p console-core-raster-image-decoding \
+            -p console-core-video-decoding-base-media-container -p console-core-video-decoding-matroska-container \
+            -p console-boot-entries -p console-content-types -p console-device-name -p console-waiting \
+            -p console-kernel-handles
+          cargo check --locked --target x86_64-unknown-none --lib --no-default-features \
+            -p console-panel-user-interface
+          cargo test --locked --no-default-features --features console-program-runtime/programs \
+            -p console-program-runtime -p console-waiting -p console-core-byte-sources \
+            -p console-application-calculator -p console-application-calendar \
+            -p console-core-character-maps -p console-core-raster-image-decoding \
+            -p console-core-video-decoding-base-media-container -p console-core-video-decoding-matroska-container
+          cargo test --locked --lib -p console-panel-user-interface-frame
 
       - name: Check rasterizer feature combinations
         shell: bash

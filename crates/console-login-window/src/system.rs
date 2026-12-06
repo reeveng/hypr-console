@@ -11,11 +11,13 @@
 use std::ffi::{CStr, CString, OsStr, c_char, c_int, c_ulong};
 use std::fs::File;
 use std::io;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use console_operating_system_linux::Effect;
 
 use crate::foreign;
 
@@ -94,7 +96,66 @@ pub struct Person {
   pub shell: PathBuf,
 }
 
-pub fn person(name: &str) -> io::Result<Option<Person>> {
+pub trait LoginResources {
+  fn account(&mut self, name: &str) -> io::Result<Option<Person>>;
+
+  fn groups(&mut self, name: &CStr, primary: u32) -> io::Result<Vec<rustix::process::Gid>>;
+
+  fn open_console(&mut self, at: &Path) -> io::Result<File>;
+
+  fn activate_console(&mut self, console: &File, number: u32) -> io::Result<()>;
+
+  fn null_input(&mut self) -> io::Result<OwnedFd>;
+
+  fn executable(&mut self) -> io::Result<PathBuf>;
+}
+
+pub struct LocalLoginResources;
+
+impl LocalLoginResources {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
+}
+
+impl LoginResources for LocalLoginResources {
+  fn account(&mut self, name: &str) -> io::Result<Option<Person>> {
+    read_account(name)
+  }
+
+  fn groups(&mut self, name: &CStr, primary: u32) -> io::Result<Vec<rustix::process::Gid>> {
+    supplementary_groups(name, primary)
+  }
+
+  fn open_console(&mut self, at: &Path) -> io::Result<File> {
+    let (terminal, _metadata) =
+      open_device(at, rustix::fs::OFlags::RDWR | rustix::fs::OFlags::NOCTTY)?;
+    Ok(File::from(terminal))
+  }
+
+  fn activate_console(&mut self, console: &File, number: u32) -> io::Result<()> {
+    terminal_request(console, TerminalRequest::TextMode)?;
+    terminal_request(console, TerminalRequest::Activate(number))?;
+    terminal_request(console, TerminalRequest::WaitActive(number))
+  }
+
+  fn null_input(&mut self) -> io::Result<OwnedFd> {
+    open_null_input()
+  }
+
+  fn executable(&mut self) -> io::Result<PathBuf> {
+    std::env::current_exe()
+  }
+}
+
+#[must_use]
+pub fn person<Dependency: LoginResources>(
+  name: &str,
+) -> impl Effect<Option<Person>, io::Error, Dependency> {
+  move |system: &mut Dependency| system.account(name)
+}
+
+fn read_account(name: &str) -> io::Result<Option<Person>> {
   let asked = match CString::new(name) {
     Ok(asked) => asked,
     Err(_holds_a_nul) => return Ok(None),
@@ -231,7 +292,21 @@ fn supplementary_groups(name: &CStr, primary: u32) -> io::Result<Vec<rustix::pro
   Err(io::Error::from(io::ErrorKind::InvalidData))
 }
 
-pub fn started_as(command: &mut Command, person: &Person, terminal: Terminal) -> io::Result<()> {
+#[must_use]
+pub fn started_as<'command, Dependency: LoginResources>(
+  command: &'command mut Command,
+  person: &'command Person,
+  terminal: Terminal,
+) -> impl Effect<(), io::Error, Dependency> + 'command {
+  move |system: &mut Dependency| configure_command(command, person, terminal, system)
+}
+
+fn configure_command(
+  command: &mut Command,
+  person: &Person,
+  terminal: Terminal,
+  system: &mut impl LoginResources,
+) -> io::Result<()> {
   use rustix::process::{Gid, Uid, ioctl_tiocsctty, setsid};
   use rustix::thread::{set_thread_gid, set_thread_groups, set_thread_uid};
 
@@ -240,7 +315,7 @@ pub fn started_as(command: &mut Command, person: &Person, terminal: Terminal) ->
   let assigned_user = assigned_id(person.user, io::ErrorKind::InvalidInput)?;
   let assigned_group = assigned_id(person.group, io::ErrorKind::InvalidInput)?;
 
-  let groups = supplementary_groups(&name, assigned_group)?;
+  let groups = system.groups(&name, assigned_group)?;
   let group = Gid::from_raw(assigned_group);
   let user = Uid::from_raw(assigned_user);
 
@@ -272,14 +347,20 @@ pub fn started_as(command: &mut Command, person: &Person, terminal: Terminal) ->
   Ok(())
 }
 
-pub fn console(at: &Path) -> io::Result<File> {
-  use rustix::fs::OFlags;
-
-  let (terminal, _metadata) = open_device(at, OFlags::RDWR | OFlags::NOCTTY)?;
-  Ok(File::from(terminal))
+#[must_use]
+pub fn console<Dependency: LoginResources>(
+  at: &Path,
+) -> impl Effect<File, io::Error, Dependency> {
+  move |system: &mut Dependency| system.open_console(at)
 }
 
-pub(crate) fn null_input() -> io::Result<std::os::fd::OwnedFd> {
+#[must_use]
+pub(crate) fn null_input<Dependency: LoginResources>()
+-> impl Effect<OwnedFd, io::Error, Dependency> {
+  Dependency::null_input
+}
+
+fn open_null_input() -> io::Result<OwnedFd> {
   use rustix::fs::{OFlags, major, minor};
 
   let (device, metadata) =
@@ -325,10 +406,12 @@ fn open_device(
   }
 }
 
-pub fn shown(console: &File, number: u32) -> io::Result<()> {
-  terminal_request(console, TerminalRequest::TextMode)?;
-  terminal_request(console, TerminalRequest::Activate(number))?;
-  terminal_request(console, TerminalRequest::WaitActive(number))
+#[must_use]
+pub fn shown<Dependency: LoginResources>(
+  console: &File,
+  number: u32,
+) -> impl Effect<(), io::Error, Dependency> {
+  move |system: &mut Dependency| system.activate_console(console, number)
 }
 
 enum TerminalRequest {

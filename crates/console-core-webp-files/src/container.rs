@@ -24,9 +24,9 @@ enum CanvasPlacement {
 
 impl From<bool> for CanvasPlacement {
   fn from(inside: bool) -> Self {
-    match bool::then_some(inside, ()) {
-      Some(()) => Self::Inside,
-      None => Self::ExceedsBounds,
+    match inside {
+      true => Self::Inside,
+      false => Self::ExceedsBounds,
     }
   }
 }

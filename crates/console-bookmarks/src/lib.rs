@@ -26,6 +26,8 @@
 //! a file under the mark that the browser did not name this time is one that
 //! has gone, and nothing else in `applications/` is touched.
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_places::LocalPlaces;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -76,9 +78,9 @@ pub fn read(said: &str) -> Result<Vec<Bookmark>, Never> {
 
     let id_2 = slug(id)?;
 
-    match ::core::primitive::bool::then_some(id_2.is_empty(), ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+    match id_2.len() {
+      0 => continue,
+      1.. => {}
     }
 
     bookmarks.push(Bookmark {
@@ -136,9 +138,9 @@ pub fn apart(bookmarks: Vec<Bookmark>) -> Result<Vec<Bookmark>, Never> {
   for bookmark in bookmarks {
     let where_ = host(&bookmark.url)?;
 
-    let said = match ::core::primitive::bool::then_some(bookmark.name.is_empty(), ()) {
-      ::core::option::Option::Some(()) => where_.clone(),
-      ::core::option::Option::None => bookmark.name.clone(),
+    let said = match bookmark.name.len() {
+      0 => where_.clone(),
+      1.. => bookmark.name.clone(),
     };
 
     let name = free(&said, Host(&where_), &taken)?;
@@ -196,13 +198,13 @@ pub fn application(bookmark: &Bookmark, icon: Option<&Path>) -> Result<Applicati
 }
 
 pub fn among() -> Result<Option<PathBuf>, Never> {
-  let hers = console_core_places::Base::Share.user()?;
+  let hers = LocalPlaces::run(console_core_places::Base::Share.user())?;
 
   Ok(hers.map(|hers_2| hers_2.join(console_core_places::APPLICATIONS)))
 }
 
 pub fn icons() -> Result<Option<PathBuf>, Never> {
-  let ours = console_core_places::Base::Share.ours()?;
+  let ours = LocalPlaces::run(console_core_places::Base::Share.ours())?;
 
   Ok(ours.map(|ours_2| ours_2.join(ICONS)))
 }
@@ -284,16 +286,17 @@ pub fn keep(where_: Where<'_>, bookmarks: &[Bookmark]) -> Result<(), Unkept> {
     .collect::<Result<Vec<_>, _>>()?;
 
   for at in [where_.among, where_.icons] {
-    std::fs::create_dir_all(at).map_err(|fault| Unkept::Making(at.to_path_buf(), fault))?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(at))
+      .map_err(|fault| Unkept::Making(at.to_path_buf(), fault))?;
   }
 
   for (bookmark, id) in bookmarks.iter().zip(&ids) {
     let at = where_.icons.join(id);
 
-    let icon = match ::core::primitive::bool::then_some(bookmark.icon.is_empty(), ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => {
-        console_core_atomic_writes::whole(&at, &bookmark.icon)?;
+    let icon = match bookmark.icon.len() {
+      0 => None,
+      1.. => {
+        LocalFiles::run(console_core_atomic_writes::whole(&at, &bookmark.icon))?;
 
         Some(at)
       }
@@ -303,7 +306,7 @@ pub fn keep(where_: Where<'_>, bookmarks: &[Bookmark]) -> Result<(), Unkept> {
     let Ok(said) = entry::serialize(&application);
     let Ok(at_2) = entry_at(where_.among, *id);
 
-    console_core_atomic_writes::whole(&at_2, said.as_bytes())?;
+    LocalFiles::run(console_core_atomic_writes::whole(&at_2, said.as_bytes()))?;
   }
 
   let kept: BTreeSet<&str> = bookmarks
@@ -339,8 +342,10 @@ fn paths_to_delete(
   kept: &BTreeSet<&str>,
   under: Under,
 ) -> Result<Vec<PathBuf>, Unkept> {
-  let reading =
-    std::fs::read_dir(at).map_err(|fault| Unkept::Reading(at.to_path_buf(), fault))?;
+  let reading = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(at),
+  )
+  .map_err(|fault| Unkept::Reading(at.to_path_buf(), fault))?;
 
   let mut deleting = Vec::new();
 
@@ -374,7 +379,10 @@ fn paths_to_delete(
 
 fn away(deleting: &[PathBuf]) -> Result<(), Unkept> {
   for at in deleting {
-    std::fs::remove_file(at).map_err(|fault| Unkept::Removing(at.clone(), fault))?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(at),
+    )
+    .map_err(|fault| Unkept::Removing(at.clone(), fault))?;
   }
 
   Ok(())
@@ -386,7 +394,9 @@ mod tests {
   use std::error::Error;
 
   fn somewhere(named: &str) -> Result<PathBuf, console_core_temporary_directories::Unmade> {
-    console_core_temporary_directories::fresh(&format!("bookmarks-{named}"))
+    console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(&format!("bookmarks-{named}")),
+    )
   }
 
   fn bookmarks(rows: &[(&str, &str, &str, &[u8])]) -> Result<Vec<Bookmark>, Never> {
@@ -535,14 +545,22 @@ d\thttps://example.com/\tA page
       &bookmarks,
     )?;
 
-    let said = std::fs::read_to_string(among.join("console-bookmark-abc.desktop"))?;
-    let picture = std::fs::read(icons.join("abc"))?;
+    let said = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(
+        among.join("console-bookmark-abc.desktop"),
+      ),
+    )?;
+    let picture = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(icons.join("abc")),
+    )?;
 
     assert!(said.contains("Name=Example"), "{said}");
     assert!(said.contains("Icon="), "{said}");
     assert_eq!(picture, vec![0x89, 0x50]);
 
-    std::fs::remove_dir_all(&at)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &at,
+    ))?;
     Ok(())
   }
 
@@ -573,10 +591,20 @@ d\thttps://example.com/\tA page
       fewer,
     )?;
 
-    let still_there = std::fs::read_to_string(among.join("console-bookmark-abc.desktop"))?;
-    let still_drawn = std::fs::read(icons.join("abc"))?;
-    let gone = std::fs::read(among.join("console-bookmark-def.desktop"));
-    let icon_gone = std::fs::read(icons.join("def"));
+    let still_there = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(
+        among.join("console-bookmark-abc.desktop"),
+      ),
+    )?;
+    let still_drawn = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(icons.join("abc")),
+    )?;
+    let gone = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(among.join("console-bookmark-def.desktop")),
+    );
+    let icon_gone = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(icons.join("def")),
+    );
 
     assert!(still_there.contains("Name=Example"));
     assert_eq!(still_drawn, [0x89]);
@@ -589,7 +617,9 @@ d\thttps://example.com/\tA page
       Err(std::io::ErrorKind::NotFound)
     );
 
-    std::fs::remove_dir_all(&at)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &at,
+    ))?;
     Ok(())
   }
 
@@ -599,8 +629,13 @@ d\thttps://example.com/\tA page
     let among = at.join("applications");
     let icons = at.join("icons");
 
-    std::fs::create_dir_all(&among)?;
-    console_core_atomic_writes::whole(&among.join("firefox.desktop"), b"[Desktop Entry]")?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      &among,
+    ))?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &among.join("firefox.desktop"),
+      b"[Desktop Entry]",
+    ))?;
     keep(
       Where {
         among: &among,
@@ -609,11 +644,15 @@ d\thttps://example.com/\tA page
       &[],
     )?;
 
-    let firefox = std::fs::read_to_string(among.join("firefox.desktop"))?;
+    let firefox = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(among.join("firefox.desktop")),
+    )?;
 
     assert_eq!(firefox, "[Desktop Entry]");
 
-    std::fs::remove_dir_all(&at)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &at,
+    ))?;
     Ok(())
   }
 

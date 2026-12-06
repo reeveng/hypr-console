@@ -69,9 +69,9 @@ impl Location {
 }
 
 pub(super) fn open_directory(at: &Path) -> Result<OwnedFd, Errno> {
-  let path = match ::core::primitive::bool::then_some(at.as_os_str().is_empty(), ()) {
-    ::core::option::Option::Some(()) => Path::new("."),
-    ::core::option::Option::None => at,
+  let path = match at.as_os_str().len() {
+    0 => Path::new("."),
+    1.. => at,
   };
 
   super::platform::open_directory(path)
@@ -98,9 +98,10 @@ pub(super) fn walk_directory(at: &Path, traversing: OFlags) -> Result<OwnedFd, E
 }
 
 fn starting_directory(at: &Path) -> Result<&Path, Never> {
-  match at.is_absolute().then_some(()) {
-    Some(()) => Ok(Path::new("/")),
-    None => Ok(Path::new(".")),
+  match at.components().next() {
+    Some(Component::RootDir) => Ok(Path::new("/")),
+    Some(Component::CurDir | Component::ParentDir | Component::Normal(_) | Component::Prefix(_))
+    | None => Ok(Path::new(".")),
   }
 }
 

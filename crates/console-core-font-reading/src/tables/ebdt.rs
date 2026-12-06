@@ -2,7 +2,7 @@
 
 use super::bitmap::{BitmapData, BitmapLocation, BitmapTable};
 
-include!("../../generated/generated_ebdt.rs");
+include!("../../../../generated/console-core-font-reading/generated_ebdt.rs");
 
 impl<'a> Ebdt<'a> {
   pub fn data(&self, location: &BitmapLocation) -> Result<BitmapData<'a>, ReadError> {

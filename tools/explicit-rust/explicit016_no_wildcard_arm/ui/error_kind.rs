@@ -1,5 +1,3 @@
-// run-rustfix
-// rustfix-only-machine-applicable
 // edition:2024
 #![warn(explicit016_no_wildcard_arm)]
 

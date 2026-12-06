@@ -61,6 +61,9 @@
 //! machine and is drawn the same way, as shapes placed by arithmetic that
 //! `console_application_books::grid` does with no screen in the room.
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_places::LocalPlaces;
+use console_core_places::session::LocalSessions;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -89,16 +92,17 @@ use console_application_books::progress::{self, Fraction, Location, Position};
 use console_application_books::reading::{self, Destination, End, PagePosition, Turn};
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes, read};
 use console_core_color::Oklch;
+use console_core_color::palette::LocalPalette;
 use console_core_color::palette::{Wearing, WearingError};
 use console_core_external_programs::Program;
 use console_core_geometry::LineSegment;
 use console_core_geometry::{Point, Size};
 use console_core_internal_programs::InternalProgram;
-use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, toward_zero_i32};
 use console_core_state_machine::{Machine, Transition};
 use console_events::subscription::Received;
+use console_input_keyboard::remote::{self, AutomaticAction};
 use console_input_text::{InputDeletion, TextField};
 use console_operating_system_linux::program_lifetime::BoundToParent;
 use console_panel_user_interface::pictures::{self, Side};
@@ -107,13 +111,15 @@ use console_panel_user_interface::ui::painting::Run;
 use console_panel_user_interface::ui::shapes::{
   Edge, Font, Panel, Picture, Pixels, Round, Shape, Text, Weight,
 };
-use console_panel_user_interface::ui::surface::standing::{Closed, PointerEvent, Window};
+use console_panel_user_interface::ui::surface::standing::{PointerEvent, Window};
 use console_panel_user_interface::ui::surface::{
   Activation, Composition, InputContent, KeyPress, KeyPressKind, Keysym, Surface, Surrounding,
   TextInputChange, TextInputState,
 };
 use console_panel_user_interface::ui::{field, marks, strip, theme};
-use console_panel_user_interface::window::{self, Responder, Update, handle_input, merge};
+use console_panel_user_interface::window::{
+  self, Responder, Update, handle_input, logical_size, merge,
+};
 use console_program_contract::{Change, EventGroup};
 use console_program_lifetime::Still;
 use std::sync::mpsc::Receiver;
@@ -321,6 +327,7 @@ struct App {
   pointer_at: Option<Point<i32>>,
   pinch: Option<Pinch>,
   annotations: Annotations,
+  keyboard: fn(AutomaticAction) -> Result<(), Never>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -382,7 +389,7 @@ const COMMAND: Command = Command {
 fn main() -> ExitCode {
   let arguments: Vec<String> = std::env::args().skip(1).collect();
   let Ok(code) = window::open(&arguments, InternalProgram::Books, &COMMAND, run);
-  let Ok(()) = console_core_places::session::forget();
+  let Ok(()) = LocalSessions::run(console_core_places::session::forget());
 
   code
 }
@@ -416,9 +423,9 @@ fn window() -> Result<Window, Never> {
 }
 
 fn run(arguments: &[String]) -> Result<(), BooksError> {
-  let Ok(home) = console_core_places::home();
+  let Ok(home) = LocalPlaces::run(console_core_places::home());
   let home_2 = home.ok_or(BooksError::NoHome)?;
-  let wearing = Wearing::worn().map_err(BooksError::Palette)?;
+  let wearing = LocalPalette::run(Wearing::worn()).map_err(BooksError::Palette)?;
   let Ok(appearance) = Appearance::current();
   let Ok(library) = Library::of(home_2);
   let Ok(annotations) = Annotations::empty();
@@ -431,6 +438,7 @@ fn run(arguments: &[String]) -> Result<(), BooksError> {
     pointer_at: None,
     pinch: None,
     annotations,
+    keyboard: |action| remote::LocalKeyboard::run(remote::apply_automatic(action)),
   };
 
   match read(&COMMAND, arguments) {
@@ -453,84 +461,75 @@ fn run(arguments: &[String]) -> Result<(), BooksError> {
     Err(fault) => console_core_logging::warn!("books: restoring launch arguments: {fault}"),
   }
 
-  let mut surface = Surface::connect().map_err(BooksError::Surface)?;
+  let mut surface = Surface::run(Surface::connect()).map_err(BooksError::Surface)?;
   let Ok(window) = window();
 
-  surface.show_window(&window).map_err(BooksError::Surface)?;
+  surface
+    .perform(Surface::show_window(&window))
+    .map_err(BooksError::Surface)?;
 
-  event_loop(&mut app, &mut surface)
+  let ended = event_loop(&mut app, &mut surface);
+  let Ok(_update) = app.annotate(AnnotationEvent::Left);
+
+  ended
 }
 
 fn event_loop(app: &mut App, surface: &mut Surface) -> Result<(), BooksError> {
   let Ok(shelf) = library::books_folder(&app.library.home);
-  let Ok(changes) = console_events::subscription::connect(&[EventGroup::Path(shelf)]);
-  let Ok(arriving) = changes.received();
-  let looked = iterate(
-    (app, surface, Update::Redraw, None::<Size<u32>>, None),
-    |(app_2, surface_2, update, drawn_at, mut reported)| {
-      let drawn_at_2 = match update {
-        Update::Redraw => {
-          let Ok(()) = draw(app_2, surface_2);
-          let Ok(room) = logical_size(surface_2);
-
-          Some(room)
-        }
-        Update::None => drawn_at,
-        Update::Exit => return Ok(Step::Halt(Ok(()))),
-      };
-
-      match update {
-        Update::Redraw => {
-          let Ok(()) = app_2.report_session(&mut reported);
-        }
-        Update::None | Update::Exit => {}
-      }
-
-      match surface_2.wait(&[], Some(WAITING)) {
-        Ok(()) => {}
-        Err(fault) => return Ok(Step::Halt(Err(BooksError::Surface(fault)))),
-      }
-
-      let Ok(closed) = surface_2.closed();
-
-      match closed {
-        Closed::Yes => return Ok(Step::Halt(Ok(()))),
-        Closed::No => {}
-      }
-
-      let Ok(room) = logical_size(surface_2);
-      let Ok(physical) = handle_input(app_2, surface_2, room);
-      let Ok(composed) = app_2.search_input(surface_2);
-      let Ok(input) = merge(physical, composed);
-      let Ok(restyled) = app_2.reload_appearance();
-      let Ok(recataloged) = app_2.library.reload_if_changed();
-      let Ok(covered) = app_2.library.redraw_if_covers_changed();
-      let Ok(landed) = receive(&mut app_2.library, arriving);
-      let Ok(changed) = merge(recataloged, landed);
-      let Ok(changed_2) = merge(changed, covered);
-      let Ok(changed_3) = merge(changed_2, restyled);
-      let Ok(recognized) = app_2.poll_live_text();
-      let Ok(changed_4) = merge(changed_3, recognized);
-      let Ok(resized) = resized(drawn_at_2, room);
-
-      let update_2 = match (input, changed_4, resized) {
-        (Update::Exit, _, _) => Update::Exit,
-        (Update::Redraw, _, _) | (_, Update::Redraw, _) | (_, _, Update::Redraw) => {
-          Update::Redraw
-        }
-        (Update::None, Update::None | Update::Exit, Update::None | Update::Exit) => Update::None,
-      };
-
-      Ok(Step::Again((
-        app_2, surface_2, update_2, drawn_at_2, reported,
-      )))
-    },
+  let Ok(changes) = console_events::subscription::LocalSubscriptions::run(
+    console_events::subscription::connect(&[EventGroup::Path(shelf)]),
   );
+  let Ok(arriving) = changes.received();
+  let mut reported = None;
 
-  match looked {
-    Ok(looked_2) => looked_2,
-    Err(Endless) => Ok(()),
-  }
+  window::drive(
+    app,
+    surface,
+    move |reader, drawing, update| match update {
+      Update::Redraw => {
+        let Ok(()) = draw(reader, drawing);
+        let Ok(arguments) = reader.session_arguments();
+
+        match window::report_session(COMMAND.name, &mut reported, arguments) {
+          Ok(()) => {}
+          Err(fault) => {
+            console_core_logging::warn!("books: saving the reading position: {fault}")
+          }
+        }
+
+        Ok(())
+      }
+      Update::None | Update::Exit => Ok(()),
+    },
+    |reader, drawing| {
+      let available = window::wait(drawing, &[], Some(WAITING))?;
+      let room = match available {
+        Some(size) => size,
+        None => return Ok(None),
+      };
+      let Ok(physical) = handle_input(reader, drawing, room);
+      let Ok(composed) = reader.search_input(drawing);
+      let Ok(input) = merge(physical, composed);
+      let updates = [
+        reader.reload_appearance(),
+        reader.library.reload_if_changed(),
+        reader.library.redraw_if_covers_changed(),
+        receive(&mut reader.library, arriving),
+        reader.poll_live_text(),
+      ];
+      let Ok(changed) = updates
+        .into_iter()
+        .try_fold(Update::None, |previous, Ok(update)| merge(previous, update));
+      let next = match (input, changed) {
+        (Update::Exit, _) => Update::Exit,
+        (Update::Redraw, _) | (Update::None, Update::Redraw) => Update::Redraw,
+        (Update::None, Update::None | Update::Exit) => Update::None,
+      };
+
+      Ok(Some(next))
+    },
+  )
+  .map_err(BooksError::Surface)
 }
 
 fn receive(library: &mut Library, arriving: &Receiver<Received>) -> Result<Update, Never> {
@@ -545,27 +544,6 @@ fn receive(library: &mut Library, arriving: &Receiver<Received>) -> Result<Updat
   }
 }
 
-fn resized(drawn_at: Option<Size<u32>>, room: Size<u32>) -> Result<Update, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(drawn_at == Some(room), ()) {
-      ::core::option::Option::Some(()) => Update::None,
-      ::core::option::Option::None => Update::Redraw,
-    },
-  )
-}
-
-fn logical_size(surface: &Surface) -> Result<Size<u32>, Never> {
-  let Ok(logical) = surface.logical();
-
-  Ok(match logical {
-    Some(logical_2) => logical_2,
-    None => Size {
-      width: 1280,
-      height: 800,
-    },
-  })
-}
-
 fn catalog_path(home: &Path) -> Result<PathBuf, Never> {
   let Ok(cache) = library::cache_folder(home);
 
@@ -574,7 +552,11 @@ fn catalog_path(home: &Path) -> Result<PathBuf, Never> {
 
 fn modified(at: &Path) -> Result<Option<SystemTime>, Never> {
   Ok(
-    match std::fs::metadata(at).and_then(|found| found.modified()) {
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(at),
+    )
+    .and_then(|found| found.modified())
+    {
       Ok(when) => Some(when),
       Err(_absent) => None,
     },
@@ -584,7 +566,7 @@ fn modified(at: &Path) -> Result<Option<SystemTime>, Never> {
 impl Library {
   fn of(home: PathBuf) -> Result<Library, Never> {
     let Ok(at) = progress::path(&home);
-    let Ok(contents) = console_core_atomic_writes::read(&at);
+    let Ok(contents) = LocalFiles::run(console_core_atomic_writes::read(&at));
 
     let locations = match contents.text() {
       Ok(Some(contents_2)) => {
@@ -618,7 +600,7 @@ impl Library {
   fn reload(&mut self) -> Result<(), Never> {
     let Ok(folder) = library::books_folder(&self.home);
     let Ok(at) = catalog_path(&self.home);
-    let Ok(contents) = console_core_atomic_writes::read(&at);
+    let Ok(contents) = LocalFiles::run(console_core_atomic_writes::read(&at));
 
     let catalog: BTreeMap<String, CatalogEntry> = match contents.text() {
       Ok(Some(contents_2)) => {
@@ -732,7 +714,7 @@ impl Library {
       Some(Ok(())) | None => {}
     }
 
-    match console_core_atomic_writes::whole(&at, text.as_bytes()) {
+    match LocalFiles::run(console_core_atomic_writes::whole(&at, text.as_bytes())) {
       Ok(()) => {}
       Err(fault) => eprintln!("books: where this book was left was not kept: {fault}"),
     }
@@ -742,11 +724,12 @@ impl Library {
 }
 
 fn spawn_detached(program: InternalProgram, arguments: &[&str]) -> Result<(), Never> {
-  let Ok(mut command) = program.command();
+  let Ok(mut command) =
+    console_core_internal_programs::LocalInternalPrograms::run(program.command());
 
   command.args(arguments).stdout(std::process::Stdio::null());
 
-  match console_program_lifetime::let_go(&mut command) {
+  match console_program_lifetime::Effect::run(console_program_lifetime::let_go(), &mut command) {
     Ok(_let_go) => {}
     Err(fault) => {
       let Ok(name) = program.name();
@@ -844,28 +827,10 @@ impl App {
     ])
   }
 
-  fn report_session(&self, reported: &mut Option<Vec<String>>) -> Result<(), Never> {
-    let Ok(arguments) = self.session_arguments();
-
-    match reported.as_ref().filter(|previous| **previous == arguments) {
-      Some(_) => return Ok(()),
-      None => {}
-    }
-
-    let words: Vec<_> = arguments.iter().map(String::as_str).collect();
-
-    match console_core_places::session::publish(COMMAND.name, &words) {
-      Ok(()) => *reported = Some(arguments),
-      Err(fault) => console_core_logging::warn!("books: saving the reading position: {fault}"),
-    }
-
-    Ok(())
-  }
-
   fn resume_open_book(&mut self) -> Result<(), Never> {
     let Ok(open) = progress::open_path(&self.library.home);
 
-    match console_core_atomic_writes::read_bytes(&open) {
+    match LocalFiles::run(console_core_atomic_writes::read_bytes(&open)) {
       Ok(previous) => {
         let named = match std::str::from_utf8(&previous) {
           Ok(text) => OsStr::new(text.trim_end()),
@@ -946,7 +911,7 @@ impl App {
           Some(Ok(())) | None => {}
         }
 
-        match console_core_atomic_writes::whole(&open, &held) {
+        match LocalFiles::run(console_core_atomic_writes::whole(&open, &held)) {
           Ok(()) => {}
           Err(fault) => eprintln!("books: which book is open was not kept: {fault}"),
         }
@@ -968,13 +933,15 @@ impl App {
 
     self.view = View::Library;
 
-    match std::fs::remove_file(&open) {
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(&open),
+    ) {
       Ok(()) => {}
       Err(fault) => {
-        match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ())
+        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
         {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => eprintln!("books: {}: {fault}", open.display()),
+          ::core::cmp::Ordering::Equal => {}
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => eprintln!("books: {}: {fault}", open.display()),
         }
       }
     }
@@ -1248,10 +1215,10 @@ impl App {
           View::Library => {}
         },
         AnnotationEffect::ShowKeyboard => {
-          let Ok(()) = spawn_detached(
-            InternalProgram::KeyboardShow,
-            &[console_core_internal_programs::KEYBOARD_AUTOMATIC_SHOW.spelling],
-          );
+          let Ok(()) = (self.keyboard)(AutomaticAction::Open);
+        }
+        AnnotationEffect::HideKeyboard => {
+          let Ok(()) = (self.keyboard)(AutomaticAction::Close);
         }
         AnnotationEffect::Back => {
           let Ok(closed) = self.put_book_away();
@@ -1967,7 +1934,7 @@ fn paginate_chapter(
 }
 
 fn document_page_count(at: &Path) -> Result<u32, BookError> {
-  let document = portable_document::opened(at)
+  let document = console_core_atomic_writes::LocalFiles::run(portable_document::opened(at))
     .map_err(|fault| BookError::Document(at.to_path_buf(), fault))?;
   let Ok(pages) = document.page_count();
 
@@ -2658,9 +2625,9 @@ fn request_missing_covers(visible: &[&Book], side: Side) -> Result<(), Never> {
     .collect();
   let Ok(missing) = pictures::missing_at(&wanted, side);
 
-  match ::core::primitive::bool::then_some(missing.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => pictures::make_at(&missing, side),
+  match missing.len() {
+    0 => Ok(()),
+    1.. => pictures::make_at(&missing, side),
   }
 }
 
@@ -2743,7 +2710,11 @@ fn decode_image(
   };
   let at = cache.join(checked);
 
-  match std::fs::create_dir_all(cache).map(|()| console_core_atomic_writes::whole(&at, bytes)) {
+  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    cache,
+  ))
+  .map(|()| LocalFiles::run(console_core_atomic_writes::whole(&at, bytes)))
+  {
     Ok(Ok(())) => {}
     Ok(Err(fault)) => {
       eprintln!("books: {fault}");
@@ -2757,15 +2728,22 @@ fn decode_image(
     }
   }
 
-  let Ok(cores) = console_operating_system_linux::cpu::cores();
-  Ok(match console_pictures::decoded(cores, &at, within) {
-    Ok(pixels) => pixels,
-    Err(fault) => {
-      eprintln!("books: {fault}");
+  let Ok(cores) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::cpu::cores(),
+    &mut console_operating_system_linux::cpu::LocalTopology,
+  );
+  Ok(
+    match console_pictures::LocalPictureSources::run(console_pictures::decoded(
+      cores, &at, within,
+    )) {
+      Ok(pixels) => pixels,
+      Err(fault) => {
+        eprintln!("books: {fault}");
 
-      None
-    }
-  })
+        None
+      }
+    },
+  )
 }
 
 fn render_document_page(
@@ -2773,21 +2751,23 @@ fn render_document_page(
   page: u32,
   within: Size<u32>,
 ) -> Result<Option<Pixels>, Never> {
-  Ok(match portable_document::opened(at) {
-    Ok(document) => match document.drawn(page, portable_document::Scale::Tall(within.height)) {
-      Ok(drawn) => drawn,
+  Ok(
+    match console_core_atomic_writes::LocalFiles::run(portable_document::opened(at)) {
+      Ok(document) => match document.drawn(page, portable_document::Scale::Tall(within.height)) {
+        Ok(drawn) => drawn,
+        Err(fault) => {
+          eprintln!("books: {}: {fault}", at.display());
+
+          None
+        }
+      },
       Err(fault) => {
         eprintln!("books: {}: {fault}", at.display());
 
         None
       }
     },
-    Err(fault) => {
-      eprintln!("books: {}: {fault}", at.display());
-
-      None
-    }
-  })
+  )
 }
 
 impl Reader {
@@ -2854,7 +2834,7 @@ impl Reader {
       None => return Ok(Vec::new()),
     };
 
-    let Ok(contents) = console_core_atomic_writes::read(&at);
+    let Ok(contents) = LocalFiles::run(console_core_atomic_writes::read(&at));
 
     Ok(match contents.text() {
       Ok(Some(text)) => {
@@ -2895,7 +2875,7 @@ impl Reader {
       Some(Ok(())) | None => {}
     }
 
-    match console_core_atomic_writes::whole(at, text.as_bytes()) {
+    match LocalFiles::run(console_core_atomic_writes::whole(at, text.as_bytes())) {
       Ok(()) => {}
       Err(fault) => eprintln!("books: the notes were not kept: {fault}"),
     }
@@ -3721,7 +3701,7 @@ impl Reader {
     };
     let base = folder.join(checked);
     let Ok(out) = beside(&base, "tsv");
-    let Ok(kept) = console_core_atomic_writes::read(&out);
+    let Ok(kept) = LocalFiles::run(console_core_atomic_writes::read(&out));
 
     match kept.text() {
       Ok(Some(table)) => {
@@ -3739,12 +3719,12 @@ impl Reader {
     }
 
     let Ok(layered) = match &self.content {
-      Content::PortableDocument { .. } => text_layer(&self.book.path, wanted),
+      Content::PortableDocument { .. } => LocalFiles::run(text_layer(&self.book.path, wanted)),
       Content::Publication { .. } | Content::Comic(_) => Ok(Vec::new()),
     };
 
-    match ::core::primitive::bool::then_some(layered.is_empty(), ()) {
-      ::core::option::Option::None => {
+    match layered.len() {
+      1.. => {
         self.live = LiveText::Read {
           section: wanted,
           paragraphs: layered,
@@ -3752,7 +3732,7 @@ impl Reader {
 
         return Ok(());
       }
-      ::core::option::Option::Some(()) => {}
+      0 => {}
     }
 
     let Ok(picture) = self.picture_for_recognition(&base);
@@ -3770,15 +3750,15 @@ impl Reader {
     };
 
     let Ok(started) = match &self.languages {
-      Some(languages) => recognize(Recognition::Transcript {
+      Some(languages) => LocalRecognition::run(recognize(Recognition::Transcript {
         picture: &picture_3,
         base: &base,
         languages,
-      }),
-      None => recognize(Recognition::Script {
+      })),
+      None => LocalRecognition::run(recognize(Recognition::Script {
         picture: &picture_3,
         base: &base,
-      }),
+      })),
     };
     let Ok(asked) = beside(&base, "osd");
 
@@ -3810,7 +3790,9 @@ impl Reader {
   fn words_folder(&self) -> Result<PathBuf, Never> {
     let folder = self.cache.join("words");
 
-    match std::fs::create_dir_all(&folder) {
+    match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      &folder,
+    )) {
       Ok(()) => {}
       Err(fault) => eprintln!("books: {}: {fault}", folder.display()),
     }
@@ -3824,16 +3806,19 @@ impl Reader {
     match &self.content {
       Content::PortableDocument { .. } => {
         let Ok(at) = beside(base, "png");
-        let png = portable_document::opened(&self.book.path).and_then(|document| {
-          document.png(
-            self.section,
-            portable_document::Scale::DotsPerInch(RECOGNIZED_AT),
-          )
-        });
+        let png =
+          console_core_atomic_writes::LocalFiles::run(portable_document::opened(&self.book.path))
+            .and_then(|document| {
+              document.png(
+                self.section,
+                portable_document::Scale::DotsPerInch(RECOGNIZED_AT),
+              )
+            });
 
         Ok(
-          match png.map(|png_2| png_2.map(|png_3| console_core_atomic_writes::whole(&at, &png_3)))
-          {
+          match png.map(|png_2| {
+            png_2.map(|png_3| LocalFiles::run(console_core_atomic_writes::whole(&at, &png_3)))
+          }) {
             Ok(Some(Ok(()))) => Some(at),
             Ok(Some(Err(fault))) => {
               eprintln!("books: {fault}");
@@ -3864,7 +3849,7 @@ impl Reader {
           match comic
             .archive
             .extract(named)
-            .map(|bytes| console_core_atomic_writes::whole(&at, &bytes))
+            .map(|bytes| LocalFiles::run(console_core_atomic_writes::whole(&at, &bytes)))
           {
             Ok(Ok(())) => Some(at),
             Ok(Err(fault)) => {
@@ -3892,7 +3877,8 @@ impl Reader {
         out,
         stage,
       } => {
-        let Ok(still) = running.still();
+        let Ok(still) =
+          console_operating_system_linux::program_lifetime::LocalChildren::run(running.still());
 
         match (still, stage) {
           (Still::Running, _) => return Ok(Update::None),
@@ -3915,7 +3901,7 @@ impl Reader {
       LiveText::Unasked | LiveText::Read { .. } => return Ok(Update::None),
     };
 
-    let Ok(kept) = console_core_atomic_writes::read(&out);
+    let Ok(kept) = LocalFiles::run(console_core_atomic_writes::read(&out));
 
     let paragraphs = match kept.text() {
       Ok(Some(table)) => {
@@ -3957,7 +3943,7 @@ impl Reader {
       base,
       asked,
     } = recognized;
-    let Ok(kept) = console_core_atomic_writes::read(&asked);
+    let Ok(kept) = LocalFiles::run(console_core_atomic_writes::read(&asked));
 
     let Ok(script) = match kept.text() {
       Ok(Some(answered)) => live_text::script(&answered),
@@ -3969,13 +3955,13 @@ impl Reader {
       }
     };
 
-    let Ok(installed) = installed_languages();
+    let Ok(installed) = LocalRecognition::run(installed_languages());
     let Ok(languages) = live_text::languages(script.as_deref(), &installed);
-    let Ok(started) = recognize(Recognition::Transcript {
+    let Ok(started) = LocalRecognition::run(recognize(Recognition::Transcript {
       picture: &picture,
       base: &base,
       languages: &languages,
-    });
+    }));
     let Ok(out) = beside(&base, "tsv");
 
     self.languages = Some(languages);
@@ -3996,21 +3982,60 @@ impl Reader {
   }
 }
 
-fn installed_languages() -> Result<Vec<String>, Never> {
-  let Ok(mut asking) = Program::Tesseract.command();
+trait RecognitionServices {
+  fn capture(
+    &mut self,
+    command: &mut std::process::Command,
+  ) -> std::io::Result<std::process::Output>;
 
-  Ok(match asking.arg("--list-langs").output() {
-    Ok(answered) => {
-      let Ok(languages) = live_text::installed(&answered.stdout);
+  fn start(&mut self, command: &mut std::process::Command) -> std::io::Result<BoundToParent>;
+}
 
-      languages
-    }
-    Err(fault) => {
-      eprintln!("books: tesseract would not say which languages it has: {fault}");
+struct LocalRecognition;
 
-      Vec::new()
-    }
-  })
+impl LocalRecognition {
+  fn run<Value, Error>(
+    effect: impl console_operating_system_linux::Effect<Value, Error, Self>,
+  ) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
+}
+
+impl RecognitionServices for LocalRecognition {
+  fn capture(
+    &mut self,
+    command: &mut std::process::Command,
+  ) -> std::io::Result<std::process::Output> {
+    console_program_lifetime::Effect::run(console_program_lifetime::capture_output(), command)
+  }
+
+  fn start(&mut self, command: &mut std::process::Command) -> std::io::Result<BoundToParent> {
+    console_operating_system_linux::Effect::run(
+      console_operating_system_linux::program_lifetime::alongside(),
+      command,
+    )
+  }
+}
+
+#[must_use]
+fn installed_languages<Dependency: RecognitionServices>()
+-> impl console_operating_system_linux::Effect<Vec<String>, Never, Dependency> {
+  |recognizer: &mut Dependency| {
+    let Ok(mut asking) = Program::Tesseract.command();
+
+    Ok(match recognizer.capture(asking.arg("--list-langs")) {
+      Ok(answered) => {
+        let Ok(languages) = live_text::installed(&answered.stdout);
+
+        languages
+      }
+      Err(fault) => {
+        eprintln!("books: tesseract would not say which languages it has: {fault}");
+
+        Vec::new()
+      }
+    })
+  }
 }
 
 fn beside(base: &Path, ending: &str) -> Result<PathBuf, Never> {
@@ -4022,22 +4047,40 @@ fn beside(base: &Path, ending: &str) -> Result<PathBuf, Never> {
   Ok(PathBuf::from(named))
 }
 
-fn text_layer(at: &Path, section: u32) -> Result<Vec<Paragraph>, Never> {
-  Ok(match portable_document::opened(at) {
-    Ok(document) => {
-      let Ok(paragraphs) = document.text(section);
+#[must_use]
+fn text_layer<Dependency: console_core_atomic_writes::filesystem::FileSystem>(
+  at: &Path,
+  section: u32,
+) -> impl console_core_atomic_writes::Effect<Vec<Paragraph>, Never, Dependency> {
+  move |files: &mut Dependency| {
+    Ok(
+      match console_core_atomic_writes::Effect::run(portable_document::opened(at), files) {
+        Ok(document) => {
+          let Ok(paragraphs) = document.text(section);
 
-      paragraphs
-    }
-    Err(fault) => {
-      eprintln!("books: {}: reading its words: {fault}", at.display());
+          paragraphs
+        }
+        Err(fault) => {
+          eprintln!("books: {}: reading its words: {fault}", at.display());
 
-      Vec::new()
-    }
-  })
+          Vec::new()
+        }
+      },
+    )
+  }
 }
 
-fn recognize(asked: Recognition<'_>) -> Result<Option<BoundToParent>, Never> {
+#[must_use]
+fn recognize<Dependency: RecognitionServices>(
+  asked: Recognition<'_>,
+) -> impl console_operating_system_linux::Effect<Option<BoundToParent>, Never, Dependency> {
+  move |recognizer: &mut Dependency| recognize_text(asked, recognizer)
+}
+
+fn recognize_text(
+  asked: Recognition<'_>,
+  recognizer: &mut impl RecognitionServices,
+) -> Result<Option<BoundToParent>, Never> {
   let Ok(mut asking) = Program::Tesseract.command();
 
   match asked {
@@ -4056,16 +4099,14 @@ fn recognize(asked: Recognition<'_>) -> Result<Option<BoundToParent>, Never> {
     .stdout(std::process::Stdio::null())
     .stderr(std::process::Stdio::null());
 
-  Ok(
-    match console_operating_system_linux::program_lifetime::alongside(&mut asking) {
-      Ok(running) => Some(running),
-      Err(fault) => {
-        eprintln!("books: tesseract would not start: {fault}");
+  Ok(match recognizer.start(&mut asking) {
+    Ok(running) => Some(running),
+    Err(fault) => {
+      eprintln!("books: tesseract would not start: {fault}");
 
-        None
-      }
-    },
-  )
+      None
+    }
+  })
 }
 
 struct Placement {
@@ -4618,9 +4659,9 @@ fn card_lines(text: &str, writing: Typing, wide: u32) -> Result<Vec<String>, Nev
       &font,
     );
 
-    match ::core::primitive::bool::then_some(wrapped.is_empty(), ()) {
-      ::core::option::Option::Some(()) => lines.push(String::new()),
-      ::core::option::Option::None => lines.extend(wrapped),
+    match wrapped.len() {
+      0 => lines.push(String::new()),
+      1.. => lines.extend(wrapped),
     }
   }
 
@@ -5177,7 +5218,7 @@ fn draw(app: &mut App, surface: &mut Surface) -> Result<(), Never> {
 
   let Ok(painting) =
     console_panel_user_interface::ui::painting::painter(room, &shapes_2, "books");
-  let drawn = surface.redraw(painting);
+  let drawn = surface.perform(Surface::redraw(painting));
 
   match drawn {
     Ok(()) => {}
@@ -5193,37 +5234,21 @@ mod tests {
   use console_application_books::appearance::Paint;
 
   #[test]
-  fn a_keyboard_taking_the_bottom_of_the_screen_redraws_the_library_into_what_is_left() {
-    let screen = Size {
-      width: 1024,
-      height: 640,
-    };
-    let above_the_keyboard = Size {
-      width: 1024,
-      height: 340,
-    };
-
-    assert_eq!(resized(Some(screen), screen), Ok(Update::None));
-    assert_eq!(
-      resized(Some(screen), above_the_keyboard),
-      Ok(Update::Redraw),
-      "the old picture is squeezed into the new room"
-    );
-    assert_eq!(resized(None, screen), Ok(Update::Redraw));
-  }
-
-  #[test]
   fn a_book_that_lands_in_books_while_the_library_is_open_is_on_the_shelf()
   -> Result<(), Box<dyn std::error::Error>> {
-    let home = console_core_temporary_directories::fresh("books-landing")?;
+    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("books-landing"),
+    )?;
     let Ok(folder) = library::books_folder(&home);
-    std::fs::create_dir_all(&folder)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      &folder,
+    ))?;
     let Ok(mut open) = Library::of(home.clone());
 
     assert_eq!(open.books.len(), 0);
 
     let book = folder.join("Meditations [2680].epub");
-    console_core_atomic_writes::whole(&book, b"")?;
+    LocalFiles::run(console_core_atomic_writes::whole(&book, b""))?;
     let song = home.join("Music").join("Africa [x].opus");
 
     let Ok(elsewhere) = open.apply_change(&Change {
@@ -5245,7 +5270,9 @@ mod tests {
     );
     assert_eq!(open.books.len(), 1);
 
-    std::fs::remove_dir_all(&home)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &home,
+    ))?;
 
     Ok(())
   }
@@ -5253,7 +5280,9 @@ mod tests {
   #[test]
   fn covers_made_while_the_library_is_open_are_drawn_without_a_press()
   -> Result<(), Box<dyn std::error::Error>> {
-    let home = console_core_temporary_directories::fresh("books-covers")?;
+    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("books-covers"),
+    )?;
     let Ok(mut open) = Library::of(home.clone());
     let store = home.join("pictures");
     open.covers = Some(store.clone());
@@ -5264,7 +5293,7 @@ mod tests {
       "nothing has been made yet"
     );
 
-    console_core_atomic_writes::whole(&store, b"covers")?;
+    LocalFiles::run(console_core_atomic_writes::whole(&store, b"covers"))?;
 
     assert_eq!(
       open.redraw_if_covers_changed(),
@@ -5277,7 +5306,9 @@ mod tests {
       "the same covers drawn twice"
     );
 
-    std::fs::remove_dir_all(&home)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &home,
+    ))?;
 
     Ok(())
   }
@@ -5285,10 +5316,12 @@ mod tests {
   #[test]
   fn a_book_is_read_on_the_page_and_in_the_ink_that_were_chosen()
   -> Result<(), Box<dyn std::error::Error>> {
-    let palette = std::fs::read_to_string(concat!(
-      env!("CARGO_MANIFEST_DIR"),
-      "/../../files/usr/local/lib/console/palette.sh"
-    ))?;
+    let palette = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../files/usr/local/lib/console/palette.sh"
+      )),
+    )?;
     let Ok(spent) = console_core_color::palette::read(&palette);
     let wearing = Wearing::out_of(&spent)?;
     let sepia = Oklch {
@@ -5457,11 +5490,15 @@ mod tests {
   }
 
   fn reading(named: &str) -> Result<(App, PathBuf), Error> {
-    let home = console_core_temporary_directories::fresh(named)?;
-    let palette = std::fs::read_to_string(concat!(
-      env!("CARGO_MANIFEST_DIR"),
-      "/../../files/usr/local/lib/console/palette.sh"
-    ))?;
+    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(named),
+    )?;
+    let palette = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../files/usr/local/lib/console/palette.sh"
+      )),
+    )?;
     let Ok(spent) = console_core_color::palette::read(&palette);
     let wearing = Wearing::out_of(&spent)?;
     let Ok(library) = Library::of(home.clone());
@@ -5475,6 +5512,7 @@ mod tests {
       pointer_at: None,
       pinch: None,
       annotations,
+      keyboard: |_| Ok(()),
     };
     let Ok(()) = app.open_path(Path::new(concat!(
       env!("CARGO_MANIFEST_DIR"),
@@ -5525,7 +5563,9 @@ mod tests {
       app.library_key_pressed(escape, ROOM),
       Ok(Update::Exit)
     ));
-    std::fs::remove_dir_all(home)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      home,
+    ))?;
     Ok(())
   }
 
@@ -5576,7 +5616,9 @@ mod tests {
   fn kept(app: &App) -> Result<String, Error> {
     let reader = reader(app)?;
     let at = reader.notes_at.as_ref().ok_or("the notes have a file")?;
-    let text = std::fs::read_to_string(at)?;
+    let text = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(at),
+    )?;
 
     Ok(text)
   }
@@ -5598,7 +5640,9 @@ mod tests {
       "nothing was written"
     );
 
-    std::fs::remove_dir_all(&home)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &home,
+    ))?;
 
     Ok(())
   }
@@ -5632,7 +5676,9 @@ mod tests {
     );
     assert!(!taken_off.contains("=="), "{taken_off}");
 
-    std::fs::remove_dir_all(&home)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &home,
+    ))?;
 
     Ok(())
   }
@@ -5687,7 +5733,9 @@ mod tests {
       "the stroke is drawn where the hand was"
     );
 
-    std::fs::remove_dir_all(&home)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &home,
+    ))?;
 
     Ok(())
   }
@@ -5773,7 +5821,9 @@ mod tests {
       "the stroke starts where it did beside the word, grown with the text"
     );
 
-    std::fs::remove_dir_all(&home)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &home,
+    ))?;
 
     Ok(())
   }
@@ -5820,7 +5870,9 @@ mod tests {
 
     assert!(restored.contains("==Ishmael.=="), "{restored}");
 
-    std::fs::remove_dir_all(&home)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &home,
+    ))?;
 
     Ok(())
   }
@@ -5846,7 +5898,9 @@ mod tests {
     let Ok(_update) = app.press(Rail::Redo, ROOM);
     assert_eq!(app.annotations.notes.len(), 0, "redo took it off again");
 
-    std::fs::remove_dir_all(&home)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &home,
+    ))?;
 
     Ok(())
   }
@@ -5898,7 +5952,9 @@ mod tests {
       "undo put back the last thing rubbed out"
     );
 
-    std::fs::remove_dir_all(&home)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &home,
+    ))?;
 
     Ok(())
   }
@@ -5925,7 +5981,9 @@ mod tests {
       ]
     );
 
-    std::fs::remove_dir_all(&home)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &home,
+    ))?;
 
     Ok(())
   }
@@ -5951,7 +6009,9 @@ mod tests {
       "down picked a paragraph rather than turning the page"
     );
 
-    std::fs::remove_dir_all(&home)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &home,
+    ))?;
 
     Ok(())
   }
@@ -6071,7 +6131,9 @@ mod tests {
 
     assert!(matches!(app.view, View::Library), "and then the book");
 
-    std::fs::remove_dir_all(&home)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &home,
+    ))?;
 
     Ok(())
   }
@@ -6144,7 +6206,9 @@ mod tests {
       "{highlighted}"
     );
 
-    std::fs::remove_dir_all(&home)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &home,
+    ))?;
 
     Ok(())
   }
@@ -6158,14 +6222,18 @@ mod tests {
       Duration::from_secs(30),
       Duration::from_millis(100),
     );
-    let Ok(recognized) = console_waiting::until_handed(patience, &mut app, |app_2| {
-      let Ok(update) = app_2.poll_live_text();
+    let Ok(recognized) = console_waiting::clock::LiveClock::run(console_waiting::until_handed(
+      patience,
+      &mut app,
+      |app_2| {
+        let Ok(update) = app_2.poll_live_text();
 
-      Ok(match update {
-        Update::Redraw => console_waiting::Ready::Yes,
-        Update::None | Update::Exit => console_waiting::Ready::NotYet,
-      })
-    });
+        Ok(match update {
+          Update::Redraw => console_waiting::Ready::Yes,
+          Update::None | Update::Exit => console_waiting::Ready::NotYet,
+        })
+      },
+    ));
 
     assert_eq!(
       recognized,
@@ -6182,7 +6250,9 @@ mod tests {
       "{highlighted}"
     );
 
-    std::fs::remove_dir_all(&home)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &home,
+    ))?;
 
     Ok(())
   }

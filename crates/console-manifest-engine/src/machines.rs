@@ -36,6 +36,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
 use console_core_initialization_files::{Key, Under, field, heading};
 use console_core_never::Never;
@@ -106,7 +107,7 @@ pub fn called(firmware: &Path) -> Result<Vec<String>, Never> {
     firmware.join("product_name"),
     firmware.join("product_family"),
   ] {
-    let Ok(stored) = console_core_atomic_writes::read(&attribute);
+    let Ok(stored) = LocalFiles::run(console_core_atomic_writes::read(&attribute));
     let said = match stored {
       Stored::Text(text) => text,
       Stored::Absent | Stored::Failed(_) => continue,
@@ -114,9 +115,9 @@ pub fn called(firmware: &Path) -> Result<Vec<String>, Never> {
 
     let said_2 = said.trim().to_lowercase();
 
-    match ::core::primitive::bool::then_some(said_2.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => every.push(said_2),
+    match said_2.len() {
+      0 => {}
+      1.. => every.push(said_2),
     }
   }
 
@@ -263,11 +264,16 @@ iptsd
   type Failure = Box<dyn std::error::Error>;
 
   fn firmware(whose: &str, said: &[(&str, &str)]) -> Result<std::path::PathBuf, Failure> {
-    let at = console_core_temporary_directories::fresh(&format!("machines-{whose}"))?;
+    let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(&format!("machines-{whose}")),
+    )?;
 
     for (named, holds) in said {
       let name = crate::manifest::BuildName::parse(named)?;
-      console_core_atomic_writes::whole(&at.join(name), format!("{holds}\n").as_bytes())?;
+      LocalFiles::run(console_core_atomic_writes::whole(
+        &at.join(name),
+        format!("{holds}\n").as_bytes(),
+      ))?;
     }
 
     Ok(at)

@@ -72,11 +72,10 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::mpsc::{Receiver, RecvError, SyncSender, TrySendError, sync_channel};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::editing::{self, Edit, EditError, Planned};
-use crate::film::{self, Facts, Film, PlaybackRequest};
+use crate::editing::{self, Edit, EditError, LocalEdits, Planned};
+use crate::film::{self, Facts, Film, LocalVideoPlayback, PlaybackRequest};
 use crate::index;
 use crate::kinds::Kind;
 use crate::paths::{self, Name, Status};
@@ -86,17 +85,24 @@ use crate::units::Fraction;
 use crate::waking::Wake;
 use crate::watching::{Alone, Since, ViewerEffect, Watch, Watching, alone, awake, stirred};
 use crate::{playing, saying};
+use console_concurrency::{HostWorkers, Worker, Workers};
 use console_content_types::Table;
 use console_core_arguments::{Command, CommandLine, Flag, NoSubcommand, Operands, Takes, read};
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{LocalFiles, Reader};
 use console_core_geometry::Size;
 use console_core_localization::positional;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_number_conversion::{Float, toward_zero_u64};
 use console_core_places::Folder;
+use console_core_places::LocalPlaces;
+use console_core_places::session::LocalSessions;
 use console_core_state_machine::{Machine, Transition};
 use console_core_subtitle_files::Seconds;
-use console_music_service::sounding::{PlaybackApp, Progress, Sounding};
+use console_core_time::MonotonicClock;
+use console_film_decoding::LocalFilmFiles;
+use console_music_service::sounding::{LocalPlayback, PlaybackApp, Progress, Sounding};
 use console_panel_user_interface::card::Card;
 use console_panel_user_interface::icons::Icon;
 use console_panel_user_interface::page::{
@@ -104,9 +110,10 @@ use console_panel_user_interface::page::{
   Subject, WakeOutcome,
 };
 use console_program_contract::{Effect, Event};
+use console_waiting::clock::SystemMonotonicClock;
 
-fn kinds() -> Result<Table, Never> {
-  Ok(match Table::here() {
+fn kinds(files: &mut impl Reader) -> Result<Table, Never> {
+  Ok(match console_core_atomic_writes::Effect::run(Table::here(), files) {
     Ok(table) => table,
     Err(why) => {
       console_core_logging::warn!("nothing says what a file is: {why}");
@@ -116,34 +123,49 @@ fn kinds() -> Result<Table, Never> {
   })
 }
 
-fn listing(folder: &Path) -> Result<Vec<(String, String)>, Never> {
-  let Ok(kinds) = kinds();
+#[must_use]
+fn listing<Dependency: Reader + FileSystem>(
+  folder: &Path,
+) -> impl console_core_atomic_writes::Effect<Vec<(String, String)>, Never, Dependency> {
+  move |files: &mut Dependency| list_with(folder, files)
+}
 
-  let mut found: Vec<(String, String)> = std::fs::read_dir(folder)
-    .into_iter()
-    .flatten()
-    .flatten()
-    .filter(|entry| paths::status(&entry.path()) != Ok(Status::Directory))
-    .filter_map(|entry| {
-      let name = match entry.file_name().into_string() {
-        Ok(name) => name,
-        Err(_not_text) => {
-          console_core_logging::warn!("{:?}: this name is not text", entry.file_name());
+fn list_with(
+  folder: &Path,
+  files: &mut (impl Reader + FileSystem),
+) -> Result<Vec<(String, String)>, Never> {
+  let Ok(kinds) = kinds(files);
+  let entries = console_core_atomic_writes::Effect::run(filesystem::read_directory(folder), files);
 
-          return None;
-        }
-      };
+  let mut found = Vec::new();
 
-      match ::core::primitive::bool::then_some(name.starts_with('.'), ()) {
-        ::core::option::Option::Some(()) => None,
-        ::core::option::Option::None => {
-          let Ok(kind) = console_content_types::of(&kinds, &entry.path());
+  for entry in entries.into_iter().flatten().flatten() {
+    let path = entry.path();
 
-          Some((name, kind))
-        }
+    let status = console_core_atomic_writes::Effect::run(paths::status(&path), files);
+
+    match (status == Ok(Status::Directory)).then_some(()) {
+      Some(()) => continue,
+      None => {}
+    }
+
+    let name = match entry.file_name().into_string() {
+      Ok(name) => name,
+      Err(native_name) => {
+        console_core_logging::warn!("{native_name:?}: this name is not text");
+        continue;
       }
-    })
-    .collect();
+    };
+
+    match name.starts_with('.').then_some(()) {
+      Some(()) => {}
+      None => {
+        let Ok(kind) = console_content_types::of(&kinds, &path);
+
+        found.push((name, kind));
+      }
+    }
+  }
 
   found.sort_by(|(one, _), (two, _)| one.cmp(two));
 
@@ -169,28 +191,71 @@ struct PlaybackBookmark {
   captions: u32,
 }
 
+trait ViewerSources: MonotonicClock<Instant = Instant> {
+  type Files: FileSystem + Reader;
+
+  fn files(&mut self) -> &mut Self::Files;
+}
+
+struct LocalViewer(LocalFiles);
+
+impl LocalViewer {
+  fn run<Value, Error>(
+    effect: impl console_core_atomic_writes::Effect<Value, Error, Self>,
+  ) -> Result<Value, Error> {
+    console_core_atomic_writes::Effect::run(effect, &mut Self(LocalFiles))
+  }
+}
+
+impl ViewerSources for LocalViewer {
+  type Files = LocalFiles;
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.0
+  }
+}
+
+impl MonotonicClock for LocalViewer {
+  type Instant = Instant;
+
+  fn now(&self) -> Result<Instant, Never> {
+    SystemMonotonicClock.now()
+  }
+}
+
 impl Looking {
-  fn of(asked: &Path, cores: console_concurrency::Cores) -> Result<Option<Looking>, Never> {
-    let (folder, opened) =
-      match ::core::primitive::bool::then_some(paths::status(asked) == Ok(Status::Directory), ())
-      {
-        ::core::option::Option::Some(()) => (asked.to_path_buf(), String::new()),
-        ::core::option::Option::None => {
-          let holding = match asked.parent() {
-            Some(holding) => holding.to_path_buf(),
-            None => PathBuf::from(HERE),
-          };
+  #[must_use]
+  fn of<Dependency: ViewerSources>(
+    asked: &Path,
+    cores: console_concurrency::Cores,
+  ) -> impl console_core_atomic_writes::Effect<Option<Looking>, Never, Dependency> {
+    move |services: &mut Dependency| Self::open_with(asked, cores, services)
+  }
 
-          let opened = match asked.file_name().and_then(|name| name.to_str()) {
-            Some(opened) => opened.to_string(),
-            None => String::new(),
-          };
+  fn open_with(
+    asked: &Path,
+    cores: console_concurrency::Cores,
+    services: &mut impl ViewerSources,
+  ) -> Result<Option<Looking>, Never> {
+    let Ok(status) = console_core_atomic_writes::Effect::run(paths::status(asked), services.files());
+    let (folder, opened) = match status {
+      Status::Directory => (asked.to_path_buf(), String::new()),
+      Status::File | Status::Other | Status::Unavailable => {
+        let holding = match asked.parent() {
+          Some(holding) => holding.to_path_buf(),
+          None => PathBuf::from(HERE),
+        };
 
-          (holding, opened)
-        }
-      };
+        let opened = match asked.file_name().and_then(|name| name.to_str()) {
+          Some(opened) => opened.to_string(),
+          None => String::new(),
+        };
 
-    let Ok(said) = listing(&folder);
+        (holding, opened)
+      }
+    };
+
+    let Ok(said) = console_core_atomic_writes::Effect::run(listing(&folder), services.files());
     let Ok(found) = Reel::of(&said, &opened);
 
     let reel = match found {
@@ -200,18 +265,12 @@ impl Looking {
 
     let Ok(watching) = Watching::of(reel, Since::ZERO);
 
-    #[cfg_attr(
-      dylint_lib = "explicit039_no_reading_the_clock",
-      allow(
-        explicit039_no_reading_the_clock,
-        reason = "`watching` takes every decision from a `Since` handed in and this is the one reading those are counted from, made where the panel goes up rather than anywhere a decision is taken"
-      )
-    )]
+    let Ok(began) = services.now();
     Ok(Some(Looking {
       cores,
       folder,
       watching,
-      began: Instant::now(),
+      began,
       film: None,
       facts: None,
       sound: None,
@@ -220,8 +279,15 @@ impl Looking {
     }))
   }
 
-  fn now(&self) -> Result<Since, Never> {
-    Ok(self.began.elapsed())
+  #[must_use]
+  fn now<'clock, Dependency: MonotonicClock<Instant = Instant>>(
+    &self,
+  ) -> impl console_core_time::Effect<Since, Never, &'clock Dependency> {
+    move |clock: &mut &'clock Dependency| {
+      let Ok(now) = clock.now();
+
+      Ok(now.saturating_duration_since(self.began))
+    }
   }
 
   fn at(&self) -> Result<PathBuf, Never> {
@@ -238,14 +304,18 @@ impl Looking {
   fn bytes(&self) -> Result<u64, Never> {
     let Ok(at) = self.at();
 
-    Ok(match std::fs::metadata(&at) {
-      Ok(held) => held.len(),
-      Err(fault) => {
-        console_core_logging::warn!("{}: {fault}", at.display());
+    Ok(
+      match console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::metadata(&at),
+      ) {
+        Ok(held) => held.len(),
+        Err(fault) => {
+          console_core_logging::warn!("{}: {fault}", at.display());
 
-        0
-      }
-    })
+          0
+        }
+      },
+    )
   }
 
   fn shape(&mut self) -> Result<(u32, u32), Never> {
@@ -263,18 +333,20 @@ impl Looking {
 
     let shape = match kind {
       Kind::Film => (0, 0),
-      Kind::Picture => match console_pictures::measure(&at) {
-        Ok(Some(Size {
-          width: wide,
-          height: tall,
-        })) => (wide, tall),
-        Ok(None) => (0, 0),
-        Err(why) => {
-          console_core_logging::warn!("{}: {why}", at.display());
+      Kind::Picture => {
+        match console_pictures::LocalPictureSources::run(console_pictures::measure(&at)) {
+          Ok(Some(Size {
+            width: wide,
+            height: tall,
+          })) => (wide, tall),
+          Ok(None) => (0, 0),
+          Err(why) => {
+            console_core_logging::warn!("{}: {why}", at.display());
 
-          (0, 0)
+            (0, 0)
+          }
         }
-      },
+      }
     };
 
     self.measured = Some((at, shape));
@@ -291,7 +363,7 @@ impl Looking {
       None => {}
     }
 
-    let Ok(facts) = film::facts(at);
+    let Ok(facts) = LocalFilmFiles::run(film::facts(at));
 
     self.facts = Some((at.to_path_buf(), facts.clone()));
 
@@ -322,19 +394,22 @@ impl Looking {
   fn sound(&mut self) -> Result<Sounding, Never> {
     match self.sound.take() {
       Some(sound) => Ok(sound),
-      None => Sounding::for_app(PlaybackApp::Viewer, |progress| match progress {
-        Progress::Ended => console_panel_user_interface::frames::tell(
-          console_panel_user_interface::frames::Notice::Rows,
-        ),
-        Progress::ASecondPlayed => Ok(()),
-      }),
+      None => LocalPlayback::run(Sounding::for_app(
+        PlaybackApp::Viewer,
+        |progress| match progress {
+          Progress::Ended => console_panel_user_interface::frames::tell(
+            console_panel_user_interface::frames::Notice::Rows,
+          ),
+          Progress::ASecondPlayed => Ok(()),
+        },
+      )),
     }
   }
 
   fn stop(&mut self) -> Result<(), Never> {
     match self.film.take() {
       Some(film) => {
-        let Ok(sound) = film.stop();
+        let Ok(sound) = HostWorkers::run(film.stop());
         self.sound = sound;
       }
       None => {}
@@ -371,7 +446,7 @@ impl Looking {
       film::Ended::Yes => {
         let Ok(()) = self.stop();
 
-        let Ok(now) = self.now();
+        let Ok(now) = SystemMonotonicClock::run(self.now());
         let ::core::result::Result::Ok(_) =
           self.handle_event(ViewerEvent::Where { at: whole, whole });
         let ::core::result::Result::Ok(_) = self.handle_event(ViewerEvent::Running(now));
@@ -397,7 +472,7 @@ impl Looking {
     let Ok(next) = film::next(playing.as_ref(), wanted.as_ref());
     let heard_at = match &self.film {
       Some(film) => {
-        let Ok(at_2) = film.at();
+        let Ok(at_2) = SystemMonotonicClock::run(film.at());
 
         Some(at_2)
       }
@@ -457,13 +532,13 @@ impl Looking {
             height: 720,
           },
         };
-        let Ok(started) = Film::start(
+        let Ok(started) = LocalVideoPlayback::run(Film::start(
           PlaybackRequest { from, ..wanted_2 },
           &facts_2,
           room,
           sound,
           self.cores,
-        );
+        ));
 
         self.film = Some(started);
       }
@@ -491,7 +566,7 @@ impl Looking {
         }
       }
       Request::Time => {
-        let Ok(time) = self.now();
+        let Ok(time) = SystemMonotonicClock::run(self.now());
         Reply::Time(time)
       }
       Request::Edit(edit, framed) => {
@@ -503,7 +578,7 @@ impl Looking {
         Reply::Effects(effects)
       }
       Request::Wake => {
-        let Ok(at) = self.now();
+        let Ok(at) = SystemMonotonicClock::run(self.now());
         let Ok(was) = stirred(&self.watching, at);
         let Ok(_effects) = self.handle_event(ViewerEvent::WakeOutcome(at));
 
@@ -518,22 +593,26 @@ impl Looking {
   fn view(&mut self) -> Result<View, Never> {
     let Ok(standing) = self.at();
 
-    match std::fs::metadata(&standing) {
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&standing),
+    ) {
       Ok(_metadata) => {}
       Err(_file_unavailable) => {
-        let Ok(listing) = listing(&self.folder);
-        let Ok(at) = self.now();
+        let Ok(listing) = LocalFiles::run(listing(&self.folder));
+        let Ok(at) = SystemMonotonicClock::run(self.now());
         let Ok(_effects) = self.handle_event(ViewerEvent::Listed { listing, at });
       }
     }
 
     let Ok(()) = self.in_step();
     let Ok(()) = self.remember();
-    let Ok(now) = self.now();
+    let Ok(now) = SystemMonotonicClock::run(self.now());
     let Ok(showing) = self.watching.current();
     let shot = showing.clone();
     let Ok(at) = self.at();
-    let path = match std::fs::metadata(&at) {
+    let path = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&at),
+    ) {
       Ok(_metadata) => Some(at),
       Err(_file_unavailable) => None,
     };
@@ -611,7 +690,10 @@ impl Looking {
       RESUME_CAPTIONS.spelling,
       &captions_text,
     ];
-    match console_core_places::session::publish(COMMAND.name, &arguments) {
+    match LocalSessions::run(console_core_places::session::publish(
+      COMMAND.name,
+      &arguments,
+    )) {
       Ok(()) => {
         self.reported = Some(PlaybackBookmark {
           file: path,
@@ -631,7 +713,7 @@ impl Looking {
 
     match (nearby, at.file_name().and_then(|name| name.to_str())) {
       (Some(()), Some(name)) => {
-        let Ok(now) = self.now();
+        let Ok(now) = SystemMonotonicClock::run(self.now());
         return self.handle_event(ViewerEvent::StoodOn {
           name: name.to_owned(),
           at: now,
@@ -640,7 +722,7 @@ impl Looking {
       (Some(()), None) | (None, _) => {}
     }
 
-    let Ok(found) = Looking::of(at, self.cores);
+    let Ok(found) = LocalViewer::run(Looking::of(at, self.cores));
 
     match found {
       Some(looking) => {
@@ -693,7 +775,7 @@ impl Looking {
       }
     };
 
-    let into = match editing::saved(self.cores, &at, change) {
+    let into = match LocalEdits::run(editing::saved(self.cores, &at, change)) {
       Ok(into) => into,
       Err(why) => {
         console_core_logging::warn!("{why}");
@@ -704,7 +786,7 @@ impl Looking {
       }
     };
 
-    let Ok(found) = Looking::of(&into, self.cores);
+    let Ok(found) = LocalViewer::run(Looking::of(&into, self.cores));
 
     match found {
       Some(found_2) => {
@@ -779,39 +861,42 @@ enum Mail {
 
 struct Owner {
   address: Shared,
-  thread: Option<JoinHandle<()>>,
+  worker: Option<Worker>,
 }
 
 impl Owner {
-  fn start(looking: Looking) -> std::io::Result<Owner> {
-    let (address, received) = sync_channel(16);
-    let thread = std::thread::Builder::new()
-      .name("viewer state".to_owned())
-      .spawn(move || {
+  #[must_use]
+  fn start<Dependency: Workers>(
+    looking: Looking,
+  ) -> impl console_concurrency::Effect<Owner, Dependency::StartError, Dependency> {
+    move |workers: &mut Dependency| {
+      let (address, received) = sync_channel(16);
+      let worker = workers.start("media viewer state".to_string(), move || {
         let Ok(()) = requested(looking, received);
       })?;
 
-    Ok(Owner {
-      address,
-      thread: Some(thread),
-    })
+      Ok(Owner {
+        address,
+        worker: Some(worker),
+      })
+    }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the owner delivers its terminal request and joins before the card closes so the film is stopped and its audio and frames are released"
-    )
-  )]
-  fn close(&mut self) -> Result<(), Never> {
-    let thread = match self.thread.take() {
-      Some(thread) => thread,
+  #[must_use]
+  fn close<Dependency: Workers>(
+    &mut self,
+  ) -> impl console_concurrency::Effect<(), Never, Dependency> {
+    move |workers: &mut Dependency| self.close_with(workers)
+  }
+
+  fn close_with(&mut self, workers: &impl Workers) -> Result<(), Never> {
+    let worker = match self.worker.take() {
+      Some(worker) => worker,
       None => return Ok(()),
     };
     let _already_closed = self.address.send(Mail::Close);
 
-    match thread.join() {
+    match workers.join(worker) {
       Ok(()) => {}
       Err(_panicked) => {
         console_core_logging::warn!("the media viewer worker did not close normally")
@@ -824,7 +909,7 @@ impl Owner {
 
 impl Drop for Owner {
   fn drop(&mut self) {
-    let Ok(()) = self.close();
+    let Ok(()) = HostWorkers::run(self.close());
   }
 }
 
@@ -911,7 +996,9 @@ fn perform(
       Effect::Custom(ViewerEffect::TurnToTheCard) => showing.turn_to(CARD),
       Effect::Spawn(runs) => {
         let Ok(whole) = whole(&runs);
-        let Ok(()) = console_panel_user_interface::running::left_running(&whole);
+        let Ok(()) = console_panel_user_interface::running::pressed(
+          console_panel_user_interface::running::left_running(&whole),
+        );
       }
       Effect::Run(_)
       | Effect::Stream(_)
@@ -1139,6 +1226,7 @@ fn unsaved(why: &EditError) -> Result<String, Never> {
       format!("Editing this kind of {says} isn't supported yet.")
     }
     EditError::Unnamed(_)
+    | EditError::CheckingName(..)
     | EditError::Jpeg(..)
     | EditError::Png(..)
     | EditError::Unwritten(_) => NOT_SAVED.to_string(),
@@ -1156,18 +1244,18 @@ fn edited(
   match reply {
     Some(Reply::Edited(EditReply::Saved)) => showing.refresh(),
     Some(Reply::Edited(EditReply::ZoomInFirst)) => {
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Media Viewer"),
         ZOOM_IN_FIRST,
         None,
-      );
+      ));
     }
     Some(Reply::Edited(EditReply::Failed(fault))) => {
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Media Viewer"),
         &fault,
         None,
-      );
+      ));
     }
     Some(_) | None => {}
   }
@@ -1403,11 +1491,11 @@ fn media_folders(here: &Path) -> Result<Vec<PathBuf>, Never> {
   let mut folders: Vec<PathBuf> = MEDIA
     .into_iter()
     .filter_map(|folder| {
-      let Ok(hers) = folder.user();
+      let Ok(hers) = LocalPlaces::run(folder.user());
 
       hers
     })
-    .filter(|at| paths::status(at) == Ok(Status::Directory))
+    .filter(|at| LocalFiles::run(paths::status(at)) == Ok(Status::Directory))
     .collect();
 
   folders.push(here.to_path_buf());
@@ -1416,38 +1504,40 @@ fn media_folders(here: &Path) -> Result<Vec<PathBuf>, Never> {
 }
 
 fn read_for_the_index(at: &Path) -> Result<Vec<index::Read>, Never> {
-  let Ok(kinds) = kinds();
+  let Ok(kinds) = kinds(&mut LocalFiles);
 
   Ok(
-    std::fs::read_dir(at)
-      .into_iter()
-      .flatten()
-      .flatten()
-      .filter_map(|entry| {
-        let name = match entry.file_name().into_string() {
-          Ok(name) => name,
-          Err(_not_text) => return None,
-        };
-        let path = entry.path();
-        let folder = paths::status(&path) == Ok(Status::Directory);
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_directory(at),
+    )
+    .into_iter()
+    .flatten()
+    .flatten()
+    .filter_map(|entry| {
+      let name = match entry.file_name().into_string() {
+        Ok(name) => name,
+        Err(_not_text) => return None,
+      };
+      let path = entry.path();
+      let folder = LocalFiles::run(paths::status(&path)) == Ok(Status::Directory);
 
-        let mime = match ::core::primitive::bool::then_some(folder, ()) {
-          ::core::option::Option::Some(()) => String::new(),
-          ::core::option::Option::None => {
-            let Ok(mime) = console_content_types::of(&kinds, &path);
+      let mime = match ::core::primitive::bool::then_some(folder, ()) {
+        ::core::option::Option::Some(()) => String::new(),
+        ::core::option::Option::None => {
+          let Ok(mime) = console_content_types::of(&kinds, &path);
 
-            mime
-          }
-        };
+          mime
+        }
+      };
 
-        Some(index::Read {
-          name,
-          path,
-          folder,
-          mime,
-        })
+      Some(index::Read {
+        name,
+        path,
+        folder,
+        mime,
       })
-      .collect(),
+    })
+    .collect(),
   )
 }
 
@@ -1550,11 +1640,11 @@ fn by_default() -> Result<Option<PathBuf>, Never> {
     MEDIA
       .into_iter()
       .filter_map(|folder| {
-        let Ok(hers) = folder.user();
+        let Ok(hers) = LocalPlaces::run(folder.user());
 
         hers
       })
-      .find(|folder| paths::status(folder) == Ok(Status::Directory)),
+      .find(|folder| LocalFiles::run(paths::status(folder)) == Ok(Status::Directory)),
   )
 }
 
@@ -1562,7 +1652,7 @@ fn standing_on(
   asked: &Path,
   cores: console_concurrency::Cores,
 ) -> Result<Option<Looking>, Never> {
-  let Ok(here) = Looking::of(asked, cores);
+  let Ok(here) = LocalViewer::run(Looking::of(asked, cores));
 
   match here {
     Some(looking) => return Ok(Some(looking)),
@@ -1577,7 +1667,7 @@ fn standing_on(
     None => return Ok(None),
   };
 
-  Looking::of(&first, cores)
+  LocalViewer::run(Looking::of(&first, cores))
 }
 
 pub const WHO: &str = "viewer";
@@ -1620,13 +1710,16 @@ pub fn worth_opening(arguments: &[String]) -> Result<Worth, Never> {
     None => return Ok(Worth::Opening),
   };
 
-  match ::core::primitive::bool::then_some(paths::status(&asked_3) == Ok(Status::Directory), ()) {
+  match ::core::primitive::bool::then_some(
+    LocalFiles::run(paths::status(&asked_3)) == Ok(Status::Directory),
+    (),
+  ) {
     ::core::option::Option::Some(()) => return Ok(Worth::Opening),
     ::core::option::Option::None => {}
   }
 
   let Ok(cores) = console_concurrency::Cores::one();
-  let Ok(found) = Looking::of(&asked_3, cores);
+  let Ok(found) = LocalViewer::run(Looking::of(&asked_3, cores));
 
   match found {
     Some(_) => Ok(Worth::Opening),
@@ -1755,7 +1848,7 @@ pub fn card(arguments: &[String], cores: console_concurrency::Cores) -> Result<C
   let Ok(()) = restore_playback(&mut looking, &asked_3, &line);
   let Ok(()) = looking.remember();
 
-  let mut worker = match Owner::start(looking) {
+  let mut worker = match HostWorkers::run(Owner::start(looking)) {
     Ok(worker) => worker,
     Err(fault) => {
       console_core_logging::warn!("could not start the media viewer: {fault}");
@@ -1770,7 +1863,7 @@ pub fn card(arguments: &[String], cores: console_concurrency::Cores) -> Result<C
     pages
   });
 
-  card.shutting(Box::new(move || worker.close()))
+  card.shutting(Box::new(move || HostWorkers::run(worker.close())))
 }
 
 #[cfg(test)]
@@ -1780,10 +1873,15 @@ mod tests {
   use super::*;
 
   fn a_folder_with_a_film() -> Result<PathBuf, Box<dyn Error>> {
-    let folder = console_core_temporary_directories::fresh("viewer-card")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("viewer-card"),
+    )?;
     let Ok(silent) = paths::fixture("red-then-blue.av1.mkv");
 
-    std::fs::copy(silent, folder.join("silent.mkv"))?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::copy(
+      silent,
+      folder.join("silent.mkv"),
+    ))?;
 
     Ok(folder)
   }
@@ -1794,7 +1892,7 @@ mod tests {
     let folder = a_folder_with_a_film()?;
     let source = folder.join("silent.mkv");
     let Ok(cores) = console_concurrency::Cores::one();
-    let Ok(opened) = Looking::of(&source, cores);
+    let Ok(opened) = LocalViewer::run(Looking::of(&source, cores));
     let mut looking = opened.ok_or("a folder with a film in it opens on the film")?;
 
     let Ok(()) = looking.in_step();
@@ -1811,16 +1909,20 @@ mod tests {
     assert!(looking.film.is_some(), "play started nothing");
 
     let Ok(patience) = console_waiting::Schedule::of(std::time::Duration::from_secs(20));
-    let Ok(moved) = console_waiting::until_handed(patience, &mut looking, |viewer| {
-      let Ok(()) = viewer.in_step();
+    let Ok(moved) = console_waiting::clock::LiveClock::run(console_waiting::until_handed(
+      patience,
+      &mut looking,
+      |viewer| {
+        let Ok(()) = viewer.in_step();
 
-      Ok(
-        match ::core::primitive::bool::then_some(viewer.watching.along.at >= 1, ()) {
-          ::core::option::Option::Some(()) => console_waiting::Ready::Yes,
-          ::core::option::Option::None => console_waiting::Ready::NotYet,
-        },
-      )
-    });
+        Ok(
+          match ::core::primitive::bool::then_some(viewer.watching.along.at >= 1, ()) {
+            ::core::option::Option::Some(()) => console_waiting::Ready::Yes,
+            ::core::option::Option::None => console_waiting::Ready::NotYet,
+          },
+        )
+      },
+    ));
 
     assert_eq!(
       moved,
@@ -1844,13 +1946,15 @@ mod tests {
     let Ok(()) = looking.in_step();
     assert!(matches!(clock_after_pause.position(), Ok(Some(_position))));
     let resumed = looking.film.as_ref().map(|film_2| {
-      let Ok(Seconds(at)) = film_2.at();
+      let Ok(Seconds(at)) = SystemMonotonicClock::run(film_2.at());
 
       at
     });
 
     drop(looking);
-    std::fs::remove_dir_all(&folder)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&folder),
+    )?;
 
     let from = resumed.ok_or("play again started nothing")?;
 

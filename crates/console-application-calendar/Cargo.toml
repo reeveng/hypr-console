@@ -12,15 +12,34 @@ path = "src/lib.rs"
 [[bin]]
 name = "calendar-panel"
 path = "src/bin/calendar-panel.rs"
+required-features = ["desktop"]
+
+[[test]]
+name = "a_finger"
+path = "tests/a_finger.rs"
+required-features = ["desktop"]
+
+[features]
+default = ["desktop"]
+desktop = [
+    "dep:console-core-arguments",
+    "dep:console-core-logging",
+    "dep:console-operating-system-linux",
+    "dep:console-panel-user-interface",
+]
 
 [dependencies]
-console-core-external-programs.workspace = true
-console-core-arguments.workspace = true
+console-core-time.workspace = true
+console-core-arguments = { workspace = true, optional = true }
+console-core-logging = { workspace = true, features = ["std"], optional = true }
 console-core-never.workspace = true
-console-core-number-conversion.workspace = true
-console-panel-user-interface.workspace = true
+console-panel-user-interface = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+console-operating-system-linux = { workspace = true, optional = true }
 
 [dev-dependencies]
+console-core-number-conversion.workspace = true
 console-test-stages.workspace = true
 
 [lints]

@@ -6,12 +6,13 @@
 mod cue;
 mod pipewire;
 
-pub use cue::{CueError, VolumePreview, play_cue};
-pub use pipewire::record_wav;
+pub use console_core_state_machine::portable::{Effect, run_shared};
+pub use cue::{CueError, CuePlayback, VolumePreview, play_cue};
+pub use pipewire::{AudioRecorder, LocalAudio, record_wav};
 
 #[cfg(target_os = "linux")]
 pub use pipewire::{
-  Media, PlaybackApp, PlaybackStream, Recording, finish_recording, play_stream,
+  AttachedAudio, Media, PlaybackApp, PlaybackStream, Recording, finish_recording, play_stream,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

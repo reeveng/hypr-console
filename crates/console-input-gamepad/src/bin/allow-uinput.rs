@@ -76,12 +76,14 @@ fn run(request: Request) -> Result<(), Error> {
     (Request::Configure, false) => {
       let executable = std::env::current_exe().map_err(Error::LocateInstaller)?;
       let Ok(mut sudo) = Program::Sudo.command_from(Path::new("/usr/bin"));
-      let status = sudo
-        .arg("--")
-        .arg(executable)
-        .arg(INSTALL.spelling)
-        .env_clear()
-        .status()
+      let status = console_program_lifetime::Effect::run(
+        console_program_lifetime::wait_for_exit(),
+        sudo
+          .arg("--")
+          .arg(executable)
+          .arg(INSTALL.spelling)
+          .env_clear(),
+      )
         .map_err(Error::StartSudo)?;
 
       match status.success().then_some(()) {

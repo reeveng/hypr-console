@@ -4,9 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
 use console_core_never::Never;
 use console_core_places::Base;
+use console_core_places::LocalPlaces;
 
 #[derive(Debug, Default)]
 pub struct Selection(BTreeMap<PathBuf, Visibility>);
@@ -23,7 +25,7 @@ enum Change {
 }
 
 fn location() -> io::Result<PathBuf> {
-  let Ok(state) = Base::State.ours();
+  let Ok(state) = LocalPlaces::run(Base::State.ours());
   let root =
     state.ok_or_else(|| io::Error::other("Music Library state directory is unavailable"))?;
 
@@ -38,7 +40,7 @@ impl Selection {
   }
 
   fn load_from(path: &Path) -> io::Result<Self> {
-    let Ok(stored) = console_core_atomic_writes::read(path);
+    let Ok(stored) = LocalFiles::run(console_core_atomic_writes::read(path));
 
     match stored {
       Stored::Absent => Ok(Self::default()),
@@ -128,8 +130,12 @@ impl Selection {
     let parent = path
       .parent()
       .ok_or_else(|| io::Error::other("Music Library state has no directory"))?;
-    std::fs::create_dir_all(parent)?;
-    let locked = console_core_atomic_writes::open_lock_file(&path.with_extension("lock"))?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      parent,
+    ))?;
+    let locked = LocalFiles::run(console_core_atomic_writes::open_lock_file(
+      &path.with_extension("lock"),
+    ))?;
     locked.lock()?;
 
     let mut selection = Self::load_from(&path)?;
@@ -138,8 +144,11 @@ impl Selection {
     match changed {
       Change::Recorded => {
         let Ok(text) = selection.encoded();
-        console_core_atomic_writes::whole_with_folders(&path, text.as_bytes())
-          .map_err(io::Error::other)
+        LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+          &path,
+          text.as_bytes(),
+        ))
+        .map_err(io::Error::other)
       }
       Change::Unchanged => Ok(()),
     }

@@ -2,7 +2,7 @@
 
 use super::variations::{self, DeltaSetIndexMap, ItemVariationStore};
 
-include!("../../generated/generated_vvar.rs");
+include!("../../../../generated/console-core-font-reading/generated_vvar.rs");
 
 impl Vvar<'_> {
   pub fn advance_height_delta(

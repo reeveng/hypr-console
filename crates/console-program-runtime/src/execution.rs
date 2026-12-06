@@ -19,8 +19,12 @@
 //! An executor receives each transition's state and request together and
 //! returns the next state and ordered effects before the loop continues.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
-use std::fmt;
+use alloc::boxed::Box;
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::error::Error;
+use core::fmt;
 
 use console_core_iteration::Step;
 use console_core_never::Never;
@@ -151,6 +155,10 @@ pub struct Completed<S> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExecutionError<E, T = Never> {
   Start(E),
+  ServiceStart {
+    service: &'static str,
+    detail: String,
+  },
   Receive(E),
   Perform {
     effect: EffectKind,
@@ -173,39 +181,6 @@ pub enum ExecutionError<E, T = Never> {
   InvalidTimer(Timer),
   DuplicateJob(Task),
   JobInvocationsExhausted,
-}
-
-#[must_use = "call run to execute the program"]
-pub struct Provided<'a, M: Machine, P: Platform> {
-  input: &'a M::Input,
-  platform: &'a mut P,
-  limit: Limit,
-}
-
-pub fn provide<'a, M, P>(
-  input: &'a M::Input,
-  platform: &'a mut P,
-  limit: Limit,
-) -> Result<Provided<'a, M, P>, Never>
-where
-  M: Machine<Request = Event<P::Event>, Effect = Effect<P::Effect>>,
-  P: Platform,
-{
-  Ok(Provided {
-    input,
-    platform,
-    limit,
-  })
-}
-
-impl<M, P> Provided<'_, M, P>
-where
-  M: Machine<Request = Event<P::Event>, Effect = Effect<P::Effect>>,
-  P: Platform,
-{
-  pub fn run(self) -> Result<Completed<M::State>, ExecutionError<P::Error>> {
-    execute::<M, P>(self.input, self.platform, self.limit)
-  }
 }
 
 #[derive(Clone, Copy)]
@@ -235,19 +210,56 @@ struct Execution<'a, S, P: Platform> {
 type Turn<'a, S, P, T> =
   Result<Step<Execution<'a, S, P>, Completed<S>>, ExecutionError<<P as Platform>::Error, T>>;
 
-pub fn execute<M, P>(
-  input: &M::Input,
-  platform: &mut P,
+#[must_use]
+pub fn execute<MachineDriver, ProgramPlatform>(
+  input: &MachineDriver::Input,
   limit: Limit,
-) -> Result<Completed<M::State>, ExecutionError<P::Error>>
+) -> impl crate::Effect<
+  Completed<MachineDriver::State>,
+  ExecutionError<ProgramPlatform::Error>,
+  ProgramPlatform,
+>
 where
-  P: Platform,
-  M: Machine<Request = Event<P::Event>, Effect = Effect<P::Effect>>,
+  ProgramPlatform: Platform,
+  MachineDriver:
+    Machine<Request = Event<ProgramPlatform::Event>, Effect = Effect<ProgramPlatform::Effect>>,
 {
-  execute_with::<M, P, _>(input, platform, limit, &mut Inline)
+  move |platform: &mut ProgramPlatform| {
+    drive::<MachineDriver, ProgramPlatform, _>(input, platform, limit, &mut Inline)
+  }
 }
 
-pub fn execute_with<M, P, X>(
+pub struct Services<'dependency, ProgramPlatform, TransitionRunner> {
+  pub platform: &'dependency mut ProgramPlatform,
+  pub transitions: &'dependency mut TransitionRunner,
+}
+
+#[must_use]
+pub fn execute_with<'dependency, MachineDriver, ProgramPlatform, TransitionRunner>(
+  input: &MachineDriver::Input,
+  limit: Limit,
+) -> impl crate::Effect<
+  Completed<MachineDriver::State>,
+  ExecutionError<ProgramPlatform::Error, TransitionRunner::Error>,
+  Services<'dependency, ProgramPlatform, TransitionRunner>,
+>
+where
+  ProgramPlatform: Platform,
+  MachineDriver:
+    Machine<Request = Event<ProgramPlatform::Event>, Effect = Effect<ProgramPlatform::Effect>>,
+  TransitionRunner: TransitionExecutor<MachineDriver>,
+{
+  move |services: &mut Services<'dependency, ProgramPlatform, TransitionRunner>| {
+    drive::<MachineDriver, ProgramPlatform, TransitionRunner>(
+      input,
+      services.platform,
+      limit,
+      services.transitions,
+    )
+  }
+}
+
+fn drive<M, P, X>(
   input: &M::Input,
   platform: &mut P,
   limit: Limit,
@@ -335,9 +347,9 @@ enum Idle {
 
 impl From<bool> for Idle {
   fn from(disconnected: bool) -> Self {
-    match bool::then_some(disconnected, ()) {
-      Some(()) => Self::Disconnected,
-      None => Self::Waiting,
+    match disconnected {
+      true => Self::Disconnected,
+      false => Self::Waiting,
     }
   }
 }
@@ -349,9 +361,9 @@ enum TurnState {
 
 impl From<bool> for TurnState {
   fn from(stopping: bool) -> Self {
-    match bool::then_some(stopping, ()) {
-      Some(()) => Self::Stopping,
-      None => Self::Running,
+    match stopping {
+      true => Self::Stopping,
+      false => Self::Running,
     }
   }
 }
@@ -623,6 +635,9 @@ impl<E: fmt::Display, T: fmt::Display> fmt::Display for ExecutionError<E, T> {
   fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       ExecutionError::Start(error) => write!(to, "platform startup failed: {error}"),
+      ExecutionError::ServiceStart { service, detail } => {
+        write!(to, "starting {service}: {detail}")
+      }
       ExecutionError::Receive(error) => write!(to, "receiving an event failed: {error}"),
       ExecutionError::Perform { effect, error } => {
         write!(to, "performing {effect:?} failed: {error}")
@@ -660,10 +675,8 @@ impl<E: fmt::Display, T: fmt::Display> fmt::Display for ExecutionError<E, T> {
   }
 }
 
-impl<E: std::error::Error + 'static, T: std::error::Error + 'static> std::error::Error
-  for ExecutionError<E, T>
-{
-  fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+impl<E: Error + 'static, T: Error + 'static> Error for ExecutionError<E, T> {
+  fn source(&self) -> Option<&(dyn Error + 'static)> {
     match self {
       Self::Start(error)
       | Self::Receive(error)
@@ -679,6 +692,7 @@ impl<E: std::error::Error + 'static, T: std::error::Error + 'static> std::error:
       } => Some(failure.as_ref()),
       Self::Transition(error) => Some(error),
       Self::TurnLimit(_)
+      | Self::ServiceStart { .. }
       | Self::ClockBackwards { .. }
       | Self::InvalidTimer(_)
       | Self::DuplicateJob(_)

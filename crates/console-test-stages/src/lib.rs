@@ -282,8 +282,10 @@ impl From<console_panel_user_interface::description::RenderError> for Error {
 
 pub fn screen() -> Result<console_screen::Screen, Error> {
   let Ok(root) = root();
-  let written =
-    std::fs::read_to_string(root.join(console_screen::CONFIGURATION)).map_err(Error::Machine)?;
+  let written = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(root.join(console_screen::CONFIGURATION)),
+  )
+  .map_err(Error::Machine)?;
 
   console_screen::Screen::read(&written).map_err(Error::Undeclared)
 }
@@ -332,7 +334,9 @@ fn missing_is_removed(action: io::Result<()>) -> io::Result<()> {
 }
 
 fn remove_scratch(path: &Path) -> Result<(), Never> {
-  match missing_is_removed(std::fs::remove_dir_all(path)) {
+  match missing_is_removed(console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_folder_tree(path),
+  )) {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!("removing stage scratch {}: {fault}", path.display());

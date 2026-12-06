@@ -75,7 +75,7 @@ mod tests {
 
   #[test]
   fn a_frame_cannot_be_grown_or_shrunk() -> Result<(), Failure> {
-    let shared = Shared::of(64)?;
+    let shared = console_wayland::memory::LocalSharedMemory::run(Shared::of(64))?;
     let Ok(held) = shared.descriptor();
     let shrunk = ftruncate(held, 32);
     let grown = ftruncate(held, 128);

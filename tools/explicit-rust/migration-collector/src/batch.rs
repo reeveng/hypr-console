@@ -388,6 +388,10 @@ fn selected_rule(message: &Value, rules: &[String]) -> bool {
     })
 }
 
+fn inside_package(root: &Path, file: &Path, name: &str, directory: &Path) -> bool {
+    file.starts_with(directory) || file.starts_with(root.join("generated").join(name))
+}
+
 fn owned_suggestions<'a>(
     root: &'a Path,
     message: &'a Value,
@@ -405,8 +409,8 @@ fn owned_suggestions<'a>(
                     .extension()
                     .is_some_and(|extension| extension == "rs")
                     && packages
-                        .values()
-                        .any(|directory| edit.file.starts_with(directory))
+                        .iter()
+                        .any(|(name, directory)| inside_package(root, &edit.file, name, directory))
             })
             .then_some(group)
     })
@@ -626,7 +630,7 @@ pub fn automatic_packages(
                 .filter_map(|edit| {
                     packages
                         .iter()
-                        .find(|(_, directory)| edit.file.starts_with(directory))
+                        .find(|(name, directory)| inside_package(root, &edit.file, name, directory))
                 })
                 .map(|(package, _)| package)
                 .collect();

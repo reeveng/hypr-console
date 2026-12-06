@@ -5,7 +5,9 @@ use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_i64;
 use console_core_subtitle_files::{Seconds, Written};
-use console_film_decoding::{Bitmap, Facts, Film, FramesPerSecond, Sound, open};
+use console_film_decoding::{
+  Bitmap, Effect, Facts, Film, FramesPerSecond, LocalFilmFiles, Pictures, Sound, open, run_shared,
+};
 
 const EVERY_CODEC: [(&str, Sound); 4] = [
   ("red-then-blue.h264.mp4", Sound::Silent),
@@ -33,6 +35,7 @@ enum Colour {
     reason = "the fixture name is checked to be a single path component before joining"
   )
 )]
+#[cfg(test)]
 fn film(named: &str) -> Result<Film, Box<dyn Error>> {
   assert_eq!(
     Path::new(named).file_name(),
@@ -41,7 +44,7 @@ fn film(named: &str) -> Result<Film, Box<dyn Error>> {
   let at: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
     .join("tests/films")
     .join(named);
-  let opened = open(&at)?;
+  let opened = LocalFilmFiles::run(open(&at))?;
   let film = opened.ok_or(format!("{named} was not read as a film"))?;
 
   Ok(film)
@@ -97,7 +100,7 @@ fn every_codec_starts_red_and_ends_blue_and_shows_every_picture() -> Result<(), 
     let mut seen = Vec::new();
 
     'over_pictures: for _each in 0..60 {
-      let next = pictures_2.next_picture()?;
+      let next = Pictures::next_picture().run(&mut pictures_2)?;
 
       match next {
         Some(picture) => seen.push(picture),
@@ -134,7 +137,7 @@ fn a_film_started_from_the_middle_starts_at_that_moment() -> Result<(), Box<dyn 
     let film = film(named)?;
     let pictures = film.pictures(Seconds(1.5), &console_core_parallel_execution::Serial)?;
     let mut pictures_2 = pictures.ok_or(format!("{named} has no pictures"))?;
-    let next = pictures_2.next_picture()?;
+    let next = Pictures::next_picture().run(&mut pictures_2)?;
     let picture = next.ok_or(format!("{named} has nothing after a second and a half"))?;
     let Ok(at) = picture.at();
     let Ok(drawn) = picture.color_pixels();
@@ -158,7 +161,10 @@ fn a_film_shot_on_its_side_is_measured_and_drawn_upright() -> Result<(), Box<dyn
 
   assert_eq!(facts.map(|facts_2| facts_2.size), Some(upright));
 
-  let first = film.first_picture(&console_core_parallel_execution::Serial)?;
+  let first = run_shared(
+    Film::first_picture(&console_core_parallel_execution::Serial),
+    &film,
+  )?;
   let picture = first.ok_or("no first picture")?;
   let Ok(drawn) = picture.color_pixels();
   let seen = middle_of(&drawn)?;
@@ -173,7 +179,7 @@ fn a_film_shot_on_its_side_is_measured_and_drawn_upright() -> Result<(), Box<dyn
 fn a_file_that_is_not_a_film_is_no_film() -> Result<(), Box<dyn Error>> {
   let at = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
 
-  let opened = open(&at)?;
+  let opened = LocalFilmFiles::run(open(&at))?;
 
   assert!(opened.is_none());
 
@@ -194,7 +200,7 @@ fn a_subtitle_track_in_a_film_is_named_and_read_with_its_moments() -> Result<(),
     ("nld", "Nederlands", Written::SubRip)
   );
 
-  let cues = film.cues(only)?;
+  let cues = run_shared(Film::cues(only), &film)?;
   let said: Vec<(i64, i64, Vec<String>)> = cues
     .iter()
     .map(|cue| {
@@ -222,11 +228,17 @@ fn whole_milliseconds(seconds: Seconds) -> Result<i64, Never> {
 #[test]
 fn a_picture_drawn_smaller_is_its_own_colours_upright_at_that_size() -> Result<(), Box<dyn Error>>
 {
-  let Ok(cores) = console_operating_system_linux::cpu::cores();
+  let Ok(cores) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::cpu::cores(),
+    &mut console_operating_system_linux::cpu::LocalTopology,
+  );
 
   for (named, _) in EVERY_CODEC {
     let film = film(named)?;
-    let first = film.first_picture(&console_core_parallel_execution::Serial)?;
+    let first = run_shared(
+      Film::first_picture(&console_core_parallel_execution::Serial),
+      &film,
+    )?;
     let picture = first.ok_or(format!("{named} has no first picture"))?;
     let Ok(drawn) = picture.color_pixels_at(
       Size {
@@ -252,7 +264,10 @@ fn a_picture_drawn_smaller_is_its_own_colours_upright_at_that_size() -> Result<(
   }
 
   let film = film("turned.h264.mp4")?;
-  let first = film.first_picture(&console_core_parallel_execution::Serial)?;
+  let first = run_shared(
+    Film::first_picture(&console_core_parallel_execution::Serial),
+    &film,
+  )?;
   let picture = first.ok_or("no first picture")?;
   let Ok(drawn) = picture.color_pixels_at(
     Size {

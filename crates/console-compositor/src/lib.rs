@@ -75,9 +75,12 @@
 use std::fmt;
 use std::process::Command;
 
+pub use console_core_effect::portable::Effect;
+use console_core_external_programs::Programs;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, toward_zero_u32};
+use console_core_places::Locations;
 use console_core_screen_orientation::Transform;
 use console_core_text_encodings::decode;
 use console_core_words::Words;
@@ -111,6 +114,7 @@ pub use lua::{
   BindingFlag, Coordinates, FullscreenMode, LaunchRules, MonitorRule, WindowChange, quote,
 };
 pub use operation::{Binding, BindingAction, Operation, Script, launch, unbind};
+pub use socket::LocalCompositor;
 
 #[cfg(kani)]
 #[path = "../proofs/click_routing.rs"]
@@ -287,32 +291,49 @@ questions! {
     Binds => Vec<BoundKey>, parse_binds;
 }
 
-pub fn ask<Q: Question>(question: Q) -> Result<Q::Reply, HyprctlError> {
+#[must_use]
+pub fn ask<RequestedQuestion: Question, CompositorConnection: socket::Connection>(
+  question: RequestedQuestion,
+) -> impl Effect<RequestedQuestion::Reply, HyprctlError, CompositorConnection> {
   ask_recorded(question, |_answer| {})
 }
 
-pub fn ask_recorded<Q: Question>(
-  question: Q,
+#[must_use]
+pub fn ask_recorded<RequestedQuestion: Question, CompositorConnection: socket::Connection>(
+  question: RequestedQuestion,
   record: impl FnOnce(&str),
-) -> Result<Q::Reply, HyprctlError> {
-  let at = socket::socket(socket::Socket::Requests)
-    .map_err(|why| HyprctlError::Socket(Q::ASKED, socket::SocketError::Unplaced(why)))?;
+) -> impl Effect<RequestedQuestion::Reply, HyprctlError, CompositorConnection> {
+  move |connection: &mut CompositorConnection| {
+    let at = socket::socket(socket::Socket::Requests)
+      .run(connection)
+      .map_err(|why| {
+        HyprctlError::Socket(RequestedQuestion::ASKED, socket::SocketError::Unplaced(why))
+      })?;
 
-  ask_recorded_at(&at, question, record)
+    ask_recorded_at(&at, question, record, connection)
+  }
 }
 
-pub fn ask_at<Q: Question>(at: &std::path::Path, question: Q) -> Result<Q::Reply, HyprctlError> {
-  ask_recorded_at(at, question, |_answer| {})
+#[must_use]
+pub fn ask_at<RequestedQuestion: Question, CompositorConnection: socket::Connection>(
+  at: &std::path::Path,
+  question: RequestedQuestion,
+) -> impl Effect<RequestedQuestion::Reply, HyprctlError, CompositorConnection> {
+  move |connection: &mut CompositorConnection| {
+    ask_recorded_at(at, question, |_answer| {}, connection)
+  }
 }
 
 fn ask_recorded_at<Q: Question>(
   at: &std::path::Path,
   _question: Q,
   record: impl FnOnce(&str),
+  connection: &mut impl socket::Connection,
 ) -> Result<Q::Reply, HyprctlError> {
   let Ok(line) = Q::ASKED.line();
-  let printed =
-    socket::send_at(at, &line).map_err(|fault| HyprctlError::Socket(Q::ASKED, fault))?;
+  let printed = socket::send_at(at, &line)
+    .run(connection)
+    .map_err(|fault| HyprctlError::Socket(Q::ASKED, fault))?;
   let Ok(said) = answer::text(&printed);
   let value: serde_json::Value =
     read_json(&said).map_err(|fault| HyprctlError::Parse(Q::ASKED, fault))?;
@@ -323,39 +344,57 @@ fn ask_recorded_at<Q: Question>(
   Ok(reply)
 }
 
-pub fn ask_with<Q: Question>(command: Command, _question: Q) -> Result<Q::Reply, HyprctlError> {
-  let printed = query_output(command, Q::ASKED)?;
-  let Ok(said) = answer::text(&printed);
-  let value: serde_json::Value =
-    read_json(&said).map_err(|fault| HyprctlError::Parse(Q::ASKED, fault))?;
+#[must_use]
+pub fn ask_with<RequestedQuestion: Question, ProgramService: Programs>(
+  command: Command,
+  _question: RequestedQuestion,
+) -> impl Effect<RequestedQuestion::Reply, HyprctlError, ProgramService> {
+  move |programs: &mut ProgramService| {
+    let printed = query_output(command, RequestedQuestion::ASKED, programs)?;
+    let Ok(said) = answer::text(&printed);
+    let value: serde_json::Value =
+      read_json(&said).map_err(|fault| HyprctlError::Parse(RequestedQuestion::ASKED, fault))?;
 
-  Q::said(value)
+    RequestedQuestion::said(value)
+  }
 }
 
-pub fn query_live_text(query: Query) -> Result<String, HyprctlError> {
+#[must_use]
+pub fn query_live_text<ProgramService: Programs>(
+  query: Query,
+) -> impl Effect<String, HyprctlError, ProgramService> {
   let Ok(command) = console_core_external_programs::Program::Hyprctl.command();
 
   query_text(command, query)
 }
 
-pub fn query_text(command: Command, query: Query) -> Result<String, HyprctlError> {
-  let printed = query_output(command, query)?;
-  let Ok(said) = answer::text(&printed);
+#[must_use]
+pub fn query_text<ProgramService: Programs>(
+  command: Command,
+  query: Query,
+) -> impl Effect<String, HyprctlError, ProgramService> {
+  move |programs: &mut ProgramService| {
+    let printed = query_output(command, query, programs)?;
+    let Ok(said) = answer::text(&printed);
 
-  Ok(said.into_owned())
+    Ok(said.into_owned())
+  }
 }
 
-fn query_output(mut command: Command, query: Query) -> Result<Vec<u8>, HyprctlError> {
+fn query_output(
+  mut command: Command,
+  query: Query,
+  programs: &mut impl Programs,
+) -> Result<Vec<u8>, HyprctlError> {
   let Ok(words) = query.words();
 
-  let output = command
-    .args(words)
-    .output()
+  let output = programs
+    .capture(command.args(words))
     .map_err(|fault| HyprctlError::Spawn(query, fault))?;
 
-  match ::core::primitive::bool::then_some(output.status.success(), ()) {
-    ::core::option::Option::Some(()) => Ok(output.stdout),
-    ::core::option::Option::None => {
+  match output.status.code() {
+    Some(0) => Ok(output.stdout),
+    Some(_) | None => {
       let Ok(complaint) = decode(&output.stderr);
 
       Err(HyprctlError::Failed(
@@ -792,16 +831,25 @@ pub struct BoundKey {
   pub about: String,
 }
 
-pub fn switch_layout(name: &str, which: u32) -> Result<DispatchResult, Never> {
-  dispatch(&format!("/{SWITCH} {name} {which}"))
+#[must_use]
+pub fn switch_layout<CompositorConnection: socket::Connection>(
+  name: &str,
+  which: u32,
+) -> impl Effect<DispatchResult, Never, CompositorConnection> {
+  move |connection: &mut CompositorConnection| {
+    dispatch(&format!("/{SWITCH} {name} {which}"), connection)
+  }
 }
 
-pub fn switch_layout_with(
+#[must_use]
+pub fn switch_layout_with<ProgramService: Programs>(
   mut command: Command,
   name: &str,
   which: u32,
-) -> Result<DispatchResult, Never> {
-  run_control(command.args([SWITCH, name, &which.to_string()]))
+) -> impl Effect<DispatchResult, Never, ProgramService> {
+  move |programs: &mut ProgramService| {
+    run_control(command.args([SWITCH, name, &which.to_string()]), programs)
+  }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -820,13 +868,13 @@ fn result_of(output: &std::process::Output) -> Result<DispatchResult, Never> {
   let Ok(printed) = decode(&output.stdout);
 
   Ok(
-    match ::core::primitive::bool::then_some(output.status.success(), ()) {
-      ::core::option::Option::Some(()) => {
+    match output.status.code() {
+      Some(0) => {
         let Ok(result) = parse_dispatch_result(&printed.text);
 
         result
       }
-      ::core::option::Option::None => {
+      Some(_) | None => {
         let Ok(complaint) = decode(&output.stderr);
 
         DispatchResult::Failure(format!("{}{}", printed.text.trim(), complaint.text.trim()))
@@ -849,63 +897,87 @@ fn parse_dispatch_result(printed: &str) -> Result<DispatchResult, Never> {
   )
 }
 
-fn dispatch(line: &str) -> Result<DispatchResult, Never> {
-  let at = match socket::socket(socket::Socket::Requests) {
+fn dispatch(
+  line: &str,
+  connection: &mut impl socket::Connection,
+) -> Result<DispatchResult, Never> {
+  let at = match socket::socket(socket::Socket::Requests).run(connection) {
     Ok(at) => at,
     Err(why) => return Ok(DispatchResult::Failure(why.to_string())),
   };
 
-  dispatch_at(&at, line)
+  dispatch_at(&at, line).run(connection)
 }
 
-pub fn dispatch_at(at: &std::path::Path, line: &str) -> Result<DispatchResult, Never> {
-  Ok(match socket::send_at(at, line) {
-    Ok(printed) => {
-      let Ok(said) = decode(&printed);
-      let Ok(result) = parse_dispatch_result(&said.text);
+#[must_use]
+pub fn dispatch_at<CompositorConnection: socket::Connection>(
+  at: &std::path::Path,
+  line: &str,
+) -> impl Effect<DispatchResult, Never, CompositorConnection> {
+  move |connection: &mut CompositorConnection| {
+    Ok(match socket::send_at(at, line).run(connection) {
+      Ok(printed) => {
+        let Ok(said) = decode(&printed);
+        let Ok(result) = parse_dispatch_result(&said.text);
 
-      result
-    }
-    Err(fault) => DispatchResult::Failure(fault.to_string()),
-  })
+        result
+      }
+      Err(fault) => DispatchResult::Failure(fault.to_string()),
+    })
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layouts<'a>(pub &'a str);
 
-pub fn set_default_layout(layout: &str, overrides: &[&str]) -> Result<DispatchResult, Never> {
-  let Ok(layout_2) = quote(layout);
-  let mut script = format!(
-    "hl.config({{ input = {{ {KB_LAYOUT} = {layout} }} }})",
-    layout = layout_2
-  );
+#[must_use]
+pub fn set_default_layout<CompositorConnection: socket::Connection>(
+  layout: &str,
+  overrides: &[&str],
+) -> impl Effect<DispatchResult, Never, CompositorConnection> {
+  move |connection: &mut CompositorConnection| {
+    let Ok(layout_2) = quote(layout);
+    let mut script = format!(
+      "hl.config({{ input = {{ {KB_LAYOUT} = {layout} }} }})",
+      layout = layout_2
+    );
 
-  for name in overrides {
-    let Ok(name_2) = quote(name);
-    script.push_str(&format!(
-      "\nhl.device({{ name = {name}, {KB_LAYOUT} = {layout} }})",
-      layout = layout_2,
-      name = name_2
-    ));
+    for name in overrides {
+      let Ok(name_2) = quote(name);
+      script.push_str(&format!(
+        "\nhl.device({{ name = {name}, {KB_LAYOUT} = {layout} }})",
+        layout = layout_2,
+        name = name_2
+      ));
+    }
+
+    request(Request::Script, &script).run(connection)
   }
-
-  request(Request::Script, &script)
 }
 
-pub fn set_layouts(name: &str, layouts: Layouts<'_>) -> Result<DispatchResult, Never> {
-  let Ok(lua) = device_layouts(name, layouts);
+#[must_use]
+pub fn set_layouts<CompositorConnection: socket::Connection>(
+  name: &str,
+  layouts: Layouts<'_>,
+) -> impl Effect<DispatchResult, Never, CompositorConnection> {
+  move |connection: &mut CompositorConnection| {
+    let Ok(lua) = device_layouts(name, layouts);
 
-  request(Request::Script, &lua)
+    request(Request::Script, &lua).run(connection)
+  }
 }
 
-pub fn set_layouts_with(
+#[must_use]
+pub fn set_layouts_with<ProgramService: Programs>(
   command: Command,
   name: &str,
   layouts: Layouts<'_>,
-) -> Result<DispatchResult, Never> {
-  let Ok(lua) = device_layouts(name, layouts);
+) -> impl Effect<DispatchResult, Never, ProgramService> {
+  move |programs: &mut ProgramService| {
+    let Ok(lua) = device_layouts(name, layouts);
 
-  request_with(command, Request::Script, &lua)
+    request_with(command, Request::Script, &lua).run(programs)
+  }
 }
 
 fn device_layouts(name: &str, layouts: Layouts<'_>) -> Result<String, Never> {
@@ -926,7 +998,10 @@ pub enum DisplayPower {
 }
 
 impl DisplayPower {
-  pub fn set(self) -> Result<DispatchResult, Never> {
+  #[must_use]
+  pub fn set<CompositorConnection: socket::Connection>(
+    self,
+  ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
     let dispatcher = match self {
       Self::On => lua::ENABLE_DISPLAY,
       Self::Off => lua::DISABLE_DISPLAY,
@@ -936,7 +1011,9 @@ impl DisplayPower {
   }
 }
 
-pub fn exit() -> Result<DispatchResult, Never> {
+#[must_use]
+pub fn exit<CompositorConnection: socket::Connection>()
+-> impl Effect<DispatchResult, Never, CompositorConnection> {
   request(Request::Dispatch, lua::EXIT)
 }
 
@@ -948,10 +1025,16 @@ pub enum WindowAction {
 }
 
 impl WindowAction {
-  pub fn dispatch(self, address: &str) -> Result<DispatchResult, Never> {
-    let Ok(dispatcher) = self.dispatcher(address);
+  #[must_use]
+  pub fn dispatch<CompositorConnection: socket::Connection>(
+    self,
+    address: &str,
+  ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
+    move |connection: &mut CompositorConnection| {
+      let Ok(dispatcher) = self.dispatcher(address);
 
-    request(Request::Dispatch, &dispatcher)
+      request(Request::Dispatch, &dispatcher).run(connection)
+    }
   }
 
   pub fn dispatcher(self, address: &str) -> Result<String, Never> {
@@ -972,20 +1055,30 @@ fn focus_window(app_id: &str) -> Result<String, Never> {
   Ok(format!("hl.dsp.focus({{ window = {target} }})"))
 }
 
-pub fn focus_application(app_id: &str) -> Result<DispatchResult, Never> {
-  let Ok(dispatcher) = focus_window(app_id);
+#[must_use]
+pub fn focus_application<CompositorConnection: socket::Connection>(
+  app_id: &str,
+) -> impl Effect<DispatchResult, Never, CompositorConnection> {
+  move |connection: &mut CompositorConnection| {
+    let Ok(dispatcher) = focus_window(app_id);
 
-  request(Request::Dispatch, &dispatcher)
+    request(Request::Dispatch, &dispatcher).run(connection)
+  }
 }
 
-pub fn paste_into(address: &str) -> Result<DispatchResult, Never> {
-  let Ok(window) = lua::window(address);
-  let lua = format!(
-    "hl.dispatch(hl.dsp.send_key_state({{ window = {window}, mods = 'CTRL', key = 'v', state = 'down' }}))\n\
+#[must_use]
+pub fn paste_into<CompositorConnection: socket::Connection>(
+  address: &str,
+) -> impl Effect<DispatchResult, Never, CompositorConnection> {
+  move |connection: &mut CompositorConnection| {
+    let Ok(window) = lua::window(address);
+    let lua = format!(
+      "hl.dispatch(hl.dsp.send_key_state({{ window = {window}, mods = 'CTRL', key = 'v', state = 'down' }}))\n\
      hl.dispatch(hl.dsp.send_key_state({{ window = {window}, mods = 'CTRL', key = 'v', state = 'up' }}))"
-  );
+    );
 
-  request(Request::Script, &lua)
+    request(Request::Script, &lua).run(connection)
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1079,9 +1172,14 @@ pub enum Action {
 }
 
 impl Action {
-  pub fn dispatch(self) -> Result<DispatchResult, Never> {
-    match self {
-      Action::Tile(TileChange::Place { column, edge }) => tile_position::place(column, edge),
+  #[must_use]
+  pub fn dispatch<CompositorConnection: socket::Connection>(
+    self,
+  ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
+    move |connection: &mut CompositorConnection| match self {
+      Action::Tile(TileChange::Place { column, edge }) => {
+        tile_position::place(column, edge, connection)
+      }
       Action::MoveWorkspace { .. }
       | Action::Focus(_)
       | Action::Tile(
@@ -1094,7 +1192,7 @@ impl Action {
       | Action::ToggleFullscreen => {
         let Ok(lua) = self.dispatcher();
 
-        request(Request::Dispatch, &lua)
+        request(Request::Dispatch, &lua).run(connection)
       }
     }
   }
@@ -1134,14 +1232,22 @@ pub fn onto(where_: &str, carrying: Carrying) -> Result<String, Never> {
   Ok(format!("{dispatcher}({{workspace = {target}}})"))
 }
 
-pub fn request(request: Request, lua: &str) -> Result<DispatchResult, Never> {
-  let Ok(line) = request.line(lua);
+#[must_use]
+pub fn request<CompositorConnection: socket::Connection>(
+  request: Request,
+  lua: &str,
+) -> impl Effect<DispatchResult, Never, CompositorConnection> {
+  move |connection: &mut CompositorConnection| {
+    let Ok(line) = request.line(lua);
 
-  dispatch(&line)
+    dispatch(&line, connection)
+  }
 }
 
-pub fn reload_configuration() -> Result<DispatchResult, Never> {
-  dispatch("/reload")
+#[must_use]
+pub fn reload_configuration<CompositorConnection: socket::Connection>()
+-> impl Effect<DispatchResult, Never, CompositorConnection> {
+  |connection: &mut CompositorConnection| dispatch("/reload", connection)
 }
 
 impl Request {
@@ -1152,18 +1258,24 @@ impl Request {
   }
 }
 
-pub fn request_with(
+#[must_use]
+pub fn request_with<ProgramService: Programs>(
   mut command: Command,
   request: Request,
   lua: &str,
-) -> Result<DispatchResult, Never> {
-  let Ok(word) = request.word();
+) -> impl Effect<DispatchResult, Never, ProgramService> {
+  move |programs: &mut ProgramService| {
+    let Ok(word) = request.word();
 
-  run_control(command.args([word, lua]))
+    run_control(command.args([word, lua]), programs)
+  }
 }
 
-fn run_control(command: &mut Command) -> Result<DispatchResult, Never> {
-  Ok(match command.output() {
+fn run_control(
+  command: &mut Command,
+  programs: &mut impl Programs,
+) -> Result<DispatchResult, Never> {
+  Ok(match programs.capture(command) {
     Ok(output) => {
       let Ok(result) = result_of(&output);
 
@@ -1475,21 +1587,20 @@ pub fn windows_open(clients: &serde_json::Value) -> Result<Vec<Window>, Never> {
   Ok(open)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "HYPRLAND_INSTANCE_SIGNATURE names the compositor this session is talking to, and this crate is what talking to it means. Three crates read it before this existed and two of them disagreed about what an empty one was"
-  )
-)]
-pub fn instance() -> Result<Option<String>, Never> {
-  Ok(match std::env::var(session::SIGNATURE) {
-    Ok(value) => match ::core::primitive::bool::then_some(value.is_empty(), ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(value),
-    },
-    Err(_unset) => None,
-  })
+#[must_use]
+pub fn instance<LocationService: Locations>()
+-> impl Effect<Option<String>, Never, LocationService> {
+  |locations: &mut LocationService| {
+    let Ok(value) = locations.variable(session::SIGNATURE);
+
+    Ok(match value {
+      Some(signature) => match signature.into_string() {
+        Ok(text) => Some(text).filter(|name| !name.is_empty()),
+        Err(_non_unicode_signature) => None,
+      },
+      None => None,
+    })
+  }
 }
 
 #[cfg(test)]
@@ -2113,7 +2224,9 @@ mod tests {
     answer: &[u8],
     ask: impl FnOnce(&std::path::Path) -> T,
   ) -> Result<(T, String), Failure> {
-    let folder = console_core_temporary_directories::private("compositor")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("compositor"),
+    )?;
     let at = folder.join("compositor.sock");
     let listener = std::os::unix::net::UnixListener::bind(&at)?;
     listener.set_nonblocking(true)?;
@@ -2125,8 +2238,12 @@ mod tests {
 
       ask(&at)
     });
-    std::fs::remove_file(&at)?;
-    std::fs::remove_dir(folder)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(&at),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_directory(folder),
+    )?;
 
     let exchanged = heard.ok_or("the listener stopped before reporting a request")?;
     let request = exchanged?;
@@ -2137,7 +2254,7 @@ mod tests {
   #[test]
   fn a_question_is_asked_on_the_socket_the_way_hyprctl_writes_it() -> Result<(), Failure> {
     let (answer, asked) = fake_socket(br#"{"id": 2, "name": "2", "windows": 1}"#, |at| {
-      ask_at(at, ActiveWorkspace)
+      LocalCompositor::run(ask_at(at, ActiveWorkspace))
     })?;
 
     assert_eq!(asked, "j/activeworkspace");
@@ -2154,7 +2271,12 @@ mod tests {
     let kept = std::cell::Cell::new(String::new());
     let (answer, asked) =
       fake_socket(br#"[{"name":"eDP-1","width":1920,"height":1200}]"#, |at| {
-        ask_recorded_at(at, Monitors, |said| kept.set(said.to_owned()))
+        ask_recorded_at(
+          at,
+          Monitors,
+          |said| kept.set(said.to_owned()),
+          &mut LocalCompositor::default(),
+        )
       })?;
     let monitors = answer?;
     let replayed = read(Monitors, &kept.into_inner())?;
@@ -2169,7 +2291,12 @@ mod tests {
   fn a_refused_monitor_read_leaves_the_cache_alone() -> Result<(), Failure> {
     let kept = std::cell::Cell::new(String::from(r#"[{"name":"eDP-1"}]"#));
     let (answer, _asked) = fake_socket(br#"{"error":"unavailable"}"#, |at| {
-      ask_recorded_at(at, Monitors, |said| kept.set(said.to_owned()))
+      ask_recorded_at(
+        at,
+        Monitors,
+        |said| kept.set(said.to_owned()),
+        &mut LocalCompositor::default(),
+      )
     })?;
 
     assert!(matches!(
@@ -2187,7 +2314,7 @@ mod tests {
     let (answer, _asked) = fake_socket(
       b"[{\"address\":\"0x1\",\"title\":\"Inbox \xe2\x80\x94 Mail\"},\
               {\"address\":\"0x2\",\"title\":\"tradu\xe7\xe3ocoletiva.docx\"}]",
-      |at| ask_at(at, Clients),
+      |at| LocalCompositor::run(ask_at(at, Clients)),
     )?;
     let windows = answer?;
     let titles: Vec<String> = windows.into_iter().map(|window| window.title).collect();
@@ -2203,7 +2330,7 @@ mod tests {
             b"[\n\t{\n\t\t\"address\": \"0x1\",\n\t\t\"title\": \"Inbox \xe2\x80\x94 Mail\"\n\t},\
               \n\t{\n\t\t\"address\": \"0x2\",\n\t\t\"title\": \"\x84Fu\xdf\x93\"\n\t},\
               \n\t{\n\t\t\"address\": \"0x3\",\n\t\t\"title\": \"Caf\xe9 \\\"Le Bon\\\"\"\n\t}\n]",
-          |at| ask_at(at, Clients),
+          |at| LocalCompositor::run(ask_at(at, Clients)),
         )?;
     let windows = answer?;
     let titles: Vec<String> = windows.into_iter().map(|window| window.title).collect();
@@ -2253,14 +2380,15 @@ mod tests {
   #[test]
   fn a_dispatch_is_told_on_the_socket_and_a_refusal_is_a_failure() -> Result<(), Failure> {
     let Ok(line) = Request::Dispatch.line(CLOSE_WINDOW);
-    let (Ok(taken), asked) = fake_socket(b"ok", |at| dispatch_at(at, &line))?;
+    let (Ok(taken), asked) =
+      fake_socket(b"ok", |at| LocalCompositor::run(dispatch_at(at, &line)))?;
 
     assert_eq!(asked, "/dispatch hl.dsp.window.close()");
     assert_eq!(taken, DispatchResult::Success);
 
     let (Ok(refused), _asked) =
       fake_socket(b"error: keyword can't work with non-legacy parsers", |at| {
-        dispatch_at(at, "/keyword general:gaps_in 0")
+        LocalCompositor::run(dispatch_at(at, "/keyword general:gaps_in 0"))
       })?;
 
     assert!(matches!(refused, DispatchResult::Failure(_)), "{refused:?}");
@@ -2270,9 +2398,11 @@ mod tests {
 
   #[test]
   fn nobody_listening_is_a_failure_rather_than_an_answer() -> Result<(), Failure> {
-    let folder = console_core_temporary_directories::fresh("compositor-nobody")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("compositor-nobody"),
+    )?;
     let at = folder.join("compositor-nobody.sock");
-    let asked = ask_at(&at, Layers);
+    let asked = LocalCompositor::run(ask_at(&at, Layers));
 
     assert!(
       matches!(

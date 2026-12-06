@@ -1,3 +1,5 @@
+#![cfg(feature = "embed-cmaps")]
+
 use console_core_character_maps::{BfString, CMap, CMapName, load_embedded};
 use console_core_never::Never;
 use std::fmt;

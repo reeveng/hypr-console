@@ -5,6 +5,7 @@ use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
 use std::sync::Arc;
 
+use console_core_never::Never;
 use console_core_synchronization::nonpoison::Mutex;
 
 enum State<T> {
@@ -65,13 +66,17 @@ impl<T> Completer<T> {
     )
   )]
   pub fn complete(self, value: T) {
+    let Ok(()) = self.finish(State::Ready(value));
+  }
+
+  fn finish(&self, outcome: State<T>) -> Result<(), Never> {
     let waiter = {
       let mut state = self.0.lock();
 
       match &mut *state {
         State::Pending(waker) => {
           let waiting = waker.take();
-          *state = State::Ready(value);
+          *state = outcome;
           waiting
         }
         State::Ready(_) | State::Closed => None,
@@ -82,28 +87,14 @@ impl<T> Completer<T> {
       Some(waker) => waker.wake(),
       None => {}
     }
+
+    Ok(())
   }
 }
 
 impl<T> Drop for Completer<T> {
   fn drop(&mut self) {
-    let waiter = {
-      let mut state = self.0.lock();
-
-      match &mut *state {
-        State::Pending(waker) => {
-          let waiting = waker.take();
-          *state = State::Closed;
-          waiting
-        }
-        State::Ready(_) | State::Closed => None,
-      }
-    };
-
-    match waiter {
-      Some(waker) => waker.wake(),
-      None => {}
-    }
+    let Ok(()) = self.finish(State::Closed);
   }
 }
 

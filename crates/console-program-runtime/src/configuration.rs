@@ -57,19 +57,25 @@ pub enum Reply<const N: usize> {
   Replaced(Result<(), Error>),
 }
 
-pub fn run<M, F, const N: usize>(
-  input: &M::Input,
-  file: &mut F,
+#[must_use]
+pub fn run<MachineDriver, ConfigurationFile, const LENGTH: usize>(
+  input: &MachineDriver::Input,
   limit: u32,
-) -> Result<M::State, SingleTransition<M::State, Effect<N>>>
+) -> impl crate::Effect<
+  MachineDriver::State,
+  SingleTransition<MachineDriver::State, Effect<LENGTH>>,
+  ConfigurationFile,
+>
 where
-  M: SingleEffectMachine<Effect = Effect<N>, Request = Reply<N>>,
-  F: File,
+  MachineDriver: SingleEffectMachine<Effect = Effect<LENGTH>, Request = Reply<LENGTH>>,
+  ConfigurationFile: File,
 {
-  let Ok(first) = M::initialize(input, None);
+  move |file: &mut ConfigurationFile| {
+    let Ok(first) = MachineDriver::initialize(input, None);
 
-  M::run_effects(first, limit, file, |record, effect| match effect {
-    Effect::Read => Reply::Read(record.read()),
-    Effect::Replace(bytes) => Reply::Replaced(record.replace(&bytes)),
-  })
+    MachineDriver::run_effects(first, limit, file, |record, effect| match effect {
+      Effect::Read => Reply::Read(record.read()),
+      Effect::Replace(bytes) => Reply::Replaced(record.replace(&bytes)),
+    })
+  }
 }

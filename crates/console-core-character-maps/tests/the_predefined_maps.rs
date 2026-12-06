@@ -1,3 +1,5 @@
+#![cfg(feature = "embed-cmaps")]
+
 use console_core_character_maps::{
   BfString, CMap, CMapName, CharacterCollection, CidFamily, WritingMode, load_embedded,
 };
@@ -37,6 +39,7 @@ fn collection(family: CidFamily, supplement: i32) -> Result<Option<CharacterColl
   Ok(Some(CharacterCollection { family, supplement }))
 }
 
+#[cfg(test)]
 fn cids(cmap: &CMap, codes: &[(u32, u8, u32)]) -> Result<(), Never> {
   for (code, width, expected) in codes {
     assert_eq!(
@@ -49,6 +52,7 @@ fn cids(cmap: &CMap, codes: &[(u32, u8, u32)]) -> Result<(), Never> {
   Ok(())
 }
 
+#[cfg(test)]
 fn characters(cmap: &CMap, codes: &[(u32, char)]) -> Result<(), Never> {
   for (code, expected) in codes {
     assert_eq!(
@@ -61,6 +65,7 @@ fn characters(cmap: &CMap, codes: &[(u32, char)]) -> Result<(), Never> {
   Ok(())
 }
 
+#[cfg(test)]
 fn text(cmap: &CMap, code: u32, expected: &str) -> Result<(), Never> {
   assert_eq!(
     cmap.lookup_bf_string(code),

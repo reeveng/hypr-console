@@ -135,6 +135,21 @@ struct cached_pipeline {
     VkPipeline pipeline;
 };
 
+struct arena {
+    VkBuffer buffer;
+    VkDeviceMemory memory;
+    void *mapped;
+    VkDeviceSize capacity;
+    int prefer_cached;
+};
+
+static void close_arena(VkDevice device, struct arena *arena) {
+    if (arena->mapped) vkUnmapMemory(device, arena->memory);
+    if (arena->buffer) vkDestroyBuffer(device, arena->buffer, NULL);
+    if (arena->memory) vkFreeMemory(device, arena->memory, NULL);
+    *arena = (struct arena){0};
+}
+
 struct gpu {
     VkDevice device;
     struct adapter adapter;
@@ -150,12 +165,16 @@ struct gpu {
     struct cached_pipeline shaders[CACHED_PIPELINES];
     uint32_t next_shader;
     int in_flight;
+    int export_enabled;
+    struct arena arena;
+    VkDeviceSize arena_bound_bytes;
 };
 
 struct session {
     VkInstance instance;
     struct gpu gpu;
-    int export;
+    int external_memory;
+    int reuse_arena;
 };
 
 static void close_gpu(struct gpu *gpu) {
@@ -169,35 +188,69 @@ static void close_gpu(struct gpu *gpu) {
     vkDestroyPipelineLayout(gpu->device, gpu->layout, NULL);
     vkDestroyDescriptorPool(gpu->device, gpu->descriptors, NULL);
     vkDestroyDescriptorSetLayout(gpu->device, gpu->set_layout, NULL);
+    close_arena(gpu->device, &gpu->arena);
     vkDestroyDevice(gpu->device, NULL);
     *gpu = (struct gpu){0};
+}
+
+static const char *const export_extensions[] = {
+    VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
+    VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME,
+};
+
+static int supports_export(VkPhysicalDevice device) {
+    uint32_t count = 0;
+    if (vkEnumerateDeviceExtensionProperties(device, NULL, &count, NULL) != VK_SUCCESS || !count)
+        return 0;
+    VkExtensionProperties *available = calloc(count, sizeof(*available));
+    if (!available) return 0;
+    const VkResult result = vkEnumerateDeviceExtensionProperties(device, NULL, &count, available);
+    int supported = result == VK_SUCCESS;
+    for (size_t i = 0; supported && i < sizeof(export_extensions) / sizeof(export_extensions[0]); ++i) {
+        supported = 0;
+        for (uint32_t j = 0; j < count; ++j) {
+            if (strcmp(available[j].extensionName, export_extensions[i]) == 0) {
+                supported = 1;
+                break;
+            }
+        }
+    }
+    free(available);
+    return supported;
 }
 
 static VkResult use_adapter(struct session *live, VkDeviceSize bytes,
                             const uint32_t groups[3], int export, const char **operation) {
     VkResult result = VK_SUCCESS;
-    if (live->instance && live->export != export) {
-        close_gpu(&live->gpu);
-        vkDestroyInstance(live->instance, NULL);
-        live->instance = VK_NULL_HANDLE;
-    }
     if (!live->instance) {
-        const VkApplicationInfo app = {
+        VkApplicationInfo app = {
             .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
             .pApplicationName = "Console compute",
-            .apiVersion = export ? VK_API_VERSION_1_1 : VK_API_VERSION_1_0,
+            .apiVersion = VK_API_VERSION_1_1,
         };
         const VkInstanceCreateInfo info = {
             .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app,
         };
-        VK_TRY(vkCreateInstance(&info, NULL, &live->instance));
-        live->export = export;
+        result = vkCreateInstance(&info, NULL, &live->instance);
+        if (result == VK_ERROR_INCOMPATIBLE_DRIVER) {
+            app.apiVersion = VK_API_VERSION_1_0;
+            VK_TRY(vkCreateInstance(&info, NULL, &live->instance));
+        } else if (result != VK_SUCCESS) {
+            *operation = "vkCreateInstance";
+            return result;
+        }
+        live->external_memory = app.apiVersion >= VK_API_VERSION_1_1;
     }
     struct adapter adapter = {0};
     VK_TRY(find_adapter(live->instance, bytes, groups, &adapter));
     struct gpu *gpu = &live->gpu;
-    if (gpu->adapter.device == adapter.device && gpu->adapter.family == adapter.family)
+    if (gpu->adapter.device == adapter.device && gpu->adapter.family == adapter.family) {
+        if (export && !gpu->export_enabled) {
+            *operation = "DMA-BUF export extensions";
+            return VK_ERROR_EXTENSION_NOT_PRESENT;
+        }
         return VK_SUCCESS;
+    }
 
     close_gpu(gpu);
     gpu->adapter = adapter;
@@ -210,16 +263,18 @@ static VkResult use_adapter(struct session *live, VkDeviceSize bytes,
     VkPhysicalDeviceFeatures available;
     vkGetPhysicalDeviceFeatures(gpu->adapter.device, &available);
     const VkPhysicalDeviceFeatures features = {.robustBufferAccess = available.robustBufferAccess};
-    const char *extensions[] = {
-        VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
-        VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME,
-    };
+    gpu->export_enabled = live->external_memory && gpu->properties.apiVersion >= VK_API_VERSION_1_1 &&
+                          supports_export(adapter.device);
+    if (export && !gpu->export_enabled) {
+        *operation = "DMA-BUF export extensions";
+        return VK_ERROR_EXTENSION_NOT_PRESENT;
+    }
     const VkDeviceCreateInfo device_info = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
         .queueCreateInfoCount = 1, .pQueueCreateInfos = &queue_info,
         .pEnabledFeatures = &features,
-        .enabledExtensionCount = export ? sizeof(extensions) / sizeof(extensions[0]) : 0,
-        .ppEnabledExtensionNames = extensions,
+        .enabledExtensionCount = gpu->export_enabled ? sizeof(export_extensions) / sizeof(export_extensions[0]) : 0,
+        .ppEnabledExtensionNames = export_extensions,
     };
     VK_TRY(vkCreateDevice(gpu->adapter.device, &device_info, NULL, &gpu->device));
     VkDevice device = gpu->device;
@@ -410,13 +465,50 @@ static int send_frame(int fd) {
     return sendmsg(STDOUT_FILENO, &message, MSG_NOSIGNAL) == sizeof(tag);
 }
 
-static VkResult dispatch(struct session *live, struct batch *batch, uint32_t *words, int *fd,
+static VkResult prepare_arena(struct gpu *gpu, struct arena *arena, VkDeviceSize bytes,
+                              int prefer_cached, int export, const char **operation) {
+    if (arena->mapped && arena->capacity >= bytes && arena->prefer_cached == prefer_cached)
+        return VK_SUCCESS;
+
+    VkDevice device = gpu->device;
+    VkResult result;
+    if (arena == &gpu->arena) gpu->arena_bound_bytes = 0;
+    close_arena(device, arena);
+    const VkBufferCreateInfo buffer_info = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = bytes,
+        .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | (export ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+    };
+    VK_TRY(vkCreateBuffer(device, &buffer_info, NULL, &arena->buffer));
+    VkMemoryRequirements requirements;
+    vkGetBufferMemoryRequirements(device, arena->buffer, &requirements);
+    uint32_t memory_type = 0;
+    VK_TRY(visible_memory(gpu->adapter.device, requirements.memoryTypeBits, prefer_cached, &memory_type));
+    const VkMemoryAllocateInfo allocation = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .allocationSize = requirements.size, .memoryTypeIndex = memory_type,
+    };
+    VK_TRY(vkAllocateMemory(device, &allocation, NULL, &arena->memory));
+    VK_TRY(vkBindBufferMemory(device, arena->buffer, arena->memory, 0));
+    VK_TRY(vkMapMemory(device, arena->memory, 0, VK_WHOLE_SIZE, 0, &arena->mapped));
+    arena->capacity = bytes;
+    arena->prefer_cached = prefer_cached;
+    return VK_SUCCESS;
+
+cleanup:
+    close_arena(device, arena);
+    return result;
+}
+
+static int read_words(uint32_t *words, size_t count);
+static int write_words(uint32_t *words, size_t count);
+
+static VkResult dispatch(struct session *live, struct batch *batch, int stream,
                          const char **operation) {
-    VkBuffer buffer = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
+    struct arena temporary = {0};
     VkBuffer shared = VK_NULL_HANDLE;
     VkDeviceMemory sharing = VK_NULL_HANDLE;
-    void *mapped = NULL;
+    int fd = -1;
     VkPipeline pipelines[MAX_SHADERS];
     VkResult result;
 
@@ -431,6 +523,7 @@ static VkResult dispatch(struct session *live, struct batch *batch, uint32_t *wo
     if (result != VK_SUCCESS) return result;
     struct gpu *gpu = &live->gpu;
     VkDevice device = gpu->device;
+    struct arena *arena = live->reuse_arena && !batch->export ? &gpu->arena : &temporary;
     VkCommandBuffer command = gpu->command;
 
     VK_TRY(vkResetCommandPool(device, gpu->commands, 0));
@@ -441,34 +534,25 @@ static VkResult dispatch(struct session *live, struct batch *batch, uint32_t *wo
         if (result != VK_SUCCESS) goto cleanup;
     }
 
-    const VkBufferCreateInfo buffer_info = {
-        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = bytes,
-        .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | (batch->export ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
-        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-    };
-    VK_TRY(vkCreateBuffer(device, &buffer_info, NULL, &buffer));
-    VkMemoryRequirements requirements;
-    vkGetBufferMemoryRequirements(device, buffer, &requirements);
-    uint32_t memory_type = 0;
     /* Readback-heavy jobs on integrated GPUs benefit from cacheable CPU loads. */
     const int prefer_cached = !batch->export &&
                               gpu->properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU &&
                               (batch->result_words > batch->input_words ||
                                (batch->result_words == batch->input_words &&
                                 batch->result_words >= CACHED_READBACK_WORDS));
-    VK_TRY(visible_memory(gpu->adapter.device, requirements.memoryTypeBits, prefer_cached, &memory_type));
-    const VkMemoryAllocateInfo allocation = {
-        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-        .allocationSize = requirements.size, .memoryTypeIndex = memory_type,
-    };
-    VK_TRY(vkAllocateMemory(device, &allocation, NULL, &memory));
-    VK_TRY(vkBindBufferMemory(device, buffer, memory, 0));
-    VK_TRY(vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &mapped));
+    result = prepare_arena(gpu, arena, bytes, prefer_cached, batch->export, operation);
+    if (result != VK_SUCCESS) goto cleanup;
+    VkBuffer buffer = arena->buffer;
+    void *mapped = arena->mapped;
     const size_t input_bytes = batch->input_words * sizeof(uint32_t);
-    memcpy(mapped, words, input_bytes);
+    if (!read_words(mapped, batch->input_words) || (!stream && fgetc(stdin) != EOF) || ferror(stdin)) {
+        *operation = "Input does not match the compute plan";
+        result = VK_ERROR_INITIALIZATION_FAILED;
+        goto cleanup;
+    }
     memset((unsigned char *)mapped + input_bytes, 0, (size_t)bytes - input_bytes);
     const VkMappedMemoryRange mapping = {
-        .sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, .memory = memory, .size = VK_WHOLE_SIZE,
+        .sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, .memory = arena->memory, .size = VK_WHOLE_SIZE,
     };
     VK_TRY(vkFlushMappedMemoryRanges(device, 1, &mapping));
 
@@ -483,7 +567,10 @@ static VkResult dispatch(struct session *live, struct batch *batch, uint32_t *wo
         .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         .pBufferInfo = &descriptor,
     };
-    vkUpdateDescriptorSets(device, 1, &write, 0, NULL);
+    if (arena != &gpu->arena || gpu->arena_bound_bytes != bytes) {
+        vkUpdateDescriptorSets(device, 1, &write, 0, NULL);
+        gpu->arena_bound_bytes = arena == &gpu->arena ? bytes : 0;
+    }
 
     const VkCommandBufferBeginInfo begin = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -529,18 +616,25 @@ static VkResult dispatch(struct session *live, struct batch *batch, uint32_t *wo
         *operation = "vkWaitForFences";
         goto cleanup;
     }
+    int wrote;
     if (batch->export) {
-        VK_TRY(export_fd(device, sharing, fd));
+        VK_TRY(export_fd(device, sharing, &fd));
+        wrote = send_frame(fd);
     } else {
         VK_TRY(vkInvalidateMappedMemoryRanges(device, 1, &mapping));
-        memcpy(words, (const uint32_t *)mapped + batch->result_at, output_bytes);
+        uint32_t count = batch->result_words;
+        wrote = (!stream || write_words(&count, 1)) &&
+                write_words((uint32_t *)mapped + batch->result_at, count);
+    }
+    if (!wrote) {
+        *operation = "Could not write compute output";
+        result = VK_ERROR_INITIALIZATION_FAILED;
     }
 
 cleanup:
+    if (fd >= 0) close(fd);
     if (!gpu->in_flight) {
-        if (mapped) vkUnmapMemory(device, memory);
-        vkDestroyBuffer(device, buffer, NULL);
-        vkFreeMemory(device, memory, NULL);
+        close_arena(device, &temporary);
         vkDestroyBuffer(device, shared, NULL);
         vkFreeMemory(device, sharing, NULL);
     }
@@ -582,9 +676,11 @@ done:
 
 static int read_words(uint32_t *words, size_t count) {
     if (fread(words, sizeof(*words), count, stdin) != count) return 0;
+    #if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
     for (size_t i = 0; i < count; ++i) {
         words[i] = little_endian((const unsigned char *)&words[i]);
     }
+    #endif
     return 1;
 }
 
@@ -613,11 +709,13 @@ static int read_plan(struct batch *batch) {
 }
 
 static int write_words(uint32_t *words, size_t count) {
+    #if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
     for (size_t i = 0; i < count; ++i) {
         const uint32_t word = words[i];
         unsigned char *byte = (unsigned char *)&words[i];
         for (size_t j = 0; j < sizeof(word); ++j) byte[j] = (unsigned char)(word >> (j * 8));
     }
+    #endif
     return fwrite(words, sizeof(*words), count, stdout) == count && fflush(stdout) == 0;
 }
 
@@ -650,23 +748,9 @@ static void report_fault(const char *fault, int stream) {
 
 static int run_batch(struct session *live, struct batch *batch,
                      const char *paths[MAX_SHADERS], int stream) {
-    uint32_t *words = NULL;
-    int fd = -1;
     char fault[MAX_FAULT_BYTES] = {0};
     if (!read_plan(batch) || (batch->export && !stream)) {
         snprintf(fault, sizeof(fault), "Invalid compute plan");
-        goto done;
-    }
-
-    const uint32_t host_words = batch->export || batch->input_words > batch->result_words
-        ? batch->input_words : batch->result_words;
-    words = malloc((host_words ? host_words : 1) * sizeof(*words));
-    if (!words) {
-        snprintf(fault, sizeof(fault), "Could not allocate compute input/output");
-        goto done;
-    }
-    if (!read_words(words, batch->input_words) || (!stream && fgetc(stdin) != EOF) || ferror(stdin)) {
-        snprintf(fault, sizeof(fault), "Input does not match the compute plan");
         goto done;
     }
 
@@ -680,22 +764,14 @@ static int run_batch(struct session *live, struct batch *batch,
     }
 
     const char *operation = NULL;
-    const VkResult result = dispatch(live, batch, words, &fd, &operation);
+    const VkResult result = dispatch(live, batch, stream, &operation);
     if (result != VK_SUCCESS) {
         snprintf(fault, sizeof(fault), "%s failed with Vulkan result %d", operation, result);
         goto done;
     }
-    uint32_t count = batch->result_words;
     if (!stream) fprintf(stderr, "Vulkan adapter %s\n", live->gpu.properties.deviceName);
-    const int wrote = batch->export ? send_frame(fd) :
-        ((!stream || write_words(&count, 1)) && write_words(words, batch->result_words));
-    if (!wrote) {
-        snprintf(fault, sizeof(fault), "Could not write compute output");
-    }
 
 done:
-    if (fd >= 0) close(fd);
-    free(words);
     for (uint32_t i = 0; i < batch->shader_count; ++i) free(batch->shaders[i].words);
     if (!fault[0]) return 1;
     report_fault(fault, stream);
@@ -722,6 +798,8 @@ int main(int argc, char **argv) {
     struct session live = {0};
     int success;
     if (argc == 2 && strcmp(argv[1], "--stream") == 0) {
+        const char *reuse = getenv("CONSOLE_VULKAN_REUSE_ARENA");
+        live.reuse_arena = reuse && strcmp(reuse, "1") == 0;
         success = run_stream(&live);
     } else if (argc >= 2 && argc - 1 <= MAX_SHADERS) {
         struct batch batch = {.shader_count = (uint32_t)(argc - 1)};

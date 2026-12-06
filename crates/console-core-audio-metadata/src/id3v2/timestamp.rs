@@ -59,9 +59,9 @@ enum Layout {
 
 impl From<bool> for Layout {
   fn from(separated: bool) -> Self {
-    match bool::then_some(separated, ()) {
-      Some(()) => Self::Delimited,
-      None => Self::Compact,
+    match separated {
+      true => Self::Delimited,
+      false => Self::Compact,
     }
   }
 }

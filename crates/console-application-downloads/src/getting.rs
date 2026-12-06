@@ -29,6 +29,7 @@ use console_core_external_programs::Program;
 use console_core_file_names::Stored;
 use console_core_never::Never;
 use console_core_places::Folder;
+use console_core_places::LocalPlaces;
 use console_repository::RelativePath;
 
 use crate::store::Kind;
@@ -46,8 +47,8 @@ pub const NAMED: &str = "%(title)s [%(id)s].%(ext)s";
 pub const LONGEST_TITLE: u32 = 120;
 
 pub fn into(kind: Kind) -> Result<PathBuf, Never> {
-  let films = Folder::Videos.user()?;
-  let home = console_core_places::home()?;
+  let films = LocalPlaces::run(Folder::Videos.user())?;
+  let home = LocalPlaces::run(console_core_places::home())?;
 
   Ok(match kind {
     Kind::Sound => console_music_service::library::folder()?,
@@ -208,9 +209,9 @@ pub fn file_name(title: &str) -> Result<String, Never> {
     .trim_end();
 
   Ok(
-    match ::core::primitive::bool::then_some(plain_2.is_empty(), ()) {
-      ::core::option::Option::Some(()) => "Book".to_string(),
-      ::core::option::Option::None => plain_2.to_string(),
+    match plain_2.len() {
+      0 => "Book".to_string(),
+      1.. => plain_2.to_string(),
     },
   )
 }
@@ -342,7 +343,9 @@ pub fn copies(
 }
 
 pub fn holds(folder: &Path, id: &str) -> Result<Have, Never> {
-  let reading = match std::fs::read_dir(folder) {
+  let reading = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(folder),
+  ) {
     Ok(reading) => reading,
     Err(_unreadable) => return Ok(Have::Not),
   };

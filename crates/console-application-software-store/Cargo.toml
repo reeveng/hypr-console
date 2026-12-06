@@ -10,7 +10,10 @@ name = "console-application-software-store"
 path = "src/main.rs"
 
 [dependencies]
+console-concurrency.workspace = true
+console-core-time.workspace = true
 console-notifications.workspace = true
+console-core-atomic-writes.workspace = true
 console-core-color.workspace = true
 console-core-external-programs.workspace = true
 console-core-geometry.workspace = true
@@ -19,16 +22,16 @@ console-core-logging = { workspace = true, features = ["std"] }
 console-core-number-conversion.workspace = true
 console-core-places.workspace = true
 console-core-state-machine.workspace = true
-console-gio.workspace = true
+console-applications.workspace = true
+console-operating-system-linux.workspace = true
 console-input-text.workspace = true
 console-package-manager = { workspace = true, features = ["catalogue"] }
 console-panel-user-interface.workspace = true
 console-program-lifetime.workspace = true
+console-waiting.workspace = true
 
 [dev-dependencies]
 console-core-portable-network-graphics-files.workspace = true
-console-core-atomic-writes.workspace = true
-console-waiting.workspace = true
 
 [lints]
 workspace = true

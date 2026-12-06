@@ -46,6 +46,25 @@ fn taken(locked: Mutex<u8>) -> Option<u8> {
     locked.try_lock().ok().map(|held| *held)
 }
 
+#[allow(dead_code)]
+fn waiting(
+    reader: &mut impl std::io::BufRead,
+    child: &mut std::process::Child,
+    command: &mut std::process::Command,
+) -> std::io::Result<()> {
+    let mut buffer = String::new();
+    let mut capped = reader.take(4096);
+    //~v WARN EXPLICIT057_NO_UNBOUNDED_WAIT
+    let _ = std::io::BufRead::read_line(&mut capped, &mut buffer)?;
+    //~v WARN EXPLICIT057_NO_UNBOUNDED_WAIT
+    let _ = child.wait()?;
+    //~v WARN EXPLICIT057_NO_UNBOUNDED_WAIT
+    let _ = command.status()?;
+    let _ = child.try_wait()?;
+
+    Ok(())
+}
+
 fn main() {
     let (_, events) = std::sync::mpsc::channel();
     let _ = told(events);

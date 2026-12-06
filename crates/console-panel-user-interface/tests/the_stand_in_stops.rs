@@ -1,10 +1,9 @@
 //! A panel that asked a host to draw it, and ended up drawing itself, still
 //! stops when it is asked to.
 //!
-//! Asking the host installs a handler on the stop signals that writes `close`
-//! down the socket, because while the host draws, being asked to stop means
-//! telling the host. A host that hangs up before drawing leaves the panel to
-//! draw itself, and the handler used to stay: a SIGTERM from the next picker
+//! Asking the host installs a stop handler that wakes the socket reader so it
+//! can send `close` while the host draws. A host that hangs up before drawing
+//! leaves the panel to draw itself, and the handler used to stay. A SIGTERM from the next picker
 //! then wrote to a socket already dropped and the panel carried on, holding the
 //! screen shut against the picker waiting for it.
 //!
@@ -21,8 +20,8 @@
 //! ignored ones.
 
 use std::fmt;
-use std::io::{self, BufRead, BufReader};
-use std::os::unix::net::UnixListener;
+use std::io::{self, BufReader};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Command, ExitCode, ExitStatus};
@@ -135,14 +134,18 @@ fn main() -> ExitCode {
 }
 
 fn asks_a_child() -> Result<Verdict, Unrun> {
-  let folder =
-    console_core_temporary_directories::fresh("panel-stand-in-stops").map_err(Unrun::Folder)?;
+  let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh("panel-stand-in-stops"),
+  )
+  .map_err(Unrun::Folder)?;
   let me = std::env::current_exe().map_err(Unrun::Myself)?;
 
-  let done = Command::new(me)
-    .arg(CHILD)
-    .arg(folder.join("host"))
-    .status()
+  let done = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    Command::new(me)
+      .arg(CHILD)
+      .arg(folder.join("host")),
+  )
     .map_err(Unrun::Child)?;
 
   verdict(done)
@@ -162,8 +165,7 @@ fn stands_in_and_is_stopped(at: &Path) -> Result<Verdict, Unrun> {
   let hanging_up = std::thread::spawn(move || {
     let report = match listening.accept() {
       Ok((asking, _from)) => {
-        let mut line = String::new();
-        let received = BufReader::new(&asking).read_line(&mut line).map(|_| ());
+        let received = handoff_request(&asking);
         drop(asking);
 
         received.map_err(Unrun::Socket)
@@ -172,7 +174,7 @@ fn stands_in_and_is_stopped(at: &Path) -> Result<Verdict, Unrun> {
     };
     let _child_may_have_already_reported_failure = reported.try_send(report);
   });
-  let drawn = handoff::stood_in_at(at, "launcher", &[]);
+  let drawn = handoff::LocalHandoff::run(handoff::stood_in_at(at, "launcher", &[]));
   let read = done
     .recv_timeout(std::time::Duration::from_secs(5))
     .map_err(|_overdue| Unrun::HungUp)?;
@@ -198,4 +200,16 @@ fn stands_in_and_is_stopped(at: &Path) -> Result<Verdict, Unrun> {
     rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::TERM);
 
   Ok(Verdict::Survived)
+}
+
+fn handoff_request(asking: &UnixStream) -> io::Result<()> {
+  asking.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
+  let mut input = BufReader::new(asking);
+  let Ok(mut line) = console_core_bounded_reads::Line::new(
+    handoff::REQUEST_BYTES,
+    console_core_bounded_reads::LineEnding::Required,
+  );
+  let _request = console_core_bounded_reads::Effect::run(line.read(), &mut input)?;
+
+  Ok(())
 }

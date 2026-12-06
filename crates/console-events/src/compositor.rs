@@ -1,5 +1,6 @@
 //! Scoped compositor subscriptions backed by a nonblocking Unix socket.
 
+use console_operating_system_linux::unix_stream::LocalSocket;
 use std::fmt;
 use std::future::ready;
 use std::io;
@@ -108,13 +109,6 @@ where
   )
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the recipe defers opening the socket and reports the typed outcome when driven"
-  )
-)]
 fn connection<E>(
   at: impl Fn() -> Result<PathBuf, E> + Send + Sync + 'static,
 ) -> Effect<UnixStream, Fault>
@@ -124,7 +118,14 @@ where
   Effect::from_async(move |_| {
     let opened = at()
       .map_err(|why| Fault::Locating(io::Error::other(why)))
-      .and_then(|path| connect_nonblocking(&path).map_err(|fault| Fault::Opening(path, fault)));
+      .and_then(|path| {
+        let connected = console_operating_system_linux::Effect::run(
+          connect_nonblocking(&path),
+          &mut LocalSocket,
+        );
+
+        connected.map_err(|fault| Fault::Opening(path, fault))
+      });
     ready(opened)
   })
 }
@@ -175,13 +176,6 @@ fn start_with(
   Ok(worker)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the created recipe owns the connection and reports its typed exit when driven"
-  )
-)]
 #[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
   expect(

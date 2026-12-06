@@ -1,6 +1,6 @@
 //! An invocation identifies a fork during one execution, including when its job key is reused.
 
-use std::collections::{BTreeMap, btree_map::Entry};
+use alloc::collections::{BTreeMap, btree_map::Entry};
 
 use console_core_never::Never;
 use console_program_contract::Task;
@@ -19,9 +19,9 @@ pub enum ReplyStatus {
 
 impl From<bool> for ReplyStatus {
   fn from(accepted: bool) -> Self {
-    match bool::then_some(accepted, ()) {
-      Some(()) => Self::Accepted,
-      None => Self::Stale,
+    match accepted {
+      true => Self::Accepted,
+      false => Self::Stale,
     }
   }
 }

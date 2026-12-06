@@ -40,6 +40,7 @@ use crate::sources::{self, Worker};
 use console_bluetooth_client::objects::OBJECT_MANAGER;
 use console_bluetooth_client::{SERVICE, adapter, device};
 use console_bus::connection::{BUS, Bus, ConnectionError};
+use console_bus::connection::{Effect, LocalBus};
 use console_bus::messages::{Message, Value};
 use console_bus::properties;
 use console_core_effect::LiveClock;
@@ -158,17 +159,21 @@ fn line(message: &Message) -> Result<String, Never> {
 }
 
 fn listening(stop: &OwnedFd) -> Result<Bus, ConnectionError> {
-  let mut bus = Bus::system_until(stop)?;
+  let mut bus = Bus::system_until(stop).run(&mut LocalBus)?;
   let Ok(rules) = rules();
 
   for rule in rules {
-    bus.subscribe(&rule)?;
+    Bus::subscribe(&rule).run(&mut bus)?;
   }
 
   Ok(bus)
 }
 
-pub(crate) fn hold(clock: LiveClock, say: Publisher) -> io::Result<Worker> {
+#[must_use]
+pub(crate) fn hold<Dependency: console_operating_system_linux::latch::Wakeups>(
+  clock: LiveClock,
+  say: Publisher,
+) -> impl console_operating_system_linux::Effect<Worker, io::Error, Dependency> {
   sources::bus(clock, EventGroup::Bluetooth, say, listening, |message| {
     let Ok(asking) = worth(message);
 

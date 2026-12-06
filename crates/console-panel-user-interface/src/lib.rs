@@ -13,42 +13,87 @@
 //! under any of it, and what a panel drew is written down from the same
 //! placement rather than read back out of a widget tree.
 
+#![cfg_attr(not(any(feature = "desktop", test)), no_std)]
+#![forbid(unsafe_code)]
+
+pub mod frame {
+  pub use console_panel_user_interface_frame::*;
+}
+
+#[cfg(feature = "desktop")]
 pub mod arrivals;
+#[cfg(feature = "desktop")]
 pub mod asked;
-pub mod before;
+#[cfg(feature = "desktop")]
 pub mod background_job;
+#[cfg(feature = "desktop")]
+mod background_work;
+#[cfg(feature = "desktop")]
+pub mod before;
+#[cfg(feature = "desktop")]
 pub mod card;
+#[cfg(feature = "desktop")]
 pub mod picker;
 
+#[cfg(feature = "desktop")]
 pub mod door {
   pub use console_onscreen::*;
 }
 
+#[cfg(feature = "desktop")]
 pub mod completion;
+#[cfg(feature = "desktop")]
 pub mod description;
+#[cfg(feature = "desktop")]
 pub mod fitting;
+#[cfg(feature = "desktop")]
+mod frame_target;
+#[cfg(feature = "desktop")]
 pub mod frames;
+#[cfg(feature = "desktop")]
 pub mod handoff;
+#[cfg(feature = "desktop")]
 pub mod left_open;
+#[cfg(feature = "desktop")]
 pub mod notes;
+#[cfg(feature = "desktop")]
 pub mod opening;
+#[cfg(feature = "desktop")]
 pub mod page;
+#[cfg(feature = "desktop")]
 pub mod pictures;
+#[cfg(feature = "desktop")]
 mod row_window;
+#[cfg(feature = "desktop")]
 pub mod running;
+#[cfg(feature = "desktop")]
 pub mod scrolling;
+#[cfg(feature = "desktop")]
 pub mod shape;
+#[cfg(feature = "desktop")]
 pub mod storefront;
+#[cfg(feature = "desktop")]
 pub mod surface;
+#[cfg(feature = "desktop")]
 pub mod tab;
+#[cfg(feature = "desktop")]
 pub mod tasks;
+#[cfg(feature = "desktop")]
 pub mod ui;
 
+#[cfg(feature = "desktop")]
 pub use console_panel_user_interface_activity::activity;
+#[cfg(feature = "desktop")]
 pub use console_panel_user_interface_canvas::canvas;
+#[cfg(feature = "desktop")]
 pub use console_panel_user_interface_icons::{icons, marks};
+#[cfg(feature = "desktop")]
 pub use console_panel_user_interface_strip::{keys, strip};
+#[cfg(feature = "desktop")]
 pub use ui::field;
+#[cfg(feature = "desktop")]
 pub mod whose;
+#[cfg(feature = "desktop")]
 pub mod window;
+#[cfg(feature = "desktop")]
 pub mod zoom;

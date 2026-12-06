@@ -1,32 +1,32 @@
 //! One compositor subscription and one capture in flight for workspace clients.
 
+use console_operating_system_linux::unix_stream::LocalSocket;
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::num::NonZeroU16;
 use std::ops::ControlFlow;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use console_actor::{Actor, Booted, Completions, Scope, boot_buffered};
 use console_compositor::socket::{self, Socket};
 use console_compositor::workspace_snapshot::{self, QueryPlan, Snapshot};
-use console_concurrency::Latest;
+use console_concurrency::{LatestValue, WorkerStopped};
 use console_core_effect::{Cause, Clock, Exit, LiveClock, acquire_release};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
 use console_core_reconnect::{Round, Wait, retry_with};
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
+use console_core_time::monotonic_time;
 use console_operating_system_linux::latch;
+use console_waiting::clock::SystemMonotonicClock;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 use crate::ipc::Workspace;
 
 const INPUT_BYTES: u64 = 16 << 10;
-const TRANSITION_TIME: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Ticket {
@@ -34,12 +34,16 @@ struct Ticket {
   operation: u64,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 enum Phase {
+  #[default]
   Offline,
   Opening,
   Listening,
-  Fetching { ticket: Ticket, changed: Changed },
+  Fetching {
+    ticket: Ticket,
+    changed: Changed,
+  },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +52,7 @@ enum Changed {
   No,
 }
 
+#[derive(Default)]
 struct State {
   phase: Phase,
   generation: u64,
@@ -106,12 +111,7 @@ impl Machine for Source {
   type Effect = Effect;
 
   fn initialize(_: &(), _: Option<State>, _: &mut Queue<Effect>) -> Result<State, Never> {
-    Ok(State {
-      phase: Phase::Offline,
-      generation: 0,
-      revision: 0,
-      operation: 0,
-    })
+    Ok(State::default())
   }
 
   fn handle(state: State, request: Request, effects: &mut Queue<Effect>) -> Result<State, Never> {
@@ -210,16 +210,14 @@ pub(crate) struct Published {
 }
 
 struct Work {
-  capture: SyncSender<Capture>,
   captured: Receiver<Captured>,
   ready: OwnedFd,
-  worker: Latest,
+  worker: LatestValue<Capture>,
 }
 
 struct Driver {
-  actor: Actor<Source>,
-  scope: Scope,
-  completions: Completions<(), Effect>,
+  state: State,
+  effects: Queue<Effect>,
   work: Work,
   updates: SyncSender<Published>,
   wake: File,
@@ -231,25 +229,13 @@ impl Subscription {
     wake: File,
   ) -> Result<(Self, crate::sources::Worker), Box<dyn std::error::Error>> {
     let (tell, updates) = sync_channel(4);
-    let stop = latch::pipe()?;
-    let Booted {
-      actor,
-      scope,
-      effects: _initial,
-    } = boot_buffered::<Source>((), NonZeroU16::MIN)?;
-    let Ok(completions) = Completions::new(NonZeroU16::MIN);
-    let work = match Work::start() {
-      Ok(work) => work,
-      Err(fault) => {
-        let Ok(()) = scope.close();
-
-        return Err(Box::new(fault));
-      }
-    };
+    let stop = latch::LocalWakeups::run(latch::pipe())?;
+    let work = Work::start()?;
+    let Ok(mut effects) = Queue::with_capacity(2);
+    let Ok(state) = Source::initialize(&(), None, &mut effects);
     let driver = Driver {
-      actor,
-      scope,
-      completions,
+      state,
+      effects,
       work,
       updates: tell,
       wake,
@@ -259,7 +245,7 @@ impl Subscription {
     let Ok(running) = crate::sources::Worker::new(stop.saying, move || {
       let Ok(resource) = acquire_release(
         |_: &mut ()| Ok(driver),
-        |held: Driver, _exit: &Exit<(), crate::ipc::Error>| held.close(),
+        |held: Driver, _exit: &Exit<(), crate::ipc::Error>| held.work.close(),
       );
       let ended = resource.scoped(&mut (), |_, source| source.run(&clock));
 
@@ -280,12 +266,10 @@ impl Subscription {
 impl Work {
   fn close(self) -> Result<(), crate::ipc::Error> {
     let Self {
-      capture,
       captured,
       ready,
       worker,
     } = self;
-    drop(capture);
     drop(captured);
     let finished = worker
       .close()
@@ -296,51 +280,47 @@ impl Work {
   }
 
   fn start() -> io::Result<Self> {
-    let ready = latch::pipe()?;
-    let (capture, tasks) = sync_channel::<Capture>(1);
+    let ready = latch::LocalWakeups::run(latch::pipe())?;
     let (tell, captured) = sync_channel(2);
     let mut wake = ready.saying;
-    let worker = Latest::start("workspace snapshot capture".to_owned(), move || {
-      let task = match tasks.try_recv() {
-        Ok(task) => task,
-        Err(_no_capture_waits) => return Ok(()),
-      };
-      let result = workspace_snapshot::capture_at(&task.at, QueryPlan::Batch)
+    let worker = console_concurrency::HostWorkers::run(LatestValue::start(
+      "workspace snapshot capture".to_owned(),
+      move |task: Capture| {
+        let result = console_compositor::LocalCompositor::run(workspace_snapshot::capture_at(
+          &task.at,
+          QueryPlan::Batch,
+        ))
         .map(|(snapshot, _timing)| snapshot);
 
-      match tell.send(Captured {
-        ticket: task.ticket,
-        result,
-      }) {
-        Ok(()) => {
-          let _notified_or_already_pending = wake.write(&[1]);
+        match tell.send(Captured {
+          ticket: task.ticket,
+          result,
+        }) {
+          Ok(()) => {
+            let _notified_or_already_pending = wake.write(&[1]);
+          }
+          Err(_source_has_ended) => return Ok(()),
         }
-        Err(_source_has_ended) => return Ok(()),
-      }
 
-      Ok(())
-    })?;
+        Ok(())
+      },
+    ))?;
 
     Ok(Self {
-      capture,
       captured,
       worker,
       ready: ready.waiting,
     })
   }
 
-  fn request(&self, at: &Path, ticket: Ticket) -> io::Result<()> {
+  fn request(&mut self, at: &Path, ticket: Ticket) -> io::Result<()> {
     self
-      .capture
-      .try_send(Capture {
+      .worker
+      .submit(Capture {
         at: at.to_path_buf(),
         ticket,
       })
-      .map_err(|error| io::Error::other(error.to_string()))?;
-    self
-      .worker
-      .schedule()
-      .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))
+      .map_err(|WorkerStopped| io::Error::from(io::ErrorKind::BrokenPipe))
   }
 }
 
@@ -382,14 +362,6 @@ impl Driver {
     }
   }
 
-  fn close(self) -> Result<(), crate::ipc::Error> {
-    let Self { scope, work, .. } = self;
-    let captured = work.close();
-    let Ok(()) = scope.close();
-
-    captured
-  }
-
   fn round(&mut self) -> Result<Round, Never> {
     let mut stop = [PollFd::new(&self.stopping, PollFlags::IN)];
     let immediately = Timespec {
@@ -420,7 +392,7 @@ impl Driver {
   fn listen(&mut self) -> Result<Round, Failure> {
     let opened = self.run_effects(Request::Retry, None)?;
     let stream = opened.ok_or("missing connection")?;
-    let at = socket::socket(Socket::Requests)?;
+    let at = console_compositor::LocalCompositor::run(socket::socket(Socket::Requests))?;
     let _no_new_connection = self.run_effects(Request::Subscribed, Some(&at))?;
 
     let listened = iterate(
@@ -538,7 +510,7 @@ impl Driver {
   }
 
   fn finish_captures(&mut self, at: &Path) -> Result<(), Failure> {
-    let Ok(()) = latch::drain(&self.work.ready);
+    let Ok(()) = latch::LocalWakeups::run(latch::drain(&self.work.ready));
 
     for _result in 0..2 {
       let completed = match self.work.captured.try_recv() {
@@ -562,33 +534,24 @@ impl Driver {
     Ok(())
   }
 
-  #[cfg_attr(
-    all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
-    expect(
-      explicit039_no_reading_the_clock,
-      reason = "publication observes the current time at the driver I/O boundary"
-    )
-  )]
   fn run_effects(
     &mut self,
     request: Request,
     at: Option<&Path>,
   ) -> Result<Option<UnixStream>, Box<dyn std::error::Error>> {
-    self
-      .actor
-      .try_submit(&mut self.completions, (), request)
-      .map_err(|fault| io::Error::other(fault.to_string()))?;
-    let completion = self.completions.recv_timeout(TRANSITION_TIME)?;
-    let effects = completion
-      .result
-      .map_err(|fault| io::Error::other(fault.to_string()))?;
+    let Ok(state) = Source::handle(std::mem::take(&mut self.state), request, &mut self.effects);
+    self.state = state;
+    let Ok(effects) = self.effects.drain();
     let mut connected = None;
 
     for effect in effects {
       match effect {
         Effect::Connect => {
-          let path = socket::socket(Socket::Events)?;
-          let stream = console_operating_system_linux::unix_stream::connect(&path)?;
+          let path = console_compositor::LocalCompositor::run(socket::socket(Socket::Events))?;
+          let stream = console_operating_system_linux::Effect::run(
+            console_operating_system_linux::unix_stream::connect(&path),
+            &mut LocalSocket,
+          )?;
           stream.set_nonblocking(true)?;
           connected = Some(stream);
         }
@@ -599,19 +562,20 @@ impl Driver {
         Effect::Publish(workspace) => {
           let fresh_at = match workspace {
             Workspace::Stale => None,
-            Workspace::Fresh { .. } => Some(Instant::now()),
+            Workspace::Fresh { .. } => {
+              let Ok(now) =
+                console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock);
+              Some(now)
+            }
           };
           let payload = serde_json::to_string(&workspace)?;
           self.updates.send(Published { payload, fresh_at })?;
 
           match self.wake.write(&[1]) {
             Ok(_notified) => {}
-            Err(fault) => match ::core::primitive::bool::then_some(
-              fault.kind() == io::ErrorKind::WouldBlock,
-              (),
-            ) {
-              ::core::option::Option::Some(()) => continue,
-              ::core::option::Option::None => return Err(Failure::from(fault)),
+            Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+              ::core::cmp::Ordering::Equal => continue,
+              ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Failure::from(fault)),
             },
           }
         }

@@ -182,9 +182,9 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
     let aimed = profile.targets_of(spoken)?;
     let targets: Vec<Target> = aimed.into_iter().cloned().collect();
 
-    match ::core::primitive::bool::then_some(targets.is_empty(), ()) {
-      ::core::option::Option::Some(()) => self.passthrough(name, value),
-      ::core::option::Option::None => {
+    match targets.len() {
+      0 => self.passthrough(name, value),
+      1.. => {
         for target in &targets {
           self.send(target, value)?;
         }

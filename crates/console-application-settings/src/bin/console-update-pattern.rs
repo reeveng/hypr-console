@@ -5,6 +5,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{ExitCode, Output, Stdio};
 
+use console_core_color::palette::LocalPalette;
 use console_core_color::{Oklch, palette::Wearing};
 use console_core_external_programs::Program;
 use console_core_geometry::{Containment, Point, Rectangle, Size};
@@ -168,7 +169,7 @@ fn selected(arguments: &[String]) -> Result<Option<Approval<'_>>, Never> {
 }
 
 fn approve(approval: Approval<'_>) -> Result<(), DialogError> {
-  let wearing = Wearing::worn()?;
+  let wearing = LocalPalette::run(Wearing::worn())?;
   let outcome = iterate("", |feedback| {
     let prompt = PromptText { approval, feedback };
     Ok(match attempt(prompt, &wearing) {
@@ -187,7 +188,7 @@ fn attempt(text: PromptText<'_>, wearing: &Wearing) -> Result<Attempt, DialogErr
     Some(secret) => secret,
     None => return Ok(Attempt::Finished),
   };
-  let result = submit(approval.request, &secret)?;
+  let result = console_program_lifetime::LocalChildren::run(submit(approval.request, &secret))?;
 
   match result.status.success().then_some(()) {
     Some(()) => {
@@ -219,22 +220,33 @@ fn attempt(text: PromptText<'_>, wearing: &Wearing) -> Result<Attempt, DialogErr
   }
 }
 
-fn submit(request: &str, secret: &Secret) -> Result<Output, DialogError> {
+#[must_use]
+fn submit<Dependency: console_program_lifetime::Children>(
+  request: &str,
+  secret: &Secret,
+) -> impl console_program_lifetime::Effect<Output, DialogError, Dependency> {
+  move |children: &mut Dependency| submit_with(request, secret, children)
+}
+
+fn submit_with(
+  request: &str,
+  secret: &Secret,
+  children: &mut impl console_program_lifetime::Children,
+) -> Result<Output, DialogError> {
+  use console_program_lifetime::Effect;
+
   let Ok(updater) = InternalProgram::Update.path();
   let Ok(mut sudo) = Program::Sudo.command_from(Path::new("/usr/bin"));
-  let mut child = sudo
-    .args(["-n", "--", updater, "--install-with-pattern"])
+  sudo.args(["-n", "--", updater, "--install-with-pattern"])
     .stdin(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()?;
+    .stderr(Stdio::piped());
+  let mut child = console_program_lifetime::let_go().run(&mut sudo)?;
   let Ok(letters) = secret.as_str();
-  let mut pipe = child
-    .stdin
-    .take()
-    .ok_or("the installer did not open an input pipe")?;
+  let Ok(held) = child.take_stdin();
+  let mut pipe = held.ok_or("the installer did not open an input pipe")?;
   let sent = writeln!(pipe, "{request}\n{letters}");
   drop(pipe);
-  let result = child.wait_with_output()?;
+  let result = child.wait_with_output().run(children)?;
 
   match { ::core::primitive::bool::then_some(result.status.success(), ()) } {
     ::core::option::Option::Some(()) => {
@@ -251,7 +263,10 @@ fn notice(
 ) -> ::core::result::Result<(), ::console_core_never::Never> {
   let Ok(mut notify) =
     console_notifications::delivery::Options::default().command(title, Some(message));
-  let _status = notify.status();
+  let _status = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    &mut notify,
+  );
   ::core::result::Result::Ok(())
 }
 
@@ -259,8 +274,8 @@ fn prompt(
   PromptText { approval, feedback }: PromptText<'_>,
   wearing: &Wearing,
 ) -> Result<Option<Secret>, DialogError> {
-  let mut surface = Surface::connect()?;
-  surface.show(&Wanted {
+  let mut surface = Surface::run(Surface::connect())?;
+  surface.perform(Surface::show(&Wanted {
     namespace: WHO.to_owned(),
     anchor: Anchor::Whole,
     size: Size {
@@ -271,7 +286,7 @@ fn prompt(
     keyboard: Keyboard::Takes,
     room: Room::Over,
     under: Under::None,
-  })?;
+  }))?;
   let Ok(dialog) = Dialog::new(feedback);
   let initial = PromptWindow {
     surface,
@@ -319,7 +334,7 @@ impl PromptWindow {
       None => {}
     }
 
-    self.surface.wait(&[], None)?;
+    self.surface.perform(Surface::wait(&[], None))?;
     Ok(Choice::Continue)
   }
 
@@ -361,7 +376,7 @@ impl PromptWindow {
       Some(drawing) => {
         let Ok(()) = self.surface.resize(canvas);
         let Ok(paint) = painter(canvas, drawing, WHO);
-        self.surface.redraw(paint)?;
+        self.surface.perform(Surface::redraw(paint))?;
       }
       None => {}
     }

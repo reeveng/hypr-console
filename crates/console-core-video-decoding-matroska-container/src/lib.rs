@@ -10,6 +10,11 @@
 //! reader and the writer are not here: they wait in
 //! `forks/console-core-video-decoding-matroska-container-writer` for a rewrite of their own.
 
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
 mod states;
 
 pub use states::{
@@ -31,7 +36,9 @@ mod track;
 mod window;
 
 pub use codec::Codec;
-pub use console_core_byte_sources::{ByteSource, ReadSeekSource};
+pub use console_core_byte_sources::ByteSource;
+#[cfg(feature = "std")]
+pub use console_core_byte_sources::ReadSeekSource;
 pub use demux::{MkvFile, OpenOptions, open, open_with};
 pub use error::{Error, Invalid, NotMatroska, Unsupported, Warning};
 pub use meta::{

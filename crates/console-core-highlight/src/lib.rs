@@ -47,6 +47,12 @@
 //! remembers it in its own state, which is where the `programs.md` note in
 //! Orbit says a thing like that lives.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+#[cfg(test)]
+extern crate alloc;
+
 use console_core_geometry::{Point, Rectangle};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -228,9 +234,9 @@ enum Line {
 
 impl From<bool> for Line {
   fn from(overlaps_across: bool) -> Self {
-    match bool::then_some(overlaps_across, ()) {
-      Some(()) => Self::Overlap,
-      None => Self::Outside,
+    match overlaps_across {
+      true => Self::Overlap,
+      false => Self::Outside,
     }
   }
 }
@@ -242,9 +248,9 @@ enum SearchSide {
 
 impl From<bool> for SearchSide {
   fn from(ahead: bool) -> Self {
-    match bool::then_some(ahead, ()) {
-      Some(()) => Self::InDirection,
-      None => Self::OutOfDirection,
+    match ahead {
+      true => Self::InDirection,
+      false => Self::OutOfDirection,
     }
   }
 }
@@ -264,9 +270,9 @@ enum Inside {
 
 impl From<bool> for Inside {
   fn from(inside: bool) -> Self {
-    match bool::then_some(inside, ()) {
-      Some(()) => Self::Yes,
-      None => Self::No,
+    match inside {
+      true => Self::Yes,
+      false => Self::No,
     }
   }
 }
@@ -484,6 +490,7 @@ pub fn pressed(press: Press, placed: Placed<'_>) -> Result<Answer<u32>, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use alloc::vec::Vec;
 
   use console_core_geometry::Size;
 

@@ -31,11 +31,17 @@
 //! there, which is what this did everywhere before there was anything better to
 //! ask.
 //!
-//! Nothing here reads a clock or raises anything. What is decided and what is
-//! done are kept apart as everywhere else here: this says what a reading has
-//! come to, the `console-battery` program in `console-application-settings` is what does
-//! it, and `bar-say battery` is the one thing on the machine reading the
-//! battery at all.
+//! The Linux battery adapter reads the machine's power supplies. This crate
+//! interprets those readings and decides when to alert or shut down. The
+//! `console-battery` program in Settings carries out those decisions.
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::vec::Vec;
+use core::num::ParseIntError;
 
 use console_core_never::Never;
 use console_core_words::Words;
@@ -137,7 +143,7 @@ pub const NEVER: i32 = 0;
 pub struct UnreadLevel<'a> {
   pub key: &'a str,
   pub value: &'a str,
-  pub fault: std::num::ParseIntError,
+  pub fault: ParseIntError,
 }
 
 impl Levels {

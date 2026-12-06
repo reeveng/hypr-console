@@ -8,6 +8,7 @@
 //! second time with nothing new, its window is brought forward and nothing
 //! starts; asked for a folder, the one up stands down for it.
 
+use console_core_places::session::LocalSessions;
 use std::process::ExitCode;
 
 use console_panel_user_interface::card::{App, open_app};
@@ -24,6 +25,6 @@ fn main() -> ExitCode {
     },
   );
 
-  let Ok(()) = console_core_places::session::forget();
+  let Ok(()) = LocalSessions::run(console_core_places::session::forget());
   code
 }

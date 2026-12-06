@@ -39,12 +39,15 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 
+use console_concurrency::{Effect, HostWorkers, Worker, Workers};
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use console_defaults::LocalDefaults;
 
 use crate::measuring::{self, Measuring};
 use crate::where_;
@@ -58,7 +61,41 @@ enum Message {
   Flush(SyncSender<()>),
 }
 
-pub fn line(said: &str) -> Result<(), Never> {
+pub trait Journal {
+  fn append(&mut self, said: &str) -> Result<(), Never>;
+
+  fn flush(&mut self) -> Result<(), Never>;
+}
+
+pub struct LocalJournal;
+
+impl LocalJournal {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
+}
+
+impl Journal for LocalJournal {
+  fn append(&mut self, said: &str) -> Result<(), Never> {
+    queue_line(said)
+  }
+
+  fn flush(&mut self) -> Result<(), Never> {
+    flush_queue()
+  }
+}
+
+#[must_use]
+pub fn line<Dependency: Journal>(said: &str) -> impl Effect<(), Never, Dependency> {
+  move |journal: &mut Dependency| journal.append(said)
+}
+
+#[must_use]
+pub fn flush<Dependency: Journal>() -> impl Effect<(), Never, Dependency> {
+  |journal: &mut Dependency| journal.flush()
+}
+
+fn queue_line(said: &str) -> Result<(), Never> {
   let mut whole = String::with_capacity(said.len().saturating_add(1));
   whole.push_str(said);
   whole.push('\n');
@@ -84,7 +121,7 @@ pub fn line(said: &str) -> Result<(), Never> {
   Ok(())
 }
 
-pub fn flush() -> Result<(), Never> {
+fn flush_queue() -> Result<(), Never> {
   let Ok(held) = writer();
 
   let say = match held {
@@ -144,24 +181,39 @@ fn start() -> Result<Option<SyncSender<Message>>, Never> {
   let Ok(queue) = index(QUEUE);
   let (say, heard) = sync_channel(queue);
 
-  let Ok(at) = where_();
+  let Ok(at) = console_core_places::LocalPlaces::run(where_());
 
   let at_3 = match at {
     Some(at_2) => at_2,
     None => return Ok(None),
   };
 
-  let started = std::thread::Builder::new()
-    .name("wait-times".to_string())
-    .spawn(move || keep(&heard, &at_3, measuring::current));
+  let started = HostWorkers::run(start_writer(heard, at_3, current_setting));
 
   match started {
-    Ok(_) => Ok(Some(say)),
+    Ok(worker) => {
+      drop(worker);
+
+      Ok(Some(say))
+    }
     Err(fault) => {
-      eprintln!("console-response-times: no thread to write with: {fault}");
+      console_core_logging::warn!("console-response-times: cannot start journal writer: {fault}");
 
       Ok(None)
     }
+  }
+}
+
+#[must_use]
+fn start_writer<Dependency: Workers>(
+  heard: Receiver<Message>,
+  at: PathBuf,
+  asked: fn() -> Result<Measuring, Never>,
+) -> impl Effect<Worker, Dependency::StartError, Dependency> {
+  move |workers: &mut Dependency| {
+    workers.start("response time journal".to_string(), move || {
+      let Ok(()) = keep(&heard, &at, asked);
+    })
   }
 }
 
@@ -224,7 +276,7 @@ fn append(store: Option<Store>, at: &Path, said: &str) -> Result<Option<Store>, 
   match store_3.file.write_all(said.as_bytes()) {
     Ok(()) => {}
     Err(fault) => {
-      eprintln!("console-response-times: {}: {fault}", at.display());
+      console_core_logging::warn!("console-response-times: {}: {fault}", at.display());
 
       return Ok(None);
     }
@@ -246,10 +298,10 @@ fn append(store: Option<Store>, at: &Path, said: &str) -> Result<Option<Store>, 
 
 fn opened(at: &Path) -> Result<Option<Store>, Never> {
   match at.parent() {
-    Some(above) => match std::fs::create_dir_all(above) {
+    Some(above) => match LocalFiles::run(filesystem::create_folders(above)) {
       Ok(()) => {}
       Err(fault) => {
-        eprintln!("console-response-times: {}: {fault}", above.display());
+        console_core_logging::warn!("console-response-times: {}: {fault}", above.display());
 
         return Ok(None);
       }
@@ -264,10 +316,15 @@ fn opened(at: &Path) -> Result<Option<Store>, Never> {
       reason = "a log appended to a line at a time, opened once and held for the life of the process: a rename over it would take away every line the other processes are still appending to"
     )
   )]
-  let file = match OpenOptions::new().create(true).append(true).open(at) {
+  let options = {
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    options
+  };
+  let file = match LocalFiles::run(filesystem::open(at, &options)) {
     Ok(file) => file,
     Err(fault) => {
-      eprintln!("console-response-times: {}: {fault}", at.display());
+      console_core_logging::warn!("console-response-times: {}: {fault}", at.display());
 
       return Ok(None);
     }
@@ -275,7 +332,7 @@ fn opened(at: &Path) -> Result<Option<Store>, Never> {
   let long = match file.metadata() {
     Ok(about) => about.len(),
     Err(fault) => {
-      eprintln!(
+      console_core_logging::warn!(
         "console-response-times: {}: how long it already is would not be said: {fault}. The \
                  ten gigabytes are counted from here instead",
         at.display()
@@ -289,9 +346,9 @@ fn opened(at: &Path) -> Result<Option<Store>, Never> {
 }
 
 fn set_aside(at: &Path) -> Result<(), Never> {
-  match std::fs::rename(at, at.with_extension("jsonl.old")) {
+  match LocalFiles::run(filesystem::rename(at, &at.with_extension("jsonl.old"))) {
     Ok(()) => {}
-    Err(fault) => eprintln!(
+    Err(fault) => console_core_logging::warn!(
       "console-response-times: cannot rotate {}: {fault}",
       at.display()
     ),
@@ -301,14 +358,14 @@ fn set_aside(at: &Path) -> Result<(), Never> {
 }
 
 fn by_hand(said: &str) -> Result<(), Never> {
-  let Ok(chosen) = measuring::current();
+  let Ok(chosen) = current_setting();
 
   match chosen {
     Measuring::On => {}
     Measuring::Off => return Ok(()),
   }
 
-  let Ok(at) = where_();
+  let Ok(at) = console_core_places::LocalPlaces::run(where_());
 
   let at_3 = match at {
     Some(at_2) => at_2,
@@ -325,11 +382,15 @@ fn by_hand(said: &str) -> Result<(), Never> {
   match store.file.write_all(said.as_bytes()) {
     Ok(()) => Ok(()),
     Err(fault) => {
-      eprintln!("console-response-times: {}: {fault}", at_3.display());
+      console_core_logging::warn!("console-response-times: {}: {fault}", at_3.display());
 
       Ok(())
     }
   }
+}
+
+fn current_setting() -> Result<Measuring, Never> {
+  LocalDefaults::run(measuring::current())
 }
 
 #[cfg(test)]
@@ -337,30 +398,21 @@ mod tests {
   use super::*;
   use std::error::Error;
   use std::io::{self, ErrorKind};
-  use std::path::PathBuf;
-  use std::thread::JoinHandle;
   use std::time::Duration;
 
   const WAIT_FOR_WRITER: Duration = Duration::from_secs(5);
+  const FIXTURE_BYTES: u32 = 128;
 
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the tests close their only sender after the writer acknowledges the queue, so the receive loop exits and the join collects its result"
-    )
-  )]
-  fn joined(writer: JoinHandle<Result<(), Never>>) -> io::Result<()> {
-    let result = writer
-      .join()
-      .map_err(|_writer_panicked| io::Error::other("the journal writer panicked"))?;
-    let Ok(()) = result;
-
-    Ok(())
+  fn joined(writer: Worker) -> io::Result<()> {
+    HostWorkers
+      .join(writer)
+      .map_err(|_writer_panicked| io::Error::other("the journal writer panicked"))
   }
 
   fn somewhere(named: &str) -> Result<PathBuf, Box<dyn Error>> {
-    let folder = console_core_temporary_directories::fresh(&format!("waited-{named}"))?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(&format!("waited-{named}")),
+    )?;
 
     Ok(folder.join("waited.jsonl"))
   }
@@ -382,13 +434,13 @@ mod tests {
     assert!(store.is_some(), "the first line did not open the file");
 
     let Ok(after_second_line) = append(store, &at, "two\n");
-    let written = std::fs::read_to_string(&at)?;
+    let written = LocalFiles::run(console_core_atomic_writes::read_prefix(&at, FIXTURE_BYTES))?;
 
     assert!(
       after_second_line.is_some(),
       "the second line let go of the file"
     );
-    assert_eq!(written, "one\ntwo\n");
+    assert_eq!(written, b"one\ntwo\n");
 
     std::fs::remove_file(&at)?;
 
@@ -400,10 +452,10 @@ mod tests {
   -> Result<(), Box<dyn Error>> {
     let at = somewhere("by-hand")?;
     let Ok(store) = append(None, &at, "written on the thread that timed it\n");
-    let written = std::fs::read_to_string(&at)?;
+    let written = LocalFiles::run(console_core_atomic_writes::read_prefix(&at, FIXTURE_BYTES))?;
 
     assert!(store.is_some());
-    assert!(written.ends_with('\n'));
+    assert!(written.ends_with(b"\n"));
 
     std::fs::remove_file(&at)?;
 
@@ -415,8 +467,7 @@ mod tests {
   -> Result<(), Box<dyn Error>> {
     let at = somewhere("queue")?;
     let (say, heard) = sync_channel(8);
-    let there = at.clone();
-    let thread = std::thread::spawn(move || keep(&heard, &there, on));
+    let worker = HostWorkers::run(start_writer(heard, at.clone(), on))?;
     let (told, back) = sync_channel(0);
 
     say
@@ -429,13 +480,13 @@ mod tests {
       .recv_timeout(WAIT_FOR_WRITER)
       .map_err(|_| "the thread never said it had caught up")?;
 
-    let written = std::fs::read_to_string(&at)?;
+    let written = LocalFiles::run(console_core_atomic_writes::read_prefix(&at, FIXTURE_BYTES))?;
 
-    assert_eq!(written, "one\n");
+    assert_eq!(written, b"one\n");
 
     drop(say);
 
-    joined(thread)?;
+    joined(worker)?;
     std::fs::remove_file(&at)?;
 
     Ok(())
@@ -446,8 +497,7 @@ mod tests {
   {
     let at = somewhere("off")?;
     let (say, heard) = sync_channel(8);
-    let there = at.clone();
-    let thread = std::thread::spawn(move || keep(&heard, &there, off));
+    let worker = HostWorkers::run(start_writer(heard, at.clone(), off))?;
     let (told, back) = sync_channel(0);
 
     say
@@ -468,14 +518,14 @@ mod tests {
 
     drop(say);
 
-    joined(thread)?;
+    joined(worker)?;
 
     Ok(())
   }
 
   #[test]
   fn waiting_for_a_queue_nothing_was_put_on_returns() {
-    let Ok(()) = flush();
-    let Ok(()) = flush();
+    let Ok(()) = LocalJournal::run(flush());
+    let Ok(()) = LocalJournal::run(flush());
   }
 }

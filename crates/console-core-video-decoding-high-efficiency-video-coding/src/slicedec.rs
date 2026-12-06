@@ -61,9 +61,9 @@ pub enum NeighborAvailability {
 
 impl From<bool> for NeighborAvailability {
   fn from(available: bool) -> Self {
-    match available.then_some(()) {
-      Some(()) => Self::Available,
-      None => Self::Unavailable,
+    match available {
+      true => Self::Available,
+      false => Self::Unavailable,
     }
   }
 }
@@ -76,9 +76,9 @@ enum BlockPrediction {
 
 impl From<bool> for BlockPrediction {
   fn from(intra: bool) -> Self {
-    match intra.then_some(()) {
-      Some(()) => Self::Intra,
-      None => Self::Inter,
+    match intra {
+      true => Self::Intra,
+      false => Self::Inter,
     }
   }
 }
@@ -91,9 +91,9 @@ enum CodedBlock {
 
 impl From<bool> for CodedBlock {
   fn from(coded: bool) -> Self {
-    match coded.then_some(()) {
-      Some(()) => Self::Coefficients,
-      None => Self::Empty,
+    match coded {
+      true => Self::Coefficients,
+      false => Self::Empty,
     }
   }
 }
@@ -106,9 +106,9 @@ enum ResidualTransform {
 
 impl From<bool> for ResidualTransform {
   fn from(skip: bool) -> Self {
-    match skip.then_some(()) {
-      Some(()) => Self::Skip,
-      None => Self::Inverse,
+    match skip {
+      true => Self::Skip,
+      false => Self::Inverse,
     }
   }
 }
@@ -875,9 +875,9 @@ enum TreeSplit {
 
 impl From<bool> for TreeSplit {
   fn from(split: bool) -> Self {
-    match split.then_some(()) {
-      Some(()) => Self::Divide,
-      None => Self::Leaf,
+    match split {
+      true => Self::Divide,
+      false => Self::Leaf,
     }
   }
 }
@@ -1021,9 +1021,9 @@ enum CtbBoundary {
 
 impl From<bool> for CtbBoundary {
   fn from(start: bool) -> Self {
-    match start.then_some(()) {
-      Some(()) => Self::Start,
-      None => Self::Within,
+    match start {
+      true => Self::Start,
+      false => Self::Within,
     }
   }
 }
@@ -1035,9 +1035,9 @@ enum CtbSpan {
 
 impl From<bool> for CtbSpan {
   fn from(first: bool) -> Self {
-    match first.then_some(()) {
-      Some(()) => Self::First,
-      None => Self::Later,
+    match first {
+      true => Self::First,
+      false => Self::Later,
     }
   }
 }
@@ -1823,11 +1823,11 @@ impl<'a> SliceDecoder<'a> {
   ) -> core::result::Result<PredictionUnitSyntax, Never> {
     let mask = 1i32.wrapping_shl(self.log2_min_cu_qp_delta).wrapping_sub(1);
 
-    match ::core::primitive::bool::then_some((node.origin.x | node.origin.y) & mask == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match (node.origin.x | node.origin.y) & mask {
+      0 => {
         let Ok(()) = self.derive_qp_pred(node.origin);
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let Ok(()) = self.update_qp();
@@ -2073,68 +2073,56 @@ impl<'a> SliceDecoder<'a> {
     match prediction {
       BlockPrediction::Intra => {
         return Ok(
-          match ::core::primitive::bool::then_some(
-            ({
+          match {
               let Ok(explicit_value) = self.dd(PART_MODE);
               explicit_value
-            }) == 1,
-            (),
-          ) {
-            ::core::option::Option::Some(()) => PartMode::P2Nx2N,
-            ::core::option::Option::None => PartMode::PNxN,
+            } {
+            1 => PartMode::P2Nx2N,
+            _ => PartMode::PNxN,
           },
         );
       }
       BlockPrediction::Inter => {}
     }
 
-    match ::core::primitive::bool::then_some(
-      ({
+    match {
         let Ok(explicit_value) = self.dd(PART_MODE);
         explicit_value
-      }) == 1,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+      } {
+      1 => {
         return Ok(PartMode::P2Nx2N);
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let min = log2 == self.sps.log2_min_cb;
 
     match ::core::primitive::bool::then_some(min, ()) {
       ::core::option::Option::Some(()) => {
-        match ::core::primitive::bool::then_some(
-          ({
+        match {
             let Ok(explicit_value) = self.dd(PART_MODE.wrapping_add(1));
             explicit_value
-          }) == 1,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
+          } {
+          1 => {
             return Ok(PartMode::P2NxN);
           }
-          ::core::option::Option::None => {}
+          _ => {}
         }
 
-        match ::core::primitive::bool::then_some(log2 == 3, ()) {
-          ::core::option::Option::Some(()) => {
+        match log2 {
+          3 => {
             return Ok(PartMode::PNx2N);
           }
-          ::core::option::Option::None => {}
+          _ => {}
         }
 
         return Ok(
-          match ::core::primitive::bool::then_some(
-            ({
+          match {
               let Ok(explicit_value) = self.dd(PART_MODE.wrapping_add(2));
               explicit_value
-            }) == 1,
-            (),
-          ) {
-            ::core::option::Option::Some(()) => PartMode::PNx2N,
-            ::core::option::Option::None => PartMode::PNxN,
+            } {
+            1 => PartMode::PNx2N,
+            _ => PartMode::PNxN,
           },
         );
       }
@@ -2199,7 +2187,10 @@ impl<'a> SliceDecoder<'a> {
       .wrapping_mul(u64::from(chroma_depth));
     let Ok(length) = fixed_index(data.len());
     let Ok(ByteCount(needed)) = BitCount(luma_bits.wrapping_add(chroma_bits)).bytes_rounded_up();
-    ensure(start.wrapping_add(needed) <= length, || "PCM samples truncated")?;
+    ensure(
+      start.wrapping_add(needed) <= length,
+      || "PCM samples truncated",
+    )?;
     let Ok(payload) = tail(data, start);
     let Ok(mut reader) = BitReader::new(payload);
 

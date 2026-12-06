@@ -45,9 +45,9 @@ pub enum Pedantry {
 
 impl From<bool> for Pedantry {
   fn from(enabled: bool) -> Self {
-    match ::core::primitive::bool::then_some(enabled, ()) {
-      ::core::option::Option::Some(()) => Self::Strict,
-      ::core::option::Option::None => Self::Lenient,
+    match enabled {
+      true => Self::Strict,
+      false => Self::Lenient,
     }
   }
 }
@@ -60,9 +60,9 @@ pub enum InterpolationProgress {
 
 impl From<bool> for InterpolationProgress {
   fn from(enabled: bool) -> Self {
-    match ::core::primitive::bool::then_some(enabled, ()) {
-      ::core::option::Option::Some(()) => Self::Applied,
-      ::core::option::Option::None => Self::Pending,
+    match enabled {
+      true => Self::Applied,
+      false => Self::Pending,
     }
   }
 }
@@ -75,9 +75,9 @@ pub enum AutomaticFlip {
 
 impl From<bool> for AutomaticFlip {
   fn from(enabled: bool) -> Self {
-    match ::core::primitive::bool::then_some(enabled, ()) {
-      ::core::option::Option::Some(()) => Self::Enabled,
-      ::core::option::Option::None => Self::Disabled,
+    match enabled {
+      true => Self::Enabled,
+      false => Self::Disabled,
     }
   }
 }
@@ -90,9 +90,9 @@ pub enum Rotation {
 
 impl From<bool> for Rotation {
   fn from(enabled: bool) -> Self {
-    match ::core::primitive::bool::then_some(enabled, ()) {
-      ::core::option::Option::Some(()) => Self::Rotated,
-      ::core::option::Option::None => Self::Unrotated,
+    match enabled {
+      true => Self::Rotated,
+      false => Self::Unrotated,
     }
   }
 }
@@ -105,18 +105,18 @@ pub enum Stretch {
 
 impl From<bool> for Stretch {
   fn from(enabled: bool) -> Self {
-    match ::core::primitive::bool::then_some(enabled, ()) {
-      ::core::option::Option::Some(()) => Self::Stretched,
-      ::core::option::Option::None => Self::Unstretched,
+    match enabled {
+      true => Self::Stretched,
+      false => Self::Unstretched,
     }
   }
 }
 
 impl From<bool> for BackwardCompatibility {
   fn from(enabled: bool) -> Self {
-    match ::core::primitive::bool::then_some(enabled, ()) {
-      ::core::option::Option::Some(()) => Self::Enabled,
-      ::core::option::Option::None => Self::Disabled,
+    match enabled {
+      true => Self::Enabled,
+      false => Self::Disabled,
     }
   }
 }

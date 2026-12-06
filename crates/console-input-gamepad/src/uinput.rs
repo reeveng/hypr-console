@@ -8,6 +8,7 @@ use console_input_event_devices::{
   AbsoluteAxisCode, BusType, EventType, InputEvent, KeyCode, MiscCode, PropType, RelativeAxisCode,
 };
 use console_operating_system_linux::input::{AbsInfo, InputId, Setup, VirtualDevice};
+use console_operating_system_linux::input::{LocalInput, run_shared};
 use std::collections::BTreeMap;
 
 use crate::GamepadError;
@@ -43,9 +44,9 @@ fn built(descriptor: &Descriptor) -> Result<Made, GamepadError> {
       product: descriptor.product,
       version: descriptor.version,
     },
-    physical_path: match ::core::primitive::bool::then_some(descriptor.phys.is_empty(), ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(descriptor.phys.clone()),
+    physical_path: match descriptor.phys.len() {
+      0 => None,
+      1.. => Some(descriptor.phys.clone()),
     },
     keys: descriptor
       .capabilities
@@ -88,8 +89,8 @@ fn built(descriptor: &Descriptor) -> Result<Made, GamepadError> {
       .map(|code| PropType(*code))
       .collect(),
   };
-  let device = VirtualDevice::create(&setup).map_err(GamepadError::Device)?;
-  let nodes = device.nodes().map_err(GamepadError::ListNodes)?;
+  let device = LocalInput::run(VirtualDevice::create(&setup)).map_err(GamepadError::Device)?;
+  let nodes = run_shared(VirtualDevice::nodes(), &device).map_err(GamepadError::ListNodes)?;
   let path = nodes.first().map(|node| node.display().to_string());
 
   Ok(Made {
@@ -130,7 +131,10 @@ impl Sink for Uinput {
       None => {}
     }
 
-    match made.device.emit(&frame) {
+    match console_operating_system_linux::Effect::run(
+      VirtualDevice::emit(&frame),
+      &mut made.device,
+    ) {
       Ok(()) => {}
       Err(fault) => console_core_logging::warn!("could not emit a frame for {role}: {fault}"),
     }

@@ -4,7 +4,7 @@ use std::{io, process::ExitCode};
 
 use console_application_settings::power_profile::Profile;
 use console_core_arguments::{Operands, Subcommand, read_with};
-use console_core_external_programs::Program;
+use console_core_external_programs::{Effect, LocalPrograms, Program, Programs};
 use console_core_never::Never;
 use console_core_words::Words;
 
@@ -78,9 +78,21 @@ fn main() -> ExitCode {
   }
 }
 
-fn called(program: Program, arguments: &[&str]) -> io::Result<String> {
+#[must_use]
+fn called<Dependency: Programs>(
+  program: Program,
+  arguments: &[&str],
+) -> impl Effect<String, io::Error, Dependency> {
+  move |programs: &mut Dependency| output_with(program, arguments, programs)
+}
+
+fn output_with(
+  program: Program,
+  arguments: &[&str],
+  programs: &mut impl Programs,
+) -> io::Result<String> {
   let Ok(mut command) = program.command();
-  let output = command.env("LC_ALL", "C").args(arguments).output()?;
+  let output = programs.capture(command.env("LC_ALL", "C").args(arguments))?;
 
   match output.status.success().then_some(()) {
     Some(()) => String::from_utf8(output.stdout).map_err(io::Error::other),
@@ -98,14 +110,17 @@ fn called(program: Program, arguments: &[&str]) -> io::Result<String> {
 }
 
 fn cycle_profile() -> io::Result<()> {
-  let list = called(Program::Powerprofilesctl, &["list"])?;
+  let list = LocalPrograms::run(called(Program::Powerprofilesctl, &["list"]))?;
   let Ok(next) = Profile::next(&list);
   let profile = next.ok_or_else(|| io::Error::other("no power profiles available"))?;
   let Ok(name) = profile.written();
-  let _reply = called(Program::Powerprofilesctl, &["set", name])?;
+  let _reply = LocalPrograms::run(called(Program::Powerprofilesctl, &["set", name]))?;
   let Ok(label) = profile.label();
-  let Ok(()) =
-    console_notifications::notify(console_notifications::Application("Power"), &label, None);
+  let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
+    console_notifications::Application("Power"),
+    &label,
+    None,
+  ));
 
   Ok(())
 }

@@ -13,7 +13,10 @@ const WHO: &str = "bookmarks-index";
 const BOOKMARK_BYTES: u32 = 16 * 1024 * 1024;
 
 fn main() {
-  let said = match console_core_bounded_reads::text(std::io::stdin().lock(), BOOKMARK_BYTES) {
+  let said = match console_core_bounded_reads::run(
+    std::io::stdin().lock(),
+    console_core_bounded_reads::text(BOOKMARK_BYTES),
+  ) {
     Ok(said) => said,
     Err(fault) => {
       eprintln!("{WHO}: reading what the browser said: {fault}");

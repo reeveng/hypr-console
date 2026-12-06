@@ -26,7 +26,13 @@
 //! film has no mark to look for and is read the same way without one, where
 //! `String::from_utf8_lossy` had turned each accent into a question mark.
 
-use std::path::Path;
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 
 use console_core_finite_numbers::FiniteF64;
 use console_core_never::Never;
@@ -70,19 +76,20 @@ const STANDARD_EVENTS: [&str; 10] = [
 const FIELDS_IN_A_BLOCK: u32 = 9;
 
 impl Written {
-  pub fn of(at: &Path) -> Result<Option<Written>, Never> {
-    let ending = at
-      .extension()
-      .and_then(std::ffi::OsStr::to_str)
-      .map(str::to_ascii_lowercase);
+  pub fn from_extension(extension: &str) -> Result<Option<Written>, Never> {
+    let formats = [
+      ("srt", Written::SubRip),
+      ("vtt", Written::WebVtt),
+      ("ass", Written::Ass),
+      ("ssa", Written::Ass),
+    ];
 
-    Ok(match ending.as_deref() {
-      Some("srt") => Some(Written::SubRip),
-      Some("vtt") => Some(Written::WebVtt),
-      Some("ass" | "ssa") => Some(Written::Ass),
-      Some(_another) => None,
-      None => None,
-    })
+    Ok(
+      formats
+        .into_iter()
+        .find(|(ending, _)| extension.eq_ignore_ascii_case(ending))
+        .map(|(_, format)| format),
+    )
   }
 }
 

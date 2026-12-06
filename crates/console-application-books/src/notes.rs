@@ -334,9 +334,9 @@ pub fn serialize(title: &str, notes: &[Note]) -> Result<String, Never> {
       Mark::Highlight { .. } => Ok(String::new()),
       Mark::Handwriting { strokes, .. } => drawn(strokes).map(|svg| format!("{svg}\n")),
       Mark::Text { text, .. } => escaped(text.trim_matches('\n')).map(|typed| {
-        match ::core::primitive::bool::then_some(typed.is_empty(), ()) {
-          ::core::option::Option::Some(()) => typed,
-          ::core::option::Option::None => format!("{typed}\n"),
+        match typed.len() {
+          0 => typed,
+          1.. => format!("{typed}\n"),
         }
       }),
     };

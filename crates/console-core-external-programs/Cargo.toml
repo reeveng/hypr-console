@@ -5,12 +5,19 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+default = ["std"]
+std = ["dep:console-core-processes"]
+
 [[bin]]
 name = "console-dependencies"
 path = "src/bin/console-dependencies.rs"
+required-features = ["std"]
 
 [dependencies]
+console-core-processes = { workspace = true, optional = true }
 console-core-never.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 
 [dev-dependencies]
 console-core-atomic-writes.workspace = true

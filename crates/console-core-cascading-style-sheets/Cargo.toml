@@ -9,10 +9,14 @@ license.workspace = true
 name = "console_core_cascading_style_sheets"
 path = "src/lib.rs"
 
+[features]
+default = ["std"]
+std = ["console-core-logging/std"]
+
 [dependencies]
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-core-logging = { workspace = true, features = ["std"] }
+console-core-logging.workspace = true
 
 [lints]
 workspace = true

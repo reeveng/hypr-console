@@ -74,9 +74,9 @@ impl RoundState {
       0x30 => i32::wrapping_div(i32::wrapping_mul(period, 3), 4),
       _ => self.phase,
     };
-    let threshold = match ::core::primitive::bool::then_some((selector & 0x0F) == 0, ()) {
-      ::core::option::Option::Some(()) => i32::wrapping_sub(period, 1),
-      ::core::option::Option::None => i32::wrapping_div(
+    let threshold = match selector & 0x0F {
+      0 => i32::wrapping_sub(period, 1),
+      _ => i32::wrapping_div(
         i32::wrapping_mul(i32::wrapping_sub(selector & 0x0F, 4), period),
         8,
       ),

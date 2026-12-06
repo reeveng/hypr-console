@@ -1,3 +1,5 @@
+use alloc::vec::Vec;
+
 use console_core_facsimile_images::Color;
 use console_core_geometry::Size;
 

@@ -13,8 +13,11 @@
 //! to `forks/console-core-video-decoding-matroska-container-writer`, which is
 //! the only thing that read a file that way.
 
-use std::collections::BTreeSet;
-use std::io;
+#[cfg(not(any(feature = "std", test)))]
+use alloc::{string::String, vec, vec::Vec};
+
+use alloc::collections::BTreeSet;
+use console_core_byte_sources::{SourceError, SourceErrorKind};
 
 use console_core_byte_sources::resize_read_buffer;
 
@@ -347,13 +350,13 @@ impl MkvFile {
     let end = stored
       .offset
       .checked_add(size)
-      .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
+      .ok_or_else(|| SourceError::from(SourceErrorKind::UnexpectedEof))?;
     let source_length = src.len()?;
 
     match ::core::primitive::bool::then_some(end <= source_length, ()) {
       ::core::option::Option::Some(()) => {}
       ::core::option::Option::None => {
-        return Err(Error::Io(io::Error::from(io::ErrorKind::UnexpectedEof)));
+        return Err(Error::Io(SourceError::from(SourceErrorKind::UnexpectedEof)));
       }
     }
 

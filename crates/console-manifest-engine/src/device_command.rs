@@ -5,23 +5,25 @@
 //! the terminal. InputPlumber replies before releasing a chord, so the chord
 //! command gives it time to release before a caller can repeat the chord.
 
+use console_core_places::LocalPlaces;
 use std::collections::{BTreeSet, VecDeque};
-use std::fs;
 use std::io;
-use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
 use console_bus::connection::Bus;
+use console_bus::connection::{Connector, Effect, LocalBus};
 use console_bus::messages::{Kind, Message, Value};
 use console_compositor::session::Session;
-use console_core_external_programs::Program;
+use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_external_programs::{LocalPrograms, Program, Programs};
 use console_core_internal_programs::{CONFIRM_DOES, InternalProgram};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_input_gamepad::front;
 use console_repository::RelativePath;
+use console_waiting::clock::{Clock, LiveClock};
 
 #[must_use]
 pub fn dispatch(words: &[String]) -> Result<Option<ExitCode>, Never> {
@@ -45,12 +47,13 @@ pub fn dispatch(words: &[String]) -> Result<Option<ExitCode>, Never> {
       return Ok(Some(status));
     }
     ("device-session", _) => Err(io::Error::from(InvalidRequest::Session)),
-    (console_awake::heartbeat::COMMAND, []) => console_awake::heartbeat::run(
-      io::stdin().lock(),
-      io::stdout().lock(),
-      console_awake::heartbeat::EVERY,
-      std::time::Instant::now,
-    ),
+    (console_awake::heartbeat::COMMAND, []) => {
+      console_awake::heartbeat::LocalHeartbeat::run(console_awake::heartbeat::run(
+        io::stdin().lock(),
+        io::stdout().lock(),
+        console_awake::heartbeat::EVERY,
+      ))
+    }
     ("device-inspect", arguments_3) => inspect(arguments_3),
     ("device-progress", arguments_4) => device_progress(arguments_4),
     ("migration-move-home", [old, new]) => {
@@ -67,7 +70,10 @@ pub fn dispatch(words: &[String]) -> Result<Option<ExitCode>, Never> {
       count
         .parse::<u32>()
         .map_err(|_| io::Error::from(InvalidRequest::ChordCount))
-        .and_then(|count_2| repeat_chord(count_2, &capabilities_2))
+        .and_then(|count_2| {
+          let Ok(mut clock) = LiveClock::started();
+          repeat_chord(count_2, &capabilities_2, &mut clock).run(&mut LocalBus)
+        })
     }
     ("device-runtime-file", [operation, at]) => runtime_file(operation, Path::new(at)),
     _ => return Ok(None),
@@ -121,7 +127,7 @@ fn in_session(owner: &str, mut command: Command) -> Result<ExitCode, Never> {
       "-" => rustix::process::getuid().as_raw(),
       name => {
         let Ok(mut id) = Program::Id.command();
-        let text = read_program(id.args(["-u", "--", name]))?;
+        let text = LocalPrograms::run(read_program(id.args(["-u", "--", name])))?;
         text
           .trim()
           .parse::<u32>()
@@ -130,10 +136,16 @@ fn in_session(owner: &str, mut command: Command) -> Result<ExitCode, Never> {
     };
     let account = uid.to_string();
     let relative = single_name(Path::new(&account))?;
-    let session = Session::discover(Path::new("/run/user").join(relative).as_path())?;
+    let session = console_compositor::LocalCompositor::run(Session::discover(
+      Path::new("/run/user").join(relative).as_path(),
+    ))?;
     let Ok(()) = session.apply(program);
 
-    Ok::<_, io::Error>(program.exec())
+    let Err(fault) = console_core_external_programs::Effect::run(
+      console_core_external_programs::replace_process(),
+      program,
+    );
+    Ok::<_, io::Error>(fault)
   };
 
   Ok(match launch(&mut command) {
@@ -157,7 +169,15 @@ fn inspect(arguments: &[String]) -> io::Result<()> {
   match words.as_slice() {
     ["boot-menu"] => boot_menu(),
     ["claimed-gamepad"] => claimed_gamepad(),
-    ["input-holders"] => input_holders(),
+    ["input-holders"] => {
+      let holders = LocalFiles::run(input_holders())?;
+
+      for (command, path) in holders {
+        println!("{command} {}", path.display());
+      }
+
+      Ok(())
+    }
     ["icons-missing", theme, icons @ ..] => {
       missing_icons(Path::new("/usr/share/icons"), theme, icons)
     }
@@ -176,10 +196,10 @@ fn device_progress(arguments: &[String]) -> io::Result<()> {
       ::core::option::Option::None => return Err(io::Error::from(InvalidRequest::ProgressRange)),
     }
 
-    let Ok(()) = updating::wrote(&Progress {
+    let Ok(()) = console_notifications::LocalNotifications::run(updating::wrote(&Progress {
       permille,
       label: label.to_owned(),
-    });
+    }));
     Ok(())
   };
 
@@ -190,13 +210,19 @@ fn device_progress(arguments: &[String]) -> io::Result<()> {
 
   match (operation.as_str(), operands) {
     ("clear", []) => {
-      let Ok(()) = updating::clear();
+      let Ok(()) = console_notifications::LocalNotifications::run(updating::clear());
       Ok(())
     }
     ("write", [amount, label]) => write(amount, label),
     ("then", [amount, label, program, words @ ..]) => {
       write(amount, label)?;
-      Err(Command::new(program).args(words).exec())
+      let mut command = Command::new(program);
+      command.args(words);
+      let Err(fault) = console_core_external_programs::Effect::run(
+        console_core_external_programs::replace_process(),
+        &mut command,
+      );
+      Err(fault)
     }
     _ => Err(io::Error::from(InvalidRequest::ProgressOperation)),
   }
@@ -204,13 +230,18 @@ fn device_progress(arguments: &[String]) -> io::Result<()> {
 
 fn runtime_file(operation: &str, at: &Path) -> io::Result<()> {
   let name = single_name(at)?;
-  let Ok(runtime_directory) = console_core_places::runtime();
+  let Ok(runtime_directory) = LocalPlaces::run(console_core_places::runtime());
   let runtime = runtime_directory.ok_or(InvalidRequest::MissingRuntime)?;
   let path = runtime.join(name);
 
   let result = match operation {
-    "read" => fs::read_to_string(path).map(|contents| print!("{contents}")),
-    "remove" => fs::remove_file(path),
+    "read" => console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(path),
+    )
+    .map(|contents| print!("{contents}")),
+    "remove" => console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(path),
+    ),
     _ => return Err(io::Error::from(InvalidRequest::RuntimeOperation)),
   };
 
@@ -234,13 +265,20 @@ fn single_name(path: &Path) -> io::Result<RelativePath<'_>> {
   }
 }
 
-fn read_program(command: &mut Command) -> io::Result<String> {
-  let output = command.output()?;
+#[must_use]
+fn read_program<Dependency: Programs>(
+  command: &mut Command,
+) -> impl Effect<String, io::Error, Dependency> {
+  move |programs: &mut Dependency| read_with(command, programs)
+}
 
-  match ::core::primitive::bool::then_some(output.status.success(), ()) {
-    ::core::option::Option::Some(()) => String::from_utf8(output.stdout)
+fn read_with(command: &mut Command, programs: &mut impl Programs) -> io::Result<String> {
+  let output = programs.capture(command)?;
+
+  match output.status.code() {
+    Some(0) => String::from_utf8(output.stdout)
       .map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault)),
-    ::core::option::Option::None => {
+    Some(_) | None => {
       let stderr = match std::str::from_utf8(&output.stderr) {
         Ok(text) => text.trim().to_owned(),
         Err(fault) => format!("stderr is not UTF-8: {fault}"),
@@ -256,10 +294,14 @@ fn read_program(command: &mut Command) -> io::Result<String> {
 fn boot_menu() -> io::Result<()> {
   const VARIABLE: &str =
     "/sys/firmware/efi/efivars/LoaderConfigTimeoutOneShot-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f";
-  let mounts = fs::read_to_string(crate::snapshot::MOUNTS)?;
+  let mounts = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(crate::snapshot::MOUNTS),
+  )?;
   let Ok(observed) = crate::snapshot::root_in(&mounts);
   let root = observed.ok_or_else(|| io::Error::other("root mount is missing"))?;
-  let left = match fs::read(VARIABLE) {
+  let left = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read(VARIABLE),
+  ) {
     Ok(bytes) => {
       let contents = bytes
         .get(4..)
@@ -275,9 +317,9 @@ fn boot_menu() -> io::Result<()> {
         .map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault))?
     }
     Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => String::new(),
-        ::core::option::Option::None => return Err(fault),
+      match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => String::new(),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
       }
     }
   };
@@ -285,10 +327,18 @@ fn boot_menu() -> io::Result<()> {
   Ok(())
 }
 
-fn input_holders() -> io::Result<()> {
+#[must_use]
+fn input_holders<Dependency: filesystem::FileSystem>()
+-> impl Effect<BTreeSet<(String, PathBuf)>, io::Error, Dependency> {
+  move |files: &mut Dependency| holders_with(files)
+}
+
+fn holders_with(
+  files: &mut impl filesystem::FileSystem,
+) -> io::Result<BTreeSet<(String, PathBuf)>> {
   let mut holders = BTreeSet::new();
 
-  let processes = fs::read_dir("/proc")?;
+  let processes = filesystem::read_directory("/proc").run(files)?;
 
   for process in processes.flatten() {
     let name = process.file_name();
@@ -303,26 +353,31 @@ fn input_holders() -> io::Result<()> {
       None => continue,
     }
 
-    let opened = match fs::read_dir(process.path().join("fd")) {
+    let opened = match filesystem::read_directory(process.path().join("fd")).run(files) {
       Ok(opened) => opened,
       Err(_process_descriptors_unavailable) => continue,
     };
 
-    let devices: Vec<PathBuf> = opened
-      .flatten()
-      .filter_map(|fd| match fs::read_link(fd.path()) {
-        Ok(path) => Some(path),
-        Err(_descriptor_target_unavailable) => None,
-      })
-      .filter(|target| target.starts_with("/dev/input"))
-      .collect();
+    let mut devices = Vec::new();
 
-    match ::core::primitive::bool::then_some(devices.is_empty(), ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+    'descriptors: for descriptor in opened.flatten() {
+      let target = match filesystem::read_link(descriptor.path()).run(files) {
+        Ok(path) => path,
+        Err(_descriptor_target_unavailable) => continue 'descriptors,
+      };
+
+      match target.starts_with("/dev/input").then_some(()) {
+        Some(()) => devices.push(target),
+        None => {}
+      }
     }
 
-    let command = match fs::read_to_string(process.path().join("comm")) {
+    match devices.len() {
+      0 => continue,
+      1.. => {}
+    }
+
+    let command = match filesystem::read_text(process.path().join("comm")).run(files) {
       Ok(command) => command,
       Err(_process_name_unavailable) => continue,
     };
@@ -332,16 +387,12 @@ fn input_holders() -> io::Result<()> {
     }
   }
 
-  for (command, path) in holders {
-    println!("{command} {}", path.display());
-  }
-
-  Ok(())
+  Ok(holders)
 }
 
 fn claimed_gamepad() -> io::Result<()> {
   let Ok(mut bus) = front::composite_devices();
-  let objects = read_program(&mut bus)?;
+  let objects = LocalPrograms::run(read_program(&mut bus))?;
   let mut claimed = BTreeSet::new();
   let mut composites = objects
     .lines()
@@ -364,11 +415,13 @@ fn claimed_gamepad() -> io::Result<()> {
 
   match composites.peek() {
     Some(_) => {
-      let mut system = Bus::system().map_err(io::Error::other)?;
+      let mut system = Bus::system().run(&mut LocalBus).map_err(io::Error::other)?;
 
       for object in composites {
         let Ok(query) = front::source_device_paths(object);
-        let reply = system.call(&query).map_err(io::Error::other)?;
+        let reply = Bus::call(&query)
+          .run(&mut system)
+          .map_err(io::Error::other)?;
         let paths = source_paths(&reply)?;
 
         claimed.extend(paths.iter().filter_map(|path| match path {
@@ -392,7 +445,9 @@ fn claimed_gamepad() -> io::Result<()> {
     None => {}
   }
 
-  let devices = fs::read_to_string(front::DEVICES)?;
+  let devices = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(front::DEVICES),
+  )?;
 
   let Ok(nodes) = controller_nodes(&devices);
 
@@ -534,7 +589,9 @@ impl ThemeWalk {
       None => return Ok(()),
     }
 
-    let index = match fs::read_to_string(at.join("index.theme")) {
+    let index = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(at.join("index.theme")),
+    ) {
       Ok(index) => index,
       Err(_unavailable_index) => return Ok(()),
     };
@@ -576,7 +633,9 @@ impl IconWalk {
       None => return Ok(()),
     }
 
-    let entries = match fs::read_dir(real) {
+    let entries = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_directory(real),
+    ) {
       Ok(entries) => entries,
       Err(_directory_unreadable) => return Ok(()),
     };
@@ -614,35 +673,44 @@ impl IconWalk {
   }
 }
 
-fn repeat_chord(count: u32, capabilities: &[&str]) -> io::Result<()> {
-  match count {
-    0 => return Ok(()),
-    1.. => {}
+#[must_use]
+fn repeat_chord<ConnectorService: Connector>(
+  count: u32,
+  capabilities: &[&str],
+  clock: &mut impl Clock,
+) -> impl Effect<(), io::Error, ConnectorService> {
+  move |connector: &mut ConnectorService| {
+    match count {
+      0 => return Ok(()),
+      1.. => {}
+    }
+
+    let bus = Bus::system().run(connector).map_err(io::Error::other)?;
+    let Ok(command) = front::chord_message(capabilities);
+
+    chord_rounds(
+      &mut (bus, clock),
+      count,
+      |(connected, _)| {
+        let reply = Bus::call(&command)
+          .run(connected)
+          .map_err(io::Error::other)?;
+
+        match reply.kind {
+          Kind::Answer => Ok(()),
+          Kind::ErrorReply => Err(io::Error::other(format!(
+            "SendButtonChord: {:?} {:?}",
+            reply.fault, reply.values
+          ))),
+          Kind::Call | Kind::Signal => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "SendButtonChord returned an unexpected D-Bus message",
+          )),
+        }
+      },
+      |(_, clock_2)| clock_2.pause(Duration::from_millis(120)),
+    )
   }
-
-  let mut bus = Bus::system().map_err(io::Error::other)?;
-  let Ok(command) = front::chord_message(capabilities);
-
-  chord_rounds(
-    &mut bus,
-    count,
-    |connected| {
-      let reply = connected.call(&command).map_err(io::Error::other)?;
-
-      match reply.kind {
-        Kind::Answer => Ok(()),
-        Kind::ErrorReply => Err(io::Error::other(format!(
-          "SendButtonChord: {:?} {:?}",
-          reply.fault, reply.values
-        ))),
-        Kind::Call | Kind::Signal => Err(io::Error::new(
-          io::ErrorKind::InvalidData,
-          "SendButtonChord returned an unexpected D-Bus message",
-        )),
-      }
-    },
-    |_: &mut Bus| wait_for_release(),
-  )
 }
 
 fn chord_rounds<State>(
@@ -656,18 +724,6 @@ fn chord_rounds<State>(
     let Ok(()) = release(state);
   }
 
-  Ok(())
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit021_no_sleeping",
-  allow(
-    explicit021_no_sleeping,
-    reason = "the device owns the release delay of each chord"
-  )
-)]
-fn wait_for_release() -> Result<(), Never> {
-  std::thread::sleep(Duration::from_millis(120));
   Ok(())
 }
 

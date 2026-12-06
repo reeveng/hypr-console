@@ -4,7 +4,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{Stored, Unwritten};
+use console_core_atomic_writes::{Effect, LocalFiles, Stored, Unwritten};
 use console_core_never::Never;
 
 const PROGRAMS: [(&str, &str); 12] = [
@@ -53,14 +53,15 @@ impl AsRef<Path> for ProcessFilename {
 }
 
 fn at(pid: u32) -> Result<Option<PathBuf>, Never> {
-  let Ok(runtime) = super::runtime();
+  let Ok(runtime) = super::LocalPlaces::run(super::runtime());
   let filename = ProcessFilename::from(pid);
 
   Ok(runtime.map(|root| root.join("console").join("session-apps").join(&filename)))
 }
 
 fn start(pid: u32) -> io::Result<Option<String>> {
-  let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))?;
+  let path = PathBuf::from(format!("/proc/{pid}/stat"));
+  let stat = LocalFiles::run(console_core_atomic_writes::read_text(&path))?;
 
   Ok(
     stat
@@ -80,7 +81,47 @@ fn process_record(pid: u32) -> Result<Option<(PathBuf, String)>, Never> {
   })
 }
 
-pub fn publish(application: &str, arguments: &[&str]) -> Result<(), Unwritten> {
+pub trait Sessions {
+  fn publish(&mut self, application: &str, arguments: &[&str]) -> Result<(), Unwritten>;
+
+  fn arguments(&mut self, pid: u32, application: &str) -> Result<Option<Vec<String>>, Never>;
+
+  fn forget(&mut self) -> Result<(), Never>;
+}
+
+pub struct LocalSessions;
+
+impl LocalSessions {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl Sessions for LocalSessions {
+  fn publish(&mut self, application: &str, arguments: &[&str]) -> Result<(), Unwritten> {
+    write_launch(application, arguments)
+  }
+
+  fn arguments(&mut self, pid: u32, application: &str) -> Result<Option<Vec<String>>, Never> {
+    read_launch(pid, application)
+  }
+
+  fn forget(&mut self) -> Result<(), Never> {
+    clear_launch()
+  }
+}
+
+#[must_use]
+pub fn publish<SessionService: Sessions>(
+  application: &str,
+  arguments: &[&str],
+) -> impl Effect<(), Unwritten, SessionService> {
+  move |sessions: &mut SessionService| sessions.publish(application, arguments)
+}
+
+fn write_launch(application: &str, arguments: &[&str]) -> Result<(), Unwritten> {
   let Ok(canonical_application) = self::application(application);
   let name = match canonical_application {
     Some(known) => known,
@@ -119,17 +160,28 @@ pub fn publish(application: &str, arguments: &[&str]) -> Result<(), Unwritten> {
     .chain(arguments.iter().copied())
     .collect::<Vec<_>>()
     .join("\0");
-  console_core_atomic_writes::whole_with_folders(&record, contents.as_bytes())
+  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+    &record,
+    contents.as_bytes(),
+  ))
 }
 
-pub fn arguments(pid: u32, application: &str) -> Result<Option<Vec<String>>, Never> {
+#[must_use]
+pub fn arguments<SessionService: Sessions>(
+  pid: u32,
+  application: &str,
+) -> impl Effect<Option<Vec<String>>, Never, SessionService> {
+  move |sessions: &mut SessionService| sessions.arguments(pid, application)
+}
+
+fn read_launch(pid: u32, application: &str) -> Result<Option<Vec<String>>, Never> {
   let Ok(active) = process_record(pid);
   let (record, started) = match active {
     Some(active_record) => active_record,
     None => return Ok(None),
   };
 
-  let Ok(stored) = console_core_atomic_writes::read(&record);
+  let Ok(stored) = LocalFiles::run(console_core_atomic_writes::read(&record));
   let held = match stored {
     Stored::Text(text) => text,
     Stored::Absent | Stored::Failed(_) => return Ok(None),
@@ -145,12 +197,19 @@ pub fn arguments(pid: u32, application: &str) -> Result<Option<Vec<String>>, Nev
   })
 }
 
-pub fn forget() -> Result<(), Never> {
+#[must_use]
+pub fn forget<SessionService: Sessions>() -> impl Effect<(), Never, SessionService> {
+  SessionService::forget
+}
+
+fn clear_launch() -> Result<(), Never> {
   let Ok(record) = at(std::process::id());
 
   match record {
     Some(at) => {
-      let _gone = std::fs::remove_file(at);
+      let _gone = console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::remove_file(at),
+      );
     }
     ::core::option::Option::None => {}
   }

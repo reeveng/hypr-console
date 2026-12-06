@@ -6,29 +6,60 @@ use std::{fmt, io};
 
 use console_core_effect::{Cause, Exit, acquire_release};
 use console_core_external_programs::Program;
-use console_program_runtime::installation;
+use console_program_runtime::{Effect, installation};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock};
 
-fn systemctl(args: &[&str]) -> io::Result<()> {
-  let Ok(mut command) = Program::Systemctl.command();
-  let status = command.arg("--user").args(args).status()?;
+use crate::program_runtime::commands::command_status;
 
-  match status.success().then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(io::Error::other(format!(
-      "systemctl --user {}: {status}",
-      args.join(" ")
-    ))),
+pub trait InstallationServices {
+  type Lock;
+
+  fn lock(&mut self, at: &Path) -> io::Result<Self::Lock>;
+
+  fn systemctl(&mut self, args: &[&str]) -> io::Result<()>;
+}
+
+pub struct UserSystemd;
+
+impl InstallationServices for UserSystemd {
+  type Lock = OwnedFd;
+
+  fn lock(&mut self, at: &Path) -> io::Result<OwnedFd> {
+    let file = rustix::fs::open(
+      at,
+      OFlags::CREATE | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+      Mode::RUSR | Mode::WUSR,
+    )
+    .map_err(io::Error::from)?;
+    flock(&file, FlockOperation::NonBlockingLockExclusive).map_err(io::Error::from)?;
+
+    Ok(file)
+  }
+
+  fn systemctl(&mut self, args: &[&str]) -> io::Result<()> {
+    let Ok(mut command) = Program::Systemctl.command();
+    command.arg("--user").args(args);
+    let status = command_status(super::USER_SYSTEMD_TIMEOUT).run(&mut command)?;
+
+    match status.success().then_some(()) {
+      Some(()) => Ok(()),
+      None => Err(io::Error::other(format!(
+        "systemctl --user {}: {status}",
+        args.join(" ")
+      ))),
+    }
   }
 }
 
-struct UserService<'a, Write> {
+struct UserService<'a, S, Write> {
   unit: &'a str,
+  services: &'a mut S,
   write: Write,
 }
 
-impl<E, Write> installation::Platform for UserService<'_, Write>
+impl<S, E, Write> installation::Platform for UserService<'_, S, Write>
 where
+  S: InstallationServices,
   E: From<io::Error>,
   Write: FnMut() -> Result<(), E>,
 {
@@ -39,44 +70,58 @@ where
   }
 
   fn activate(&mut self) -> Result<(), E> {
-    systemctl(&["daemon-reload"])?;
-    systemctl(&["enable", "--", self.unit])?;
-    systemctl(&["restart", "--", self.unit])?;
-    systemctl(&["is-active", "--", self.unit]).map_err(E::from)
+    self.services.systemctl(&["daemon-reload"])?;
+    self.services.systemctl(&["enable", "--", self.unit])?;
+    self.services.systemctl(&["restart", "--", self.unit])?;
+    self
+      .services
+      .systemctl(&["is-active", "--", self.unit])
+      .map_err(E::from)
   }
 }
 
 #[doc = "Hold a caller-supplied install lock while writing files and activating a systemd user unit."]
-pub fn install_user_service<E>(
+#[must_use]
+pub fn install_user_service<ServiceProvider, Failure>(
+  unit: &str,
+  at: &Path,
+  write: impl FnMut() -> Result<(), Failure>,
+) -> impl Effect<(), Failure, ServiceProvider>
+where
+  ServiceProvider: InstallationServices,
+  Failure: From<io::Error> + fmt::Display,
+{
+  move |services: &mut ServiceProvider| install(services, unit, at, write)
+}
+
+fn install<S, E>(
+  services: &mut S,
   unit: &str,
   at: &Path,
   write: impl FnMut() -> Result<(), E>,
 ) -> Result<(), E>
 where
+  S: InstallationServices,
   E: From<io::Error> + fmt::Display,
 {
   let Ok(lock) = acquire_release(
-    |_: &mut UserService<'_, _>| -> Result<OwnedFd, E> {
-      let file = rustix::fs::open(
-        at,
-        OFlags::CREATE | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-        Mode::RUSR | Mode::WUSR,
-      )
-      .map_err(io::Error::from)?;
-      flock(&file, FlockOperation::NonBlockingLockExclusive).map_err(io::Error::from)?;
-
-      Ok(file)
+    |installing: &mut UserService<'_, S, _>| -> Result<S::Lock, E> {
+      installing.services.lock(at).map_err(E::from)
     },
-    |file: OwnedFd, _outcome: &Exit<(), E>| {
+    |file: S::Lock, _outcome: &Exit<(), E>| {
       drop(file);
 
       Ok(())
     },
   );
-  let mut platform = UserService { unit, write };
+  let mut platform = UserService {
+    unit,
+    services,
+    write,
+  };
   let outcome = lock.scoped(
     &mut platform,
-    |installing, _file| match installation::install(installing) {
+    |installing, _file| match installation::install().run(installing) {
       Ok(()) => Exit::Success(()),
       Err(installation::Error::Platform(fault)) => Exit::Failure(Cause::Fail(fault)),
       Err(installation::Error::Incomplete) => Exit::Failure(Cause::Fail(E::from(

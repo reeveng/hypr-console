@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
-use std::fs;
 use std::io;
 
 use console_core_never::Never;
@@ -279,7 +278,9 @@ fn main() -> Result<(), Failure> {
   }
 
   let glyphs = match source {
-    Some(path) => fs::read_to_string(path)?,
+    Some(path) => console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(path),
+    )?,
     None => include_str!("../data/glyphlist.txt").to_string(),
   };
   let packed = generate(&glyphs)?;

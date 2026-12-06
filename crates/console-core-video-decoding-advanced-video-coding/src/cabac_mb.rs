@@ -1276,12 +1276,12 @@ impl SliceDecoder<'_> {
     }
 
     for block in 0u8..4 {
-      match ::core::primitive::bool::then_some(cbp & 1u8.wrapping_shl(u32::from(block)) == 0, ())
+      match cbp & 1u8.wrapping_shl(u32::from(block))
       {
-        ::core::option::Option::Some(()) => {
+        0 => {
           continue;
         }
-        ::core::option::Option::None => {}
+        _ => {}
       }
 
       match ::core::primitive::bool::then_some(use_8x8, ()) {

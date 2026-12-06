@@ -2,6 +2,7 @@
 
 use console_application_books::library::FileName;
 use console_application_books::portable_document::{Scale, opened};
+use console_core_atomic_writes::LocalFiles;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 
@@ -48,7 +49,9 @@ fn image_document(encoded: &[u8], filter: &str, depth: u8) -> Result<Vec<u8>, Ne
 #[test]
 fn jbig2_and_jpeg2000_document_images_keep_their_pixels() -> Result<(), Box<dyn std::error::Error>>
 {
-  let folder = console_core_temporary_directories::fresh("books-mq-images")?;
+  let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh("books-mq-images"),
+  )?;
   let jbig2: Vec<u8> =
     include_bytes!("../../console-core-black-and-white-images/tests/fixtures/template-0.pixels")
       .iter()
@@ -89,9 +92,9 @@ fn jbig2_and_jpeg2000_document_images_keep_their_pixels() -> Result<(), Box<dyn 
     let checked = FileName::new(&file_name)?;
     let at = folder.join(checked);
 
-    console_core_atomic_writes::whole(&at, &bytes)?;
+    LocalFiles::run(console_core_atomic_writes::whole(&at, &bytes))?;
 
-    let document = opened(&at)?;
+    let document = console_core_atomic_writes::LocalFiles::run(opened(&at))?;
     let drawn = document.drawn(0, Scale::Tall(16))?;
     let pixels = drawn.ok_or("the document image was not drawn")?;
 

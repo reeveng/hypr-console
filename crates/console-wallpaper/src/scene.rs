@@ -6,14 +6,15 @@ use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
 use console_core_places::Base;
+use console_core_places::LocalPlaces;
 
 use crate::choose::Wanted;
-use crate::place::Name;
+use crate::place::{FileStatus, Name};
 
 pub(crate) const DIRECTORY: &str = "wallpaper-scenes";
 
 fn directory() -> Result<Option<PathBuf>, Never> {
-  let Ok(config) = Base::Configuration.ours();
+  let Ok(config) = LocalPlaces::run(Base::Configuration.ours());
 
   Ok(config.map(|at| at.join(DIRECTORY)))
 }
@@ -26,9 +27,9 @@ enum Execution {
 fn executable(path: &Path) -> Result<Execution, Never> {
   Ok(match path.metadata() {
     Ok(metadata) => {
-      match (metadata.is_file() && metadata.permissions().mode() & 0o111 != 0).then_some(()) {
-        Some(()) => Execution::Executable,
-        None => Execution::Unavailable,
+      match (FileStatus::from(metadata.is_file()), metadata.permissions().mode() & 0o111) {
+        (FileStatus::File, 1..) => Execution::Executable,
+        (FileStatus::File, 0) | (FileStatus::Other, _) => Execution::Unavailable,
       }
     }
     Err(_unavailable) => Execution::Unavailable,
@@ -62,12 +63,16 @@ pub fn every() -> Result<Vec<String>, Never> {
     Some(at) => at,
     None => return Ok(Vec::new()),
   };
-  let entries = match std::fs::read_dir(&at) {
+  let entries = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(&at),
+  ) {
     Ok(entries) => entries,
     Err(fault) => {
-      match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => {}
-        None => console_core_logging::warn!("{}: {fault}", at.display()),
+      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        std::cmp::Ordering::Equal => {}
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+          console_core_logging::warn!("{}: {fault}", at.display());
+        }
       }
 
       return Ok(Vec::new());

@@ -10,6 +10,7 @@ use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_places::Base;
+use console_core_places::Locations;
 use console_music_service::{Seconds, decoding};
 use serde::{Deserialize, Serialize};
 
@@ -250,12 +251,16 @@ impl Capture {
   }
 }
 
-fn measure(path: &Path) -> Result<Option<Audio>, decoding::Undecoded> {
-  let decoding = decoding::opened(path, Seconds(0.0))?;
+fn measure(
+  path: &Path,
+  files: &mut impl FileSystem,
+) -> Result<Option<Audio>, decoding::Undecoded> {
+  let decoding = decoding::opened(path, Seconds(0.0)).run(files)?;
   let captured = iterate(
     (decoding, Capture::default()),
     |(mut decoding_2, mut state)| {
-      let Ok(block) = decoding_2.decoded();
+      let Ok(block) =
+        console_core_atomic_writes::Effect::run(decoding::Decoding::decoded(), &mut decoding_2);
 
       match (block, state.blocks < MAX_BLOCKS) {
         (None, _) => {
@@ -302,7 +307,19 @@ fn cache_path(cache: &Path, key: &str) -> Result<PathBuf, Never> {
   Ok(cache.join("waveforms-v1").join(format!("{hash:016x}.json")))
 }
 
-pub fn audio_for(cache: &Path, song: &Song) -> Result<Option<Audio>, Never> {
+#[must_use]
+pub fn audio_for<'request, Dependency: FileSystem + Reader + Writer>(
+  cache: &'request Path,
+  song: &'request Song,
+) -> impl Effect<Option<Audio>, Never, Dependency> + 'request {
+  move |files: &mut Dependency| load_audio(cache, song, files)
+}
+
+fn load_audio(
+  cache: &Path,
+  song: &Song,
+  files: &mut (impl FileSystem + Reader + Writer),
+) -> Result<Option<Audio>, Never> {
   let Ok(revision) = song.revision();
   let expected = match revision {
     Some(revision_2) => revision_2,
@@ -311,7 +328,7 @@ pub fn audio_for(cache: &Path, song: &Song) -> Result<Option<Audio>, Never> {
   let Ok(path) = key(&song.path);
   let Ok(at) = cache_path(cache, &path);
 
-  let Ok(stored) = read_json::<Cached>(&at);
+  let Ok(stored) = read_json::<Cached, _>(&at).run(files);
 
   match stored {
     Some(cached) => match (cached.path == path && cached.revision == expected).then_some(()) {
@@ -321,7 +338,7 @@ pub fn audio_for(cache: &Path, song: &Song) -> Result<Option<Audio>, Never> {
     None => {}
   }
 
-  let audio = match measure(&song.path) {
+  let audio = match measure(&song.path, files) {
     Ok(audio) => audio,
     Err(fault) => {
       console_core_logging::debug!("cannot compare audio in {}: {fault}", song.path.display());
@@ -329,7 +346,7 @@ pub fn audio_for(cache: &Path, song: &Song) -> Result<Option<Audio>, Never> {
       None
     }
   };
-  let Ok(after) = FileRevision::of(&song.path);
+  let Ok(after) = FileRevision::of(&song.path).run(files);
 
   match (after == Some(expected)).then_some(()) {
     Some(()) => {
@@ -338,7 +355,7 @@ pub fn audio_for(cache: &Path, song: &Song) -> Result<Option<Audio>, Never> {
         revision: expected,
         audio,
       };
-      let Ok(()) = record(&at, &saved);
+      let Ok(()) = record(&at, &saved).run(files);
 
       Ok(saved.audio)
     }
@@ -346,8 +363,18 @@ pub fn audio_for(cache: &Path, song: &Song) -> Result<Option<Audio>, Never> {
   }
 }
 
-pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, Never> {
-  let bytes = match console_core_atomic_writes::read_bytes(path) {
+#[must_use]
+pub(crate) fn read_json<Value: serde::de::DeserializeOwned, Dependency: Reader>(
+  path: &Path,
+) -> impl Effect<Option<Value>, Never, Dependency> {
+  move |files: &mut Dependency| parse_file(path, files)
+}
+
+fn parse_file<Value: serde::de::DeserializeOwned>(
+  path: &Path,
+  files: &mut impl Reader,
+) -> Result<Option<Value>, Never> {
+  let bytes = match read_bytes(path).run(files) {
     Ok(bytes) => bytes,
     Err(fault) => {
       match (fault.kind() == ErrorKind::NotFound).then_some(()) {
@@ -369,22 +396,39 @@ pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<O
   }
 }
 
-pub(crate) fn record<T: Serialize>(at: &Path, data: &T) -> Result<(), Never> {
-  match write_json(at, data) {
-    Ok(()) => {}
-    Err(fault) => console_core_logging::warn!("could not save {}: {fault}", at.display()),
+#[must_use]
+pub(crate) fn record<'request, Dependency: Writer>(
+  at: &'request Path,
+  data: &'request impl Serialize,
+) -> impl Effect<(), Never, Dependency> + 'request {
+  move |files: &mut Dependency| {
+    match write_json(at, data).run(files) {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::warn!("could not save {}: {fault}", at.display()),
+    }
+
+    Ok(())
   }
-
-  Ok(())
 }
 
-pub(crate) fn write_json<T: Serialize>(at: &Path, data: &T) -> io::Result<()> {
-  let bytes = serde_json::to_vec(data).map_err(io::Error::other)?;
-  console_core_atomic_writes::whole_with_folders(at, &bytes).map_err(io::Error::other)
+#[must_use]
+pub(crate) fn write_json<'request, Dependency: Writer>(
+  at: &'request Path,
+  data: &'request (impl Serialize + ?Sized),
+) -> impl Effect<(), io::Error, Dependency> + 'request {
+  move |files: &mut Dependency| {
+    let bytes = serde_json::to_vec(data).map_err(io::Error::other)?;
+    whole_with_folders(at, &bytes)
+      .run(files)
+      .map_err(io::Error::other)
+  }
 }
 
-pub(crate) fn remove(at: &Path) -> io::Result<()> {
-  match std::fs::remove_file(at) {
+#[must_use]
+pub(crate) fn remove<Dependency: FileSystem>(
+  at: &Path,
+) -> impl Effect<(), io::Error, Dependency> {
+  move |files: &mut Dependency| match filesystem::remove_file(at).run(files) {
     Ok(()) => Ok(()),
     Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
       Some(()) => Ok(()),
@@ -393,15 +437,27 @@ pub(crate) fn remove(at: &Path) -> io::Result<()> {
   }
 }
 
-pub(crate) fn forget(cache: &Path, removed: &BTreeSet<String>) -> io::Result<()> {
+#[must_use]
+pub(crate) fn forget<'request, Dependency: FileSystem + Reader + Writer>(
+  cache: &'request Path,
+  removed: &'request BTreeSet<String>,
+) -> impl Effect<(), io::Error, Dependency> + 'request {
+  move |files: &mut Dependency| forget_removed(cache, removed, files)
+}
+
+fn forget_removed(
+  cache: &Path,
+  removed: &BTreeSet<String>,
+  files: &mut (impl FileSystem + Reader + Writer),
+) -> io::Result<()> {
   for path in removed {
     let Ok(at) = cache_path(cache, path);
 
-    let Ok(stored) = read_json::<Cached>(&at);
+    let Ok(stored) = read_json::<Cached, _>(&at).run(files);
 
     match stored {
       Some(saved) => match (saved.path == *path).then_some(()) {
-        Some(()) => remove(&at)?,
+        Some(()) => remove(&at).run(files)?,
         None => {}
       },
       None => {}
@@ -410,7 +466,7 @@ pub(crate) fn forget(cache: &Path, removed: &BTreeSet<String>) -> io::Result<()>
 
   let at = cache.join(FINDINGS_FILE);
 
-  let Ok(stored) = read_json::<Vec<Finding>>(&at);
+  let Ok(stored) = read_json::<Vec<Finding>, _>(&at).run(files);
 
   match stored {
     Some(mut findings) => {
@@ -421,7 +477,7 @@ pub(crate) fn forget(cache: &Path, removed: &BTreeSet<String>) -> io::Result<()>
       }
 
       findings.retain(|finding| finding.tracks.len() >= 2);
-      write_json(&at, &findings)
+      write_json(&at, &findings).run(files)
     }
     None => Ok(()),
   }
@@ -429,17 +485,25 @@ pub(crate) fn forget(cache: &Path, removed: &BTreeSet<String>) -> io::Result<()>
 
 pub(crate) const FINDINGS_FILE: &str = "findings-v2.json";
 
-pub fn findings() -> Result<Option<Vec<Finding>>, Never> {
-  let Ok(cache) = Base::Cache.ours();
+#[must_use]
+pub fn findings<Places: Locations, Files: Reader>()
+-> impl Effect<Option<Vec<Finding>>, Never, (Places, Files)> {
+  |(places, files): &mut (Places, Files)| {
+    let Ok(cache) = Base::Cache.ours().run(places);
 
-  match cache {
-    Some(root) => read_json(&root.join("music").join(FINDINGS_FILE)),
-    None => Ok(None),
+    match cache {
+      Some(root) => read_json(&root.join("music").join(FINDINGS_FILE)).run(files),
+      None => Ok(None),
+    }
   }
 }
 
-pub fn save(cache: &Path, findings: &[Finding]) -> io::Result<()> {
-  write_json(&cache.join(FINDINGS_FILE), &findings)
+#[must_use]
+pub fn save<'request, Dependency: Writer>(
+  cache: &'request Path,
+  findings: &'request [Finding],
+) -> impl Effect<(), io::Error, Dependency> + 'request {
+  move |files: &mut Dependency| write_json(&cache.join(FINDINGS_FILE), findings).run(files)
 }
 
 fn normalized(said: &str) -> Result<String, Never> {
@@ -751,3 +815,6 @@ mod tests {
     assert_eq!(evidence, Some(Evidence::IdenticalAudio));
   }
 }
+
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, Reader, Writer, read_bytes, whole_with_folders};

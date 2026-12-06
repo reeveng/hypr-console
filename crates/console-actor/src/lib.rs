@@ -51,14 +51,17 @@
 
 use std::any::type_name;
 use std::fmt;
+use std::io;
 use std::num::NonZeroU16;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
-use std::thread::JoinHandle;
 
+use console_concurrency::Workers;
+pub use console_concurrency::{Effect, HostWorkers};
 use console_core_bytes::Bytes;
 use console_core_never::Never;
 use console_core_number_conversion::index;
+use console_core_parallel_execution::{Failed, Worker};
 use console_core_state_machine::{Machine, Queue, SerializableMachine, restore, snapshot};
 
 mod events;
@@ -205,29 +208,25 @@ impl<M: Machine> Actor<M> {
 
 pub struct Scope {
   end: Box<dyn FnOnce() -> Result<(), Never> + Send>,
-  thread: JoinHandle<()>,
+  worker: Worker,
 }
 
 impl Scope {
-  pub fn close(self) -> Result<(), Never> {
-    let Scope { end, thread } = self;
-    let Ok(()) = end();
+  #[must_use]
+  pub fn close<Dependency: Workers>(self) -> impl Effect<(), Never, Dependency> {
+    move |workers: &mut Dependency| {
+      let Scope { end, worker } = self;
+      let Ok(()) = end();
 
-    #[cfg_attr(
-      dylint_lib = "explicit057_no_unbounded_wait",
-      expect(
-        explicit057_no_unbounded_wait,
-        reason = "the end message has been delivered and joining keeps close from returning before the actor saves its final state and releases its resources"
-      )
-    )]
-    let ended = thread.join();
+      match workers.join(worker) {
+        Ok(()) => {}
+        Err(Failed) => {
+          console_core_logging::warn!("the actor's worker fell before closing finished")
+        }
+      }
 
-    match ended {
-      Ok(()) => {}
-      Err(_defect) => eprintln!("the actor's thread fell before closing finished"),
+      Ok(())
     }
-
-    Ok(())
   }
 }
 
@@ -237,7 +236,8 @@ pub struct Booted<M: Machine> {
   pub effects: Vec<M::Effect>,
 }
 
-pub fn boot<M>(input: M::Input) -> Result<Booted<M>, BootError>
+#[must_use]
+pub fn boot<M, Dependency>(input: M::Input) -> impl Effect<Booted<M>, BootError, Dependency>
 where
   M: Machine<
       Input: Send + 'static,
@@ -245,14 +245,16 @@ where
       Request: Send + 'static,
       Effect: Send + 'static,
     > + 'static,
+  Dependency: Workers<StartError = io::Error>,
 {
-  start::<M, Forgets>(input, Forgets, 0)
+  move |workers: &mut Dependency| start::<M, Forgets>(input, Forgets, 0, workers)
 }
 
-pub fn boot_buffered<M>(
+#[must_use]
+pub fn boot_buffered<M, Dependency>(
   input: M::Input,
   mailbox_capacity: NonZeroU16,
-) -> Result<Booted<M>, BootError>
+) -> impl Effect<Booted<M>, BootError, Dependency>
 where
   M: Machine<
       Input: Send + 'static,
@@ -260,15 +262,19 @@ where
       Request: Send + 'static,
       Effect: Send + 'static,
     > + 'static,
+  Dependency: Workers<StartError = io::Error>,
 {
-  start::<M, Forgets>(input, Forgets, mailbox_capacity.get())
+  move |workers: &mut Dependency| {
+    start::<M, Forgets>(input, Forgets, mailbox_capacity.get(), workers)
+  }
 }
 
-pub fn boot_serializable<M>(
+#[must_use]
+pub fn boot_serializable<M, Dependency>(
   input: M::Input,
   store: KeyValueStore,
   key: &str,
-) -> Result<Booted<M>, BootError>
+) -> impl Effect<Booted<M>, BootError, Dependency>
 where
   M: SerializableMachine<
       Input: Send + 'static,
@@ -276,21 +282,30 @@ where
       Request: Send + 'static,
       Effect: Send + 'static,
     > + 'static,
+  Dependency: Workers<StartError = io::Error>,
 {
-  let last = store.get(key).map_err(BootError::Store)?;
+  move |workers: &mut Dependency| {
+    let last = store.get(key).map_err(BootError::Store)?;
 
-  start::<M, Saves>(
-    input,
-    Saves {
-      store,
-      key: key.to_string(),
-      last,
-    },
-    0,
-  )
+    start::<M, Saves>(
+      input,
+      Saves {
+        store,
+        key: key.to_string(),
+        last,
+      },
+      0,
+      workers,
+    )
+  }
 }
 
-fn start<M, K>(input: M::Input, keeper: K, mailbox_capacity: u16) -> Result<Booted<M>, BootError>
+fn start<M, K>(
+  input: M::Input,
+  keeper: K,
+  mailbox_capacity: u16,
+  workers: &impl Workers<StartError = io::Error>,
+) -> Result<Booted<M>, BootError>
 where
   M: Machine<
       Input: Send + 'static,
@@ -306,11 +321,11 @@ where
   let Ok(effects) = queue.take_all();
   let Ok(slots) = index(mailbox_capacity);
   let (mailbox, received) = sync_channel(slots);
-  let serving = std::thread::Builder::new().spawn(move || {
+  let serving = workers.start("console actor".to_owned(), move || {
     let Ok(()) = serve::<M, K>(Serving { input, keeper }, state, received);
   });
-  let thread = match serving {
-    Ok(thread) => thread,
+  let worker = match serving {
+    Ok(worker) => worker,
     Err(fault) => return Err(BootError::Thread(fault.kind())),
   };
   let ending = mailbox.clone();
@@ -329,7 +344,7 @@ where
 
   Ok(Booted {
     actor: Actor { mailbox },
-    scope: Scope { end, thread },
+    scope: Scope { end, worker },
     effects,
   })
 }

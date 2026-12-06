@@ -10,6 +10,7 @@ name = "console_core_localization"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-effect.workspace = true
 console-core-never.workspace = true
 
 [lints]

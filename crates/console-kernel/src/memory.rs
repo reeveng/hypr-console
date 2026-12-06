@@ -11,7 +11,7 @@
 //! descriptors are rejected even when only one of them is conventional memory.
 //!
 //! The frames are handed out by a cursor that only climbs. The heap lends
-//! chunks of those frames to `console-kernel-heap`, which splits and rejoins
+//! chunks of those frames to `crate::heap`, which splits and rejoins
 //! free blocks without allocating bookkeeping of its own. Freed bytes are
 //! reused before another chunk is taken; chunks stay owned by the heap rather
 //! than being returned to the frame cursor. The frame at address zero is never
@@ -33,8 +33,8 @@ use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 use core::slice::ChunksExact;
 
+use crate::heap::{ByteCount, HeapError, Ownership};
 use console_core_never::Never;
-use console_kernel_heap::{ByteCount, HeapError, Ownership};
 
 #[cfg(kani)]
 #[path = "../proofs/memory.rs"]
@@ -83,7 +83,7 @@ pub struct Frames<'a> {
 
 pub struct Heap<'a> {
   frames: Frames<'a>,
-  blocks: console_kernel_heap::Heap<'a>,
+  blocks: crate::heap::Heap<'a>,
 }
 
 impl Region {
@@ -121,11 +121,11 @@ impl<'a> MemoryMap<'a> {
 
     let descriptors = bytes.chunks_exact(stride_2);
 
-    match ::core::primitive::bool::then_some(!descriptors.remainder().is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match descriptors.remainder().len() {
+      1.. => {
         return Err(MemoryError::IncompleteDescriptor);
       }
-      ::core::option::Option::None => {}
+      0 => {}
     }
 
     let map = Self { descriptors };
@@ -291,7 +291,7 @@ impl<'a> Heap<'a> {
     reason = "the module head states the mapping, ownership and lifetime requirements of the physical heap constructor"
   )]
   pub unsafe fn new(frames: Frames<'a>) -> Result<Self, Never> {
-    let Ok(blocks) = console_kernel_heap::Heap::new();
+    let Ok(blocks) = crate::heap::Heap::new();
 
     Ok(Heap { frames, blocks })
   }
@@ -362,8 +362,7 @@ impl<'a> Heap<'a> {
     )
   )]
   fn grow(&mut self, layout: Layout) -> Result<(), MemoryError> {
-    let ByteCount(needed) =
-      console_kernel_heap::Heap::required(layout).map_err(MemoryError::Heap)?;
+    let ByteCount(needed) = crate::heap::Heap::required(layout).map_err(MemoryError::Heap)?;
     let pages = needed.div_ceil(PAGE).max(CHUNK_PAGES);
     let start = self.frames.take(pages)?;
     let bytes = pages.checked_mul(PAGE).ok_or(MemoryError::Overflow)?;

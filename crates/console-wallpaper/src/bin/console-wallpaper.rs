@@ -1,25 +1,35 @@
 //! Apply one wallpaper with --now, or follow the sky using the shared runtime.
 //! The --run-scene command runs a user-enrolled executable from wallpaper-scenes.
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_time::UnixTime;
+use console_operating_system_linux::calendar::LinuxClock;
 use std::io;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
-use std::time::UNIX_EPOCH;
+use std::process::{ExitCode, Stdio};
+use std::time::Duration;
 
 use console_core_arguments::{Presence, read};
-use console_core_external_programs::Program;
+use console_core_external_programs::{Effect, Program, replace_process};
 use console_core_never::Never;
-use console_location::timezone::CachedLocation;
+use console_core_time::monotonic_time;
+use console_location::timezone::{CachedLocation, LocalTimezone};
 use console_operating_system_linux::program_runtime::{self, Clock, Interpreter};
+use console_operating_system_linux::program_runtime::commands::{CaptureBudget, capture_command};
 use console_paper::{Motion, Request};
 use console_program_contract::{Answer, Event, ExitStatus};
 use console_wallpaper::choose::{Selection, Set, Wanted};
 use console_wallpaper::keeping::{
-  self, Chosen, Going, Input, Observation, Rendered, Sun, WallpaperEffect, WallpaperEvent,
+  self, Chosen, Going, Input, Observation, PinnedFile, Rendered, Sun, WallpaperEffect, WallpaperEvent,
 };
 use console_wallpaper::{covered, place, rules, scene};
 use console_weather_client::conditions::{self, Weather};
+
+const SCENE_SERVICE_BUDGET: CaptureBudget = CaptureBudget {
+  time: Duration::from_secs(30),
+  stdout_bytes: 64 * 1024,
+  stderr_bytes: 64 * 1024,
+};
 
 fn main() -> ExitCode {
   let words: Vec<String> = std::env::args().skip(1).collect();
@@ -63,9 +73,9 @@ fn run_scene() -> Result<ExitCode, Never> {
     Some(path) => path,
     None => return Ok(ExitCode::SUCCESS),
   };
-  let fault = std::process::Command::new(&path)
-    .env("CONSOLE_LIVE_WALLPAPER", "1")
-    .exec();
+  let mut command = std::process::Command::new(&path);
+  command.env("CONSOLE_LIVE_WALLPAPER", "1");
+  let Err(fault) = replace_process().run(&mut command);
 
   console_core_logging::error!("could not run live wallpaper {}: {fault}", path.display());
   Ok(ExitCode::FAILURE)
@@ -94,14 +104,17 @@ impl std::error::Error for Untabled {}
 
 fn run(going: Going) -> Result<ExitCode, Untabled> {
   let table = read_table()?;
-  let Ok(rule_directory) = rules::directory();
+  let Ok(rule_directory) = place::LocalPlaces::run(rules::directory());
   let input = Input {
     going,
     pictures: &table.pictures,
     rule_directory: rule_directory.as_deref(),
   };
   let Ok(mut desktop) = Desktop::new(going);
-  let Ok(code) = program_runtime::run::<Sun, _>("console-wallpaper", &input, &mut desktop);
+  let Ok(code) = console_operating_system_linux::Effect::run(
+    program_runtime::run::<Sun, _>("console-wallpaper", &input),
+    &mut desktop,
+  );
 
   Ok(code)
 }
@@ -126,7 +139,7 @@ impl Interpreter for Desktop {
   fn interpret(
     &mut self,
     acts: &WallpaperEffect,
-    clock: &Clock,
+    mut clock: &Clock,
   ) -> Result<Vec<Event<WallpaperEvent>>, Never> {
     let event = match acts {
       WallpaperEffect::Observe => {
@@ -139,20 +152,22 @@ impl Interpreter for Desktop {
         elapsed,
         covered,
       } => {
-        let Ok(found) = place::picture(name);
+        let Ok(found) = place::LocalWallpaperFiles::run(place::picture(name));
 
         WallpaperEvent::Looked {
           elapsed: *elapsed,
           covered: *covered,
           chosen: found.map(|(moving, still)| Chosen {
-            still: (place::file_status(&still) == Ok(place::FileStatus::File)).then_some(still),
+            still: (place::LocalFiles::run(place::file_status(&still))
+              == Ok(place::FileStatus::File))
+            .then_some(still),
             moving,
           }),
         }
       }
       WallpaperEffect::WeatherLocation => {
-        let Ok(time) = clock.sample();
-        let Ok(at) = self.location.here(time.monotonic);
+        let Ok(now) = console_core_time::Effect::run(monotonic_time(), &mut clock);
+        let Ok(at) = LocalTimezone::run(self.location.here(now));
 
         WallpaperEvent::WeatherLocation(at)
       }
@@ -188,31 +203,41 @@ impl Desktop {
   }
 
   fn observe(&mut self, clock: &Clock) -> Result<Observation, Never> {
-    let Ok(time) = clock.sample();
-    let seconds = match time.wall.duration_since(UNIX_EPOCH) {
-      Ok(since) => since.as_secs_f64(),
-      Err(before) => {
+    let Ok(time) = console_core_time::Effect::run(clock.sample(), &mut &LinuxClock);
+    let seconds = match time.wall {
+      UnixTime::SinceEpoch(since) => since.as_secs_f64(),
+      UnixTime::BeforeEpoch(before) => {
         console_core_logging::warn!(
-          "console-wallpaper: the clock is before 1970 ({before}), using the epoch"
+          "console-wallpaper: the clock is before 1970 ({before:?}), using the epoch"
         );
 
         0.0
       }
     };
-    let Ok(at) = self.location.here(time.monotonic);
+    let Ok(at) = LocalTimezone::run(self.location.here(time.monotonic));
     let Ok(wanted) = Wanted::load();
     let Ok(scene) = scene::selected(&wanted);
-    let covered = match &scene {
-      Some(_) => covered::Covered::Yes,
+    let covered = match scene {
+      Some(installed) => {
+        let Ok(()) = self.sync_scene(Some(installed));
+
+        covered::Covered::Yes
+      }
       None => {
         let Ok(covered) = covered::now(&mut self.compositor);
+        let Ok(()) = self.sync_scene(None);
         covered
       }
     };
-    let Ok(()) = self.sync_scene(scene);
-    let pinned_file = !matches!(wanted.selection, Selection::Following)
-      && place::picture(&wanted.picture).is_ok_and(|found| found.is_some());
-    let Ok(rules) = rules::installed();
+    let pinned_file = match wanted.selection {
+      Selection::Following => PinnedFile::Missing,
+      Selection::Still | Selection::Live(_) => {
+        let Ok(found) = place::LocalWallpaperFiles::run(place::picture(&wanted.picture));
+
+        PinnedFile::from(found.is_some())
+      }
+    };
+    let Ok(rules) = place::LocalWallpaperFiles::run(rules::installed());
 
     Ok(Observation {
       seconds: console_wallpaper::units::UnixSeconds(seconds),
@@ -230,9 +255,9 @@ impl Desktop {
       (Going::Once, _, _) | (Going::KeepGoing, None, None) => return Ok(()),
       (Going::KeepGoing, None, Some(_)) => "start",
       (Going::KeepGoing, Some(_), None) => "stop",
-      (Going::KeepGoing, Some(previous), Some(next)) => match (previous == next).then_some(()) {
-        Some(()) => return Ok(()),
-        None => "restart",
+      (Going::KeepGoing, Some(previous), Some(next)) => match previous.cmp(next) {
+        std::cmp::Ordering::Equal => return Ok(()),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => "restart",
       },
     };
 
@@ -248,41 +273,46 @@ impl Desktop {
     let said = match answer.status {
       ExitStatus::Success => conditions::read(&answer.output)?,
       ExitStatus::Failure(_) | ExitStatus::Interrupt => {
-        match ::core::primitive::bool::then_some(
-          self.forecast == conditions::Notified::NotYet,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
+        match self.forecast {
+          conditions::Notified::NotYet => {
             console_core_logging::warn!(
               "console-wallpaper: Open-Meteo request failed ({:?}) {}",
               answer.status,
               answer.error_output.trim()
             );
           }
-          ::core::option::Option::None => {}
+          conditions::Notified::Already => {}
         }
 
         None
       }
     };
-    self.forecast = match said {
-      Some(_) => conditions::Notified::NotYet,
-      None => conditions::Notified::Already,
-    };
 
-    Ok(said)
+    match said {
+      Some(weather) => {
+        self.forecast = conditions::Notified::NotYet;
+
+        Ok(Some(weather))
+      }
+      None => {
+        self.forecast = conditions::Notified::Already;
+
+        Ok(None)
+      }
+    }
   }
 }
 
 fn scene_service(action: &str) -> io::Result<()> {
   let Ok(mut systemctl) = Program::Systemctl.command();
-  let output = systemctl
+  systemctl
     .args(["--user", action, "console-wallpaper-live.service"])
-    .output()?;
+    .stdin(Stdio::null());
+  let output = capture_command(SCENE_SERVICE_BUDGET).run(&mut systemctl)?;
 
-  match output.status.success().then_some(()) {
-    Some(()) => Ok(()),
-    None => {
+  match output.status.code() {
+    Some(0) => Ok(()),
+    Some(_) | None => {
       let Ok(error) = console_wallpaper::diagnostic(&output.stderr);
       Err(io::Error::other(error))
     }
@@ -290,9 +320,9 @@ fn scene_service(action: &str) -> io::Result<()> {
 }
 
 fn read_table() -> Result<Set, Untabled> {
-  let Ok(at) = place::table();
+  let Ok(at) = place::LocalFiles::run(place::table());
 
-  let held = console_core_atomic_writes::read_text(&at)
+  let held = LocalFiles::run(console_core_atomic_writes::read_text(&at))
     .map_err(|fault| Untabled::Read(at.clone(), fault))?;
 
   toml::from_str(&held).map_err(|fault| Untabled::Unparsed(at, fault))
@@ -300,8 +330,9 @@ fn read_table() -> Result<Set, Untabled> {
 
 #[must_use]
 fn paint(picture: &Path, motion: Motion) -> Result<WallpaperEvent, Never> {
-  let result = std::path::absolute(picture)
-    .and_then(|path| console_paper::ask(&Request::Show(path, motion)));
+  let result = std::path::absolute(picture).and_then(|path| {
+    console_paper::LocalWallpaper::run(console_paper::ask(&Request::Show(path, motion)))
+  });
 
   let went = match result {
     Ok(_) => Rendered::Yes,

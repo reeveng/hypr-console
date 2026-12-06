@@ -28,6 +28,8 @@
 //! own. All three are counted before anything is written, so the choice is
 //! exact rather than guessed.
 
+use alloc::{vec, vec::Vec};
+
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -795,14 +797,14 @@ fn runs(lengths: &[u8]) -> Result<Vec<(u8, u8)>, Never> {
 fn zeros(said: &mut Vec<(u8, u8)>, long: u32) -> Result<(), Never> {
   let Ok(full) = index(long.div_euclid(138));
 
-  said.extend(std::iter::repeat_n((REPEAT_ZERO_LONG, 127), full));
+  said.extend(core::iter::repeat_n((REPEAT_ZERO_LONG, 127), full));
 
   let rest = long.rem_euclid(138);
   let Ok(left) = index(rest);
   let Ok(rest_2) = fitted::<u32, u8>(rest);
 
   match rest_2 {
-    0..=2 => said.extend(std::iter::repeat_n((0, 0), left)),
+    0..=2 => said.extend(core::iter::repeat_n((0, 0), left)),
     3..=10 => said.push((REPEAT_ZERO, rest_2.saturating_sub(3))),
     11.. => said.push((REPEAT_ZERO_LONG, rest_2.saturating_sub(11))),
   }
@@ -816,14 +818,14 @@ fn repeated(said: &mut Vec<(u8, u8)>, run: (u8, u32)) -> Result<(), Never> {
   let Ok(full) = index(more.div_euclid(6));
 
   said.push((length, 0));
-  said.extend(std::iter::repeat_n((REPEAT_LAST, 3), full));
+  said.extend(core::iter::repeat_n((REPEAT_LAST, 3), full));
 
   let rest = more.rem_euclid(6);
   let Ok(left) = index(rest);
   let Ok(rest_2) = fitted::<u32, u8>(rest);
 
   match rest_2 {
-    0..=2 => said.extend(std::iter::repeat_n((length, 0), left)),
+    0..=2 => said.extend(core::iter::repeat_n((length, 0), left)),
     3.. => said.push((REPEAT_LAST, rest_2.saturating_sub(3))),
   }
 
@@ -1022,18 +1024,20 @@ fn stored(writer: &mut BitWriter, raw: &[u8], last: Block) -> Result<(), Never> 
 mod tests {
   use super::*;
   use crate::inflate::inflate;
-  use std::error::Error;
+  use alloc::boxed::Box;
+  use core::error::Error;
+
+  const MAX_ROUND_TRIP_BYTES: u32 = 1_000_000;
 
   fn round_trip(bytes: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
     let packed = deflate(bytes)?;
     let size = u32::try_from(bytes.len())?;
-    let unpacked = inflate(&packed, size)?;
+    let budget = size.min(MAX_ROUND_TRIP_BYTES);
+    let unpacked = inflate(&packed, budget)?;
 
-    assert!(
-      unpacked.as_slice() == bytes,
-      "{} bytes came back different",
-      bytes.len()
-    );
+    (unpacked.as_slice() == bytes)
+      .then_some(())
+      .ok_or(DeflateError::Corrupt)?;
 
     Ok(packed)
   }
@@ -1126,13 +1130,13 @@ mod tests {
   #[test]
   fn a_stored_block_longer_than_one_piece_is_cut_into_pieces_inflate_reads()
   -> Result<(), Box<dyn Error>> {
-    let Ok(noise) = noise(150_000);
+    const FIXTURE_BYTES: u32 = 150_000;
+
+    let Ok(noise) = noise(FIXTURE_BYTES);
     let Ok(mut writer) = BitWriter::new();
     let Ok(()) = stored(&mut writer, &noise, Block::Last);
     let Ok(packed) = writer.finished();
-    let size = u32::try_from(noise.len())?;
-
-    let unpacked = inflate(&packed, size)?;
+    let unpacked = inflate(&packed, FIXTURE_BYTES)?;
 
     assert!(unpacked == noise);
 

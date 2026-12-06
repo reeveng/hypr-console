@@ -27,7 +27,7 @@ pub struct Theme {
 
 impl Theme {
   pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
-    let colors = theme::current()?;
+    let colors = theme::LocalPalette::run(theme::current())?;
     Ok(Self { colors })
   }
 }
@@ -37,17 +37,17 @@ pub(super) enum PageView {
   Browse,
   Installed,
   Search,
+  InstalledSearch,
 }
 
 impl PageView {
   pub(super) fn current(shop: &Shop) -> Result<Self, Infallible> {
     let Ok(query) = shop.query();
-    Ok(match query.trim() {
-      "" => match shop.page {
-        Page::Browse => Self::Browse,
-        Page::Installed => Self::Installed,
-      },
-      _ => Self::Search,
+    Ok(match (shop.page, query.trim()) {
+      (Page::Browse, "") => Self::Browse,
+      (Page::Browse, _) => Self::Search,
+      (Page::Installed, "") => Self::Installed,
+      (Page::Installed, _) => Self::InstalledSearch,
     })
   }
 }
@@ -92,15 +92,21 @@ fn draw_catalogue(
       let Ok(status) = search_subtitle(shop, &rows);
       status
     }
+    PageView::InstalledSearch => match rows.as_slice() {
+      [] => String::new(),
+      [_] => "1 installed package found".to_owned(),
+      [_, _, ..] => format!("{} installed packages found", rows.len()),
+    },
     PageView::Browse | PageView::Installed => String::new(),
   };
   let Ok(search) = search(shop);
   let Ok(introduction) = introduction(shop, page, &rows);
   let Ok(problem) = search_notice(shop, page);
-  let advisory = (shop.nix_available == Installed::No).then_some(Message {
-    title: "Nixpkgs search is unavailable",
-    detail: Some("Install Nix to enable the Nixpkgs catalogue alongside your other sources."),
-  });
+  let advisory =
+    (shop.page == Page::Browse && shop.nix_available == Installed::No).then_some(Message {
+      title: "Nixpkgs search is unavailable",
+      detail: Some("Install Nix to enable the Nixpkgs catalogue alongside your other sources."),
+    });
   let Ok(selected) = shop.page.index();
   let Ok(scroll) = shop.scroll_position();
   let view = Catalogue {
@@ -146,7 +152,10 @@ fn search(shop: &Shop) -> Result<Search<'_, Action>, Infallible> {
   Ok(Search {
     edit: Action::Search,
     clear: Action::ClearSearch,
-    placeholder: "Search for an app or package",
+    placeholder: match shop.page {
+      Page::Browse => "Search for an app or package",
+      Page::Installed => "Search installed packages",
+    },
     before_caret: before,
     after_caret: after,
     preedit: shop.preedit.as_ref(),
@@ -210,8 +219,9 @@ fn introduction(
   rows: &[Package],
 ) -> Result<Introduction<'static, Action>, Infallible> {
   match (page, rows) {
-    (PageView::Search | PageView::Installed, []) => empty(shop, page),
-    (PageView::Browse, _) | (PageView::Search | PageView::Installed, [_, ..]) => {
+    (PageView::Search | PageView::Installed | PageView::InstalledSearch, []) => empty(shop, page),
+    (PageView::Browse, _)
+    | (PageView::Search | PageView::Installed | PageView::InstalledSearch, [_, ..]) => {
       Ok(Introduction::None)
     }
   }
@@ -220,21 +230,32 @@ fn introduction(
 fn empty(shop: &Shop, page: PageView) -> Result<Introduction<'static, Action>, Infallible> {
   let Ok(search) = shop.searching();
   let Ok(reading) = shop.maintenance.reading();
-  let (title, detail, link) = match (page, search, shop.nix_available, &shop.search_problem) {
+  let no_installed_matches = (
+    "No installed packages match",
+    "Try a different name or clear the search.",
+    None,
+  );
+  let (title, detail, link) = match (
+    page,
+    search,
+    &shop.search_problem,
+    shop.installed.as_slice(),
+  ) {
     (PageView::Search, SearchStatus::Searching, _, _) => (
       "Looking for packages",
       "The first search can take a little longer.",
       None,
     ),
-    (PageView::Search, SearchStatus::Settled, _, Some(_)) => {
+    (PageView::Search, SearchStatus::Settled, Some(_), _) => {
       return Ok(Introduction::None);
     }
-    (PageView::Search, SearchStatus::Settled, _, None) => (
+    (PageView::Search, SearchStatus::Settled, None, _) => (
       "No packages found",
       "Try a shorter name or a word like video or paint.",
       None,
     ),
-    (PageView::Installed | PageView::Browse, _, _, _) => {
+    (PageView::InstalledSearch, _, _, [_, ..]) => no_installed_matches,
+    (PageView::Installed | PageView::InstalledSearch | PageView::Browse, _, _, _) => {
       match (reading, shop.nix_available, shop.profile_available) {
         (Some(()), _, _) => (
           "Reading installed packages",
@@ -249,14 +270,17 @@ fn empty(shop: &Shop, page: PageView) -> Result<Introduction<'static, Action>, I
             action: Action::Refresh,
           }),
         ),
-        _ => (
-          "Your shelf is empty",
-          "Choose an app from Browse or Search to install it.",
-          Some(Link {
-            label: "Browse",
-            action: Action::Page(Page::Browse),
-          }),
-        ),
+        _ => match page {
+          PageView::InstalledSearch => no_installed_matches,
+          PageView::Browse | PageView::Search | PageView::Installed => (
+            "Your shelf is empty",
+            "Choose an app from Browse or Search to install it.",
+            Some(Link {
+              label: "Browse",
+              action: Action::Page(Page::Browse),
+            }),
+          ),
+        },
       }
     }
   };
@@ -275,10 +299,16 @@ fn entry<'a>(
   detail: &'a str,
   action: Action,
 ) -> Result<Entry<'a, Action>, Infallible> {
-  let Ok(local) = shop.local(item);
-  let indicator = match local {
-    Some(_) => "✓",
-    None => console_panel_user_interface::marks::INTO,
+  let indicator = match shop.page {
+    Page::Installed => "✓",
+    Page::Browse => {
+      let Ok(local) = shop.local(item);
+
+      match local {
+        Some(_) => "✓",
+        None => console_panel_user_interface::marks::INTO,
+      }
+    }
   };
   Ok(Entry {
     title: &item.title,
@@ -404,7 +434,7 @@ fn available_actions(
 
   Ok(match (installed, availability) {
     (Some(local), permission) => {
-      let Ok(launch) = local.launch_label();
+      let Ok(launch) = crate::packages::LocalPrograms::run(local.launch_label());
       let primary = launch
         .filter(|_| shop.launching == LaunchStatus::Idle)
         .map(|label| Link {

@@ -661,9 +661,9 @@ impl Tangent {
     let dy = self.end.y - self.start.y;
     let angle = dy.atan2(dx);
 
-    match ::core::primitive::bool::then_some(angle.is_nan(), ()) {
-      ::core::option::Option::Some(()) => Ok(Radians(0.0)),
-      ::core::option::Option::None => Radians(angle).normalized(),
+    match (angle).classify() {
+      ::core::num::FpCategory::Nan => Ok(Radians(0.0)),
+      ::core::num::FpCategory::Normal | ::core::num::FpCategory::Subnormal | ::core::num::FpCategory::Zero | ::core::num::FpCategory::Infinite => Radians(angle).normalized(),
     }
   }
 }
@@ -674,9 +674,9 @@ impl Radians {
     let angle = self.0 % turn;
 
     Ok(Self(
-      match ::core::primitive::bool::then_some(angle < 0.0, ()) {
-        ::core::option::Option::Some(()) => angle + turn,
-        ::core::option::Option::None => angle,
+      match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(angle), &::core::convert::identity(0.0)) {
+        ::core::option::Option::Some(::core::cmp::Ordering::Less) => angle + turn,
+        ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => angle,
       },
     ))
   }
@@ -696,9 +696,9 @@ impl Tangents {
     let difference = (outgoing - incoming) * 0.5;
     let mut angle = incoming + difference;
 
-    match ::core::primitive::bool::then_some(FRAC_PI_2 < difference.abs(), ()) {
-      ::core::option::Option::Some(()) => angle -= PI,
-      ::core::option::Option::None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(FRAC_PI_2), &::core::convert::identity(difference.abs())) {
+      ::core::option::Option::Some(::core::cmp::Ordering::Less) => angle -= PI,
+      ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => {}
     }
 
     let Ok(Radians(normalized)) = Radians(angle).normalized();

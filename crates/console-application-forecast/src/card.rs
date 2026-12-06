@@ -41,13 +41,17 @@
 //! The last tab lists every zone's city. Choosing another city clears the
 //! cached forecast for the previous location.
 
+use core::time::Duration;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use console_core_time::{WallClock, wall_time};
+use console_operating_system_linux::calendar::LinuxClock;
 
 use console_core_arguments::{Command, Operands};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_places::Base;
+use console_core_places::LocalPlaces;
 use console_location::timezone::{self, Zone};
 use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::icons::Icon;
@@ -59,6 +63,7 @@ use console_weather_client::conditions::{self, Weather};
 use console_weather_client::forecast::{
   self, Day, Degrees, Forecast, Freshness, Hour, LocalTime, Percent, Unforecast, Unix,
 };
+use console_weather_client::{Effect, Local};
 
 pub const WHO: &str = "forecast-panel";
 
@@ -115,8 +120,15 @@ pub fn door(_argv: &[String]) -> Result<Door, Never> {
 }
 
 pub fn card(argv: &[String]) -> Result<Card, Never> {
-  let Ok(card) = Card::new(|| {
-    let Ok(pages) = pages();
+  card_with_clock(argv, LinuxClock)
+}
+
+pub fn card_with_clock(
+  argv: &[String],
+  wall_clock: impl WallClock + Copy + Send + Sync + 'static,
+) -> Result<Card, Never> {
+  let Ok(card) = Card::new(move || {
+    let Ok(pages) = pages(wall_clock);
 
     pages
   });
@@ -124,27 +136,9 @@ pub fn card(argv: &[String]) -> Result<Card, Never> {
   card.opening_at(argv.first().map(String::as_str))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit039_no_reading_the_clock",
-  allow(
-    explicit039_no_reading_the_clock,
-    reason = "this is the edge the panel's question starts at: whether the kept forecast is still worth drawing, and which part of the day its picture shows, are questions about now, and nothing calls this that could hand a now in"
-  )
-)]
-#[cfg_attr(
-  all(dylint_lib = "explicit077_no_ambient_randomness", not(test)),
-  expect(
-    explicit077_no_ambient_randomness,
-    reason = "the panel's deferred row callbacks sample wall time once per invocation and pass that sample to the forecast cache and daylight calculations"
-  )
-)]
-fn clock() -> Result<Duration, Never> {
-  let since = SystemTime::now().duration_since(UNIX_EPOCH);
-
-  Ok(match since {
-    Ok(since_2) => since_2,
-    Err(_the_clock_is_before_1970) => Duration::ZERO,
-  })
+fn clock(mut source: &impl WallClock) -> Result<Duration, Never> {
+  let Ok(sample) = wall_time().run(&mut source);
+  sample.since_epoch_or_zero()
 }
 
 fn unix(since: Duration) -> Result<Unix, Never> {
@@ -155,7 +149,7 @@ fn unix(since: Duration) -> Result<Unix, Never> {
 
 fn still(forecast: &Forecast, since: Duration) -> Result<Option<PathBuf>, Never> {
   let seconds = since.as_secs_f64();
-  let Ok(coordinates) = timezone::locate();
+  let Ok(coordinates) = timezone::LocalTimezone::run(timezone::locate());
   let Ok(weather) = Weather::of_code(forecast.now.code);
   let Ok(outside) = Outside::at(&coordinates, seconds, Some(weather));
   let Ok(turn) = Turn::at(seconds);
@@ -164,7 +158,7 @@ fn still(forecast: &Forecast, since: Duration) -> Result<Option<PathBuf>, Never>
 }
 
 fn kept_at() -> Result<Option<PathBuf>, Never> {
-  let Ok(cache) = Base::Cache.user();
+  let Ok(cache) = LocalPlaces::run(Base::Cache.user());
 
   Ok(match cache {
     Some(cache_2) => {
@@ -178,15 +172,15 @@ fn kept_at() -> Result<Option<PathBuf>, Never> {
 
 fn cached_forecast(at: Option<&Path>) -> Result<Option<Forecast>, Never> {
   match at {
-    Some(at_2) => forecast::read_cache(at_2),
+    Some(at_2) => forecast::read_cache(at_2).run(&mut Local),
     None => Ok(None),
   }
 }
 
-fn pages() -> Result<Vec<Page>, Never> {
-  let Ok(now) = page(Tab::Now);
-  let Ok(hourly) = page(Tab::Hourly);
-  let Ok(daily) = page(Tab::Daily);
+fn pages(source: impl WallClock + Copy + Send + Sync + 'static) -> Result<Vec<Page>, Never> {
+  let Ok(now) = page(Tab::Now, source);
+  let Ok(hourly) = page(Tab::Hourly, source);
+  let Ok(daily) = page(Tab::Daily, source);
   let Ok(location) = location_page();
 
   Ok(vec![now, hourly, daily, location])
@@ -203,8 +197,8 @@ fn location_page() -> Result<Page, Never> {
 }
 
 fn location_rows() -> Result<Vec<Row>, Never> {
-  let Ok(chosen) = timezone::current();
-  let Ok(every) = timezone::every_zone();
+  let Ok(chosen) = console_defaults::LocalDefaults::run(timezone::current());
+  let Ok(every) = console_core_atomic_writes::LocalFiles::run(timezone::every_zone());
   let Ok(clock) = clock_city();
   let Ok(mine) = location_row(&format!("{HERE}  {clock}"), None, chosen.as_deref());
   let mut cities = Vec::new();
@@ -225,7 +219,7 @@ fn location_rows() -> Result<Vec<Row>, Never> {
 }
 
 fn clock_city() -> Result<String, Never> {
-  let Ok(zone) = timezone::zone();
+  let Ok(zone) = console_core_atomic_writes::LocalFiles::run(timezone::zone());
 
   match zone {
     Some(zone_2) => timezone::city(Zone(&zone_2)),
@@ -239,7 +233,8 @@ fn location_row(says: &str, zone: Option<String>, chosen: Option<&str>) -> Resul
     ::core::option::Option::None => "",
   };
   let Ok(chooses) = Handler::and_stay(move |showing| {
-    let Ok(()) = timezone::choose(zone.as_deref().map(Zone));
+    let Ok(()) =
+      console_defaults::LocalDefaults::run(timezone::choose(zone.as_deref().map(Zone)));
     let Ok(()) = forget_forecast();
 
     showing.turn_to(0);
@@ -256,12 +251,12 @@ fn forget_forecast() -> Result<(), Never> {
     None => return Ok(()),
   };
 
-  match std::fs::remove_file(&at) {
+  match forecast::forget_cache(&at).run(&mut Local) {
     Ok(()) => {}
     Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => eprintln!("{WHO}: {}: {fault}", at.display()),
+      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => eprintln!("{WHO}: {}: {fault}", at.display()),
       }
     }
   }
@@ -269,9 +264,9 @@ fn forget_forecast() -> Result<(), Never> {
   Ok(())
 }
 
-fn page(tab: Tab) -> Result<Page, Never> {
+fn page(tab: Tab, source: impl WallClock + Copy + Send + Sync + 'static) -> Result<Page, Never> {
   let Ok(rows) = Rows::computed(move || {
-    let Ok(since) = clock();
+    let Ok(since) = clock(&source);
     let Ok(rows) = rows(tab, since);
 
     rows
@@ -280,7 +275,7 @@ fn page(tab: Tab) -> Result<Page, Never> {
   let Ok(page) = Page::new(title, rows);
 
   page.meanwhile(move || {
-    let Ok(since) = clock();
+    let Ok(since) = clock(&source);
     let Ok(rows_2) = cached_rows(tab, since);
 
     rows_2
@@ -332,9 +327,9 @@ fn fetch_rows(
   keep: Option<&Path>,
   since: Duration,
 ) -> Result<Vec<Row>, Never> {
-  let Ok(coordinates) = timezone::locate();
+  let Ok(coordinates) = timezone::LocalTimezone::run(timezone::locate());
 
-  match forecast::fetch(&coordinates, keep) {
+  match forecast::fetch(&coordinates, keep).run(&mut Local) {
     Ok(forecast) => render_rows(tab, place, &forecast, since),
     Err(fault) => {
       let Ok(kept) = cached_forecast(keep);
@@ -348,7 +343,7 @@ fn fetch_rows(
 }
 
 fn place() -> Result<String, Never> {
-  let Ok(zone) = timezone::place();
+  let Ok(zone) = timezone::LocalTimezone::run(timezone::place());
 
   match zone {
     Some(zone_2) => timezone::city(Zone(&zone_2)),

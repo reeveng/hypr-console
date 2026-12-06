@@ -20,11 +20,12 @@
 //! it draws is asked again -- which for a card with no folder in it is one
 //! reading of rows nobody sees change.
 
+use console_core_places::LocalPlaces;
 use std::path::{Path, PathBuf};
-use std::sync::Once;
+use std::sync::OnceLock;
 
 use console_core_never::Never;
-use console_events::subscription::{self, Received};
+use console_events::subscription::{self, Delivery, Endpoint, Received, Subscriptions};
 use console_program_contract::EventGroup;
 
 use crate::frames::{self, Notice};
@@ -43,48 +44,37 @@ use crate::frames::{self, Notice};
     reason = "the process installs one shared subscription forwarding compositor arrivals into its panel wake queue"
   )
 )]
-static FOLLOWING: Once = Once::new();
+static FOLLOWING: OnceLock<Subscriptions> = OnceLock::new();
 
 pub fn follow() -> Result<(), Never> {
-  FOLLOWING.call_once(|| {
-    let Ok(kept) = console_core_places::user_folders();
+  let _following = FOLLOWING.get_or_init(|| {
+    let Ok(kept) = LocalPlaces::run(console_core_places::user_folders());
     let Ok(folders) = event_groups_for(&kept);
-    let Ok(listening) = subscription::connect(&folders);
-    let Ok(()) = following(listening);
+    let Ok(listening) = following(Endpoint::Default, &folders);
+    listening
   });
 
   Ok(())
 }
 
-pub fn follow_at(socket: &Path, kept: &[PathBuf]) -> Result<(), Never> {
+pub fn follow_at(socket: &Path, kept: &[PathBuf]) -> Result<Subscriptions, Never> {
   let Ok(folders) = event_groups_for(kept);
-  let Ok(listening) = subscription::connect_at(socket, &folders);
-
-  following(listening)
+  following(Endpoint::Path(socket), &folders)
 }
 
 fn event_groups_for(kept: &[PathBuf]) -> Result<Vec<EventGroup>, Never> {
   Ok(kept.iter().cloned().map(EventGroup::Path).collect())
 }
 
-fn following(listening: subscription::Subscriber) -> Result<(), Never> {
-  console_program_lifetime::threads::let_go(std::thread::spawn(move || {
-    let Ok(arriving) = listening.received();
-
-    #[cfg_attr(
-      dylint_lib = "explicit055_no_unbounded_loop",
-      expect(
-        explicit055_no_unbounded_loop,
-        reason = "this is the process-lifetime folder listener; it ends when its owned subscription closes"
-      )
-    )]
-    for received in arriving {
-      match received {
-        Received::Event(_changed) => {
-          let Ok(()) = frames::tell(Notice::Rows);
-        }
-        Received::Connected => {}
+fn following(endpoint: Endpoint<'_>, folders: &[EventGroup]) -> Result<Subscriptions, Never> {
+  subscription::LocalSubscriptions::run(subscription::connect_with(endpoint, folders, |event| {
+    match event {
+      Received::Event(_changed) => {
+        let Ok(()) = frames::tell(Notice::Rows);
       }
+      Received::Connected => {}
     }
+
+    Delivery::Sent
   }))
 }

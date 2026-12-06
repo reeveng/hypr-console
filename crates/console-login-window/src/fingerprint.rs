@@ -7,6 +7,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
 use console_bus::connection::Bus;
+use console_bus::connection::{Effect, LocalBus};
 use console_bus::messages::{Kind, Message, Value, Whom};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -14,7 +15,9 @@ use console_login_session::{Request, Rules, authenticate_without_secret};
 use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 
-use crate::authentication::{Availability, PAM_DIRECTORY, PamService, Verification, worker_path};
+use crate::authentication::{
+  Availability, LocalAuthenticationFiles, PAM_DIRECTORY, PamService, Verification, worker_path,
+};
 
 const SERVICE: PamService = PamService::Fingerprint;
 const FPRINT: &str = "net.reactivated.Fprint";
@@ -36,7 +39,7 @@ impl Check {
   }
 
   fn start(self, person: &str) -> Result<Option<Worker>, Never> {
-    let Ok(service) = SERVICE.availability();
+    let Ok(service) = LocalAuthenticationFiles::run(SERVICE.availability());
 
     match service {
       Availability::Available => {}
@@ -53,7 +56,7 @@ impl Check {
   }
 
   fn spawn(self, person: &str) -> io::Result<Worker> {
-    let executable = worker_path()?;
+    let executable = crate::system::LocalLoginResources::run(worker_path())?;
     let Ok(operation) = self.argument();
     let mut command = Command::new(executable);
     command
@@ -78,7 +81,7 @@ impl AsFd for Worker {
 
 impl Worker {
   pub(crate) fn spawn(command: &mut Command) -> io::Result<Self> {
-    let child = alongside(command)?;
+    let child = console_operating_system_linux::Effect::run(alongside(), command)?;
     let Ok(id) = child.id();
     let Ok(raw) = fitted::<u32, i32>(id);
     let pid = Pid::from_raw(raw).ok_or(io::ErrorKind::InvalidData)?;
@@ -88,17 +91,21 @@ impl Worker {
   }
 
   pub(crate) fn result(&mut self) -> Result<Verification, Never> {
-    Ok(match self.child.try_wait() {
-      Ok(Some(status)) => match status.success().then_some(()) {
-        Some(()) => Verification::Accepted,
-        None => Verification::Refused,
+    Ok(
+      match console_operating_system_linux::program_lifetime::LocalChildren::run(
+        self.child.try_wait(),
+      ) {
+        Ok(Some(status)) => match status.success().then_some(()) {
+          Some(()) => Verification::Accepted,
+          None => Verification::Refused,
+        },
+        Ok(None) => Verification::Pending,
+        Err(fault) => {
+          console_core_logging::warn!("cannot read authentication result: {fault}");
+          Verification::Refused
+        }
       },
-      Ok(None) => Verification::Pending,
-      Err(fault) => {
-        console_core_logging::warn!("cannot read authentication result: {fault}");
-        Verification::Refused
-      }
-    })
+    )
   }
 }
 
@@ -227,7 +234,7 @@ impl Verifier {
 
 #[must_use]
 pub fn work(request: WorkerRequest<'_>, now: Instant) -> Result<ExitCode, Never> {
-  let Ok(service) = SERVICE.availability();
+  let Ok(service) = LocalAuthenticationFiles::run(SERVICE.availability());
 
   match service {
     Availability::Available => {}
@@ -291,7 +298,7 @@ pub(crate) fn session_account(login_name: Option<&str>) -> Result<Option<&str>, 
     None => return Ok(None),
   };
 
-  let person = match crate::system::person(name) {
+  let person = match crate::system::LocalLoginResources::run(crate::system::person(name)) {
     Ok(Some(person)) => person,
     Ok(None) => return Ok(None),
     Err(fault) => {
@@ -309,7 +316,7 @@ enum Enrollment {
 }
 
 fn enrolled(person: &str, now: Instant) -> Result<Enrollment, Never> {
-  let mut bus = match Bus::system() {
+  let mut bus = match Bus::system().run(&mut LocalBus) {
     Ok(connection) => connection,
     Err(fault) => {
       console_core_logging::debug!("cannot check fingerprint enrollment: {fault}");
@@ -328,7 +335,7 @@ fn enrolled(person: &str, now: Instant) -> Result<Enrollment, Never> {
     calling: "GetDevices",
   });
 
-  let devices = match bus.call_before(&get_devices, deadline) {
+  let devices = match Bus::call_before(&get_devices, deadline).run(&mut bus) {
     Ok(devices) => devices,
     Err(fault) => {
       console_core_logging::debug!("cannot list fingerprint devices: {fault}");
@@ -370,7 +377,7 @@ fn enrolled(person: &str, now: Instant) -> Result<Enrollment, Never> {
     });
     let Ok(list) = call.carrying("s", vec![Value::Word(person.to_owned())]);
 
-    match bus.call_before(&list, deadline) {
+    match Bus::call_before(&list, deadline).run(&mut bus) {
       Ok(reply) => match (reply.kind, reply.values.as_slice()) {
         (Kind::Answer, [Value::List(fingers)]) => match fingers.as_slice() {
           [_, ..] => return Ok(Enrollment::Present),

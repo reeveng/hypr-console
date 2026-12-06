@@ -1,6 +1,6 @@
 //! The power profiles shared by Battery settings and the keyboard shortcut.
 
-use console_core_localization::text;
+use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
 use console_core_words::Words;
 
@@ -20,11 +20,11 @@ impl Profile {
   pub const ALL: [Self; 3] = [Self::Saving, Self::Balanced, Self::Fast];
 
   pub fn label(self) -> Result<String, Never> {
-    text(&match self {
+    LocalLocale::run(text(&match self {
       Self::Saving => Word::LowPower,
       Self::Balanced => Word::Automatic,
       Self::Fast => Word::HighPower,
-    })
+    }))
   }
 
   pub fn next(list: &str) -> Result<Option<Self>, Never> {

@@ -67,3 +67,19 @@ fn undefined_codes_keep_each_encodings_fallback() {
   assert_eq!(get("a-name-that-is-not-a-glyph"), Ok(None));
   assert_eq!(get_reverse('\u{10ffff}'), Ok(None));
 }
+
+#[test]
+fn printable_ascii_keeps_each_encodings_quotes_and_boundaries() {
+  for (code, name) in [(b' ', "space"), (b'A', "A"), (b'~', "asciitilde")] {
+    assert_eq!(mac_roman::get(code), Ok(Some(name)));
+    assert_eq!(win_ansi::get(code), Ok(Some(name)));
+    assert_eq!(standard::get(code), Ok(Some(name)));
+  }
+
+  assert_eq!(standard::get(b'\''), Ok(Some("quoteright")));
+  assert_eq!(standard::get(b'`'), Ok(Some("quoteleft")));
+  assert_eq!(mac_roman::get(b'\''), Ok(Some("quotesingle")));
+  assert_eq!(win_ansi::get(b'`'), Ok(Some("grave")));
+  assert_eq!(mac_roman::get(127), Ok(None));
+  assert_eq!(win_ansi::get(127), Ok(Some("bullet")));
+}

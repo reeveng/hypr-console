@@ -1,6 +1,6 @@
 //! The [sbix (Standard Bitmap Graphics)](https://docs.microsoft.com/en-us/typography/opentype/spec/sbix) table
 
-include!("../../generated/generated_sbix.rs");
+include!("../../../../generated/console-core-font-reading/generated_sbix.rs");
 
 impl<'a> Strike<'a> {
   pub fn glyph_data(&self, glyph_id: GlyphId) -> Result<Option<GlyphData<'a>>, ReadError> {
@@ -31,11 +31,11 @@ impl<'a> Strike<'a> {
       migrated_value
     };
 
-    match ::core::primitive::bool::then_some(start == end, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(start), &::core::convert::identity(end)) {
+      ::core::cmp::Ordering::Equal => {
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
     }
 
     let Ok(value_4) = self.offset_data();

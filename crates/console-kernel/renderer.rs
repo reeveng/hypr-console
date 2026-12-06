@@ -1,18 +1,77 @@
 //! Extracts a flat, position-independent user program from the Rust-linked image.
 
 use std::ffi::OsStr;
-use std::fs;
+use std::fs::{File, Metadata};
 use std::io::{self, ErrorKind};
 use std::ops::Range;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, ExitStatus};
+
+use console_core_bounded_reads::{ReadError, bytes, run};
+use console_program_lifetime::Effect;
+
+pub trait BuildTools {
+  fn metadata(&mut self, at: &Path) -> io::Result<Metadata>;
+
+  fn open(&mut self, at: &Path) -> io::Result<File>;
+
+  fn write(&mut self, at: &Path, bytes: &[u8]) -> io::Result<()>;
+
+  fn compile(&mut self, command: &mut Command) -> io::Result<ExitStatus>;
+}
+
+pub struct LocalBuildTools;
+
+impl LocalBuildTools {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
+}
+
+impl BuildTools for LocalBuildTools {
+  fn metadata(&mut self, at: &Path) -> io::Result<Metadata> {
+    std::fs::metadata(at)
+  }
+
+  fn open(&mut self, at: &Path) -> io::Result<File> {
+    File::open(at)
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit040_no_torn_write",
+    expect(
+      explicit040_no_torn_write,
+      reason = "Cargo consumes the private output directory artifacts only after this build script succeeds"
+    )
+  )]
+  fn write(&mut self, at: &Path, bytes: &[u8]) -> io::Result<()> {
+    std::fs::write(at, bytes)
+  }
+
+  fn compile(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
+    console_program_lifetime::wait_for_exit().run(command)
+  }
+}
 
 const PAGE_BYTES: u32 = 4096;
+const MAX_IMAGE_BYTES: u32 = 16 * 1024 * 1024;
 
-pub fn build(output: &Path, rustc: &OsStr) -> io::Result<Vec<u8>> {
-  println!("cargo:rerun-if-changed=native-browser");
+#[must_use]
+pub fn build<'build, Dependency: BuildTools>(
+  output: &'build Path,
+  rust_compiler: &'build OsStr,
+) -> impl Effect<Vec<u8>, io::Error, Dependency> + 'build {
+  move |tools: &mut Dependency| build_image(output, rust_compiler, tools)
+}
+
+fn build_image(
+  output: &Path,
+  rust_compiler: &OsStr,
+  tools: &mut impl BuildTools,
+) -> io::Result<Vec<u8>> {
   let image_path = output.join("native-renderer.efi");
-  let status = Command::new(rustc)
+  let mut command = Command::new(rust_compiler);
+  command
     .args([
       "--target=x86_64-unknown-uefi",
       "--edition=2024",
@@ -25,11 +84,17 @@ pub fn build(output: &Path, rustc: &OsStr) -> io::Result<Vec<u8>> {
       "native-browser/renderer.rs",
       "-o",
     ])
-    .arg(&image_path)
-    .status()?;
+    .arg(&image_path);
+  let status = tools.compile(&mut command)?;
 
   match status.code() {
-    Some(0) => fs::read(image_path),
+    Some(0) => {
+      let file = tools.open(&image_path)?;
+      run(file, bytes(MAX_IMAGE_BYTES)).map_err(|fault| match fault {
+        ReadError::TooLong { .. } => io::Error::from(ErrorKind::FileTooLarge),
+        ReadError::Io(_) | ReadError::NotUtf8(_) => io::Error::from(fault),
+      })
+    }
     Some(1.. | ..=-1) | None => Err(io::Error::other(
       "could not compile the native browser renderer",
     )),

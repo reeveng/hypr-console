@@ -51,11 +51,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::Path;
 use std::sync::mpsc;
-use std::thread;
 use std::time::Duration;
 
 use console_actor::Actor;
+use console_concurrency::{Worker, Workers};
 use console_core_color::Oklch;
+use console_core_color::palette::LocalPalette;
 use console_core_color::palette::{ThemeSettings, Wearing};
 use console_core_controls::{Choice, Lettering, Picker, Press, Slider, Switch};
 use console_core_fonts::{EM, TextStyle};
@@ -67,13 +68,13 @@ use console_core_shapes::{
   Clip, Covers, Edge, Font, Pixels, Round, Shape, Text, Weight, hover_indicator,
 };
 use console_core_state_machine::SingleEffectMachine;
-pub use console_draw_painting::text::FontCatalog;
+pub use console_draw_painting::text::{FontCatalog, LocalFontEnvironment};
 use console_draw_painting::{Frame, Run};
 pub use console_draw_surface::Drawing;
 use console_draw_surface::standing::{AnimationFrame, DmaBufSupport, DrawingStatus};
 pub use console_draw_surface::standing::{DrawingSender, drawing_notifications};
 use console_events::again::Worth;
-use console_events::subscription::{Received, Subscriber, Subscriptions};
+use console_events::subscription::{self, Delivery, Endpoint, Received, Subscriptions};
 use console_input_text::{InputDeletion, TextField, Typed};
 use console_operating_system_linux::program_lifetime::BoundToParent;
 use console_operating_system_linux::program_runtime::commands::{Linux, Timing};
@@ -82,36 +83,34 @@ use console_program_runtime::commands::{Invocation, Streams};
 
 use console_draw_surface::{
   Anchor, Composition, Hover, InputContent, KeyPress, KeyPressKind, Keyboard, KeyboardFocus,
-  Keysym, Margin, Part, PhysicalKeyPress, PointerCursor, PointerEvent, RepaintHover, Room,
-  Surface, Surrounding, TextInputState, Under, Visible, Wanted, Window,
+  Keysym, Margin, Part, PointerCursor, RepaintHover, Room, Surface, Surrounding, TextInputState,
+  Under, Visible, Wanted, Window,
 };
 
 use crate::description;
-use crate::field::{self, Editor, clipboard, gesture, menu};
+use crate::field::{Editor, clipboard, gesture, menu};
 use crate::fitting;
-use crate::keys::{
-  Driving, Meaning, Navigation, NavigationEffect, NavigationInput, NavigationKeys, TabMotion,
-};
+use crate::frame_target;
+use crate::keys::{Driving, Meaning, Navigation, NavigationInput, NavigationKeys};
 use crate::marks;
 use crate::page::{
   Action, ActionOutcome, Answer, Bare, Beside, Choices, Confirmation, Control, Handler, Heading,
   Holds, Nudged, Page, Picture, Progress, Row, Step, WakeOutcome, Wears, walked,
 };
-use crate::scrolling::{self, LogicalPixels};
+use crate::scrolling;
 use crate::shape;
 use crate::strip;
 use crate::tasks::{self, Tasks};
-use console_sound_effects::catalogue::Sound;
-use console_sound_effects::{Degree, SoundEffects};
 
 mod accessibility;
 mod effects;
-mod frame_target;
+mod input;
 mod prepared;
 mod rows;
 
 pub use prepared::{PreparedCard, Preparing};
 
+use input::{handle_input, pointer_position};
 use rows::{LayoutCache, RowLayout, StackedText};
 
 const TAB_LEAST: i32 = EM * 40 / 9;
@@ -134,8 +133,6 @@ const TAB_ROUND: u32 = strip::ROUND;
 const ROW_ROUND: u32 = crate::canvas::ROW_RADIUS;
 const BETWEEN_ROWS: i32 = fitting::ROW - FINGER;
 const INSIDE_A_ROW: i32 = EM * 8 / 9;
-const DRAGGED: f64 = 12.0;
-const A_NOTCH: f64 = 10.0;
 const COMPACT_WIDE: i32 = 640;
 const COMPACT_ROWS: i32 = 3;
 const COMPACT_HEIGHT: i32 =
@@ -472,9 +469,9 @@ fn in_the_line(state: &State) -> Result<(String, String, Filled), Never> {
         }
         Secret::Shown | Secret::No => (typed, before),
       };
-      let filled = match ::core::primitive::bool::then_some(said.is_empty(), ()) {
-        ::core::option::Option::Some(()) => Filled::Empty,
-        ::core::option::Option::None => Filled::Typed,
+      let filled = match said.len() {
+        0 => Filled::Empty,
+        1.. => Filled::Typed,
       };
 
       return Ok((said, before_2, filled));
@@ -508,12 +505,12 @@ fn editing_line(
   let mut text_2 = text.to_owned();
   text_2.insert_str(prefix.len(), &preedit_2.text);
   let Ok(relative) = index(preedit_2.cursor_end.max(0));
-  let before = match (preedit_2.cursor_end >= 0).then_some(()) {
-    Some(()) => preedit_2
+  let before = match ::core::cmp::Ord::cmp(&::core::convert::identity(preedit_2.cursor_end), &::core::convert::identity(0)) {
+    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => preedit_2
       .text
       .get(..relative)
       .map_or(preedit_2.text.as_str(), |composed| composed),
-    None => preedit_2.text.as_str(),
+    ::core::cmp::Ordering::Less => preedit_2.text.as_str(),
   };
   Ok((text_2, format!("{prefix}{before}")))
 }
@@ -783,6 +780,12 @@ struct HitRegion {
   panel: console_core_shapes::Panel,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PointerFeedback {
+  region: HitRegion,
+  feedback: crate::frame::Feedback,
+}
+
 fn font(style: TextStyle) -> Result<Font, Never> {
   style.font()
 }
@@ -1047,9 +1050,9 @@ fn header(
 
   let Ok(many) = fitted::<_, u32>(state.pages.len());
 
-  match ::core::primitive::bool::then_some(many > 1, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(many), &::core::convert::identity(1)) {
+    ::core::cmp::Ordering::Greater => {}
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
       let x = left.saturating_add(INSIDE_A_ROW);
       let area = crate::canvas::Area {
         origin: Point { x, y: top },
@@ -1345,9 +1348,9 @@ fn said_over<P>(
   picture: &console_core_shapes::Picture<P>,
   said: &[String],
 ) -> Result<Vec<Shape>, Never> {
-  match ::core::primitive::bool::then_some(said.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Ok(Vec::new()),
-    ::core::option::Option::None => {}
+  match said.len() {
+    0 => return Ok(Vec::new()),
+    1.. => {}
   }
 
   let said_2 = said.join("\n");
@@ -1411,8 +1414,8 @@ fn wait_for_frame(
   let (mut dirty, mut stale) = was;
   let Ok(descriptor) = waking.descriptor();
   let waited = match clipboard {
-    Some(ready) => surface.wait(&[descriptor, ready], None),
-    None => surface.wait(&[descriptor], None),
+    Some(ready) => surface.perform(Surface::wait(&[descriptor, ready], None)),
+    None => surface.perform(Surface::wait(&[descriptor], None)),
   };
   waited?;
   let Ok(woken) = waking.state();
@@ -1466,7 +1469,7 @@ fn paint_animation(
     Ok(Visible::Yes) => dirty,
     Ok(Visible::NotYet) => Dirty::Yes,
   };
-  surface.pace_animation()?;
+  surface.perform(Surface::pace_animation())?;
 
   Ok(next)
 }
@@ -1522,7 +1525,7 @@ fn repainted(
         console_core_shapes::Picture::rectangular(Point::default(), part.size, pixels);
       let Ok(caption_here) = said_over(moving, &local, caption);
 
-      match surface_2.draw_layer(part, |target, buffer_size, _scale| {
+      match surface_2.perform(Surface::draw_layer(part, |target, buffer_size, _scale| {
         let _painted = console_draw_painting::over_picture(
           target,
           Frame {
@@ -1533,14 +1536,14 @@ fn repainted(
           &caption_here,
         );
         Ok(())
-      }) {
+      })) {
         Ok(Visible::Yes) => return Ok(Visible::Yes),
         Ok(Visible::NotYet) => {
-          let Ok(()) = surface_2.clear_layer();
+          let Ok(()) = surface_2.perform(Surface::clear_layer());
         }
         Err(fault) => {
           console_core_logging::warn!("console-panel: painting the video layer: {fault}");
-          let Ok(()) = surface_2.clear_layer();
+          let Ok(()) = surface_2.perform(Surface::clear_layer());
         }
       }
 
@@ -1559,7 +1562,7 @@ fn repainted(
       }
 
       Ok(
-        match surface_2.draw_over(part, |target, buffer_size, _scale| {
+        match surface_2.perform(Surface::draw_over(part, |target, buffer_size, _scale| {
           let _painted = console_draw_painting::over_picture(
             target,
             Frame {
@@ -1571,7 +1574,7 @@ fn repainted(
           );
 
           Ok(())
-        }) {
+        })) {
           Ok(drawn) => drawn,
           Err(fault) => {
             console_core_logging::warn!(
@@ -1593,7 +1596,7 @@ fn repainted(
 fn retire_device(surface: &mut Surface) -> Result<(), Never> {
   let Ok(_retired) = crate::frames::set_device_target(None);
 
-  surface.clear_layer()
+  surface.perform(Surface::clear_layer())
 }
 
 fn stage(rows: &[Row], room: i32, layout: &RowLayout) -> Result<i32, Never> {
@@ -2902,9 +2905,9 @@ fn bar_shapes(
 
   let wide = track.to.saturating_sub(track.from);
 
-  match ::core::primitive::bool::then_some(wide > 0, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok((Vec::new(), Vec::new())),
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(wide), &::core::convert::identity(0)) {
+    ::core::cmp::Ordering::Greater => {}
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => return Ok((Vec::new(), Vec::new())),
   }
 
   let Ok(slider) = bar.slider();
@@ -3115,9 +3118,9 @@ fn level_said_shapes(
   measured_row: &MeasuredRow,
   line: Line,
 ) -> Result<i32, Never> {
-  match ::core::primitive::bool::then_some(row.aside.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Ok(line.far),
-    ::core::option::Option::None => {}
+  match row.aside.len() {
+    0 => return Ok(line.far),
+    1.. => {}
   }
 
   let Ok(aside_wide) = fitted::<u32, i32>(measured_row.aside.width);
@@ -3173,8 +3176,8 @@ fn level_shapes(
     Bars::No => {}
   }
 
-  match ::core::primitive::bool::then_some(more.is_empty(), ()) {
-    ::core::option::Option::None => {
+  match more.len() {
+    1.. => {
       let more_2 = Nudge {
         said: more,
         measured: measured_row.more,
@@ -3191,7 +3194,7 @@ fn level_shapes(
         .saturating_sub(FINGER)
         .saturating_sub(strip::GAP.saturating_mul(2));
     }
-    ::core::option::Option::Some(()) => {}
+    0 => {}
   }
 
   match bars {
@@ -3204,8 +3207,8 @@ fn level_shapes(
 
   far = before_the_level;
 
-  match ::core::primitive::bool::then_some(less.is_empty(), ()) {
-    ::core::option::Option::None => {
+  match less.len() {
+    1.. => {
       let less_2 = Nudge {
         said: less,
         measured: measured_row.less,
@@ -3222,7 +3225,7 @@ fn level_shapes(
         .saturating_sub(FINGER)
         .saturating_sub(strip::GAP.saturating_mul(3));
     }
-    ::core::option::Option::Some(()) => {}
+    0 => {}
   }
 
   Ok((shapes, touching, far))
@@ -3345,9 +3348,9 @@ fn picker_frame(picker: &Picker<'_>, (line, from): (Line, i32)) -> Result<Rectan
   let Ok(wanted_2) = fitted::<u32, i32>(wanted);
   let room = line.far.saturating_sub(from).max(0);
 
-  let wide = match ::core::primitive::bool::then_some(wanted_2 <= room, ()) {
-    ::core::option::Option::Some(()) => wanted_2,
-    ::core::option::Option::None => room.min(PICKER_MOST),
+  let wide = match ::core::cmp::Ord::cmp(&::core::convert::identity(wanted_2), &::core::convert::identity(room)) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => wanted_2,
+    ::core::cmp::Ordering::Greater => room.min(PICKER_MOST),
   };
 
   control_frame(line, wide)
@@ -3417,9 +3420,9 @@ fn aside_shapes(
   line: Line,
   available: u32,
 ) -> Result<(Vec<Shape>, Vec<HitRegion>, i32), Never> {
-  match ::core::primitive::bool::then_some(row.aside.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Ok((Vec::new(), Vec::new(), line.far)),
-    ::core::option::Option::None => {}
+  match row.aside.len() {
+    0 => return Ok((Vec::new(), Vec::new(), line.far)),
+    1.. => {}
   }
 
   let Ok(face_callout) = font(TextStyle::Callout);
@@ -3493,9 +3496,9 @@ fn aside_label(
   );
   let Ok(measured) = measured_in(&shortened, Weight::Plain, face);
 
-  match (measured.width <= width).then_some(()) {
-    Some(()) => return Ok(Some((shortened, measured))),
-    None => {}
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(measured.width), &::core::convert::identity(width)) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => return Ok(Some((shortened, measured))),
+    ::core::cmp::Ordering::Greater => {}
   }
 
   let ellipsis = console_draw_painting::CUT.to_string();
@@ -3796,9 +3799,9 @@ fn zoom_on(state: &CardModel, row: &Row) -> Result<crate::zoom::Zoom, Never> {
 
   Ok(match (still, &state.zoom) {
     (Some(still_2), Some((on, zoom))) => {
-      match ::core::primitive::bool::then_some(still_2 == on.as_path(), ()) {
-        ::core::option::Option::Some(()) => *zoom,
-        ::core::option::Option::None => crate::zoom::Zoom::default(),
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(still_2), &::core::convert::identity(on.as_path())) {
+        ::core::cmp::Ordering::Equal => *zoom,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => crate::zoom::Zoom::default(),
       }
     }
     (Some(_) | None, _) => crate::zoom::Zoom::default(),
@@ -3857,9 +3860,9 @@ fn pressed(state: &CardModel, at: u32, row: &Row) -> Result<u32, Never> {
   let Ok(last) = fitted::<_, u32>(across.presses.len().saturating_sub(1));
 
   Ok(match state.pressing {
-    Some((on, which)) => match ::core::primitive::bool::then_some(on == at, ()) {
-      ::core::option::Option::Some(()) => which.min(last),
-      ::core::option::Option::None => across.at.min(last),
+    Some((on, which)) => match ::core::cmp::Ord::cmp(&::core::convert::identity(on), &::core::convert::identity(at)) {
+      ::core::cmp::Ordering::Equal => which.min(last),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => across.at.min(last),
     },
     None => across.at.min(last),
   })
@@ -4694,17 +4697,17 @@ pub(crate) fn apply_meaning(
         Some(across) => {
           let Ok(from) = pressed(state, at, row_3);
           let Ok(last) = fitted::<_, u32>(across.presses.len().saturating_sub(1));
-          let going = match ::core::primitive::bool::then_some(step > 0, ()) {
-            ::core::option::Option::Some(()) => from.saturating_add(1).min(last),
-            ::core::option::Option::None => from.saturating_sub(1),
+          let going = match ::core::cmp::Ord::cmp(&::core::convert::identity(step), &::core::convert::identity(0)) {
+            ::core::cmp::Ordering::Greater => from.saturating_add(1).min(last),
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => from.saturating_sub(1),
           };
 
           state.pressing = Some((at, going));
 
           return Ok(
-            match ::core::primitive::bool::then_some(going == from, ()) {
-              ::core::option::Option::Some(()) => Outcome::None,
-              ::core::option::Option::None => Outcome::Redrawn,
+            match ::core::cmp::Ord::cmp(&::core::convert::identity(going), &::core::convert::identity(from)) {
+              ::core::cmp::Ordering::Equal => Outcome::None,
+              ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Outcome::Redrawn,
             },
           );
         }
@@ -5042,9 +5045,9 @@ fn extend_tabs(state: &mut CardModel, shown: Option<u32>) -> Result<TabGrowth, N
 
   let selected = state.here;
 
-  match (shown == Some(selected)).then_some(()) {
-    Some(()) => return Ok(TabGrowth::Unchanged),
-    None => {}
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(shown), &::core::convert::identity(Some(selected))) {
+    ::core::cmp::Ordering::Equal => return Ok(TabGrowth::Unchanged),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
   }
 
   let Ok(last) = fitted::<_, u32>(state.pages.len().saturating_sub(1));
@@ -5084,9 +5087,9 @@ fn nudge_level(rows: &[Row], at: u32, step: i32) -> Result<Outcome, Never> {
     None => return Ok(Outcome::None),
   };
 
-  let toward = match ::core::primitive::bool::then_some(step > 0, ()) {
-    ::core::option::Option::Some(()) => console_core_highlight::Heading::Right,
-    ::core::option::Option::None => console_core_highlight::Heading::Left,
+  let toward = match ::core::cmp::Ord::cmp(&::core::convert::identity(step), &::core::convert::identity(0)) {
+    ::core::cmp::Ordering::Greater => console_core_highlight::Heading::Right,
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => console_core_highlight::Heading::Left,
   };
 
   let Ok(holds) = crate::page::holds(row);
@@ -5586,7 +5589,7 @@ fn acted(
       (Selection::Chose, None) => match &row_3.does {
         Some(Handler::Call(act)) => act(showing),
         Some(Handler::Run(arguments)) => {
-          let Ok(()) = crate::running::left_running(&arguments);
+          let Ok(()) = crate::running::pressed(crate::running::left_running(&arguments));
 
           ActionOutcome::Close
         }
@@ -5610,64 +5613,79 @@ pub struct HostedDrawing {
 pub struct Connected(Surface);
 
 impl Connected {
-  pub fn open() -> Result<Self, console_draw_surface::SurfaceError> {
-    Surface::connect().map(Self)
+  pub fn run<Value, Failure>(
+    effect: impl console_draw_surface::Effect<Value, Failure, console_draw_surface::LocalWayland>,
+  ) -> Result<Value, Failure> {
+    Surface::run(effect)
+  }
+
+  #[must_use]
+  pub fn open<Dependency: console_draw_surface::Connections>()
+  -> impl console_draw_surface::Effect<Self, console_draw_surface::SurfaceError, Dependency> {
+    move |wayland: &mut Dependency| {
+      console_draw_surface::Effect::run(Surface::connect(), wayland).map(Self)
+    }
   }
 }
 
-pub fn prepare_fonts() -> Result<FontCatalog, Never> {
+#[must_use]
+pub fn prepare_fonts<Dependency: console_draw_painting::text::FontEnvironment>()
+-> impl console_draw_painting::text::Effect<FontCatalog, Never, Dependency> {
   FontCatalog::discover(|| {
     let Ok(_marks) = measure_marks();
   })
 }
 
-pub fn run(
-  who: &str,
+#[must_use]
+pub fn run<'drawing, Dependency: Workers>(
+  who: &'drawing str,
   (build, tasks): (crate::card::Build, Actor<Tasks>),
   _column: i32,
-  start: Option<&str>,
+  start: Option<&'drawing str>,
   drawing: HostedDrawing,
   tells: Option<String>,
-) -> Result<(Close, thread::JoinHandle<Result<(), Never>>), Never> {
-  let Ok((handle_shut, shut)) = CloseWatch::pair();
+) -> impl console_concurrency::Effect<(Close, Worker), Dependency::StartError, Dependency> {
+  move |workers: &mut Dependency| {
+    let Ok((handle_shut, shut)) = CloseWatch::pair();
 
-  let who_2 = who.to_string();
-  let start_2 = start.map(str::to_string);
+    let who_2 = who.to_string();
+    let start_2 = start.map(str::to_string);
 
-  let Ok(handed) = crate::opening::handing();
+    let Ok(handed) = crate::opening::handing();
 
-  let handle = thread::spawn(move || {
-    let Ok(()) = crate::opening::handed(handed);
-    let HostedDrawing {
-      fonts,
-      while_it_is_up,
-      first_frame,
-      preparation,
-    } = drawing;
-    let Ok(()) = fonts.use_on_draw_thread();
-    let drawn = serve(
-      &who_2,
-      (build, tasks),
-      start_2.as_deref(),
-      Framing::Card,
-      shut,
-      Reported {
-        first_frame: FirstFrame::Hosted(first_frame),
-        preparation: Some(preparation),
-        tells,
-        presses: 0,
-        told_presses: 0,
-        keyboard: KeyboardFocus::Elsewhere,
-        told_keyboard: KeyboardFocus::Elsewhere,
-      },
-    );
+    let handle = workers.start("panel surface drawing".to_string(), move || {
+      let Ok(()) = crate::opening::handed(handed);
+      let HostedDrawing {
+        fonts,
+        while_it_is_up,
+        first_frame,
+        preparation,
+      } = drawing;
+      let Ok(()) = fonts.use_on_draw_thread();
+      let drawn = serve(
+        &who_2,
+        (build, tasks),
+        start_2.as_deref(),
+        Framing::Card,
+        shut,
+        Reported {
+          first_frame: FirstFrame::Hosted(first_frame),
+          preparation: Some(preparation),
+          tells,
+          presses: 0,
+          told_presses: 0,
+          keyboard: KeyboardFocus::Elsewhere,
+          told_keyboard: KeyboardFocus::Elsewhere,
+        },
+      );
 
-    drop(while_it_is_up);
+      drop(while_it_is_up);
 
-    drawn
-  });
+      let Ok(()) = drawn;
+    })?;
 
-  Ok((handle_shut, handle))
+    Ok((handle_shut, handle))
+  }
 }
 
 pub fn show(
@@ -5955,17 +5973,53 @@ fn hover_region(
   }))
 }
 
+fn pointer_feedback(
+  view: &Panelled,
+  rows: &[Row],
+  pointer: Option<Point<i32>>,
+  finger: Option<&Touch>,
+) -> Result<Option<PointerFeedback>, Never> {
+  use crate::frame::{Feedback, Frame, Input};
+
+  let Ok(over) = hover_region(view, rows, pointer);
+  let region = match over {
+    Some(region) => region,
+    None => return Ok(None),
+  };
+  let input = match finger {
+    Some(touch) => match touch.lands {
+      Some(held) => Input::Held(held),
+      None => return Ok(None),
+    },
+    None => Input::Resting,
+  };
+  let frame = Frame { pointer, input };
+  let Ok(feedback) = frame.response(Some(&region.lands));
+
+  Ok(match feedback {
+    Feedback::Hovered | Feedback::Held => Some(PointerFeedback { region, feedback }),
+    Feedback::Idle | Feedback::Activated => None,
+  })
+}
+
 fn decorate_hover(
   view: &mut Panelled,
   surface: &mut Surface,
-  (hover, wearing): (Option<HitRegion>, &Wearing),
+  (hover, wearing): (Option<PointerFeedback>, &Wearing),
 ) -> Result<(), Never> {
   let cursor = match hover {
-    Some(region) => {
+    Some(pointer) => {
+      let ink = match pointer.feedback {
+        crate::frame::Feedback::Held => wearing.text,
+        crate::frame::Feedback::Idle
+        | crate::frame::Feedback::Hovered
+        | crate::frame::Feedback::Activated => wearing.pink,
+      };
+
       let Ok(indicator) = hover_indicator(
-        region.panel.at,
-        region.panel.size,
-        (wearing.pink, wearing.night),
+        pointer.region.panel.at,
+        pointer.region.panel.size,
+        (ink, wearing.night),
       );
       view.shapes.extend(indicator);
 
@@ -6004,7 +6058,12 @@ fn sync_watch(watching: &mut Option<(u32, BoundToParent)>, state: &State) -> Res
   };
   let Ok(mut platform) = Linux::new(Timing::Background);
 
-  match platform.alongside(&invocation, Streams::QUIET) {
+  let alongside = console_operating_system_linux::program_runtime::commands::alongside_process(
+    &invocation,
+    Streams::QUIET,
+  );
+
+  match console_program_runtime::Effect::run(alongside, &mut platform) {
     Ok(running) => *watching = Some((state.here, running)),
     Err(fault) => console_core_logging::warn!("console-panel: {program}: {fault}"),
   }
@@ -6023,16 +6082,23 @@ struct InFront {
 
 impl InFront {
   fn none() -> Result<Self, Never> {
-    let Ok(subscriber) = console_events::subscription::connect(&[]);
-
-    InFront::on(subscriber)
+    Self::on(Endpoint::Default)
   }
 
-  fn on(subscriber: Subscriber) -> Result<Self, Never> {
-    let Ok((subscriptions, received)) = subscriber.split();
+  fn on(endpoint: Endpoint<'_>) -> Result<Self, Never> {
     let Ok(capacity) = index(FRONT_EVENTS);
     let (tell, events) = mpsc::sync_channel(capacity);
-    let Ok(()) = forwarded(received, tell);
+    let Ok(subscriptions) = subscription::LocalSubscriptions::run(subscription::connect_with(
+      endpoint,
+      &[],
+      move |event| match tell.try_send(event) {
+        Ok(()) | Err(mpsc::TrySendError::Full(_)) => {
+          let Ok(()) = crate::frames::subscription_ready();
+          Delivery::Sent
+        }
+        Err(mpsc::TrySendError::Disconnected(_)) => Delivery::Closed,
+      },
+    ));
 
     Ok(InFront {
       watching: None,
@@ -6049,16 +6115,16 @@ impl InFront {
   }
 
   fn listen(&mut self, page: Option<&Page>) -> Result<(), Never> {
-    self.now.retain(|group| {
-      match page.filter(|current| current.listens.contains_key(group)) {
+    self.now.retain(
+      |group| match page.filter(|current| current.listens.contains_key(group)) {
         Some(_) => true,
         None => {
           let Ok(()) = self.subscriptions.unsubscribe(group);
 
           false
         }
-      }
-    });
+      },
+    );
 
     for group in page.into_iter().flat_map(|current| current.listens.keys()) {
       match self.now.get(group) {
@@ -6100,29 +6166,6 @@ impl InFront {
   }
 }
 
-fn forwarded(
-  received: mpsc::Receiver<Received>,
-  tell: mpsc::SyncSender<Received>,
-) -> Result<(), Never> {
-  console_program_lifetime::threads::let_go(thread::spawn(move || {
-    #[cfg_attr(
-      dylint_lib = "explicit055_no_unbounded_loop",
-      expect(
-        explicit055_no_unbounded_loop,
-        reason = "the compositor subscription is owned by InFront; dropping the panel closes this source and the destination mailbox, either of which ends the forwarder"
-      )
-    )]
-    for event in received {
-      match tell.try_send(event) {
-        Ok(()) | Err(mpsc::TrySendError::Full(_)) => {
-          let Ok(()) = crate::frames::subscription_ready();
-        }
-        Err(mpsc::TrySendError::Disconnected(_panel_ended)) => return,
-      }
-    }
-  }))
-}
-
 fn worth(event: &Received, page: &Page) -> Result<Worth, Never> {
   match event {
     Received::Connected => Ok(match page.listens.is_empty().then_some(()) {
@@ -6140,22 +6183,89 @@ struct Reading {
   arrived: mpsc::Receiver<crate::page::LoadedRows>,
 }
 
-fn reading(page: &Page) -> Result<Reading, Never> {
-  let (sending, arrived) = mpsc::sync_channel(1);
-  let rows = page.rows.clone();
-  let asking = thread::spawn(move || {
-    let Ok(read) = rows.fetch();
+#[derive(Default)]
+struct RowReader {
+  worker: Option<console_concurrency::LatestValue<RowRead>>,
+}
 
-    match sending.send(read) {
+struct RowRead {
+  rows: crate::page::Rows,
+  send: mpsc::SyncSender<crate::page::LoadedRows>,
+}
+
+impl RowReader {
+  fn read(&mut self, page: &Page) -> Result<Reading, Never> {
+    let (send, arrived) = mpsc::sync_channel(1);
+    let request = RowRead {
+      rows: page.rows.clone(),
+      send,
+    };
+
+    match self.submit(request) {
       Ok(()) => {}
-      Err(_panel_closed) => return,
+      Err(fault) => {
+        console_core_logging::warn!("console-panel: could not submit row read: {fault}");
+        let Ok(()) = crate::frames::tell(crate::frames::Notice::Card);
+      }
     }
 
-    let Ok(()) = crate::frames::tell(crate::frames::Notice::Card);
-  });
-  let Ok(()) = console_program_lifetime::threads::let_go(asking);
+    Ok(Reading { arrived })
+  }
 
-  Ok(Reading { arrived })
+  fn submit(&mut self, request: RowRead) -> std::io::Result<()> {
+    use console_concurrency::{HostWorkers, LatestValue, WorkerStopped};
+
+    let worker = match &mut self.worker {
+      Some(worker) => worker,
+      empty @ None => {
+        let started =
+          HostWorkers::run(LatestValue::start(String::from("panel row reader"), RowRead::fetch))?;
+
+        empty.insert(started)
+      }
+    };
+
+    match worker.submit(request) {
+      Ok(()) => Ok(()),
+      Err(WorkerStopped) => {
+        self.worker = None;
+        Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+      }
+    }
+  }
+}
+
+impl Drop for RowReader {
+  fn drop(&mut self) {
+    match self.worker.as_mut() {
+      Some(worker) => {
+        let Ok(()) = worker.clear_pending();
+      }
+      None => {}
+    }
+  }
+}
+
+impl RowRead {
+  fn fetch(self) -> Result<(), Never> {
+    let Self { rows, send } = self;
+    let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rows.fetch()));
+
+    match loaded {
+      Ok(Ok(loaded_2)) => match send.send(loaded_2) {
+        Ok(()) => {}
+        Err(_panel_closed_or_changed_page) => return Ok(()),
+      },
+      Err(panic) => {
+        let fault = console_program_lifetime::Defect::Panic(panic);
+        console_core_logging::error!("console-panel: row reader {fault}");
+      }
+    }
+
+    drop(send);
+
+    crate::frames::tell(crate::frames::Notice::Card)
+  }
 }
 
 fn read_completed(
@@ -6223,6 +6333,7 @@ enum Dragged {
 #[derive(Debug, Clone, PartialEq)]
 struct Touch {
   from: (f64, f64),
+  latest: (f64, f64),
   scroll: i32,
   dragged: Dragged,
   lands: Option<Lands>,
@@ -6264,6 +6375,7 @@ fn finger_down(state: &State, panelled: &Panelled, at: (f64, f64)) -> Result<Dow
 
   Ok(Down::Touched(Touch {
     from: at,
+    latest: at,
     scroll: state.scroll,
     dragged: Dragged::No,
     lands,
@@ -6530,7 +6642,7 @@ fn answered(
 fn with_tasks_of_its_own(
   drawing: impl FnOnce(Actor<Tasks>) -> Result<(), Never>,
 ) -> Result<(), Never> {
-  let booted = match console_actor::boot::<Tasks>(()) {
+  let booted = match console_actor::HostWorkers::run(console_actor::boot::<Tasks, _>(())) {
     Ok(booted) => booted,
     Err(fault) => {
       console_core_logging::warn!(
@@ -6547,7 +6659,7 @@ fn with_tasks_of_its_own(
   } = booted;
   let Ok(()) = drawing(actor);
 
-  scope.close()
+  console_actor::HostWorkers::run(scope.close())
 }
 
 fn serve(
@@ -6713,8 +6825,8 @@ fn serving(
     },
     (mode, _) => mode,
   };
-  let Ok(theme) = ThemeSettings::current();
-  let wearing = match Wearing::for_theme(&theme) {
+  let Ok(theme) = LocalPalette::run(ThemeSettings::current());
+  let wearing = match LocalPalette::run(Wearing::for_theme(&theme)) {
     Ok(wearing) => wearing,
     Err(why) => {
       console_core_logging::warn!("console-panel: no palette: {why}");
@@ -6795,6 +6907,7 @@ fn serving(
     front: none,
     rows_of: None,
     asked: None,
+    row_reader: RowReader::default(),
     stale: Stale::No,
     dirty: Dirty::Yes,
     sized_for: None,
@@ -6844,7 +6957,7 @@ fn dispatch_opening(
         Ok(console_core_iteration::Step::Halt(Ok(stop)))
       }
       (StopRequest::Open, DrawingStatus::AwaitingFeedback, None) => {
-        match drawing_surface.wait(&[descriptor], Some(remaining)) {
+        match drawing_surface.perform(Surface::wait(&[descriptor], Some(remaining))) {
           Ok(()) => {
             let Ok(_opening_can_only_be_woken_to_close) = waking.state();
 
@@ -6945,7 +7058,7 @@ fn open_surface(
     None => {}
   }
 
-  let surface = Surface::connect()?;
+  let surface = Surface::run(Surface::connect())?;
 
   show_surface(framing, surface)
 }
@@ -6959,11 +7072,11 @@ fn show_surface(
   match framing {
     Framing::Card | Framing::Compact => {
       let Ok(wanted) = covering();
-      surface.show(&wanted)?;
+      surface.perform(Surface::show(&wanted))?;
     }
     Framing::Window => {
       let Ok(window) = windowed();
-      surface.show_window(&window)?;
+      surface.perform(Surface::show_window(&window))?;
     }
   }
 
@@ -6980,6 +7093,7 @@ struct Turning<'a> {
   front: InFront,
   rows_of: Option<u32>,
   asked: Option<Reading>,
+  row_reader: RowReader,
   stale: Stale,
   dirty: Dirty,
   sized_for: Option<(Size<u32>, u32)>,
@@ -6987,7 +7101,7 @@ struct Turning<'a> {
   measured_rows: RowMeasurements,
   fits: u32,
   panelled: Panelled,
-  hover: Hover<HitRegion>,
+  hover: Hover<PointerFeedback>,
   pending_animation: crate::frames::FrameReceived,
   finger: Option<Touch>,
   reported: &'a mut Reported,
@@ -7039,6 +7153,7 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
     front,
     rows_of,
     asked,
+    row_reader,
     stale,
     dirty,
     measured_tabs,
@@ -7105,7 +7220,7 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
 
   let Ok(visible) = frame.visible();
   let Ok(defer_rows) = DeferredRows::for_page(state.framing, visible, page);
-  let Ok(()) = refresh_rows(state, asked, (stale, dirty), defer_rows);
+  let Ok(()) = refresh_rows(state, (asked, row_reader), (stale, dirty), defer_rows);
 
   match { ::core::primitive::bool::then_some(shut.stop() == Ok(StopRequest::Requested), ()) } {
     ::core::option::Option::Some(()) => {
@@ -7119,12 +7234,12 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
   let mut accessibility_changed = accessibility::ViewChange::Unchanged;
   let loading = asked.is_some() && state.rows.is_empty();
 
-  match { ::core::primitive::bool::then_some(state.loading != loading, ()) } {
-    ::core::option::Option::Some(()) => {
+  match { ::core::cmp::Ord::cmp(&::core::convert::identity(state.loading), &::core::convert::identity(loading)) } {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
       state.loading = loading;
       *dirty = Dirty::Yes;
     }
-    ::core::option::Option::None => {}
+    ::core::cmp::Ordering::Equal => {}
   }
 
   let Ok(pointer) = observe_hover(
@@ -7138,10 +7253,11 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
   match dirty {
     Dirty::No => {}
     Dirty::Yes => {
-      let Ok(current) = ThemeSettings::current();
+      let Ok(current) = LocalPalette::run(ThemeSettings::current());
 
       match { ::core::primitive::bool::then_some(current != *theme, ()) } {
-        ::core::option::Option::Some(()) => match Wearing::for_theme(&current) {
+        ::core::option::Option::Some(()) => match LocalPalette::run(Wearing::for_theme(&current))
+        {
           Ok(colors) => {
             *theme = current;
             *wearing = colors;
@@ -7166,7 +7282,7 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
       let measured = measured_now(state, measured_tabs, measured_rows, marks_measured)?;
 
       let Ok(mut drawn) = shapes(state, &card, *fits, &measured, wearing);
-      let Ok(next_hover) = hover_region(&drawn, &state.rows, pointer);
+      let Ok(next_hover) = pointer_feedback(&drawn, &state.rows, pointer, finger.as_ref());
       let Ok(()) = decorate_hover(&mut drawn, surface, (next_hover, wearing));
       let Ok(()) = state.edit_menu.paint(&mut drawn.shapes, wearing);
       let Ok(_painted_in_this_frame) = hover.observe(next_hover);
@@ -7180,7 +7296,7 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
 
       match { ::core::primitive::bool::then_some(panelled.moving != drawn.moving, ()) } {
         ::core::option::Option::Some(()) => {
-          let Ok(()) = surface.clear_layer();
+          let Ok(()) = surface.perform(Surface::clear_layer());
         }
         ::core::option::Option::None => {}
       }
@@ -7201,7 +7317,7 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
 
       match retired {
         crate::frames::DeviceRetired::Yes => {
-          let Ok(()) = surface.clear_layer();
+          let Ok(()) = surface.perform(Surface::clear_layer());
         }
         crate::frames::DeviceRetired::No => {}
       }
@@ -7265,7 +7381,7 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
     }
   }
 
-  let Ok(()) = defer_rows.read(state, asked, stale);
+  let Ok(()) = defer_rows.read(state, (asked, row_reader), stale);
   handle_input(turning, &card, logical, room, accessibility_changed, waking)
 }
 
@@ -7366,7 +7482,7 @@ fn surface_readiness(
 
   let Ok(descriptor) = still.waking.descriptor();
 
-  match turning.surface.wait(&[descriptor], None) {
+  match turning.surface.perform(Surface::wait(&[descriptor], None)) {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!("console-panel: waiting for the initial size: {fault}");
@@ -7389,7 +7505,7 @@ fn surface_readiness(
 
 fn refresh_rows(
   state: &mut State,
-  asked: &mut Option<Reading>,
+  (asked, reader): (&mut Option<Reading>, &mut RowReader),
   (stale, dirty): (&mut Stale, &mut Dirty),
   defer_rows: DeferredRows,
 ) -> Result<(), Never> {
@@ -7405,14 +7521,14 @@ fn refresh_rows(
   match (*stale, current_page, defer_rows, asked.as_ref()) {
     (Stale::Yes, Some(page_2), DeferredRows::ReadNow, None) => {
       match &page_2.rows {
-        crate::page::Rows::Fixed(rows) => {
-          let rows_2 = rows.clone();
-          let Ok(()) = apply_rows(state, rows_2);
+        crate::page::Rows::Fixed(_) | crate::page::Rows::Immediate(_) => {
+          let Ok(rows) = page_2.rows.read();
+          let Ok(()) = apply_rows(state, rows);
           *asked = None;
           *dirty = Dirty::Yes;
         }
         crate::page::Rows::Computed(_) => {
-          let Ok(started) = reading(page_2);
+          let Ok(started) = reader.read(page_2);
           *asked = Some(started);
         }
       }
@@ -7433,14 +7549,21 @@ fn observe_hover(
   panelled: &Panelled,
   rows: &[Row],
   finger: Option<&Touch>,
-  (hover, dirty): (&mut Hover<HitRegion>, &mut Dirty),
+  (hover, dirty): (&mut Hover<PointerFeedback>, &mut Dirty),
 ) -> Result<Option<Point<i32>>, Never> {
   let Ok(position) = surface.pointer_pixel();
-  let pointer = match finger.map(|touch| touch.dragged) {
-    Some(Dragged::Yes) => None,
-    Some(Dragged::No) | None => position,
+  let pointer = match finger {
+    Some(touch) => match touch.dragged {
+      Dragged::Yes => None,
+      Dragged::No => {
+        let Ok(current) = pointer_position(touch.latest);
+
+        Some(current)
+      }
+    },
+    None => position,
   };
-  let Ok(hovered) = hover_region(panelled, rows, pointer);
+  let Ok(hovered) = pointer_feedback(panelled, rows, pointer, finger);
   let Ok(feedback) = hover.observe(hovered);
 
   match feedback {
@@ -7482,7 +7605,7 @@ impl DeferredRows {
   fn read(
     self,
     state: &State,
-    asked: &mut Option<Reading>,
+    (asked, reader): (&mut Option<Reading>, &mut RowReader),
     stale: &mut Stale,
   ) -> Result<(), Never> {
     match self {
@@ -7491,7 +7614,7 @@ impl DeferredRows {
 
         match current {
           Some(page) => {
-            let Ok(started) = reading(page);
+            let Ok(started) = reader.read(page);
             *asked = Some(started);
             *stale = Stale::No;
           }
@@ -7527,7 +7650,7 @@ fn redraw_card(
   surface: &mut Surface,
   state: &State,
   panelled: &Panelled,
-  (points, wearing, hover): (Size<u32>, Wearing, Option<HitRegion>),
+  (points, wearing, hover): (Size<u32>, Wearing, Option<PointerFeedback>),
   card: &Card,
   reported: &mut Reported,
 ) -> Result<(), console_draw_surface::standing::SurfaceError> {
@@ -7547,7 +7670,7 @@ fn redraw_card(
       })
     }
     (Framing::Compact | Framing::Card, Opened::Expanded, _, _) => {
-      let Ok(()) = surface.clear_layer();
+      let Ok(()) = surface.perform(Surface::clear_layer());
       None
     }
     (
@@ -7602,11 +7725,11 @@ fn paint_card(
     Some(region) => {
       let visible = match preparation {
         Some(ready) => ready.draw(surface, (region, panelled, fixed), &mut finished)?,
-        None => {
-          surface.draw_layer_on_backdrop(region, &mut finished, |pixels, device, _scale| {
-            paint_region(pixels, device, (region, &panelled.shapes))
-          })?
-        }
+        None => surface.perform(Surface::draw_layer_on_backdrop(
+          region,
+          &mut finished,
+          |pixels, device, _scale| paint_region(pixels, device, (region, &panelled.shapes)),
+        ))?,
       };
 
       match visible {
@@ -7629,8 +7752,8 @@ fn paint_card(
   };
 
   match finished {
-    Some(report) => surface.redraw_notifying(report, paint),
-    None => surface.redraw(paint),
+    Some(report) => surface.perform(Surface::redraw_notifying(report, paint)),
+    None => surface.perform(Surface::redraw(paint)),
   }
 }
 
@@ -7698,811 +7821,6 @@ fn apply_rows(state: &mut State, read: Vec<Row>) -> Result<(), Never> {
       state.at = first;
       state.beside = Beside::No;
     }
-  }
-
-  Ok(())
-}
-
-fn handle_input(
-  turning: &mut Turning<'_>,
-  card: &Card,
-  logical: Size<u32>,
-  room: i32,
-  accessibility_changed: accessibility::ViewChange,
-  waking: &crate::frames::WakeReceiver,
-) -> Result<ActionOutcome, Never> {
-  let Turning {
-    surface,
-    accessibility,
-    state,
-    panelled,
-    asked,
-    finger,
-    reported,
-    dirty,
-    stale,
-    pending_animation,
-    ..
-  } = turning;
-  let Ok(text_input) = text_input_state(state, card);
-
-  match text_input {
-    ::core::option::Option::None => {
-      state.preedit = None;
-    }
-    ::core::option::Option::Some(_) => {}
-  }
-
-  let Ok(()) = surface.set_text_input(text_input);
-  let Ok(focus) = surface.keyboard_focus();
-  let Ok(()) = accessibility.update(accessibility_changed, focus, state, &panelled);
-  let Ok(clipboard) = state.clipboard.descriptor();
-  let updates = wait_for_frame(
-    waking,
-    clipboard,
-    surface,
-    panelled,
-    logical,
-    (*dirty, *stale),
-    pending_animation,
-  );
-
-  match updates {
-    Ok((redraw, reread)) => (*dirty, *stale) = (redraw, reread),
-    Err(fault) => {
-      console_core_logging::warn!("console-panel: waiting for the frame: {fault}");
-      return Ok(ActionOutcome::Close);
-    }
-  }
-
-  let Ok(focus_2) = surface.keyboard_focus();
-  let accessibility_focus = match asked {
-    Some(_) => KeyboardFocus::Elsewhere,
-    None => focus_2,
-  };
-  let Ok(accessible_action) = accessibility.action(accessibility_focus, &panelled);
-
-  match accessible_action {
-    Some(request) => {
-      let Ok(()) = state.clipboard.cancel();
-      let action = request.action;
-      let Ok(outcome) = accessibility::perform(state, card, room, request);
-
-      match outcome {
-        ActionOutcome::Close => return Ok(ActionOutcome::Close),
-        ActionOutcome::Stay => {}
-      }
-
-      match matches!(
-        action,
-        accesskit::Action::Click
-          | accesskit::Action::Increment
-          | accesskit::Action::Decrement
-          | accesskit::Action::SetValue
-      )
-      .then_some(())
-      {
-        Some(()) => *stale = Stale::Yes,
-        None => {}
-      }
-
-      *dirty = Dirty::Yes;
-    }
-    None => {}
-  }
-
-  let mut input = PanelInput {
-    state,
-    view: panelled,
-    card: card,
-    room,
-    finger,
-    reported,
-    dirty,
-    stale,
-  };
-  input.process(surface)
-}
-
-struct PanelInput<'a> {
-  state: &'a mut State,
-  view: &'a Panelled,
-  card: &'a Card,
-  room: i32,
-  finger: &'a mut Option<Touch>,
-  reported: &'a mut Reported,
-  dirty: &'a mut Dirty,
-  stale: &'a mut Stale,
-}
-
-impl PanelInput<'_> {
-  fn editor_area(&self) -> Result<Option<crate::canvas::Area>, Never> {
-    let Ok(mode) = driving(self.state);
-    let Ok(search) = self.state.search();
-    let (at, wide) = match (mode, search) {
-      (Driving::Search | Driving::Panel, Some(_)) => {
-        let Ok(line) = search_line(self.card, self.state.opened);
-        line
-      }
-      (Driving::Question, _) => {
-        let Ok(at) = asked_at(self.card);
-        let Ok(wide) = asked_wide(self.card);
-        (
-          Point {
-            y: at.y.saturating_add(fitting::ROW),
-            ..at
-          },
-          wide,
-        )
-      }
-      (Driving::Panel | Driving::Search, None) | (Driving::Sure, _) => return Ok(None),
-    };
-    let Ok(area) = line_area(at, wide);
-    Ok(Some(area))
-  }
-
-  fn context_presses(&mut self, surface: &mut Surface) -> Result<(), Never> {
-    let Ok(presses) = surface.context_presses();
-    let Ok(editor) = self.editor_area();
-
-    match (presses.last().copied(), editor) {
-      (Some(at), Some(area)) => {
-        let Ok(point) = pointer_position(at);
-        let Ok(room) = self.menu_room();
-
-        let Ok(bounds) = area.bounds();
-
-        match bounds.contains(point) {
-          Ok(Containment::Inside) => {
-            let Ok(()) = self.focus_editor();
-            let Ok(()) = self.state.edit_menu.open(point, room);
-            *self.dirty = Dirty::Yes;
-          }
-          Ok(Containment::Outside) => {}
-        }
-      }
-      _ => {}
-    }
-
-    Ok(())
-  }
-
-  fn begin_selection(&mut self, point: Point<i32>) -> Result<Dirty, Never> {
-    let Ok(editor) = self.editor_area();
-    let area = match editor {
-      Some(area) => area,
-      None => return Ok(Dirty::No),
-    };
-    let Ok(bounds) = area.bounds();
-
-    match bounds.contains(point) {
-      Ok(Containment::Inside) => {
-        let Ok(()) = self.focus_editor();
-        let Ok(select) = self.state.selection.press_now(point);
-        let Ok(_moved) = self.select_at(area, point, select);
-        Ok(Dirty::Yes)
-      }
-      Ok(Containment::Outside) => Ok(Dirty::No),
-    }
-  }
-
-  fn focus_editor(&mut self) -> Result<(), Never> {
-    let Ok(mode) = driving(self.state);
-
-    match mode {
-      Driving::Panel => self.state.model.focus_search(SearchFocus::Input),
-      Driving::Search | Driving::Question | Driving::Sure => Ok(()),
-    }
-  }
-
-  fn select_at(
-    &mut self,
-    area: crate::canvas::Area,
-    point: Point<i32>,
-    select: gesture::Selection,
-  ) -> Result<Dirty, Never> {
-    self.state.preedit = None;
-    let Ok((displayed, _, filled)) = in_the_line(self.state);
-    let said = match filled {
-      Filled::Typed => displayed.as_str(),
-      Filled::Empty => "",
-    };
-    let Ok(editing) = measured_line(self.state);
-    let Ok(position) = field::Field {
-      area,
-      trailing: 0,
-      shortcut: crate::field::FocusShortcut::Slash,
-      content: field::Content::Value(said),
-      editing,
-    }
-    .caret_at(said, point);
-
-    self
-      .state
-      .editor(|editor, _| editor.select(position, select))
-  }
-
-  fn menu_room(&self) -> Result<Size<u32>, Never> {
-    let Ok(width) = fitted(self.card.x.saturating_add(self.card.width).max(0));
-    let Ok(height) = fitted(self.card.y.saturating_add(self.card.height).max(0));
-    Ok(Size { width, height })
-  }
-
-  fn process(&mut self, surface: &mut Surface) -> Result<ActionOutcome, Never> {
-    let Ok(changes) = surface.text_input_changes();
-
-    for change in changes {
-      let Ok(()) = self.state.clipboard.cancel();
-      let Ok(changed) = apply_text_input(self.state, change);
-
-      match changed {
-        Dirty::Yes => *self.dirty = Dirty::Yes,
-        Dirty::No => {}
-      }
-    }
-
-    let keys = surface.physical_key_presses()?;
-
-    for key in keys {
-      let Ok(outcome) = self.key(key);
-
-      match outcome {
-        ActionOutcome::Close => return Ok(ActionOutcome::Close),
-        ActionOutcome::Stay => {}
-      }
-    }
-
-    let Ok(keyboard) = surface.keyboard_focus();
-
-    match keyboard {
-      KeyboardFocus::Elsewhere => {
-        let Ok(()) = self.state.cancel_navigation();
-        let Ok(()) = self.state.clipboard.cancel();
-        let Ok(()) = self.state.edit_menu.close();
-        let Ok(()) = self.state.selection.cancel();
-      }
-      KeyboardFocus::Here => {}
-    }
-
-    match (keyboard != self.reported.told_keyboard).then_some(()) {
-      Some(()) => *self.dirty = Dirty::Yes,
-      None => {}
-    }
-
-    let pointers = surface.pointer_events()?;
-
-    for event in pointers {
-      let Ok(outcome) = self.pointer(event);
-
-      match outcome {
-        ActionOutcome::Close => return Ok(ActionOutcome::Close),
-        ActionOutcome::Stay => {}
-      }
-    }
-
-    let Ok(()) = self.context_presses(surface);
-
-    let Ok(reply) = self.state.clipboard.receive();
-
-    match reply {
-      Some(change) => {
-        self.state.preedit = None;
-        let Ok(edited) = self.state.editor(|editor, _| editor.change(change));
-
-        match edited {
-          Dirty::Yes => {
-            *self.dirty = Dirty::Yes;
-            *self.stale = Stale::Yes;
-          }
-          Dirty::No => {}
-        }
-      }
-      None => {}
-    }
-
-    Ok(ActionOutcome::Stay)
-  }
-
-  fn key(&mut self, physical: PhysicalKeyPress) -> Result<ActionOutcome, Never> {
-    *self.dirty = Dirty::Yes;
-    let Ok(()) = self.state.selection.cancel();
-    let Ok(editor) = self.editor_area();
-    let Ok(room) = self.menu_room();
-    let Ok(input) = self
-      .state
-      .edit_menu
-      .key(physical.translated, editor.map(|area| (area.origin, room)));
-    let translated = match input {
-      menu::Input::Continue(press) | menu::Input::Action(press) => press,
-      menu::Input::Consumed => {
-        let Ok(()) = self.focus_editor();
-        return Ok(ActionOutcome::Stay);
-      }
-    };
-    let press = PhysicalKeyPress {
-      translated,
-      ..physical
-    };
-    self.reported.presses = self.reported.presses.saturating_add(1);
-    let Ok(wake) = stirred(self.state);
-
-    match wake {
-      WakeOutcome::Woke => {
-        let Ok(()) = self.state.cancel_navigation();
-        *self.stale = Stale::Yes;
-        return Ok(ActionOutcome::Stay);
-      }
-      WakeOutcome::AlreadyAwake => {}
-    }
-
-    let Ok(driving) = driving(self.state);
-    let Ok(shortcut) = clipboard::shortcut(press.translated);
-
-    match (driving, shortcut) {
-      (
-        Driving::Search | Driving::Question,
-        clipboard::Shortcut::Copy
-        | clipboard::Shortcut::Cut
-        | clipboard::Shortcut::Paste
-        | clipboard::Shortcut::Repeat,
-      ) => {
-        let Ok(_dirty) = self.state.editor(|focused, clipboard| {
-          let Ok(()) = focused.clipboard(shortcut, clipboard);
-          Ok(Typed::None)
-        });
-        return Ok(ActionOutcome::Stay);
-      }
-      _ => {
-        let Ok(()) = self.state.clipboard.cancel();
-      }
-    }
-
-    let Ok(turn) = NavigationKeys::handle(
-      self.state.navigation,
-      NavigationInput::Press {
-        key: press,
-        driving,
-      },
-    );
-    self.state.navigation = turn.state;
-    let meaning = match turn.effect {
-      Some(NavigationEffect::Apply(meaning)) => meaning,
-      Some(NavigationEffect::Tab(motion)) => return self.switch_tab(motion),
-      None => return Ok(ActionOutcome::Stay),
-    };
-    let before = self.state.at;
-    self.state.preedit = None;
-    let Ok(outcome) = pressed_here(
-      &mut self.state.model,
-      &self.state.rows,
-      press.translated,
-      meaning,
-      driving,
-    );
-
-    match (before != self.state.at).then_some(()) {
-      Some(()) => {
-        let Ok(()) = self.state.reveal_focus();
-      }
-      None => {}
-    }
-
-    match outcome {
-      ActionOutcome::Close => return Ok(outcome),
-      ActionOutcome::Stay => {}
-    }
-
-    let Ok(landed) = stepped_onto(meaning, before, self.state);
-    let Ok(()) = step_sound(landed);
-
-    match meaning {
-      Meaning::Step(_) | Meaning::Tab(_) | Meaning::Abandon => {}
-      Meaning::None | Meaning::Choose | Meaning::Close | Meaning::More | Meaning::Nudge(_) => {
-        *self.stale = Stale::Yes
-      }
-    }
-
-    Ok(ActionOutcome::Stay)
-  }
-
-  fn switch_tab(&mut self, motion: TabMotion) -> Result<ActionOutcome, Never> {
-    let from = match self.state.leaving {
-      Leaving::Standing => strip::Stop::Outside,
-      Leaving::No => strip::Stop::Tab(self.state.here),
-    };
-    let Ok(many) = fitted(self.state.pages.len());
-    let Ok(going) = strip::switched(many, from, motion);
-
-    match going {
-      Some(index) => {
-        let Ok(()) = stood_on(&mut self.state.model, index);
-        self.state.wheel = scrolling::Position::default();
-        *self.stale = Stale::Yes;
-      }
-      None => {}
-    }
-
-    Ok(ActionOutcome::Stay)
-  }
-
-  fn pointer(&mut self, event: PointerEvent) -> Result<ActionOutcome, Never> {
-    match event {
-      PointerEvent::Down { at } => {
-        let Ok(point) = pointer_position(at);
-        let Ok(menu) = self.state.edit_menu.click(point);
-
-        match menu {
-          Some(menu::Input::Action(translated)) => {
-            return self.key(PhysicalKeyPress {
-              code: 0,
-              depressed_modifiers: 0,
-              translated,
-            });
-          }
-          Some(menu::Input::Continue(_) | menu::Input::Consumed) => {
-            *self.dirty = Dirty::Yes;
-            return Ok(ActionOutcome::Stay);
-          }
-          None => {}
-        }
-
-        let Ok(()) = self.state.clipboard.cancel();
-        let Ok(()) = self.state.cancel_navigation();
-        let Ok(grabbed) = self.press_scrollbar(at);
-
-        match grabbed {
-          Some(()) => return Ok(ActionOutcome::Stay),
-          None => {}
-        }
-
-        let Ok(selected) = self.begin_selection(point);
-
-        match selected {
-          Dirty::Yes => {
-            *self.finger = None;
-            *self.dirty = Dirty::Yes;
-            return Ok(ActionOutcome::Stay);
-          }
-          Dirty::No => {
-            let Ok(()) = self.state.selection.cancel();
-          }
-        }
-
-        self.state.wheel = scrolling::Position::default();
-        let Ok(down) = finger_down(self.state, self.view, at);
-        *self.finger = match down {
-          Down::Woke => {
-            *self.stale = Stale::Yes;
-            *self.dirty = Dirty::Yes;
-            None
-          }
-          Down::Touched(held) => Some(held),
-        };
-      }
-      PointerEvent::Moved { at } => {
-        let Ok(grabbed) = self.move_scrollbar(at);
-
-        match grabbed {
-          Some(()) => return Ok(ActionOutcome::Stay),
-          None => {}
-        }
-
-        let Ok(point) = pointer_position(at);
-        let Ok(gesture) = self.state.selection.moved(point);
-        let Ok(editor) = self.editor_area();
-
-        match (gesture, editor) {
-          (Some(select), Some(area)) => {
-            let Ok(_moved) = self.select_at(area, point, select);
-            *self.dirty = Dirty::Yes;
-            return Ok(ActionOutcome::Stay);
-          }
-          _ => {}
-        }
-
-        let Ok(()) = self.moved(at);
-      }
-      PointerEvent::Scrolled { by } => {
-        let Ok(()) = self.wheel(LogicalPixels(by * f64::from(fitting::ROW) / A_NOTCH));
-      }
-      PointerEvent::Pinched { by } => {
-        self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Idle;
-
-        match self.finger.as_mut() {
-          Some(held) => {
-            held.dragged = Dragged::Yes;
-            held.picker_drag = None;
-            held.pans = None;
-          }
-          None => {}
-        }
-
-        let Ok(()) = zoomed_to(&mut self.state.model, &self.state.rows, |was| {
-          let Ok(zoom) = was.times(by);
-          zoom
-        });
-        *self.dirty = Dirty::Yes;
-      }
-      PointerEvent::Up => {
-        use crate::ui::list::scrollbar::Drag;
-
-        match std::mem::take(&mut self.state.scrollbar_drag) {
-          Drag::Holding(_) => return Ok(ActionOutcome::Stay),
-          Drag::Idle => {}
-        }
-
-        let Ok(held) = self.state.selection.release_now();
-
-        match held {
-          Some(point) => {
-            let Ok(room) = self.menu_room();
-            let Ok(()) = self.state.edit_menu.open(point, room);
-            *self.dirty = Dirty::Yes;
-            return Ok(ActionOutcome::Stay);
-          }
-          None => {}
-        }
-
-        return self.lifted();
-      }
-      PointerEvent::Left => {
-        self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Idle;
-        let Ok(()) = self.state.selection.cancel();
-        *self.finger = None;
-      }
-    }
-
-    Ok(ActionOutcome::Stay)
-  }
-
-  fn press_scrollbar(&mut self, at: (f64, f64)) -> Result<Option<()>, Never> {
-    self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Idle;
-    let press = self.view.scrollbar.and_then(|bar| {
-      let Ok(hit) = bar.press(Point { x: at.0, y: at.1 });
-      hit
-    });
-    let pressed = match press {
-      Some(pressed) => pressed,
-      None => return Ok(None),
-    };
-    *self.finger = None;
-    let Ok(()) = self.state.selection.cancel();
-    self.state.wheel = scrolling::Position::default();
-    self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Holding(pressed.grab);
-
-    match pressed.scroll {
-      Some(y) => {
-        let Ok(()) = self.scroll(y);
-      }
-      None => {}
-    }
-
-    Ok(Some(()))
-  }
-
-  fn move_scrollbar(&mut self, at: (f64, f64)) -> Result<Option<()>, Never> {
-    use crate::ui::list::scrollbar::Drag;
-
-    Ok(match (self.view.scrollbar, self.state.scrollbar_drag) {
-      (Some(bar), Drag::Holding(grab)) => {
-        let Ok(y) = bar.position(Point { x: at.0, y: at.1 }, grab);
-        let Ok(()) = self.scroll(y);
-        Some(())
-      }
-      (None, Drag::Holding(_)) => {
-        self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Idle;
-        Some(())
-      }
-      (_, Drag::Idle) => None,
-    })
-  }
-
-  fn wheel(&mut self, by: LogicalPixels) -> Result<(), Never> {
-    let Ok(count) = fitted::<_, u64>(self.state.rows.len());
-    let Ok(layout) = self.state.layout();
-    let Ok(limit) = scroll_limit(layout, self.room, count);
-    let Ok(turn) = scrolling::Wheel::handle(
-      self.state.wheel,
-      scrolling::Motion {
-        at: self.state.scroll,
-        by,
-        limit,
-      },
-    );
-    self.state.wheel = turn.state;
-
-    match turn.effect {
-      Some(scrolling::ScrollTo(y)) => self.scroll(y),
-      None => Ok(()),
-    }
-  }
-
-  fn scroll(&mut self, y: i32) -> Result<(), Never> {
-    let Ok(dirty) = scrolled_to(self.state, Viewport { room: self.room, y });
-
-    match dirty {
-      Dirty::Yes => *self.dirty = Dirty::Yes,
-      Dirty::No => {}
-    }
-
-    Ok(())
-  }
-
-  fn moved(&mut self, at: (f64, f64)) -> Result<(), Never> {
-    let held = match self.finger.as_mut() {
-      Some(touch) => touch,
-      None => return Ok(()),
-    };
-    let Ok(sliding) = sliding_under(held.lands);
-
-    match sliding {
-      Some((row, frame)) => {
-        let Ok(finger_at) = pointer_position(at);
-        let Ok(step) = slid(
-          &self.state.rows,
-          row,
-          (Press::Drag(finger_at), frame),
-          held.slid,
-        );
-        held.dragged = Dragged::Yes;
-
-        match step {
-          Some(level) => {
-            held.slid = Some(level);
-            *self.stale = Stale::Yes;
-            *self.dirty = Dirty::Yes;
-          }
-          None => {}
-        }
-
-        return Ok(());
-      }
-      None => {}
-    }
-
-    let across = (at.0 - held.from.0).abs();
-    let by = at.1 - held.from.1;
-
-    match {
-      ::core::primitive::bool::then_some(
-        matches!(held.lands, Some(Lands::Picker { .. }))
-          && (held.picker_drag.is_some()
-            || (held.dragged == Dragged::No && across >= DRAGGED && across > by.abs())),
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => {
-        let Ok(at_2) = pointer_position(at);
-        held.dragged = Dragged::Yes;
-        held.picker_drag = Some(at_2);
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
-    }
-
-    match (held.dragged, by.abs() >= DRAGGED) {
-      (Dragged::No, false) => return Ok(()),
-      (Dragged::Yes, _) | (Dragged::No, true) => held.dragged = Dragged::Yes,
-    }
-
-    match &held.pans {
-      Some((still, zoom, seen)) => {
-        let Ok(panned) = zoom.panned(
-          Point {
-            x: at.0 - held.from.0,
-            y: by,
-          },
-          *seen,
-        );
-        self.state.zoom = Some((still.clone(), panned));
-        *self.dirty = Dirty::Yes;
-      }
-      None => {
-        let Ok(pixels) = toward_zero_i32(by);
-        let y = held.scroll.saturating_sub(pixels);
-        let Ok(()) = self.scroll(y);
-      }
-    }
-
-    Ok(())
-  }
-
-  fn lifted(&mut self) -> Result<ActionOutcome, Never> {
-    let touch = {
-      let optional_touch = self.finger.take();
-
-      match optional_touch {
-        Some(matched_touch) => matched_touch,
-        ::core::option::Option::None => return Ok(ActionOutcome::Stay),
-      }
-    };
-
-    match (touch.lands, touch.picker_drag) {
-      (Some(Lands::Picker { row, frame }), Some(at)) => {
-        let Ok(()) = press_picker(
-          &mut self.state.model,
-          &self.state.rows,
-          row,
-          (Press::Drag(at), frame),
-        );
-        self.reported.presses = self.reported.presses.saturating_add(1);
-        *self.stale = Stale::Yes;
-        *self.dirty = Dirty::Yes;
-        return Ok(ActionOutcome::Stay);
-      }
-      _ => {}
-    }
-
-    match { ::core::primitive::bool::then_some(touch.dragged == Dragged::Yes, ()) } {
-      ::core::option::Option::Some(()) => {
-        return Ok(ActionOutcome::Stay);
-      }
-      ::core::option::Option::None => {}
-    }
-
-    self.reported.presses = self.reported.presses.saturating_add(1);
-    let Ok(at) = pointer_position(touch.from);
-    let Ok(outcome) = tapped(self.state, touch.lands, at, self.card);
-
-    match outcome {
-      ActionOutcome::Close => return Ok(outcome),
-      ActionOutcome::Stay => {}
-    }
-
-    match touch.lands {
-      Some(Lands::Tab(_) | Lands::More(_) | Lands::Search | Lands::Reveal) => {}
-      None => {
-        match {
-          ::core::primitive::bool::then_some(outside(self.card, at) == Ok(Covers::Yes), ())
-        } {
-          ::core::option::Option::Some(()) => {
-            *self.stale = Stale::Yes;
-          }
-          ::core::option::Option::None => {}
-        }
-      }
-      Some(
-        Lands::Back
-        | Lands::Row(_)
-        | Lands::Answer(_)
-        | Lands::Nudge { .. }
-        | Lands::Else(_)
-        | Lands::ButtonPress { .. }
-        | Lands::Seek { .. }
-        | Lands::Slider { .. }
-        | Lands::Picker { .. },
-      ) => *self.stale = Stale::Yes,
-    }
-
-    *self.dirty = Dirty::Yes;
-    Ok(ActionOutcome::Stay)
-  }
-}
-
-fn pointer_position((x, y): (f64, f64)) -> Result<Point<i32>, Never> {
-  let Ok(across) = toward_zero_i32(x);
-  let Ok(down) = toward_zero_i32(y);
-  Ok(Point { x: across, y: down })
-}
-
-fn step_sound(row: Option<u32>) -> Result<(), Never> {
-  let landed = match row {
-    Some(index) => index,
-    None => return Ok(()),
-  };
-  let Ok(effects) = SoundEffects::current();
-
-  match effects {
-    SoundEffects::On => {
-      let Ok(root) = Degree::degree_at(landed);
-      let Ok(cue) = Sound::Step.cue();
-
-      match console_sound_effects::play(&cue, root) {
-        Ok(()) => {}
-        Err(fault) => console_core_logging::warn!("console-panel: a step went unheard: {fault}"),
-      }
-    }
-    SoundEffects::Off => {}
   }
 
   Ok(())
@@ -9022,7 +8340,8 @@ mod tests {
           y: step.saturating_mul(4),
         },
       );
-      let Ok(_theme) = std::hint::black_box(super::ThemeSettings::current());
+      let Ok(_theme) =
+        std::hint::black_box(super::LocalPalette::run(super::ThemeSettings::current()));
       let Ok(measured) = super::measured_now(&state, &tabs, &measurements, marks);
       let Ok(panel) = shapes(&state, &card, fits, &measured, &wearing);
       let laid_out = started.elapsed();
@@ -9030,8 +8349,8 @@ mod tests {
       let elapsed = started.elapsed();
       std::hint::black_box(&pixels);
 
-      match (step >= 100).then_some(()) {
-        Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(step), &::core::convert::identity(100)) {
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
           for (set, time) in
             samples
               .iter_mut()
@@ -9040,7 +8359,7 @@ mod tests {
             set.push(time);
           }
         }
-        None => {}
+        ::core::cmp::Ordering::Less => {}
       }
     }
 
@@ -9165,7 +8484,8 @@ mod tests {
 
   fn state_of(pages: Vec<Page>) -> Result<State, Failure> {
     let Ok(rows) = first_rows(&pages);
-    let booted = console_actor::boot::<crate::tasks::Tasks>(())?;
+    let booted =
+      console_actor::HostWorkers::run(console_actor::boot::<crate::tasks::Tasks, _>(()))?;
     let page_viewports = vec![super::PageViewport::default(); pages.len()];
 
     Ok(State {
@@ -9268,7 +8588,9 @@ mod tests {
       console_draw_painting::Frame { device, points },
       &panelled.shapes,
     )?;
-    console_core_atomic_writes::whole(into, &pixels)?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      into, &pixels,
+    ))?;
 
     Ok(())
   }
@@ -9734,41 +9056,47 @@ mod tests {
     drop(door);
 
     let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(10));
-    let Ok(_ended) = console_waiting::until(patience, || {
-      let Ok(running) = crate::tasks::running_now(tasks);
+    let Ok(_ended) =
+      console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
+        let Ok(running) = crate::tasks::running_now(tasks);
 
-      Ok(
-        match ::core::primitive::bool::then_some(running.started.is_empty(), ()) {
-          ::core::option::Option::Some(()) => console_waiting::Ready::Yes,
-          ::core::option::Option::None => console_waiting::Ready::NotYet,
-        },
-      )
-    });
+        Ok(
+          match running.started.len() {
+            0 => console_waiting::Ready::Yes,
+            1.. => console_waiting::Ready::NotYet,
+          },
+        )
+      }));
     let Ok(patience_2) = console_waiting::Schedule::of(Duration::from_secs(10));
-    let Ok(_told) = console_waiting::until(patience_2, || {
-      let Ok(woken) = waking.state();
+    let Ok(_told) =
+      console_waiting::clock::LiveClock::run(console_waiting::until(patience_2, || {
+        let Ok(woken) = waking.state();
 
-      Ok(match woken.rows {
-        crate::frames::FrameReceived::Yes => console_waiting::Ready::Yes,
-        crate::frames::FrameReceived::No => console_waiting::Ready::NotYet,
-      })
-    });
+        Ok(match woken.rows {
+          crate::frames::FrameReceived::Yes => console_waiting::Ready::Yes,
+          crate::frames::FrameReceived::No => console_waiting::Ready::NotYet,
+        })
+      }));
 
     Ok(())
   }
 
   fn a_door_held_shut(named: &str) -> Result<Door, Box<dyn std::error::Error>> {
-    let room = console_core_temporary_directories::fresh(named)?;
+    let room = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(named),
+    )?;
     let at = room.join("held");
     let Ok(mut making) = console_core_external_programs::Program::Sh.command();
-    let made = making
-      .args(["-c", "mkfifo \"$1\"", "sh"])
-      .arg(&at)
-      .status()?;
+    let made = console_program_lifetime::Effect::run(
+      console_program_lifetime::wait_for_exit(),
+      making
+        .args(["-c", "mkfifo \"$1\"", "sh"])
+        .arg(&at),
+    )?;
 
-    match ::core::primitive::bool::then_some(made.success(), ()) {
-      ::core::option::Option::Some(()) => Ok(Door(at)),
-      ::core::option::Option::None => Err(Failure::from(format!("no fifo at {}", at.display()))),
+    match (made).code() {
+      ::core::option::Option::Some(0) => Ok(Door(at)),
+      ::core::option::Option::Some(_) | ::core::option::Option::None => Err(Failure::from(format!("no fifo at {}", at.display()))),
     }
   }
 
@@ -9875,16 +9203,17 @@ mod tests {
 
     let Ok(()) = super::took(&mut state.model, &state.rows, 1);
     let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(10));
-    let Ok(stopped) = console_waiting::until(patience, || {
-      let Ok(running_2) = crate::tasks::running_now(&state.tasks);
+    let Ok(stopped) =
+      console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
+        let Ok(running_2) = crate::tasks::running_now(&state.tasks);
 
-      Ok(
-        match ::core::primitive::bool::then_some(running_2.started.is_empty(), ()) {
-          ::core::option::Option::Some(()) => console_waiting::Ready::Yes,
-          ::core::option::Option::None => console_waiting::Ready::NotYet,
-        },
-      )
-    });
+        Ok(
+          match running_2.started.len() {
+            0 => console_waiting::Ready::Yes,
+            1.. => console_waiting::Ready::NotYet,
+          },
+        )
+      }));
 
     assert_eq!(
       stopped,
@@ -10251,7 +9580,9 @@ mod tests {
   fn a_picture_being_looked_at_is_drawn_across_the_card_with_its_rows_still_under_it()
   -> Result<(), Failure> {
     let Ok(_turn) = crate::frames::serial_fixture();
-    let folder = console_core_temporary_directories::fresh("panel-looked-at")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("panel-looked-at"),
+    )?;
     let at = folder.join("panel-looked-at.png");
     crate::frames::a_red_picture(
       &at,
@@ -10275,21 +9606,22 @@ mod tests {
     let Ok(_ready) = crate::frames::current(&moving.of, moving.room);
     let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(20));
 
-    let Ok(looked_at) = console_waiting::until_some(patience, || {
-      let Ok(panelled) = drawn(&state, &card, &wearing);
+    let Ok(looked_at) =
+      console_waiting::clock::LiveClock::run(console_waiting::until_some(patience, || {
+        let Ok(panelled) = drawn(&state, &card, &wearing);
 
-      Ok(panelled.shapes.iter().find_map(|shape| match shape {
-        Shape::Picture(picture) => {
-          let Ok(size) = picture.pixel_size();
-          Some(size)
-        }
-        Shape::Panel(_)
-        | Shape::Text(_)
-        | Shape::Cropped(_)
-        | Shape::Line(_)
-        | Shape::Clip(_) => None,
-      }))
-    });
+        Ok(panelled.shapes.iter().find_map(|shape| match shape {
+          Shape::Picture(picture) => {
+            let Ok(size) = picture.pixel_size();
+            Some(size)
+          }
+          Shape::Panel(_)
+          | Shape::Text(_)
+          | Shape::Cropped(_)
+          | Shape::Line(_)
+          | Shape::Clip(_) => None,
+        }))
+      }));
     std::fs::remove_file(&at)?;
 
     let drawn_picture = looked_at.ok_or("the picture being looked at was never drawn")?;
@@ -10451,7 +9783,7 @@ mod tests {
     let wearing = sample_palette()?;
     let Ok(view) = drawn(&state, &card, &wearing);
     let Ok(mut reported) = focused_report();
-    let mut input = super::PanelInput {
+    let mut input = super::input::PanelInput {
       state: &mut state,
       view: &view,
       card: &card,
@@ -10461,7 +9793,7 @@ mod tests {
       dirty: &mut super::Dirty::No,
       stale: &mut super::Stale::No,
     };
-    let key = |code: KeyCode, symbol, kind| super::PhysicalKeyPress {
+    let key = |code: KeyCode, symbol, kind| console_draw_surface::PhysicalKeyPress {
       code: u32::from(code.0),
       depressed_modifiers: 0,
       translated: super::KeyPress {
@@ -11938,7 +11270,7 @@ mod tests {
     let mut dirty = super::Dirty::No;
     let mut stale = super::Stale::No;
     let mut finger = None;
-    let mut input = super::PanelInput {
+    let mut input = super::input::PanelInput {
       state: &mut state,
       view: &panelled,
       card: &card,
@@ -11950,14 +11282,14 @@ mod tests {
     };
     let y = f64::from(hit.y.saturating_add(10));
     let start = f64::from(picker.panel.at.x);
-    let Ok(_) = input.pointer(super::PointerEvent::Down {
+    let Ok(_) = input.pointer(console_draw_surface::PointerEvent::Down {
       at: (f64::from(hit.x), y),
     });
-    let Ok(_) = input.pointer(super::PointerEvent::Moved {
+    let Ok(_) = input.pointer(console_draw_surface::PointerEvent::Moved {
       at: (start + f64::from(sixth.saturating_mul(5)), y),
     });
     assert_eq!(heard.try_recv(), Err(mpsc::TryRecvError::Empty));
-    let Ok(_) = input.pointer(super::PointerEvent::Up);
+    let Ok(_) = input.pointer(console_draw_surface::PointerEvent::Up);
     assert_eq!(heard.try_recv(), Ok(2));
     assert_eq!(heard.try_recv(), Err(mpsc::TryRecvError::Empty));
 
@@ -12130,8 +11462,8 @@ mod tests {
         },
       );
       let meaning = match turn.effect {
-        Some(super::NavigationEffect::Apply(meaning)) => meaning,
-        Some(super::NavigationEffect::Tab(_)) | None => {
+        Some(crate::keys::NavigationEffect::Apply(meaning)) => meaning,
+        Some(crate::keys::NavigationEffect::Tab(_)) | None => {
           return Err(Failure::from("a slider key produced no adjustment"));
         }
       };
@@ -12827,21 +12159,31 @@ mod tests {
   }
 
   fn a_pool_watching(folder: &str) -> Result<(PathBuf, PathBuf), Failure> {
-    let socket = console_core_temporary_directories::fresh(&format!("panel-{folder}-socket"))?;
+    let socket = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(&format!("panel-{folder}-socket")),
+    )?;
     let at = socket.join("panel.sock");
-    let into = console_core_temporary_directories::fresh(&format!("panel-{folder}"))?;
+    let into = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(&format!("panel-{folder}")),
+    )?;
 
     let serving = at.clone();
     let Ok(()) = console_program_lifetime::threads::let_go(std::thread::spawn(move || {
-      let _unserved = console_events::serving::serve(&serving, console_events::sources::hold);
+      let _unserved = console_events::serving::LocalSocket::run(console_events::serving::serve(
+        &serving,
+        |group, say| {
+          console_events::sources::LocalSources::run(console_events::sources::hold(group, say))
+        },
+      ));
     }));
     let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(5));
-    let Ok(_up) = console_waiting::until(patience, || {
-      Ok(match std::fs::metadata(&at) {
-        Ok(_socket_is_named) => console_waiting::Ready::Yes,
-        Err(_the_listener_is_starting) => console_waiting::Ready::NotYet,
-      })
-    });
+    let Ok(_up) =
+      console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
+        Ok(match std::fs::metadata(&at) {
+          Ok(_socket_is_named) => console_waiting::Ready::Yes,
+          Err(_the_listener_is_starting) => console_waiting::Ready::NotYet,
+        })
+      }));
 
     Ok((at, into))
   }
@@ -12888,8 +12230,7 @@ mod tests {
     into: &std::path::Path,
     worth: console_events::again::Worthwhile,
   ) -> Result<crate::frames::FrameReceived, Failure> {
-    let Ok(subscriber) = console_events::subscription::connect_at(at, &[]);
-    let Ok(mut front) = super::InFront::on(subscriber);
+    let Ok(mut front) = super::InFront::on(console_events::subscription::Endpoint::Path(at));
     let event_group = console_program_contract::EventGroup::Path(into.to_path_buf());
     let Ok(looking) = page("Sound", &["Speakers"]);
     let Ok(looking_2) = looking.with_subscription(event_group, worth);
@@ -12921,25 +12262,28 @@ mod tests {
       },
     )?;
     let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(2));
-    let Ok(told) = console_waiting::until_some(patience, || {
-      let written = console_core_atomic_writes::whole(&into.join("changed"), b"");
-      let woke = woke_within(
-        &waking,
-        rustix::event::Timespec {
-          tv_sec: 0,
-          tv_nsec: 50_000_000,
-        },
-      );
+    let Ok(told) =
+      console_waiting::clock::LiveClock::run(console_waiting::until_some(patience, || {
+        let written = console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::whole(&into.join("changed"), b""),
+        );
+        let woke = woke_within(
+          &waking,
+          rustix::event::Timespec {
+            tv_sec: 0,
+            tv_nsec: 50_000_000,
+          },
+        );
 
-      Ok(match (written, woke) {
-        (Ok(()), Ok(_woken)) => match front.changed(Some(&looking_3)) {
-          Ok(console_events::again::Worth::Querying) => Some(()),
-          Ok(console_events::again::Worth::Ignoring) => None,
-        },
-        (Err(_unwritten), _) => None,
-        (Ok(()), Err(_unwaited)) => None,
-      })
-    });
+        Ok(match (written, woke) {
+          (Ok(()), Ok(_woken)) => match front.changed(Some(&looking_3)) {
+            Ok(console_events::again::Worth::Querying) => Some(()),
+            Ok(console_events::again::Worth::Ignoring) => None,
+          },
+          (Err(_unwritten), _) => None,
+          (Ok(()), Err(_unwaited)) => None,
+        })
+      }));
 
     Ok(match told {
       Some(()) => crate::frames::FrameReceived::Yes,
@@ -12953,7 +12297,9 @@ mod tests {
     let Ok(_turn) = crate::frames::serial_fixture();
     let (at, into) = a_pool_watching("listening")?;
     let told = told_after_writing(&at, &into, console_events::again::always)?;
-    std::fs::remove_dir_all(&into)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&into),
+    )?;
     std::fs::remove_file(&at)?;
 
     assert_eq!(
@@ -12974,7 +12320,9 @@ mod tests {
     let Ok(_turn) = crate::frames::serial_fixture();
     let (at, into) = a_pool_watching("ignoring")?;
     let told = told_after_writing(&at, &into, ignore_all)?;
-    std::fs::remove_dir_all(&into)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&into),
+    )?;
     std::fs::remove_file(&at)?;
 
     assert_eq!(
@@ -13018,7 +12366,8 @@ mod tests {
     let Ok(_turn) = crate::frames::serial_fixture();
     let waking = crate::frames::WakeReceiver::open()?;
     let Ok(now) = page("Now", &["one"]);
-    let Ok(reading) = super::reading(&now);
+    let mut reader = super::RowReader::default();
+    let Ok(reading) = reader.read(&now);
     let Ok(woke) = woke_at_all(
       &waking,
       rustix::event::Timespec {

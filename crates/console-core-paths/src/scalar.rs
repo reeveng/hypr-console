@@ -13,9 +13,9 @@ pub enum ScalarProximity {
 
 impl From<bool> for ScalarProximity {
   fn from(within_tolerance: bool) -> Self {
-    match within_tolerance.then_some(()) {
-      Some(()) => Self::WithinTolerance,
-      None => Self::OutsideTolerance,
+    match within_tolerance {
+      true => Self::WithinTolerance,
+      false => Self::OutsideTolerance,
     }
   }
 }

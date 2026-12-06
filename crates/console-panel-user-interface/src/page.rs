@@ -39,6 +39,8 @@
 //! before it draws: digits first, then letters, then everything that begins
 //! with neither.
 
+pub use crate::frame::{Active, Alignment, ButtonStyle, Placed};
+
 use crate::icons::Icon;
 use crate::tasks::Task;
 use console_core_color::Oklch;
@@ -333,13 +335,6 @@ pub struct Headline {
   pub alignment: Alignment,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Alignment {
-  #[default]
-  Leading,
-  Trailing,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Face {
   Glyph(Icon),
@@ -355,19 +350,6 @@ pub struct ButtonPress {
   pub placed: Placed,
   pub style: ButtonStyle,
   pub does: Act,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ButtonStyle {
-  Gray,
-  Tinted,
-  Filled,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Placed {
-  Among,
-  Frame,
 }
 
 impl ButtonPress {
@@ -861,21 +843,6 @@ impl Across {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Active {
-  Yes,
-  No,
-}
-
-impl From<bool> for Active {
-  fn from(active: bool) -> Self {
-    match bool::then_some(active, ()) {
-      Some(()) => Self::Yes,
-      None => Self::No,
-    }
-  }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
   Yes,
   None,
@@ -926,9 +893,9 @@ pub fn lettered(rows: Vec<Row>) -> Result<Vec<Row>, Never> {
 
     let Ok(under) = under(&row.says);
 
-    match ::core::primitive::bool::then_some(standing.as_deref() == Some(under.as_str()), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(standing.as_deref()), &::core::convert::identity(Some(under.as_str()))) {
+      ::core::cmp::Ordering::Equal => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         let Ok(naming) = Row::naming(&under, Aside(""));
 
         lettered.push(naming);
@@ -1121,6 +1088,7 @@ pub enum Same {
 #[derive(Clone)]
 pub enum Rows {
   Computed(Retained<dyn Fn() -> LoadedRows + Send + Sync>),
+  Immediate(Retained<dyn Fn() -> Vec<Row> + Send + Sync>),
   Fixed(Vec<Row>),
 }
 
@@ -1148,6 +1116,13 @@ impl LoadedRows {
 }
 
 impl Rows {
+  #[doc = "Build rows on the drawing thread from state already in memory."]
+  pub fn immediate(draw: impl Fn() -> Vec<Row> + Send + Sync + 'static) -> Result<Self, Never> {
+    let Ok(builder) = retained(draw);
+
+    Ok(Self::Immediate(builder))
+  }
+
   pub fn computed(of: impl Fn() -> Vec<Row> + Send + Sync + 'static) -> Result<Self, Never> {
     Self::with_completion(move || {
       let Ok(loaded) = LoadedRows::new(of());
@@ -1173,6 +1148,7 @@ impl Rows {
   pub(crate) fn fetch(&self) -> Result<LoadedRows, Never> {
     match self {
       Rows::Computed(of) => Ok(of()),
+      Rows::Immediate(draw) => LoadedRows::new(draw()),
       Rows::Fixed(rows) => LoadedRows::new(rows.clone()),
     }
   }
@@ -1379,7 +1355,7 @@ impl Page {
       };
 
       let then: Confirmation = Box::new(move |showing_2, _| {
-        let Ok(trashing) = console_gio::trash_command(&keys_2);
+        let Ok(trashing) = console_operating_system_linux::gio::trash_command(&keys_2);
         let Ok(task) = Task::of(trashing);
 
         showing_2.run(task);

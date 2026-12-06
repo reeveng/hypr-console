@@ -2,7 +2,7 @@
 
 use std::process::Command;
 
-use console_core_external_programs::Program;
+use console_core_external_programs::{Effect, Program, Programs};
 use console_core_never::Never;
 
 const CLIENT: Program = Program::Busctl;
@@ -32,9 +32,16 @@ pub fn command(
   Ok(asking)
 }
 
-pub fn capture(words: &[&str]) -> std::io::Result<String> {
+#[must_use]
+pub fn capture<ProgramService: Programs>(
+  words: &[&str],
+) -> impl Effect<String, std::io::Error, ProgramService> {
+  move |programs: &mut ProgramService| captured(words, programs)
+}
+
+fn captured<P: Programs>(words: &[&str], programs: &mut P) -> std::io::Result<String> {
   let Ok(mut asking) = command(words);
-  let output = asking.env("LC_ALL", "C").output()?;
+  let output = programs.capture(asking.env("LC_ALL", "C"))?;
 
   match output.status.success().then_some(()) {
     Some(()) => String::from_utf8(output.stdout).map_err(std::io::Error::other),

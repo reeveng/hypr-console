@@ -27,8 +27,11 @@
 use core::fmt;
 use core::mem::{offset_of, size_of};
 
+use crate::heap::ByteCount;
 use console_core_never::Never;
-use console_kernel_heap::ByteCount;
+
+pub mod local_timer;
+pub mod scheduled;
 
 #[cfg(kani)]
 #[path = "../proofs/interrupts.rs"]
@@ -54,7 +57,7 @@ pub const TIMER: Vector = Vector(32);
 
 pub const SPURIOUS: Vector = Vector(255);
 
-const DOUBLE_FAULT: Vector = Vector(8);
+use scheduled::DOUBLE_FAULT;
 
 const STACK_ALIGNMENT: u64 = 16;
 

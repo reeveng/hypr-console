@@ -11,6 +11,7 @@ use std::process::ExitCode;
 
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes, read};
 use console_sound_effects::catalogue::{EVERY, Sound};
+use console_sound_effects::gain::{self, LocalGain};
 use console_sound_effects::preview;
 use console_sound_effects::{Degree, SoundEffects};
 
@@ -80,7 +81,7 @@ fn main() -> ExitCode {
 
   match draining {
     Presence::Present => {
-      return match preview::drain() {
+      return match preview::LocalPreview::run(preview::drain()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(fault) => {
           eprintln!("console-sound-effect: {fault}");
@@ -96,13 +97,14 @@ fn main() -> ExitCode {
 
   match (preparing, watching) {
     (Presence::Present, Presence::Absent) => {
-      let Ok(code) = meter_result(console_sound_effects::gain::prepare());
+      let prepared = LocalGain::run(gain::prepare());
+      let Ok(code) = meter_result(prepared);
       return code;
     }
     (Presence::Absent, Presence::Present) => {
-      let Ok(code) = meter_result(console_sound_effects::gain::watch(
-        &mut std::io::stdout().lock(),
-      ));
+      let mut output = std::io::stdout().lock();
+      let watched = LocalGain::run(gain::watch(&mut output));
+      let Ok(code) = meter_result(watched);
       return code;
     }
     (Presence::Present, Presence::Present) => {
@@ -147,7 +149,7 @@ fn main() -> ExitCode {
     }
   };
 
-  let Ok(chosen) = SoundEffects::current();
+  let Ok(chosen) = console_sound_effects::LocalDefaults::run(SoundEffects::current());
 
   match chosen {
     SoundEffects::On => {}
@@ -160,7 +162,7 @@ fn main() -> ExitCode {
 
   let Ok(cue) = sound.cue();
 
-  match console_sound_effects::play(&cue, Degree(0)) {
+  match console_sound_effects::LocalAudio::run(console_sound_effects::play(&cue, Degree(0))) {
     Ok(()) => ExitCode::SUCCESS,
     Err(fault) => {
       eprintln!("console-sound-effect: {fault}");

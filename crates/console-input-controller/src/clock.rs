@@ -139,7 +139,9 @@ mod tests {
 
   #[test]
   fn it_agrees_with_what_the_kernel_calls_uptime() -> Result<(), Box<dyn std::error::Error>> {
-    let said = match std::fs::read_to_string("/proc/uptime") {
+    let said = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text("/proc/uptime"),
+    ) {
       Ok(said) => said,
       Err(_no_proc_uptime_here) => return Ok(()),
     };

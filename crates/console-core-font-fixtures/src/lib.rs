@@ -8,6 +8,11 @@
 //! `COLR` test font is expected to draw, looked up by the font's name, and a name it does not know
 //! is a fault rather than an empty drawing.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
 pub mod bebuffer;
 pub mod cmap;
 pub mod gdef;
@@ -218,19 +223,23 @@ pub mod cff2 {
 }
 
 pub mod colrv1_json {
+  use alloc::format;
+  use alloc::string::String;
+  use alloc::string::ToString;
+  use alloc::vec::Vec;
 
   #[derive(Debug)]
   pub struct MissingExpectedData {
     pub key: String,
   }
 
-  impl std::fmt::Display for MissingExpectedData {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+  impl core::fmt::Display for MissingExpectedData {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
       write!(f, "No expected fixture for {}", self.key)
     }
   }
 
-  impl std::error::Error for MissingExpectedData {}
+  impl core::error::Error for MissingExpectedData {}
 
   pub fn expected(
     set_name: &str,

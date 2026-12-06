@@ -11,6 +11,16 @@
 //! whole reason this module has tests rather than being three `format!`s at the
 //! call sites.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
+
+use alloc::format;
+use alloc::string::{String, ToString};
+#[cfg(feature = "std")]
 use std::path::PathBuf;
 
 use console_core_never::Never;
@@ -102,6 +112,7 @@ pub fn token(event_group: &EventGroup) -> Result<String, Never> {
     EventGroup::Notifications => "notifications".to_string(),
     EventGroup::Units => "units".to_string(),
     EventGroup::Player => "player".to_string(),
+    #[cfg(feature = "std")]
     EventGroup::Path(at) => {
       let Ok(escaped) = escaped(&at.display().to_string());
 
@@ -121,6 +132,7 @@ pub fn event_group(token: &str) -> Result<Option<EventGroup>, Never> {
     "notifications" => Some(EventGroup::Notifications),
     "units" => Some(EventGroup::Units),
     "player" => Some(EventGroup::Player),
+    #[cfg(feature = "std")]
     _ => {
       let at = match token.strip_prefix("path:") {
         Some(at) => at,
@@ -131,19 +143,24 @@ pub fn event_group(token: &str) -> Result<Option<EventGroup>, Never> {
 
       Some(EventGroup::Path(PathBuf::from(plain)))
     }
+    #[cfg(not(feature = "std"))]
+    _ => None,
   })
 }
 
+#[cfg(feature = "std")]
 fn escaped(at: &str) -> Result<String, Never> {
   Ok(at.replace('\\', "\\\\").replace(' ', "\\s"))
 }
 
+#[cfg(feature = "std")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pending {
   Backslash,
   None,
 }
 
+#[cfg(feature = "std")]
 fn plain(at: &str) -> Result<String, Never> {
   let (mut plain, pending) = at.chars().fold(
     (String::new(), Pending::None),
@@ -201,6 +218,7 @@ mod tests {
     }
   }
 
+  #[cfg(feature = "std")]
   #[test]
   fn a_watched_path_with_a_space_in_it_comes_back_whole() {
     let at = PathBuf::from("/home/someone/My Pictures/a\\b");

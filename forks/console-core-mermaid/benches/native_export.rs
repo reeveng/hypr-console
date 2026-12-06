@@ -1,3 +1,5 @@
+use console_core_bytes::hex;
+use console_core_checksums::sha256;
 use criterion::{Criterion, SamplingMode, Throughput, criterion_group, criterion_main};
 use merman::svg::{DiagramThemeCompiler, SvgPipeline, ThemePreset};
 use merman::{
@@ -5,7 +7,6 @@ use merman::{
     RenderRequest, RenderTarget, Renderer, SourcePresentationConfig, SvgRequest,
 };
 use serde_json::json;
-use console_core_checksums::sha256;
 use std::{hint::black_box, io::Cursor, path::PathBuf};
 
 const SCENES: [(&str, &str); 3] = [
@@ -113,13 +114,15 @@ fn bench_native_export(criterion: &mut Criterion) {
                 check_output(format, bytes);
                 let Ok(source_digest) = sha256::of(source.as_bytes());
                 let Ok(output_digest) = sha256::of(bytes);
+                let Ok(source_sha256) = hex::encode(&source_digest, hex::Case::Lower);
+                let Ok(output_sha256) = hex::encode(&output_digest, hex::Case::Lower);
                 eprintln!(
                     "[bench][preflight] {}",
                     json!({
                         "benchmark": format!("native_export/{name}"),
-                        "source_sha256": data_encoding::HEXLOWER.encode(&source_digest),
+                        "source_sha256": source_sha256,
                         "output_bytes": bytes.len(),
-                        "output_sha256": data_encoding::HEXLOWER.encode(&output_digest),
+                        "output_sha256": output_sha256,
                     })
                 );
                 if let Some(directory) = &artifact_directory {

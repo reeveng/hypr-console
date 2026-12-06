@@ -306,7 +306,7 @@ mod tests {
 
   #[test]
   fn a_block_of_only_its_average_is_that_average_everywhere() {
-    let block: [i16; 16] = std::array::from_fn(|at| match at {
+    let block: [i16; 16] = core::array::from_fn(|at| match at {
       0 => 100,
       _ => 0,
     });
@@ -318,7 +318,7 @@ mod tests {
 
   #[test]
   fn a_walsh_block_of_only_its_average_shares_it_out() {
-    let block: [i16; 16] = std::array::from_fn(|at| match at {
+    let block: [i16; 16] = core::array::from_fn(|at| match at {
       0 => 80,
       _ => 0,
     });

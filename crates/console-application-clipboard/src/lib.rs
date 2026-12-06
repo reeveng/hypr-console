@@ -20,8 +20,9 @@ mod ipc;
 mod wayland;
 
 use history::{Capture, Preview};
+pub use ipc::{ClipboardServices, Effect, LocalClipboard};
 use ipc::{Reply, Request};
-pub use wayland::{read_system_text, watch};
+pub use wayland::{WatchServices, read_system_text, watch};
 
 pub const WHO: &str = "console-clipboard";
 pub const WATCH: Flag = Flag {
@@ -37,18 +38,30 @@ pub const COMMAND: Command = Command {
   operands: Operands::None,
 };
 
-pub fn copy_text(input: impl std::io::Read) -> std::io::Result<()> {
-  let text = console_core_bounded_reads::text(input, history::MAX_TEXT_BYTES)?;
-  let ask = ipc::ask(Request::CopyText(text))?;
+#[must_use]
+pub fn copy_text<Dependency: ClipboardServices>(
+  input: impl std::io::Read,
+) -> impl Effect<(), std::io::Error, Dependency> {
+  move |services: &mut Dependency| {
+    let text = console_core_bounded_reads::run(
+      input,
+      console_core_bounded_reads::text(history::MAX_TEXT_BYTES),
+    )?;
+    let answer = ipc::ask(Request::CopyText(text)).run(services)?;
 
-  copied(ask)
+    copied(answer)
+  }
 }
 
-pub fn copy_png(input: impl std::io::Read) -> std::io::Result<()> {
-  copied({
-    let checked_value = ipc::copy_png(input)?;
-    checked_value
-  })
+#[must_use]
+pub fn copy_png<Dependency: ClipboardServices>(
+  input: impl std::io::Read,
+) -> impl Effect<(), std::io::Error, Dependency> {
+  move |services: &mut Dependency| {
+    let reply = ipc::copy_png(input).run(services)?;
+
+    copied(reply)
+  }
 }
 
 fn copied(reply: Reply) -> std::io::Result<()> {
@@ -61,7 +74,7 @@ fn copied(reply: Reply) -> std::io::Result<()> {
 }
 
 fn panel_reply(request: Request) -> Result<Option<Reply>, Never> {
-  Ok(match ipc::ask(request) {
+  Ok(match LocalClipboard::run(ipc::ask(request)) {
     Ok(reply) => Some(reply),
     Err(fault) => {
       console_core_logging::debug!("clipboard panel request failed: {:?}", fault.kind());
@@ -81,11 +94,12 @@ fn privacy(capture: Capture) -> Result<Row, Never> {
     match reply {
       Some(Reply::Finished) => showing.replace(0),
       Some(Reply::List { .. } | Reply::Text(_) | Reply::Unavailable) | None => {
-        let Ok(()) = console_notifications::notify(
-          console_notifications::Application("Clipboard"),
-          "Couldn’t change clipboard privacy",
-          None,
-        );
+        let Ok(()) =
+          console_notifications::LocalNotifications::run(console_notifications::notify(
+            console_notifications::Application("Clipboard"),
+            "Couldn’t change clipboard privacy",
+            None,
+          ));
       }
     }
   });
@@ -148,15 +162,16 @@ fn rows(paste: &SyncSender<String>) -> Result<Vec<Row>, Never> {
 
 fn restore_row(entry: Preview, paste: SyncSender<String>) -> Result<Row, Never> {
   let Ok(restore) = Handler::call(move |showing| {
-    let target = match console_compositor::ask(ActiveWindow) {
-      Ok(Some(window)) => Some(window.address),
-      Ok(None) => None,
-      Err(fault) => {
-        console_core_logging::debug!("clipboard paste target unavailable: {fault}");
+    let target =
+      match console_compositor::LocalCompositor::run(console_compositor::ask(ActiveWindow)) {
+        Ok(Some(window)) => Some(window.address),
+        Ok(None) => None,
+        Err(fault) => {
+          console_core_logging::debug!("clipboard paste target unavailable: {fault}");
 
-        None
-      }
-    };
+          None
+        }
+      };
     let Ok(reply) = panel_reply(Request::Restore(entry.id));
 
     match reply {
@@ -171,11 +186,12 @@ fn restore_row(entry: Preview, paste: SyncSender<String>) -> Result<Row, Never> 
         ActionOutcome::Close
       }
       Some(Reply::List { .. } | Reply::Text(_) | Reply::Unavailable) | None => {
-        let Ok(()) = console_notifications::notify(
-          console_notifications::Application("Clipboard"),
-          "That clipboard item is no longer available",
-          None,
-        );
+        let Ok(()) =
+          console_notifications::LocalNotifications::run(console_notifications::notify(
+            console_notifications::Application("Clipboard"),
+            "That clipboard item is no longer available",
+            None,
+          ));
         showing.replace(0);
         ActionOutcome::Stay
       }
@@ -198,11 +214,12 @@ fn clear_row() -> Result<Row, Never> {
         match reply {
           Some(Reply::Finished) => confirming.replace(0),
           Some(Reply::List { .. } | Reply::Text(_) | Reply::Unavailable) | None => {
-            let Ok(()) = console_notifications::notify(
-              console_notifications::Application("Clipboard"),
-              "Couldn’t clear clipboard history",
-              None,
-            );
+            let Ok(()) =
+              console_notifications::LocalNotifications::run(console_notifications::notify(
+                console_notifications::Application("Clipboard"),
+                "Couldn’t clear clipboard history",
+                None,
+              ));
           }
         }
       }),
@@ -237,8 +254,8 @@ fn paste_after_close(queued: &Receiver<String>) -> Result<(), Never> {
   };
   let Ok(patience) =
     Schedule::asking_every(Duration::from_millis(300), Duration::from_millis(10));
-  let Ok(closed) = until(patience, || {
-    let layers = match console_compositor::ask(Layers) {
+  let Ok(closed) = console_waiting::clock::LiveClock::run(until(patience, || {
+    let layers = match console_compositor::LocalCompositor::run(console_compositor::ask(Layers)) {
       Ok(layers) => layers,
       Err(_the_compositor_is_unavailable) => return Ok(Ready::NotYet),
     };
@@ -249,14 +266,15 @@ fn paste_after_close(queued: &Receiver<String>) -> Result<(), Never> {
       Some(()) => Ready::NotYet,
       None => Ready::Yes,
     })
-  });
+  }));
 
   match closed {
     Outcome::Happened => {}
     Outcome::RanOut => return Ok(()),
   }
 
-  let Ok(pasted) = console_compositor::paste_into(&address);
+  let Ok(pasted) =
+    console_compositor::LocalCompositor::run(console_compositor::paste_into(&address));
 
   match pasted {
     DispatchResult::Success => {}

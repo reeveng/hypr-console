@@ -42,7 +42,6 @@ use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, index, toward_zero_u64};
 use std::fmt;
-use std::fs::File;
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -113,8 +112,24 @@ pub struct Decoding {
   skipped: Option<SkippedPackets>,
 }
 
-pub fn opened(song: &Path, crate::Seconds(from): crate::Seconds) -> Result<Decoding, Undecoded> {
-  let file = File::open(song).map_err(Undecoded::Unopened)?;
+#[must_use]
+pub fn opened<Dependency: console_core_atomic_writes::filesystem::FileSystem>(
+  song: &Path,
+  position: crate::Seconds,
+) -> impl console_core_atomic_writes::Effect<Decoding, Undecoded, Dependency> {
+  move |files: &mut Dependency| open_song(song, position, files)
+}
+
+fn open_song(
+  song: &Path,
+  crate::Seconds(from): crate::Seconds,
+  files: &mut impl console_core_atomic_writes::filesystem::FileSystem,
+) -> Result<Decoding, Undecoded> {
+  use console_core_atomic_writes::Effect;
+
+  let file = console_core_atomic_writes::filesystem::open_read_only(song)
+    .run(files)
+    .map_err(Undecoded::Unopened)?;
   let Ok(source) = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
   let Ok(mut hint) = Hint::new();
 
@@ -194,7 +209,12 @@ fn sought(reader: &mut dyn FormatReader, track: u32, start: Start) -> Result<(),
 }
 
 impl Decoding {
-  pub fn decoded(&mut self) -> Result<Option<Block>, Never> {
+  #[must_use]
+  pub fn decoded() -> impl console_core_atomic_writes::Effect<Option<Block>, Never, Self> {
+    Self::read_block
+  }
+
+  fn read_block(&mut self) -> Result<Option<Block>, Never> {
     let found = console_core_iteration::iterate(self, |decoding| {
       let Ok(heard) = decoding.heard();
 
@@ -286,9 +306,9 @@ fn base_seconds(base: Option<TimeBase>, ts: u64) -> Result<f64, Never> {
 fn ended(fault: &Error) -> Result<Audio, Never> {
   match fault {
     Error::IoError(fault_2) => {
-      match ::core::primitive::bool::then_some(fault_2.kind() == ErrorKind::UnexpectedEof, ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => {
+      match fault_2.kind().cmp(&ErrorKind::UnexpectedEof) {
+        ::core::cmp::Ordering::Equal => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           console_core_logging::warn!("the song stops short: {fault}", fault = fault_2)
         }
       }
@@ -357,7 +377,7 @@ mod tests {
   fn every(decoding: &mut Decoding) -> Result<Vec<Block>, Never> {
     let gathered =
       console_core_iteration::iterate((decoding, Vec::new()), |(decoding_2, mut blocks)| {
-        let Ok(next) = decoding_2.decoded();
+        let Ok(next) = console_core_atomic_writes::Effect::run(Decoding::decoded(), decoding_2);
 
         Ok(match next {
           Some(block) => {
@@ -413,14 +433,16 @@ mod tests {
     named: &str,
     bytes: &[u8],
   ) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::fresh(named)?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(named),
+    )?;
     let sample = folder.join("sample");
     let at = match Path::new(named).extension() {
       Some(extension) => sample.with_extension(extension),
       None => sample,
     };
 
-    console_core_atomic_writes::whole(&at, bytes)?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(&at, bytes))?;
 
     Ok(at)
   }
@@ -432,7 +454,8 @@ mod tests {
       "music-player-a-tone.opus",
       include_bytes!("../fixtures/a-tone.opus"),
     )?;
-    let mut decoding = opened(&song, crate::Seconds(0.0))?;
+    let mut decoding =
+      console_core_atomic_writes::LocalFiles::run(opened(&song, crate::Seconds(0.0)))?;
     let Ok(blocks) = every(&mut decoding);
     let Ok(heard) = frames(&blocks);
     let Ok(peak) = peak(&blocks);
@@ -464,7 +487,8 @@ mod tests {
       "music-player-a-tone.webm",
       include_bytes!("../fixtures/a-tone.webm"),
     )?;
-    let mut decoding = opened(&film, crate::Seconds(0.0))?;
+    let mut decoding =
+      console_core_atomic_writes::LocalFiles::run(opened(&film, crate::Seconds(0.0)))?;
     let Ok(blocks) = every(&mut decoding);
     let Ok(heard) = frames(&blocks);
     let Ok(peak) = peak(&blocks);
@@ -486,7 +510,8 @@ mod tests {
   -> Result<(), Box<dyn std::error::Error>> {
     let Ok(rising) = a_rising_wave();
     let song = written("music-player-rising.wav", &rising)?;
-    let mut decoding = opened(&song, crate::Seconds(0.5))?;
+    let mut decoding =
+      console_core_atomic_writes::LocalFiles::run(opened(&song, crate::Seconds(0.5)))?;
     let Ok(blocks) = every(&mut decoding);
     let Ok(heard) = frames(&blocks);
     let first = blocks
@@ -509,7 +534,7 @@ mod tests {
     let song = written("music-player-not-a-song.opus", b"<html>not found</html>")?;
 
     assert!(matches!(
-      opened(&song, crate::Seconds(0.0)),
+      console_core_atomic_writes::LocalFiles::run(opened(&song, crate::Seconds(0.0))),
       Err(Undecoded::Unrecognized(_))
     ));
 

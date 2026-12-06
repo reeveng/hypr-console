@@ -1,6 +1,6 @@
 //! Validate the UTF-8 byte range an input method wants to remove.
 
-use std::ops::Range;
+use core::ops::Range;
 
 use console_core_number_conversion::{checked_index, indices};
 

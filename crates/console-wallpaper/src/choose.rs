@@ -34,6 +34,7 @@ use crate::moon::Moon;
 use crate::render::Stir;
 use crate::sun::{Season, Sky};
 use crate::units::UnixSeconds;
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_u64};
@@ -128,21 +129,35 @@ pub(super) fn specificity(tags: [&[String]; 4], outside: &Outside) -> Result<Opt
       [_, ..] => {}
     }
 
-    let matches = word.is_some_and(|tag| {
+    let matches = TagMatch::from(word.is_some_and(|tag| {
       list
         .iter()
         .any(|candidate| candidate.trim().eq_ignore_ascii_case(tag))
-    });
+    }));
 
-    match bool::then_some(matches, ()) {
-      None => return Ok(None),
-      Some(()) => {}
+    match matches {
+      TagMatch::Excluded => return Ok(None),
+      TagMatch::Included => {}
     }
 
     score = score.saturating_add(1);
   }
 
   Ok(Some(score))
+}
+
+enum TagMatch {
+  Included,
+  Excluded,
+}
+
+impl From<bool> for TagMatch {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }
 
 #[derive(Debug, Clone)]
@@ -234,8 +249,8 @@ impl Default for Wanted {
 
 impl Set {
   pub fn load() -> Result<Option<Self>, Never> {
-    let Ok(at) = crate::place::table();
-    let Ok(stored) = console_core_atomic_writes::read(&at);
+    let Ok(at) = crate::place::LocalFiles::run(crate::place::table());
+    let Ok(stored) = LocalFiles::run(console_core_atomic_writes::read(&at));
 
     match stored {
       Stored::Text(held) => Self::read(&held),
@@ -279,14 +294,14 @@ impl Wanted {
   }
 
   pub fn load() -> Result<Self, Never> {
-    let at = crate::place::config_path()?;
+    let at = crate::place::LocalPlaces::run(crate::place::config_path())?;
 
     let at_3 = match at {
       Some(at_2) => at_2,
       None => return Ok(Wanted::default()),
     };
 
-    let Ok(said) = console_core_atomic_writes::read(&at_3);
+    let Ok(said) = LocalFiles::run(console_core_atomic_writes::read(&at_3));
 
     match said {
       Stored::Text(held) => Wanted::read(&held),
@@ -326,15 +341,15 @@ pub fn still(outside: &Outside, turn: Turn) -> Result<Option<PathBuf>, Never> {
     Some(table) => &table.pictures,
     None => &[],
   };
-  let Ok(rules) = crate::rules::installed();
+  let Ok(rules) = crate::place::LocalWallpaperFiles::run(crate::rules::installed());
   let Ok(picked) = crate::rules::pick(&rules, pictures, outside, turn);
   let found = match picked {
-    Some(name) => crate::place::picture(name)?,
+    Some(name) => crate::place::LocalWallpaperFiles::run(crate::place::picture(name))?,
     None => None,
   };
 
   Ok(found.map(|(moving, still)| {
-    let Ok(status) = crate::place::file_status(&still);
+    let Ok(status) = crate::place::LocalFiles::run(crate::place::file_status(&still));
 
     match status {
       crate::place::FileStatus::File => still,
@@ -729,8 +744,10 @@ mod tests {
   }
 
   fn shipped() -> Result<Set, Box<dyn Error>> {
-    let Ok(at) = crate::place::table();
-    let held = std::fs::read_to_string(&at)?;
+    let Ok(at) = crate::place::LocalFiles::run(crate::place::table());
+    let held = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&at),
+    )?;
     let Ok(set) = Set::read(&held);
 
     set.ok_or_else(|| Box::from(format!("{} is not a table this can read", at.display())))

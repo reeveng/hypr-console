@@ -420,7 +420,7 @@ impl QueueOrder {
   fn compare_insertion(
     &self,
     existing: &Self,
-  ) -> Result<cmp::Ordering, console_core_never::Never> {
+  ) -> Rav1dResult<cmp::Ordering> {
     let priority = match (self.kind, existing.kind) {
       (incoming, TaskType::TileEntropy) => match incoming.cmp(&TaskType::TileEntropy) {
         cmp::Ordering::Greater => cmp::Ordering::Greater,
@@ -431,15 +431,16 @@ impl QueueOrder {
     };
 
     match priority {
-      cmp::Ordering::Equal => {
-        assert!(matches!(
-          self.kind,
-          TaskType::TileEntropy | TaskType::TileReconstruction
-        ));
-        assert_eq!(self.kind, existing.kind);
-        assert_ne!(self.tile, existing.tile);
-        Ok(self.tile.cmp(&existing.tile))
-      }
+      cmp::Ordering::Equal => match (self.kind, existing.kind) {
+        (TaskType::TileEntropy, TaskType::TileEntropy)
+        | (TaskType::TileReconstruction, TaskType::TileReconstruction) => {
+          match self.tile.cmp(&existing.tile) {
+            cmp::Ordering::Equal => Err(EINVAL),
+            distinct @ (cmp::Ordering::Less | cmp::Ordering::Greater) => Ok(distinct),
+          }
+        }
+        _different_tasks => Err(EINVAL),
+      },
       cmp::Ordering::Less | cmp::Ordering::Greater => Ok(priority),
     }
   }
@@ -557,7 +558,8 @@ impl Rav1dTasks {
         _ => {
           let task = queue_entry(&tasks, following)?;
           let encounter = QueueOrder::from(task);
-          let Ok(order) = incoming.compare_insertion(&encounter);
+          let order = incoming.compare_insertion(&encounter)?;
+
           order
         }
       };
@@ -1045,11 +1047,11 @@ fn reference_tile_progress(
         };
         let progress = producer.load(Ordering::SeqCst);
 
-        match { ::core::primitive::bool::then_some(progress < required, ()) } {
-          ::core::option::Option::Some(()) => {
+        match { ::core::cmp::Ord::cmp(&::core::convert::identity(progress), &::core::convert::identity(required)) } {
+          ::core::cmp::Ordering::Less => {
             return Ok(TileReadiness::Waiting);
           }
-          ::core::option::Option::None => {}
+          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
         }
 
         let _previous_error = task_thread

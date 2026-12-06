@@ -13,4 +13,5 @@ console-core-atomic-writes = { path = "../../crates/console-core-atomic-writes" 
 console-core-external-programs = { path = "../../crates/console-core-external-programs" }
 console-core-never = { path = "../../crates/console-core-never" }
 console-core-temporary-directories = { path = "../../crates/console-core-temporary-directories" }
+console-program-lifetime = { path = "../../crates/console-program-lifetime" }
 console-repository = { path = "../../crates/console-repository" }

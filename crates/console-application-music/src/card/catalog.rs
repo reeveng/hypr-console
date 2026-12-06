@@ -34,7 +34,8 @@ pub(super) fn manage_effect(
       return Ok(Some(reply));
     }
     Work::ConfirmSong { id, choice } => {
-      let Ok(reply) = saved(*id, crate::suggestions::apply(choice));
+      let stored = crate::suggestions::LocalMetadata::run(crate::suggestions::apply(choice));
+      let Ok(reply) = saved(*id, stored);
 
       return Ok(Some(reply));
     }
@@ -51,11 +52,11 @@ fn scan_task(held: &Panel, showing: &dyn Showing, id: u64) -> Result<Option<Requ
     Ok(command) => command,
     Err(fault) => {
       console_core_logging::warn!("could not start the Music Library scan: {fault}");
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Music Library"),
         "Could not start the Music Library scan",
         None,
-      );
+      ));
 
       return Ok(Some(Request::Finished {
         id,
@@ -102,11 +103,11 @@ fn saved(id: u64, result: std::io::Result<()>) -> Result<Request, Never> {
     Ok(()) => ExitStatus::Success,
     Err(fault) => {
       console_core_logging::warn!("could not save the Music Library choice: {fault}");
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Music Library"),
         "Music Library could not save your choice",
         None,
-      );
+      ));
 
       ExitStatus::Failure(None)
     }
@@ -230,7 +231,7 @@ pub(super) fn action(held: &Panel, request: Request) -> Result<Handler, Never> {
 }
 
 pub(super) fn catalog_watch(page: Page) -> Result<Page, Never> {
-  let Ok(directory) = scan::directory();
+  let Ok(directory) = scan::LocalPlaces::run(scan::directory());
 
   match directory {
     Some(at) => page.with_subscription(EventGroup::Path(at), catalog_changed),
@@ -256,7 +257,7 @@ fn catalog_changed(line: &str) -> Result<Worth, Never> {
 fn scan_activity(status: &Status) -> Result<Activity, Never> {
   match status {
     Status::Pending(_) => Ok(Activity::Running),
-    Status::Idle | Status::Finished(_) => scan::activity(),
+    Status::Idle | Status::Finished(_) => scan::LocalScan::run(scan::activity()),
   }
 }
 
@@ -442,7 +443,7 @@ fn review_rows(held: &Panel) -> Result<Vec<Row>, Never> {
     }
   };
   let mut rows = vec![scan];
-  let Ok(stored) = review::findings();
+  let Ok(stored) = crate::suggestions::LocalMetadata::run(review::findings());
   let findings = match stored {
     Some(findings) => findings,
     None => return Ok(rows),
@@ -639,17 +640,17 @@ fn trash_track(
   path: &Path,
   expected: Option<FileRevision>,
 ) -> Result<(), Never> {
-  let Ok(current) = FileRevision::of(path);
+  let Ok(current) = console_core_atomic_writes::LocalFiles::run(FileRevision::of(path));
   let application = console_notifications::Application("Music Library");
 
   match current.filter(|revision| Some(*revision) == expected) {
     Some(_) => {}
     None => {
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         application,
         "The track changed or is no longer available",
         None,
-      );
+      ));
       showing.refresh();
 
       return Ok(());
@@ -660,17 +661,17 @@ fn trash_track(
     Ok(target) => target,
     Err(fault) => {
       console_core_logging::warn!("could not name {} for Trash: {fault}", path.display());
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         application,
         "Music Library could not move the track to Trash",
         None,
-      );
+      ));
 
       return Ok(());
     }
   };
   let Ok(url) = review::key(&absolute);
-  let Ok(command) = console_gio::trash_command(&[url]);
+  let Ok(command) = console_operating_system_linux::gio::trash_command(&[url]);
   let Ok(task) = console_panel_user_interface::tasks::Task::of(command);
   let Ok(attributed) = task.from_application(application);
   let Ok(trashing) = attributed.then(|answer| match &answer.status {

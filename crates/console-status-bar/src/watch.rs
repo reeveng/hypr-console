@@ -66,6 +66,7 @@ use std::time::Duration;
 use console_compositor::events::CompositorEvent;
 use console_core_never::Never;
 use console_events::again::{self, Worth, Worthwhile, about, always, layers};
+use console_events::subscription::Subscriptions;
 use console_program_contract::EventGroup;
 
 use crate::reading::StatusItem;
@@ -80,7 +81,7 @@ pub fn tick(item: StatusItem) -> Result<Option<Duration>, Never> {
   })
 }
 
-fn change_source(item: StatusItem) -> Result<(EventGroup, Worthwhile), Never> {
+pub fn change_source(item: StatusItem) -> Result<(EventGroup, Worthwhile), Never> {
   Ok(match item {
     StatusItem::Battery => (EventGroup::Battery, always),
     StatusItem::Bluetooth => (EventGroup::Bluetooth, always),
@@ -89,30 +90,30 @@ fn change_source(item: StatusItem) -> Result<(EventGroup, Worthwhile), Never> {
   })
 }
 
-pub fn subscribe(item: StatusItem, say: SyncSender<()>) -> Result<(), Never> {
+pub fn subscribe(item: StatusItem, say: SyncSender<()>) -> Result<Subscriptions, Never> {
   let Ok((event_group, worth)) = change_source(item);
 
   about(&event_group, worth, say)
 }
 
-pub fn watch(item: StatusItem) -> Result<Receiver<()>, Never> {
+pub fn watch(item: StatusItem) -> Result<([Subscriptions; 2], Receiver<()>), Never> {
   let (say, heard) = sync_channel(1);
-  let Ok(()) = layers(say.clone());
-  let Ok(()) = subscribe(item, say);
+  let Ok(surface) = layers(say.clone());
+  let Ok(reading) = subscribe(item, say);
 
-  Ok(heard)
+  Ok(([surface, reading], heard))
 }
 
-pub fn telling_notifications(say: SyncSender<()>) -> Result<(), Never> {
+pub fn telling_notifications(say: SyncSender<()>) -> Result<Subscriptions, Never> {
   about(&EventGroup::Notifications, again::notifications, say)
 }
 
-pub fn watching_notifications() -> Result<Receiver<()>, Never> {
+pub fn watching_notifications() -> Result<([Subscriptions; 2], Receiver<()>), Never> {
   let (say, heard) = sync_channel(1);
-  let Ok(()) = layers(say.clone());
-  let Ok(()) = telling_notifications(say);
+  let Ok(surface) = layers(say.clone());
+  let Ok(notifications) = telling_notifications(say);
 
-  Ok(heard)
+  Ok(([surface, notifications], heard))
 }
 
 pub fn surface_worth_asking_after(line: &str) -> Result<Worth, Never> {
@@ -136,7 +137,7 @@ pub fn surface_worth_asking_after(line: &str) -> Result<Worth, Never> {
   })
 }
 
-pub fn telling_surfaces(say: SyncSender<()>) -> Result<(), Never> {
+pub fn telling_surfaces(say: SyncSender<()>) -> Result<Subscriptions, Never> {
   about(&EventGroup::Compositor, surface_worth_asking_after, say)
 }
 

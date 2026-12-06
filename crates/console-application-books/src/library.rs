@@ -86,15 +86,17 @@ pub fn books_folder(home: &Path) -> Result<PathBuf, Never> {
 
 pub fn names(folder: &Path) -> Result<Vec<String>, Never> {
   Ok(
-    std::fs::read_dir(folder)
-      .into_iter()
-      .flatten()
-      .flatten()
-      .filter_map(|entry| match entry.file_name().into_string() {
-        Ok(name) => Some(name),
-        Err(_the_filename_is_not_text) => None,
-      })
-      .collect(),
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_directory(folder),
+    )
+    .into_iter()
+    .flatten()
+    .flatten()
+    .filter_map(|entry| match entry.file_name().into_string() {
+      Ok(name) => Some(name),
+      Err(_the_filename_is_not_text) => None,
+    })
+    .collect(),
   )
 }
 

@@ -6,9 +6,17 @@
 //! Malformed UTF-8 sequences in documents and percent-decoded links become
 //! the Unicode replacement character.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::borrow::Cow;
+use alloc::string::String;
+use alloc::vec::Vec;
+
 use console_core_never::Never;
 use console_core_zip_files::{Entry, ZipError};
-use std::borrow::Cow;
 
 mod paths;
 pub mod publication;
@@ -58,9 +66,10 @@ impl<'a> Epub<'a> {
     let Ok(container_text) = utf8_with_replacement(&container);
     let Ok(package_path) = publication::package_path(&container_text);
     let path = package_path.ok_or(ReadError::Publication(PublicationError::NoContainer))?;
-    let package = match extract(bytes, &entries, &path) {
-      Ok(Some(package)) => package,
-      Ok(None) | Err(_) => return Err(ReadError::Publication(PublicationError::NoPackage(path))),
+    let package_entry = extract(bytes, &entries, &path).map_err(ReadError::Zip)?;
+    let package = match package_entry {
+      Some(package) => package,
+      None => return Err(ReadError::Publication(PublicationError::NoPackage(path))),
     };
     let Ok(package_text) = utf8_with_replacement(&package);
     let publication = publication::parse(Package {
@@ -87,7 +96,7 @@ impl<'a> Epub<'a> {
 }
 
 pub fn utf8_with_replacement(bytes: &[u8]) -> Result<Cow<'_, str>, Never> {
-  Ok(match std::str::from_utf8(bytes) {
+  Ok(match core::str::from_utf8(bytes) {
     Ok(text) => Cow::Borrowed(text),
     Err(_malformed_utf8) => {
       let mut text = String::with_capacity(bytes.len());

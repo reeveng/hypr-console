@@ -646,11 +646,11 @@ impl<'a> LookupClosureCtx<'a> {
   }
 
   pub(crate) fn recurse(&mut self, lookup_index: u16) -> Result<(), ReadError> {
-    match ::core::primitive::bool::then_some(self.nesting_level_left == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match self.nesting_level_left {
+      0 => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     match ::core::primitive::bool::then_some(
@@ -746,11 +746,11 @@ impl Intersect for ClassDefFormat1<'_> {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
     let Ok(glyph_count) = self.glyph_count();
 
-    match ::core::primitive::bool::then_some(glyph_count == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match glyph_count {
+      0 => {
         return Ok(false);
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let Ok(start_glyph_id) = self.start_glyph_id();
@@ -785,11 +785,11 @@ impl Intersect for ClassDefFormat1<'_> {
     for g in following_glyphs {
       let Ok(g_2) = g.to_u32();
 
-      match ::core::primitive::bool::then_some(g_2 >= end, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(g_2), &::core::convert::identity(end)) {
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
           break;
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Less => {}
       }
 
       let Ok(value_78) = console_core_number_conversion::index({
@@ -807,11 +807,11 @@ impl Intersect for ClassDefFormat1<'_> {
       };
       let Ok(value_47) = class.get();
 
-      match ::core::primitive::bool::then_some(value_47 != 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match value_47 {
+        0 => {},
+        _ => {
           return Ok(true);
         }
-        ::core::option::Option::None => {}
       }
     }
 
@@ -825,17 +825,14 @@ impl Intersect for ClassDefFormat2<'_> {
     let num_bits = ::core::primitive::u32::wrapping_sub(16, num_ranges.leading_zeros());
     let Ok(value_38) = glyph_set.len();
 
-    match ::core::primitive::bool::then_some(
-      ({
+    match ::core::cmp::Ord::cmp(&::core::convert::identity({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(num_ranges);
         migrated_value
-      }) > ::core::primitive::u64::wrapping_mul(value_38, {
+      }), &::core::convert::identity(::core::primitive::u64::wrapping_mul(value_38, {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(num_bits);
         migrated_value
-      }),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+      }))) {
+      ::core::cmp::Ordering::Greater => {
         let Ok(value_95) = glyph_set.iter();
 
         for g in value_95.map(|g| {
@@ -846,15 +843,15 @@ impl Intersect for ClassDefFormat2<'_> {
             migrated_value
           })
         }) {
-          match ::core::primitive::bool::then_some(self.get(g) != 0, ()) {
-            ::core::option::Option::Some(()) => {
+          match ::core::cmp::Ord::cmp(&::core::convert::identity(self.get(g)), &::core::convert::identity(0)) {
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
               return Ok(true);
             }
-            ::core::option::Option::None => {}
+            ::core::cmp::Ordering::Equal => {}
           }
         }
       }
-      ::core::option::Option::None => {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
         let Ok(class_range_records) = self.class_range_records();
 
         for record in class_range_records {

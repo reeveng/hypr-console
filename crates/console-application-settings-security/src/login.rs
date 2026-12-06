@@ -165,9 +165,9 @@ fn pressed(
     ButtonPress::Left => moved(drawing, Direction::Left),
     ButtonPress::Right => moved(drawing, Direction::Right),
     ButtonPress::Back => {
-      match ::core::primitive::bool::then_some(drawing.greeting.pattern.path.is_empty(), ()) {
-        ::core::option::Option::Some(()) => stopped(drawing, effects),
-        ::core::option::Option::None => {
+      match drawing.greeting.pattern.path.len() {
+        0 => stopped(drawing, effects),
+        1.. => {
           let Ok(undone) = drawing.greeting.pattern.undone();
 
           with_pattern(drawing, undone)

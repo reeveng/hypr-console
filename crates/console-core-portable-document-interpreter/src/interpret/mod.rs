@@ -744,8 +744,8 @@ fn execute_operation<'a>(
     TypedInstruction::CubicTo(c) => {
       let path = &context.path;
 
-      match ::core::primitive::bool::then_some(!path.elements().is_empty(), ()) {
-        ::core::option::Option::Some(()) => {
+      match path.elements().len() {
+        1.. => {
           let p1 = Point::new(
             {
               let Ok(explicit_value) = c.0.as_f64();
@@ -782,14 +782,14 @@ fn execute_operation<'a>(
           let path_mut = &mut context.path;
           path_mut.curve_to(p1, p2, p3);
         }
-        ::core::option::Option::None => {}
+        0 => {}
       }
     }
     TypedInstruction::CubicStartTo(c) => {
       let path = &context.path;
 
-      match ::core::primitive::bool::then_some(!path.elements().is_empty(), ()) {
-        ::core::option::Option::Some(()) => {
+      match path.elements().len() {
+        1.. => {
           let context_last_point = &context.last_point;
           let p1 = *context_last_point;
           let p2 = Point::new(
@@ -818,14 +818,14 @@ fn execute_operation<'a>(
           let path_mut = &mut context.path;
           path_mut.curve_to(p1, p2, p3);
         }
-        ::core::option::Option::None => {}
+        0 => {}
       }
     }
     TypedInstruction::CubicEndTo(c) => {
       let path = &context.path;
 
-      match ::core::primitive::bool::then_some(!path.elements().is_empty(), ()) {
-        ::core::option::Option::Some(()) => {
+      match path.elements().len() {
+        1.. => {
           let p2 = Point::new(
             {
               let Ok(explicit_value) = c.0.as_f64();
@@ -852,7 +852,7 @@ fn execute_operation<'a>(
           let path_mut = &mut context.path;
           path_mut.curve_to(p2, p3, p3);
         }
-        ::core::option::Option::None => {}
+        0 => {}
       }
     }
     TypedInstruction::ClosePath(_) => {

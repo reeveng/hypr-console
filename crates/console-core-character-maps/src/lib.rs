@@ -26,13 +26,26 @@
 //! one level of nesting and so does a binary one, where the fork counted only
 //! the text ones.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+#[cfg(feature = "embed-cmaps")]
+extern crate std;
+
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
 mod bcmap;
 mod layer;
 mod parse;
 
+#[cfg(feature = "embed-cmaps")]
 pub use crate::bcmap::load_embedded;
 
-use std::fmt;
+use core::fmt;
 
 use console_core_never::Never;
 use console_core_postscript_tokens::ScanError;
@@ -70,7 +83,7 @@ impl fmt::Display for ParseError {
   }
 }
 
-impl std::error::Error for ParseError {}
+impl core::error::Error for ParseError {}
 
 impl From<ScanError> for ParseError {
   fn from(fault: ScanError) -> ParseError {

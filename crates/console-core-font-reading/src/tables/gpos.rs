@@ -17,7 +17,7 @@ pub use super::layout::{
 use super::layout::{ExtensionLookup, LookupFlag, Subtables};
 pub use value_record::{Value, ValueContext, ValueRecord};
 
-include!("../../generated/generated_gpos.rs");
+include!("../../../../generated/console-core-font-reading/generated_gpos.rs");
 
 pub type PositionLookupList<'a> = super::layout::LookupList<'a, PositionLookup<'a>>;
 

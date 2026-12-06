@@ -3895,7 +3895,8 @@ direction:
 
 So each test asserts which EXTENT got reserved, by holding a byte that only
 the hull covers and checking whether the tracker rejects the call."###]
-#[cfg(all(test, not(feature = "unchecked")))]
+#[cfg(test)]
+#[cfg(not(feature = "unchecked"))]
 mod row_guard_policy_tests {
   use super::{
     Rav1dPictureDataComponent, Rav1dPictureDataComponentInner, RowLayoutError,
@@ -4049,10 +4050,12 @@ mod row_guard_policy_tests {
       }
       FixtureExecution::Parent => {
         let exe = std::env::current_exe().map_err(FixtureError::Process)?;
-        let out = std::process::Command::new(exe)
-          .args(["--exact", name, "--nocapture"])
-          .env(CHILD_ENV, "1")
-          .output()
+        let out = console_core_processes::Effect::run(
+          console_core_processes::capture_output(),
+          std::process::Command::new(exe)
+            .args(["--exact", name, "--nocapture"])
+            .env(CHILD_ENV, "1"),
+        )
           .map_err(FixtureError::Process)?;
         let stdout = core::str::from_utf8(&out.stdout);
         let stderr = core::str::from_utf8(&out.stderr);

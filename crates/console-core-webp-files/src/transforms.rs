@@ -20,6 +20,9 @@
 //! most sixteen, four or two colours; an index past the end of the palette is
 //! transparent black.
 
+#[cfg(not(any(feature = "std", test)))]
+use alloc::vec::Vec;
+
 use core::cmp::Ordering;
 
 use console_core_geometry::Size;
@@ -175,7 +178,7 @@ fn row_predicted(row: &mut [u32], above: &[u32], modes: (&[u32], u32)) -> Result
 
   let corners = above.iter();
   let ups = above.iter().skip(1);
-  let rights = above.iter().skip(2).chain(std::iter::once(&first));
+  let rights = above.iter().skip(2).chain(core::iter::once(&first));
   let mut left = first;
 
   for ((((argb, corner), up), right), x) in rest

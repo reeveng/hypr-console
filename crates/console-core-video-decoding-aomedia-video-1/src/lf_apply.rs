@@ -1179,11 +1179,11 @@ pub(crate) fn rav1d_loopfilter_sbrow_cols<BD: BitDepth>(
   for (boundary, &tile_column) in (0_u32..).zip(frame_hdr.tiling.col_start_sb.iter().skip(1)) {
     let column = u32::from(tile_column);
 
-    match { ::core::primitive::bool::then_some(column.wrapping_mul(side) >= frame_blocks, ()) } {
-      ::core::option::Option::Some(()) => {
+    match { ::core::cmp::Ord::cmp(&::core::convert::identity(column.wrapping_mul(side)), &::core::convert::identity(frame_blocks)) } {
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
         break;
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Less => {}
     }
 
     let bx4 = (column & small_superblock).wrapping_mul(16);

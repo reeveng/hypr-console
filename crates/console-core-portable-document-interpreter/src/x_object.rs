@@ -390,9 +390,9 @@ enum SamplePolarity {
 
 impl From<bool> for SamplePolarity {
   fn from(inverted: bool) -> Self {
-    match inverted.then_some(()) {
-      Some(()) => Self::Inverted,
-      None => Self::Normal,
+    match inverted {
+      true => Self::Inverted,
+      false => Self::Normal,
     }
   }
 }

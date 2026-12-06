@@ -55,13 +55,14 @@ use console_bus::cli;
 use console_bus::connection::{BUS, BUS_PATH};
 use console_bus::messages::{Kind, Message, Signal, Truth, ValidationError, Value, Whom};
 use console_core_never::Never;
+use console_core_places::Locations;
 use console_operating_system_linux::notification::History;
 use console_program_contract::Command;
 
 use std::{collections::BTreeSet, path::PathBuf};
 
 use crate::reading::{DoNotDisturb, Inbox, Notification, Urgency};
-use crate::saying::Expiry;
+use crate::saying::{Effect, Expiry, NotificationServices};
 
 pub use console_events::sources::{APPLICATION, NOTIFICATIONS};
 
@@ -129,9 +130,9 @@ pub enum Modified {
 
 impl From<bool> for Modified {
   fn from(changed: bool) -> Self {
-    match bool::then_some(changed, ()) {
-      Some(()) => Self::Yes,
-      None => Self::No,
+    match changed {
+      true => Self::Yes,
+      false => Self::No,
     }
   }
 }
@@ -860,53 +861,50 @@ fn looked_at() -> Result<String, Never> {
   ))
 }
 
-pub fn keeps(told: Option<&str>) -> Result<PathBuf, Never> {
-  match told.map(str::trim).filter(|value| !value.is_empty()) {
+#[must_use]
+pub fn keeps<LocationService: Locations>(
+  told: Option<&str>,
+) -> impl Effect<PathBuf, Never, LocationService> {
+  move |locations: &mut LocationService| match told
+    .map(str::trim)
+    .filter(|value| !value.is_empty())
+  {
     Some(value) => Ok(PathBuf::from(value)),
     None => {
-      let Ok(under) = crate::saying::under();
+      let Ok(under) = crate::saying::under().run(locations);
 
       Ok(under.join(KEPT))
     }
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "CONSOLE_NOTIFICATIONS_PATH belongs to this crate, and the const beside it is the only spelling of the name"
-  )
-)]
-pub fn inbox_path() -> Result<PathBuf, Never> {
-  let told = match std::env::var(WHERE) {
-    Ok(value) => Some(value),
-    Err(std::env::VarError::NotPresent) => None,
-    Err(fault) => {
-      eprintln!("console-notify: {WHERE}: {fault}");
+#[must_use]
+pub fn inbox_path<LocationService: Locations>() -> impl Effect<PathBuf, Never, LocationService> {
+  |locations: &mut LocationService| {
+    let Ok(told) = locations.variable_text(WHERE);
 
-      None
-    }
-  };
-
-  keeps(told.as_deref())
+    keeps(told.as_deref()).run(locations)
+  }
 }
 
-pub fn load_inbox() -> Result<Inbox, Never> {
-  let Ok(at) = inbox_path();
-  let Ok(read) = console_core_atomic_writes::read(&at);
+#[must_use]
+pub fn load_inbox<Services: NotificationServices>() -> impl Effect<Inbox, Never, Services> {
+  |services: &mut Services| {
+    let Ok(at) = inbox_path().run(services.locations());
+    let Ok(read) = console_core_atomic_writes::read(&at).run(services.files());
 
-  let value = match read {
-    console_core_atomic_writes::Stored::Text(text) => text,
-    console_core_atomic_writes::Stored::Absent => return Ok(Inbox::default()),
-    console_core_atomic_writes::Stored::Failed(why) => {
-      eprintln!("{}: {why}", at.display());
+    let value = match read {
+      console_core_atomic_writes::Stored::Text(text) => text,
+      console_core_atomic_writes::Stored::Absent => return Ok(Inbox::default()),
+      console_core_atomic_writes::Stored::Failed(why) => {
+        console_core_logging::warn!("{}: {why}", at.display());
 
-      return Ok(Inbox::default());
-    }
-  };
+        return Ok(Inbox::default());
+      }
+    };
 
-  crate::reading::whole(&value)
+    crate::reading::whole(&value)
+  }
 }
 
 pub fn to_inbox(holding: &Holding) -> Result<Inbox, Never> {

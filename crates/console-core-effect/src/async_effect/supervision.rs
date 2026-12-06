@@ -15,13 +15,6 @@ impl Supervisor {
   #[doc = "Open and serve a resource in a fresh scope per attempt. A successful open reports readiness."]
   #[doc = "The current clock drives backoff. Interruption drains the attempt before reporting that it stopped."]
   #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the recipe returns the supervised worker exit after its cleanup"
-    )
-  )]
-  #[cfg_attr(
     dylint_lib = "explicit081_no_shared_ownership",
     expect(
       explicit081_no_shared_ownership,

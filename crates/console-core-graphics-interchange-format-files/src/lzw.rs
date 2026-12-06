@@ -1,19 +1,27 @@
 //! Decode the palette indices required for a GIF frame.
 
+use alloc::vec::Vec;
+
 use console_core_geometry::Size;
 use console_core_lempel_ziv_welch::{BitOrder, End, Parameters, WidthGrowth};
 
-use crate::GifError;
+use crate::{GifError, MOST_BYTES, RGBA};
+
+const MAX_INDICES: u64 = MOST_BYTES / RGBA;
 
 pub(crate) fn unpacked(packed: &[u8], least: u32, frame: Size<u32>) -> Result<Vec<u8>, GifError> {
-  let pixels = u64::from(frame.width.saturating_mul(frame.height));
+  let pixels = u64::from(frame.width).saturating_mul(u64::from(frame.height));
+
+  let budget = pixels.min(MAX_INDICES);
+  (budget == pixels).then_some(()).ok_or(GifError::TooLarge)?;
+
   let decoded = console_core_lempel_ziv_welch::decode(
     packed,
     Parameters {
       bit_order: BitOrder::LeastSignificantFirst,
       literal_width: least,
       width_growth: WidthGrowth::AtCapacity,
-      output_limit: Some(pixels),
+      output_limit: Some(budget),
     },
   )
   .map_err(|_| GifError::Corrupt)?;

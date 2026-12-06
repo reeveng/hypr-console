@@ -32,6 +32,7 @@
 //! `console_panel_user_interface::pictures` is the file's shape, who reads it and why.
 
 use console_core_arguments::{Command, Operands, Reason, ValidationError, read};
+use console_core_atomic_writes::LocalFiles;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -63,7 +64,10 @@ fn main() -> ExitCode {
     }
   };
 
-  let Ok(cores) = console_operating_system_linux::cpu::cores();
+  let Ok(cores) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::cpu::cores(),
+    &mut console_operating_system_linux::cpu::LocalTopology,
+  );
   let every = console_concurrency::map(cores, &wanted, |of| decode(of, side));
 
   let every_3 = match every {
@@ -125,13 +129,13 @@ fn request(
   let Ok(operands) = line.operands();
 
   Ok(
-    match ::core::primitive::bool::then_some(operands.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match operands.len() {
+      0 => {
         let Ok(refusal) = line.refusal(Reason::MissingOperands(vec!["FILE"]));
 
         Err(refusal)
       }
-      ::core::option::Option::None => Ok((side, operands.to_vec())),
+      1.. => Ok((side, operands.to_vec())),
     },
   )
 }
@@ -193,7 +197,9 @@ fn load_store() -> Result<BTreeMap<String, Picture>, Never> {
     None => return Ok(BTreeMap::new()),
   };
 
-  let bytes = match std::fs::read(store_3) {
+  let bytes = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read(store_3),
+  ) {
     Ok(bytes) => bytes,
     Err(_unreadable) => return Ok(BTreeMap::new()),
   };
@@ -230,15 +236,18 @@ fn load_store() -> Result<BTreeMap<String, Picture>, Never> {
 }
 
 fn decode(of: &str, side: pictures::Side) -> Result<Option<Picture>, Never> {
-  let Ok(cores) = console_operating_system_linux::cpu::cores();
-  let read = console_pictures::decoded(
+  let Ok(cores) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::cpu::cores(),
+    &mut console_operating_system_linux::cpu::LocalTopology,
+  );
+  let read = console_pictures::LocalPictureSources::run(console_pictures::decoded(
     cores,
     Path::new(of),
     Size {
       width: side.0,
       height: side.0,
     },
-  );
+  ));
 
   let held = match read {
     Ok(Some(held)) => held,
@@ -275,7 +284,9 @@ fn save_store(pictures: &[Picture]) -> Result<Written, Never> {
     None => return Ok(Written::No),
   };
 
-  match std::fs::create_dir_all(above) {
+  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    above,
+  )) {
     Ok(_) => {}
     Err(fault) => {
       eprintln!("panel-pictures: {}: {fault}", above.display());
@@ -286,13 +297,15 @@ fn save_store(pictures: &[Picture]) -> Result<Written, Never> {
 
   let Ok(said) = pictures::serialize(pictures);
 
-  Ok(match console_core_atomic_writes::whole(&at_3, &said) {
-    Ok(()) => Written::Yes,
+  Ok(
+    match LocalFiles::run(console_core_atomic_writes::whole(&at_3, &said)) {
+      Ok(()) => Written::Yes,
 
-    Err(fault) => {
-      eprintln!("panel-pictures: {}: {fault}", at_3.display());
+      Err(fault) => {
+        eprintln!("panel-pictures: {}: {fault}", at_3.display());
 
-      Written::No
-    }
-  })
+        Written::No
+      }
+    },
+  )
 }

@@ -315,8 +315,12 @@ impl Names {
   }
 
   pub fn here() -> Result<Self, Never> {
-    let languages = std::fs::read_to_string(LANGUAGES);
-    let places = std::fs::read_to_string(PLACES);
+    let languages = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(LANGUAGES),
+    );
+    let places = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(PLACES),
+    );
 
     match (languages, places) {
       (Ok(languages_2), Ok(places_2)) => Names::read(Tables {
@@ -365,9 +369,9 @@ impl Names {
     let Ok(where_) = self.where_(locale);
 
     Ok(
-      match ::core::primitive::bool::then_some(where_.is_empty(), ()) {
-        ::core::option::Option::Some(()) => language,
-        ::core::option::Option::None => format!("{language} ({where_})"),
+      match where_.len() {
+        0 => language,
+        1.. => format!("{language} ({where_})"),
       },
     )
   }

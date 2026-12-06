@@ -32,6 +32,10 @@ pub(super) fn charge_within(budget: Budget, amount: u64) -> Result<u64, HandleEr
     .ok_or(HandleError::OverBudget)
 }
 
+pub(super) fn refund_charge(charged: ByteCount, amount: u64) -> Result<u64, HandleError> {
+  charged.0.checked_sub(amount).ok_or(HandleError::BadState)
+}
+
 pub(super) struct DeliveryCost {
   pub(super) message: u64,
   pub(super) handles: u64,
@@ -43,11 +47,7 @@ pub(super) fn delivery_charges(
   DeliveryCost { message, handles }: DeliveryCost,
 ) -> Result<DeliveryCharges, HandleError> {
   let queued = message.checked_add(handles).ok_or(HandleError::BadState)?;
-  let left = sending
-    .charged
-    .0
-    .checked_sub(queued)
-    .ok_or(HandleError::BadState)?;
+  let left = refund_charge(sending.charged, queued)?;
 
   match jobs {
     DeliveryJobs::SameJob => {

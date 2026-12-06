@@ -53,21 +53,22 @@ pub fn through(unix: impl Into<UnixSeconds>) -> Result<f64, Never> {
 
 pub fn moon(unix: impl Into<UnixSeconds>) -> Result<Moon, Never> {
   let through = through(unix)?;
-  let new_moon = !through.is_nan() && !(0.0625..0.9375).contains(&through);
+  let phases = [
+    (0.0625, Moon::New),
+    (0.4375, Moon::Waxing),
+    (0.5625, Moon::Full),
+    (0.9375, Moon::Waning),
+  ];
 
-  Ok(match ::core::primitive::bool::then_some(new_moon, ()) {
-    ::core::option::Option::Some(()) => Moon::New,
-    ::core::option::Option::None => {
-      match ::core::primitive::bool::then_some(through < 0.4375, ()) {
-        ::core::option::Option::Some(()) => Moon::Waxing,
-        ::core::option::Option::None => {
-          match ::core::primitive::bool::then_some(through < 0.5625, ()) {
-            ::core::option::Option::Some(()) => Moon::Full,
-            ::core::option::Option::None => Moon::Waning,
-          }
-        }
-      }
-    }
+  Ok(match phases.into_iter().find(|(until, _)| through < *until) {
+    Some((_threshold, phase)) => phase,
+    None => match through.classify() {
+      std::num::FpCategory::Nan => Moon::Waning,
+      std::num::FpCategory::Infinite
+      | std::num::FpCategory::Zero
+      | std::num::FpCategory::Subnormal
+      | std::num::FpCategory::Normal => Moon::New,
+    },
   })
 }
 

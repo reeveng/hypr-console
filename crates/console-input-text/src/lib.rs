@@ -9,6 +9,11 @@
 //! and answers up, down, Home and End against the lines the text was wrapped
 //! into -- which only the one drawing it can say, so they are handed in.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
 pub mod area;
 mod boundaries;
 pub mod field;

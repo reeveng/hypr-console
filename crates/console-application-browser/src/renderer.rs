@@ -5,7 +5,7 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use console_browser_renderer::Packet;
+use console_browser_renderer::{Effect, LocalRenderer, Packet, RendererChannel};
 use console_core_never::Never;
 use console_core_web_engine::{Request, encoded_request};
 use console_operating_system_linux::program_lifetime::{Forked, forked};
@@ -14,6 +14,75 @@ use rustix::fs::{OFlags, fcntl_setfl};
 use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
 
 use crate::downloads::{self, Staging};
+
+pub(crate) enum PoolConnection {
+  Open,
+  Closed,
+}
+
+pub(crate) trait RendererProcesses: RendererChannel {
+  fn channel(&mut self) -> io::Result<(OwnedFd, OwnedFd)>;
+
+  fn spawn(&mut self, command: &mut Command) -> io::Result<Forked>;
+
+  fn connection(&mut self, channel: &OwnedFd) -> io::Result<PoolConnection>;
+
+  fn temporary_profile(&mut self) -> io::Result<PathBuf>;
+
+  fn download_staging(&mut self) -> Result<Option<Staging>, Never>;
+}
+
+impl RendererProcesses for LocalRenderer {
+  fn channel(&mut self) -> io::Result<(OwnedFd, OwnedFd)> {
+    let (channel, peer) = socketpair(
+      AddressFamily::UNIX,
+      SocketType::SEQPACKET,
+      SocketFlags::CLOEXEC,
+      None,
+    )?;
+    fcntl_setfl(&channel, OFlags::NONBLOCK)?;
+    Ok((channel, peer))
+  }
+
+  fn spawn(&mut self, command: &mut Command) -> io::Result<Forked> {
+    Effect::run(forked(), command)
+  }
+
+  fn connection(&mut self, channel: &OwnedFd) -> io::Result<PoolConnection> {
+    let mut watched = [PollFd::new(channel, PollFlags::RDHUP)];
+    poll(&mut watched, Some(&Timespec::default()))?;
+    let [ready] = watched;
+
+    let closed = ready
+      .revents()
+      .intersects(PollFlags::HUP | PollFlags::RDHUP | PollFlags::ERR);
+
+    Ok(match closed.then_some(()) {
+      Some(()) => PoolConnection::Closed,
+      None => PoolConnection::Open,
+    })
+  }
+
+  fn temporary_profile(&mut self) -> io::Result<PathBuf> {
+    console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("browser-chromium"),
+    )
+    .map_err(io::Error::other)
+  }
+
+  fn download_staging(&mut self) -> Result<Option<Staging>, Never> {
+    let root = downloads::LocalDownloads::run(downloads::folder());
+    Ok(
+      match root.and_then(|folder| downloads::LocalDownloads::run(Staging::new(&folder))) {
+        Ok(staging) => Some(staging),
+        Err(fault) => {
+          console_core_logging::warn!("browser downloads are unavailable: {fault}");
+          None
+        }
+      },
+    )
+  }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Renderer {
@@ -89,23 +158,21 @@ struct Pool {
   _profile: TemporaryProfile,
 }
 
-enum PoolConnection {
-  Live,
-  Disconnected,
-}
-
 impl Pool {
-  fn start(executable: &Path, id: PoolId) -> io::Result<Self> {
-    let directory = console_core_temporary_directories::private("browser-chromium")
-      .map_err(io::Error::other)?;
-    let profile = TemporaryProfile(directory);
-    let (control, peer) = engine_channel()?;
+  fn start(
+    executable: &Path,
+    id: PoolId,
+    services: &mut impl RendererProcesses,
+  ) -> io::Result<Self> {
+    let temporary_profile = services.temporary_profile()?;
+    let profile = TemporaryProfile(temporary_profile);
+    let (control, peer) = services.channel()?;
     let mut command = Command::new(executable);
     command
       .arg("--chromium-pool")
       .arg(&profile.0)
       .stdin(Stdio::from(peer));
-    let process = forked(&mut command)?;
+    let process = services.spawn(&mut command)?;
     Ok(Self {
       id,
       control,
@@ -114,25 +181,12 @@ impl Pool {
     })
   }
 
-  fn connection(&self) -> io::Result<PoolConnection> {
-    let mut watched = [PollFd::new(&self.control, PollFlags::RDHUP)];
-    poll(&mut watched, Some(&Timespec::default()))?;
-    let [ready] = watched;
-    Ok(
-      match bool::then_some(
-        ready
-          .revents()
-          .intersects(PollFlags::HUP | PollFlags::RDHUP | PollFlags::ERR),
-        (),
-      ) {
-        Some(()) => PoolConnection::Disconnected,
-        None => PoolConnection::Live,
-      },
-    )
-  }
-
-  fn tab(&self, downloads: Option<Staging>) -> io::Result<Worker> {
-    let (channel, peer) = engine_channel()?;
+  fn tab(
+    &self,
+    downloads: Option<Staging>,
+    services: &mut impl RendererProcesses,
+  ) -> io::Result<Worker> {
+    let (channel, peer) = services.channel()?;
     let directory = match downloads
       .as_ref()
       .and_then(|staging| staging.as_ref().to_str())
@@ -144,7 +198,8 @@ impl Pool {
       self.control.as_fd(),
       &format!("tab {directory}"),
       Some(&peer),
-    )?;
+    )
+    .run(services)?;
     Ok(Worker {
       channel,
       engine: Engine::Shared(self.id),
@@ -154,14 +209,26 @@ impl Pool {
 }
 
 impl PrivateChromium {
-  pub(crate) fn tab(&mut self, executable: &Path) -> io::Result<Worker> {
+  #[must_use]
+  pub(crate) fn tab<Services: RendererProcesses>(
+    &mut self,
+    executable: &Path,
+  ) -> impl Effect<Worker, io::Error, Services> {
+    move |services: &mut Services| self.open_tab(executable, services)
+  }
+
+  fn open_tab(
+    &mut self,
+    executable: &Path,
+    services: &mut impl RendererProcesses,
+  ) -> io::Result<Worker> {
     let available = match self.pool.as_ref() {
       Some(pool) => {
-        let connection = pool.connection()?;
+        let connection = services.connection(&pool.control)?;
 
         match connection {
-          PoolConnection::Live => Some(pool),
-          PoolConnection::Disconnected => None,
+          PoolConnection::Open => Some(pool),
+          PoolConnection::Closed => None,
         }
       }
       None => None,
@@ -169,9 +236,9 @@ impl PrivateChromium {
 
     match available {
       Some(pool) => {
-        let Ok(staging) = download_staging();
+        let Ok(staging) = services.download_staging();
 
-        match pool.tab(staging) {
+        match pool.tab(staging, services) {
           Ok(tab) => return Ok(tab),
           Err(fault) => match matches!(
             fault.kind(),
@@ -192,9 +259,9 @@ impl PrivateChromium {
       .next_id
       .checked_add(1)
       .ok_or_else(|| io::Error::other("private Chromium pool numbers exhausted"))?;
-    let pool = Pool::start(executable, id)?;
-    let Ok(staging) = download_staging();
-    let tab = pool.tab(staging)?;
+    let pool = Pool::start(executable, id, services)?;
+    let Ok(staging) = services.download_staging();
+    let tab = pool.tab(staging, services)?;
     self.next_id = next_id;
     self.pool = Some(pool);
     Ok(tab)
@@ -222,53 +289,43 @@ impl PrivateChromium {
   }
 }
 
-fn download_staging() -> Result<Option<Staging>, Never> {
-  Ok(
-    match downloads::folder().and_then(|root| Staging::new(&root)) {
-      Ok(staging) => Some(staging),
-      Err(fault) => {
-        console_core_logging::warn!("browser downloads are unavailable: {fault}");
-        None
-      }
-    },
-  )
-}
-
-fn engine_channel() -> io::Result<(OwnedFd, OwnedFd)> {
-  let (channel, peer) = socketpair(
-    AddressFamily::UNIX,
-    SocketType::SEQPACKET,
-    SocketFlags::CLOEXEC,
-    None,
-  )?;
-  fcntl_setfl(&channel, OFlags::NONBLOCK)?;
-  Ok((channel, peer))
-}
-
 impl Worker {
-  pub fn start(executable: &Path) -> io::Result<Self> {
-    let (channel, peer) = engine_channel()?;
-    let mut command = Command::new(executable);
-    command.env("TZ", "UTC").stdin(Stdio::from(peer));
-    let process = forked(&mut command)?;
+  #[must_use]
+  pub fn start<Services: RendererProcesses>(
+    executable: &Path,
+  ) -> impl Effect<Self, io::Error, Services> {
+    move |services: &mut Services| {
+      let (channel, peer) = services.channel()?;
+      let mut command = Command::new(executable);
+      command.env("TZ", "UTC").stdin(Stdio::from(peer));
+      let process = services.spawn(&mut command)?;
 
-    Ok(Self {
-      channel,
-      engine: Engine::Dedicated { _process: process },
-      _downloads: None,
-    })
+      Ok(Self {
+        channel,
+        engine: Engine::Dedicated { _process: process },
+        _downloads: None,
+      })
+    }
   }
 
-  pub fn request(&self, request: &Request) -> io::Result<()> {
-    let Ok(line) = encoded_request(request);
-    console_browser_renderer::send(self.channel.as_fd(), &line, None)
+  #[must_use]
+  pub fn request<Channel: RendererChannel>(
+    &self,
+    request: &Request,
+  ) -> impl Effect<(), io::Error, Channel> {
+    move |channel: &mut Channel| {
+      let Ok(line) = encoded_request(request);
+      console_browser_renderer::send(self.channel.as_fd(), &line, None).run(channel)
+    }
   }
 
-  pub fn receive(&self) -> io::Result<Packet> {
+  #[must_use]
+  pub fn receive<Channel: RendererChannel>(&self) -> impl Effect<Packet, io::Error, Channel> {
     console_browser_renderer::receive(self.channel.as_fd())
   }
 
-  pub fn release_frame(&self) -> io::Result<()> {
+  #[must_use]
+  pub fn release_frame<Channel: RendererChannel>(&self) -> impl Effect<(), io::Error, Channel> {
     console_browser_renderer::send(
       self.channel.as_fd(),
       console_browser_renderer::RELEASED,

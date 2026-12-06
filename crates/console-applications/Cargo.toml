@@ -9,17 +9,30 @@ license.workspace = true
 name = "console_applications"
 path = "src/lib.rs"
 
+[features]
+default = ["desktop"]
+desktop = [
+    "dep:console-core-atomic-writes",
+    "dep:console-core-directory-listing",
+    "dep:console-core-external-programs",
+    "dep:console-core-initialization-files",
+    "dep:console-core-logging",
+    "dep:console-core-number-conversion",
+    "dep:console-core-picture-sizes",
+    "dep:console-core-places",
+]
+
 [dependencies]
-console-core-external-programs.workspace = true
-console-core-initialization-files.workspace = true
-console-core-places.workspace = true
-console-core-atomic-writes.workspace = true
-console-core-directory-listing.workspace = true
-console-core-logging = { workspace = true, features = ["std"] }
+console-core-atomic-writes = { workspace = true, optional = true }
+console-core-directory-listing = { workspace = true, optional = true }
+console-core-effect.workspace = true
+console-core-external-programs = { workspace = true, optional = true }
+console-core-initialization-files = { workspace = true, optional = true }
+console-core-logging = { workspace = true, features = ["std"], optional = true }
 console-core-never.workspace = true
-console-core-number-conversion.workspace = true
-console-core-picture-sizes.workspace = true
-console-gio.workspace = true
+console-core-number-conversion = { workspace = true, optional = true }
+console-core-picture-sizes = { workspace = true, optional = true }
+console-core-places = { workspace = true, optional = true }
 
 [dev-dependencies]
 criterion.workspace = true
@@ -27,6 +40,7 @@ criterion.workspace = true
 [[bench]]
 name = "launcher_search"
 harness = false
+required-features = ["desktop"]
 
 [lints]
 workspace = true

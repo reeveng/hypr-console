@@ -1,50 +1,119 @@
 //! Package queries and transactions for the Arch package manager.
 
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufReader};
+use std::os::fd::OwnedFd;
 use std::path::Path;
-use std::process::{ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Output, Stdio};
+use std::time::Duration;
 
-use console_core_external_programs::Program;
+use console_core_external_programs::{LocalPrograms, Program, Programs};
 use console_core_never::Never;
+pub use console_operating_system_linux::Effect;
+use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
+use console_operating_system_linux::program_runtime::commands::{CaptureBudget, capture_command};
 
 pub mod applications;
 mod progress;
 
 pub use progress::PacmanOutput;
 
-pub fn installed() -> Result<Vec<String>, Never> {
-  packages("-Qq")
+const PACKAGE_QUERY: CaptureBudget = CaptureBudget {
+  time: Duration::from_secs(30),
+  stdout_bytes: 128 * 1024 * 1024,
+  stderr_bytes: 1024 * 1024,
+};
+
+pub trait PacmanService {
+  type Programs: Programs;
+
+  fn programs(&mut self) -> &mut Self::Programs;
+
+  fn query_output(&mut self, command: &mut Command) -> io::Result<Output>;
+
+  fn launch(&mut self, command: &mut Command) -> io::Result<BoundToParent>;
+
+  fn status(&mut self, command: &mut Command) -> io::Result<ExitStatus>;
 }
 
-pub fn explicit() -> Result<Vec<String>, Never> {
-  packages("-Qeq")
+pub struct LocalPacman(LocalPrograms);
+
+impl Default for LocalPacman {
+  fn default() -> Self {
+    Self(LocalPrograms)
+  }
 }
 
-pub fn unmet_dependencies(packages: &[&str]) -> io::Result<Vec<String>> {
-  match packages {
-    [] => return Ok(Vec::new()),
-    [_, ..] => {}
+impl LocalPacman {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self::default())
+  }
+}
+
+impl PacmanService for LocalPacman {
+  type Programs = LocalPrograms;
+
+  fn programs(&mut self) -> &mut Self::Programs {
+    &mut self.0
   }
 
-  let Ok(mut command) = Program::Pacman.command();
-  let answer = command.args(["-T", "--"]).args(packages).output()?;
+  fn query_output(&mut self, command: &mut Command) -> io::Result<Output> {
+    capture_command(PACKAGE_QUERY).run(command.stdin(Stdio::null()))
+  }
 
-  match answer.status.code() {
-    Some(0) => Ok(Vec::new()),
-    Some(127) => {
-      let missing = String::from_utf8(answer.stdout).map_err(io::Error::other)?;
-      Ok(missing.split_whitespace().map(str::to_owned).collect())
+  fn launch(&mut self, command: &mut Command) -> io::Result<BoundToParent> {
+    alongside().run(command)
+  }
+
+  fn status(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
+    console_program_lifetime::Effect::run(
+      console_program_lifetime::wait_for_exit(),
+      command,
+    )
+  }
+}
+
+#[must_use]
+pub fn installed<Packages: PacmanService>() -> impl Effect<Vec<String>, Never, Packages> {
+  move |pacman: &mut Packages| packages("-Qq", pacman)
+}
+
+#[must_use]
+pub fn explicit<Packages: PacmanService>() -> impl Effect<Vec<String>, Never, Packages> {
+  move |pacman: &mut Packages| packages("-Qeq", pacman)
+}
+
+#[must_use]
+pub fn unmet_dependencies<Packages: PacmanService>(
+  packages: &[&str],
+) -> impl Effect<Vec<String>, io::Error, Packages> {
+  move |pacman: &mut Packages| {
+    match packages {
+      [] => return Ok(Vec::new()),
+      [_, ..] => {}
     }
-    Some(_) | None => Err(io::Error::other(format!(
-      "pacman -T exited with {}",
-      answer.status
-    ))),
+
+    let Ok(mut command) = Program::Pacman.command();
+    let answer = pacman.query_output(command.args(["-T", "--"]).args(packages))?;
+
+    match answer.status.code() {
+      Some(0) => Ok(Vec::new()),
+      Some(127) => {
+        let missing = String::from_utf8(answer.stdout).map_err(io::Error::other)?;
+        Ok(missing.split_whitespace().map(str::to_owned).collect())
+      }
+      Some(_) | None => Err(io::Error::other(format!(
+        "pacman -T exited with {}",
+        answer.status
+      ))),
+    }
   }
 }
 
-fn packages(query: &str) -> Result<Vec<String>, Never> {
+fn packages(query: &str, pacman: &mut impl PacmanService) -> Result<Vec<String>, Never> {
   let Ok(mut command) = Program::Pacman.command();
-  let said = match command.arg(query).output() {
+  let said = match pacman.query_output(command.arg(query)) {
     Ok(done) => match String::from_utf8(done.stdout) {
       Ok(said) => said,
       Err(fault) => {
@@ -59,51 +128,71 @@ fn packages(query: &str) -> Result<Vec<String>, Never> {
   Ok(said.split_whitespace().map(str::to_owned).collect())
 }
 
-pub fn install<'a>(
+#[must_use]
+pub fn install<'a, Packages: PacmanService>(
   packages: impl IntoIterator<Item = &'a str>,
   mut heard: impl FnMut(&str, PacmanOutput),
-) -> io::Result<ExitStatus> {
-  install_with(packages, &mut heard, |listener, line, event| {
-    listener(line, event);
-    Ok(())
-  })
+) -> impl Effect<ExitStatus, io::Error, Packages> {
+  move |pacman: &mut Packages| {
+    install_with(packages, &mut heard, |listener, line, event| {
+      listener(line, event);
+      Ok(())
+    })
+    .run(pacman)
+  }
 }
 
-pub fn install_with<'a, State>(
+pub fn install_with<'a, State, Packages: PacmanService>(
   packages: impl IntoIterator<Item = &'a str>,
   state: &mut State,
   heard: impl Fn(&mut State, &str, PacmanOutput) -> Result<(), Never>,
-) -> io::Result<ExitStatus> {
-  let Ok(mut command) = Program::Pacman.command();
-  command
-    .args(["-S", "--needed", "--noconfirm"])
-    .args(packages)
-    .stdout(Stdio::piped());
+) -> impl Effect<ExitStatus, io::Error, Packages> {
+  move |pacman: &mut Packages| {
+    let Ok(mut command) = Program::Pacman.command();
+    command
+      .args(["-S", "--needed", "--noconfirm"])
+      .args(packages)
+      .stdout(Stdio::piped());
 
-  let mut child = console_operating_system_linux::program_lifetime::alongside(&mut command)
-    .inspect_err(|fault| console_core_logging::error!("pacman: {fault}"))?;
-  let Ok(output) = child.take_stdout();
+    let mut child = pacman
+      .launch(&mut command)
+      .inspect_err(|fault| console_core_logging::error!("pacman: {fault}"))?;
+    let Ok(output) = child.take_stdout();
 
-  match output {
-    Some(output_2) => {
-      for line in BufReader::new(output_2).lines().map_while(Result::ok) {
-        let Ok(event) = progress::parse_line(&line);
-        let Ok(()) = heard(state, &line, event);
+    match output {
+      Some(stdout) => {
+        let reader = console_operating_system_linux::program_lifetime::TimedReader::new(
+          OwnedFd::from(stdout),
+          console_operating_system_linux::program_runtime::commands::COMMAND_BUDGET.time,
+        )?;
+        let Ok(lines) = console_core_bounded_reads::text_lines(BufReader::new(reader), 65_536);
+
+        for read in lines {
+          let line = read?;
+          let Ok(event) = progress::parse_line(&line);
+          let Ok(()) = heard(state, &line, event);
+        }
       }
+      None => {}
     }
-    None => {}
-  }
 
-  child.wait()
+    console_operating_system_linux::program_lifetime::LiveClock::run(child.wait())
+  }
 }
 
-pub fn mark_explicit<'a>(packages: impl IntoIterator<Item = &'a str>) -> io::Result<ExitStatus> {
-  let Ok(mut command) = Program::Pacman.command();
+#[must_use]
+pub fn mark_explicit<'a, Packages: PacmanService>(
+  packages: impl IntoIterator<Item = &'a str>,
+) -> impl Effect<ExitStatus, io::Error, Packages> {
+  move |pacman: &mut Packages| {
+    let Ok(mut command) = Program::Pacman.command();
 
-  command
-    .args(["-D", "--asexplicit", "--quiet"])
-    .args(packages)
-    .status()
+    pacman.status(
+      command
+        .args(["-D", "--asexplicit", "--quiet"])
+        .args(packages),
+    )
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,35 +201,38 @@ pub enum Removal {
   Absent,
 }
 
-pub fn remove(package: &str) -> io::Result<Removal> {
-  let Ok(mut query) = Program::Pacman.command();
-  let installed = query.arg("-Qq").output()?;
+#[must_use]
+pub fn remove<Packages: PacmanService>(
+  package: &str,
+) -> impl Effect<Removal, io::Error, Packages> {
+  move |pacman: &mut Packages| {
+    let Ok(mut query) = Program::Pacman.command();
+    let installed = pacman.query_output(query.arg("-Qq"))?;
 
-  match installed.status.success().then_some(()) {
-    Some(()) => {}
-    None => {
-      return Err(io::Error::other(format!(
-        "pacman -Qq exited with {}",
-        installed.status
-      )));
+    match installed.status.success().then_some(()) {
+      Some(()) => {}
+      None => {
+        return Err(io::Error::other(format!(
+          "pacman -Qq exited with {}",
+          installed.status
+        )));
+      }
     }
-  }
 
-  let names = std::str::from_utf8(&installed.stdout).map_err(io::Error::other)?;
+    let names = std::str::from_utf8(&installed.stdout).map_err(io::Error::other)?;
 
-  match names.lines().any(|name| name == package).then_some(()) {
-    Some(()) => {}
-    None => return Ok(Removal::Absent),
-  }
+    match names.lines().any(|name| name == package).then_some(()) {
+      Some(()) => {}
+      None => return Ok(Removal::Absent),
+    }
 
-  let Ok(mut command) = Program::Pacman.command();
-  let removed = command
-    .args(["-R", "--noconfirm", "--", package])
-    .status()?;
+    let Ok(mut command) = Program::Pacman.command();
+    let removed = pacman.status(command.args(["-R", "--noconfirm", "--", package]))?;
 
-  match removed.success().then_some(()) {
-    Some(()) => Ok(Removal::Removed),
-    None => Err(io::Error::other(format!("pacman -R exited with {removed}"))),
+    match removed.success().then_some(()) {
+      Some(()) => Ok(Removal::Removed),
+      None => Err(io::Error::other(format!("pacman -R exited with {removed}"))),
+    }
   }
 }
 
@@ -163,36 +255,39 @@ struct QueryOutput<'a> {
   stderr: &'a str,
 }
 
-pub fn owner(path: &Path) -> Result<Ownership, Never> {
-  let Ok(mut command) = Program::Pacman.command();
-  let output = match command.env("LC_ALL", "C").arg("-Qoq").arg(path).output() {
-    Ok(output) => output,
-    Err(_would_not_start) => return Ok(Ownership::Unknown),
-  };
-  let out = match std::str::from_utf8(&output.stdout) {
-    Ok(out) => out,
-    Err(_invalid_text) => return Ok(Ownership::Unknown),
-  };
-  let said = match std::str::from_utf8(&output.stderr) {
-    Ok(text) => text,
-    Err(fault) => {
-      console_core_logging::warn!(
-        "pacman returned invalid UTF-8 in its ownership diagnostic: {fault}"
-      );
+#[must_use]
+pub fn owner<Packages: PacmanService>(path: &Path) -> impl Effect<Ownership, Never, Packages> {
+  move |pacman: &mut Packages| {
+    let Ok(mut command) = Program::Pacman.command();
+    let output = match pacman.query_output(command.env("LC_ALL", "C").arg("-Qoq").arg(path)) {
+      Ok(output) => output,
+      Err(_would_not_start) => return Ok(Ownership::Unknown),
+    };
+    let out = match std::str::from_utf8(&output.stdout) {
+      Ok(out) => out,
+      Err(_invalid_text) => return Ok(Ownership::Unknown),
+    };
+    let said = match std::str::from_utf8(&output.stderr) {
+      Ok(text) => text,
+      Err(fault) => {
+        console_core_logging::warn!(
+          "pacman returned invalid UTF-8 in its ownership diagnostic: {fault}"
+        );
 
-      ""
-    }
-  };
-  let query = match ::core::primitive::bool::then_some(output.status.success(), ()) {
-    Some(()) => Query::Succeeded,
-    None => Query::Failed,
-  };
+        ""
+      }
+    };
+    let query = match ::core::primitive::bool::then_some(output.status.success(), ()) {
+      Some(()) => Query::Succeeded,
+      None => Query::Failed,
+    };
 
-  read_owner(QueryOutput {
-    status: query,
-    stdout: out,
-    stderr: said,
-  })
+    read_owner(QueryOutput {
+      status: query,
+      stdout: out,
+      stderr: said,
+    })
+  }
 }
 
 fn read_owner(output: QueryOutput<'_>) -> Result<Ownership, Never> {

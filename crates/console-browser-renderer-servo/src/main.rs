@@ -119,11 +119,14 @@ fn bounded(size: Size<u32>) -> Result<(u32, u32), Never> {
 
 fn event(socket: BorrowedFd<'_>, event: Event, frame: Option<&OwnedFd>) -> io::Result<()> {
   let Ok(line) = encoded_event(&event);
-  console_browser_renderer::send(socket, &line, frame)
+  console_browser_renderer::LocalRenderer::run(console_browser_renderer::send(
+    socket, &line, frame,
+  ))
 }
 
 fn packet(socket: BorrowedFd<'_>) -> io::Result<String> {
-  let packet = console_browser_renderer::receive(socket)?;
+  let packet =
+    console_browser_renderer::LocalRenderer::run(console_browser_renderer::receive(socket))?;
 
   match packet.frame {
     None => Ok(packet.line),
@@ -159,7 +162,9 @@ fn send_frame(
     .map_err(|_invalid_layout| invalid("invalid Servo frame layout"))?;
   let _validated_pixels = layout.pixels(frame_image.as_raw())
     .map_err(|_wrong_buffer_length| invalid("incomplete Servo frame"))?;
-  let frame = console_browser_renderer::sealed(frame_image.as_raw())?;
+  let frame = console_browser_renderer::LocalRenderer::run(console_browser_renderer::sealed(
+    frame_image.as_raw(),
+  ))?;
   event(socket, Event::Frame(size), Some(&frame))?;
 
   Ok(FramePublication::AwaitingRelease)

@@ -23,6 +23,7 @@ use std::io;
 use std::process::{Command, Stdio};
 
 use console_core_never::Never;
+use console_operating_system_linux::systemd::LocalSystemd;
 use console_operating_system_linux::systemd::{Scopes, scopes};
 
 const STAGE: &str = "a-run-that-leaves-nothing";
@@ -30,13 +31,16 @@ const STAGE: &str = "a-run-that-leaves-nothing";
 #[test]
 #[ignore = "run just test e2e-desktop in a disposable NixOS VM"]
 fn a_nested_desktop_leaves_nothing_of_itself_running() -> Result<(), Box<dyn Error>> {
-  let _ = std::fs::metadata("/etc/console-test-vm").map_err(|fault| {
+  let _ = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata("/etc/console-test-vm"),
+  )
+  .map_err(|fault| {
     io::Error::new(
       fault.kind(),
       "this test requires a VM. Run just test e2e-desktop",
     )
   })?;
-  let Ok(held) = scopes();
+  let Ok(held) = LocalSystemd::run(scopes());
 
   match held {
     Scopes::Available => {}
@@ -47,17 +51,23 @@ fn a_nested_desktop_leaves_nothing_of_itself_running() -> Result<(), Box<dyn Err
     }
   }
 
-  let folder = console_core_temporary_directories::fresh("what-a-run-leaves")?;
+  let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh("what-a-run-leaves"),
+  )?;
   let shot = folder.join("what-a-run-leaves.png");
 
-  let done = Command::new(env!("CARGO_BIN_EXE_console-desktop"))
-    .arg("shot")
-    .arg(&shot)
-    .env("CONSOLE_STAGE", STAGE)
-    .stdout(Stdio::null())
-    .stderr(Stdio::inherit())
-    .status();
-  let captured = std::fs::remove_file(&shot);
+  let done = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    Command::new(env!("CARGO_BIN_EXE_console-desktop"))
+      .arg("shot")
+      .arg(&shot)
+      .env("CONSOLE_STAGE", STAGE)
+      .stdout(Stdio::null())
+      .stderr(Stdio::inherit()),
+  );
+  let captured = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(&shot),
+  );
   console_test_desktop::session::remove_tree(&folder)?;
 
   let status = done?;
@@ -89,7 +99,9 @@ fn still_holding(stage: &str) -> Result<Vec<String>, Never> {
   let mark = stage_path.as_bytes();
   let mut found = Vec::new();
 
-  let entries = match std::fs::read_dir("/proc") {
+  let entries = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory("/proc"),
+  ) {
     Ok(entries) => entries,
     Err(_unlisted) => return Ok(found),
   };
@@ -108,7 +120,9 @@ fn still_holding(stage: &str) -> Result<Vec<String>, Never> {
       ::core::option::Option::None => continue,
     }
 
-    let held = match std::fs::read(at.join("environ")) {
+    let held = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(at.join("environ")),
+    ) {
       Ok(held) => held,
       Err(_ended_or_not_ours) => continue,
     };
@@ -120,7 +134,9 @@ fn still_holding(stage: &str) -> Result<Vec<String>, Never> {
       ::core::option::Option::None => continue,
     }
 
-    let said = match std::fs::read(at.join("comm")) {
+    let said = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(at.join("comm")),
+    ) {
       Ok(said) => match std::str::from_utf8(&said) {
         Ok(text) => text.trim().to_string(),
         Err(_invalid_text) => format!("{said:?}"),

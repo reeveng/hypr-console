@@ -26,6 +26,7 @@
 //! A code is written low bit first like everything else in the stream but is
 //! read from its high bit, so each is kept reversed and written as it is kept.
 
+use alloc::{vec, vec::Vec};
 use core::cmp::Ordering;
 
 use console_core_never::Never;
@@ -122,7 +123,7 @@ impl Codebook {
     let _strings_no_code_begins = crate::unused(&count)?;
     let mut next = [0u32; 16];
     let mut code = 0u32;
-    let shorter = std::iter::once(0u16).chain(count.iter().skip(1).copied());
+    let shorter = core::iter::once(0u16).chain(count.iter().skip(1).copied());
 
     for (slot, counted) in next.iter_mut().skip(1).zip(shorter) {
       code = code.saturating_add(u32::from(counted)).wrapping_shl(1);
@@ -394,7 +395,7 @@ fn limited(depths: &[u32], longest: u8) -> Result<Vec<u8>, Never> {
   for (length, counted) in (0u8..16).zip(count).rev() {
     let Ok(times) = index(counted);
 
-    lengths.extend(std::iter::repeat_n(length, times));
+    lengths.extend(core::iter::repeat_n(length, times));
   }
 
   Ok(lengths)
@@ -439,6 +440,7 @@ enum Change {
 mod tests {
   use super::*;
   use crate::{Bits, Code};
+  use alloc::boxed::Box;
 
   fn strings_used(lengths: &[u8]) -> Result<u64, Never> {
     Ok(
@@ -453,7 +455,7 @@ mod tests {
 
   #[test]
   fn fields_go_in_from_the_low_end_and_come_back_out_the_same_way()
-  -> Result<(), Box<dyn std::error::Error>> {
+  -> Result<(), Box<dyn core::error::Error>> {
     let Ok(mut writer) = BitWriter::new();
     let fields = [
       (1, 1),
@@ -543,7 +545,8 @@ mod tests {
   }
 
   #[test]
-  fn the_largest_symbol_can_be_written_and_read_back() -> Result<(), Box<dyn std::error::Error>> {
+  fn the_largest_symbol_can_be_written_and_read_back() -> Result<(), Box<dyn core::error::Error>>
+  {
     let mut counts = vec![0u32; 65_536];
     let last = counts.last_mut().ok_or(CodeError::Unused)?;
 
@@ -567,8 +570,8 @@ mod tests {
   }
 
   #[test]
-  fn what_a_codebook_writes_the_reading_code_reads_back() -> Result<(), Box<dyn std::error::Error>>
-  {
+  fn what_a_codebook_writes_the_reading_code_reads_back()
+  -> Result<(), Box<dyn core::error::Error>> {
     let message: Vec<u16> = (0u32..2000)
       .map(|at| {
         let [low, ..] = at.wrapping_mul(at).wrapping_shr(3).to_le_bytes();
@@ -615,7 +618,7 @@ mod tests {
 
   #[test]
   fn a_symbol_with_no_code_is_refused_rather_than_written_as_nothing()
-  -> Result<(), Box<dyn std::error::Error>> {
+  -> Result<(), Box<dyn core::error::Error>> {
     let book = Codebook::from_counts(&[3, 0, 5], 15)?;
     let Ok(mut writer) = BitWriter::new();
 

@@ -23,7 +23,7 @@ fn cabac_fixtures_keep_every_decoded_pixel() -> Result<(), Box<dyn Error>> {
     let at = Path::new(env!("CARGO_MANIFEST_DIR"))
       .join("tests/films")
       .join(named);
-    let opened = console_film_decoding::open(&at)?;
+    let opened = console_film_decoding::LocalFilmFiles::run(console_film_decoding::open(&at))?;
     let film = opened.ok_or("fixture was not recognized")?;
     let track = film.pictures(
       console_film_decoding::Seconds(0.0),
@@ -34,7 +34,10 @@ fn cabac_fixtures_keep_every_decoded_pixel() -> Result<(), Box<dyn Error>> {
     let mut frames = 0u32;
 
     'frames: for _frame in 0..120 {
-      let next = pictures.next_picture()?;
+      let next = console_film_decoding::Effect::run(
+        console_film_decoding::Pictures::next_picture(),
+        &mut pictures,
+      )?;
       let decoded = match next {
         Some(picture) => picture,
         None => break 'frames,

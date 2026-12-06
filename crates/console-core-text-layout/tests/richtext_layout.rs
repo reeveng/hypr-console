@@ -2,7 +2,8 @@ use console_core_text_layout::{Attrs, Buffer, FontSystem, Metrics, Shaping};
 
 #[test]
 fn empty_lines_use_span_metrics() -> Result<(), Box<dyn std::error::Error>> {
-  let Ok(mut font_system) = FontSystem::new();
+  let Ok(mut font_system) =
+    console_core_text_layout::LocalFontEnvironment::run(FontSystem::new());
 
   let Ok(metrics) = Metrics::new(32.0, console_core_text_layout::LineHeight(44.0));
   let Ok(mut buffer) = Buffer::new(&mut font_system, metrics);

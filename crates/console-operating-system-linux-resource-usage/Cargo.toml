@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-program-lifetime.workspace = true
 console-operating-system-linux-battery.workspace = true
 console-resource-usage.workspace = true
 console-core-finite-numbers.workspace = true

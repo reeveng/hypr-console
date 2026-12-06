@@ -42,6 +42,7 @@ use std::process::Command;
 use console_core_external_programs::Program;
 use console_core_geometry::Size;
 use console_core_internal_programs::InternalProgram;
+use console_core_internal_programs::LocalInternalPrograms;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
@@ -92,7 +93,7 @@ pub enum Power {
 
 impl Volume {
   pub fn command(self) -> Result<Command, Never> {
-    let Ok(mut command) = InternalProgram::Volume.command();
+    let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Volume.command());
     let Ok(word) = self.word();
 
     command.arg(word);
@@ -109,7 +110,7 @@ impl Power {
         command
       }
       Self::Restart | Self::ShutDown => {
-        let Ok(mut command) = InternalProgram::Resume.command();
+        let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Resume.command());
         command.arg("finish");
         command
       }

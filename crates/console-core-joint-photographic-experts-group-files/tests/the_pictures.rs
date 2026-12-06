@@ -47,6 +47,7 @@ struct Difference {
 )]
 struct MeanError(f64);
 
+#[cfg(test)]
 fn difference(picture: &Picture, expected: &[u8]) -> Result<Difference, Box<dyn Error>> {
   let rgb: Vec<u8> = picture
     .bytes
@@ -85,6 +86,7 @@ fn difference(picture: &Picture, expected: &[u8]) -> Result<Difference, Box<dyn 
   })
 }
 
+#[cfg(test)]
 fn close(picture: &Picture, expected: &[u8], within: MeanError) -> Result<(), Box<dyn Error>> {
   let found = difference(picture, expected)?;
 

@@ -37,13 +37,13 @@ use console_panel_user_interface::running::run_output;
 use console_program_contract::{Effect, Event, EventGroup, Executable};
 
 fn waiting() -> Result<Vec<Notification>, Never> {
-  let Ok(held) = serving::load_inbox();
+  let Ok(held) = console_notifications::LocalNotifications::run(serving::load_inbox());
 
   Ok(held.waiting)
 }
 
 fn earlier() -> Result<Vec<Notification>, Never> {
-  let Ok(held) = serving::load_inbox();
+  let Ok(held) = console_notifications::LocalNotifications::run(serving::load_inbox());
 
   Ok(held.earlier)
 }
@@ -87,7 +87,8 @@ fn carry(effect: &Effect<NotificationsEffect>, showing: &dyn Showing) -> Result<
 
       match runs.program {
         Executable::External(program) => {
-          let Ok(_output) = run_output(program, &arguments);
+          let Ok(_output) =
+            console_panel_user_interface::running::background(run_output(program, &arguments));
         }
         Executable::Internal(_) => {
           let Ok(task) = console_panel_user_interface::tasks::Task::of(runs.clone());

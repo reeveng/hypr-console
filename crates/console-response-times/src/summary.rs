@@ -51,9 +51,9 @@ pub struct About {
 }
 
 pub fn at_share(sorted: &[Duration], share: Quantile) -> Result<Duration, Never> {
-  match ::core::primitive::bool::then_some(sorted.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Ok(Duration::ZERO),
-    ::core::option::Option::None => {}
+  match sorted.len() {
+    0 => return Ok(Duration::ZERO),
+    1.. => {}
   }
 
   let Ok(many) = sorted.len().float();

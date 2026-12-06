@@ -501,7 +501,7 @@ const MAX_STYLES: usize = STYLE_CLASSES.len();
 
 use super::shape::Shaper;
 
-include!("../../../generated/generated_autohint_styles.rs");
+include!("../../../../../generated/console-core-font-metrics/generated_autohint_styles.rs");
 
 #[cfg(test)]
 mod tests {

@@ -1,5 +1,6 @@
 use console_compositor::{DispatchResult, theme_borders};
 use console_core_color::Rgba;
+use console_core_color::palette::LocalPalette;
 use console_core_color::palette::{self, ColorRole, Overrides, Theme, ThemeSettings};
 use console_core_external_programs::Program;
 use console_core_never::Never;
@@ -14,7 +15,7 @@ fn update(
   change: impl FnOnce(&mut ThemeSettings) -> Result<(), Never>,
 ) -> core::result::Result<(), console_core_never::Never> {
   {
-    let Ok(previous) = ThemeSettings::current();
+    let Ok(previous) = LocalPalette::run(ThemeSettings::current());
     let mut settings = previous.clone();
     let Ok(()) = change(&mut settings);
 
@@ -25,21 +26,22 @@ fn update(
       ::core::option::Option::None => {}
     }
 
-    match settings.save() {
+    match LocalPalette::run(settings.save()) {
       Ok(()) => {
         let Ok(()) = apply_window_borders(note);
         showing.refresh();
         showing.run(restart.clone());
       }
       Err(fault) => {
-        let Ok(()) = console_notifications::saying::report(
-          console_notifications::Application("Settings"),
-          "color-theme",
-          console_notifications::saying::Content {
-            summary: "Couldn't change the theme",
-            body: &fault.to_string(),
-          },
-        );
+        let Ok(()) =
+          console_notifications::LocalNotifications::run(console_notifications::saying::report(
+            console_notifications::Application("Settings"),
+            "color-theme",
+            console_notifications::saying::Content {
+              summary: "Couldn't change the theme",
+              body: &fault.to_string(),
+            },
+          ));
       }
     }
   };
@@ -52,11 +54,11 @@ fn apply_window_borders(note: &str) -> Result<(), Never> {
     Ok(borders) => borders,
     Err(fault) => {
       console_core_logging::warn!("settings-panel: reading theme borders: {fault}");
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Settings"),
         "Theme saved",
         Some("Could not load the window border colors."),
-      );
+      ));
       return Ok(());
     }
   };
@@ -64,16 +66,19 @@ fn apply_window_borders(note: &str) -> Result<(), Never> {
 
   match result {
     DispatchResult::Success => {
-      let Ok(()) =
-        console_notifications::notify(console_notifications::Application("Settings"), note, None);
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
+        console_notifications::Application("Settings"),
+        note,
+        None,
+      ));
     }
     DispatchResult::Failure(fault) => {
       console_core_logging::warn!("settings-panel: applying theme borders: {fault}");
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Settings"),
         "Theme saved",
         Some("Window borders will update when Console reloads."),
-      );
+      ));
     }
   }
 
@@ -147,11 +152,12 @@ fn color_row(
             explicit_value
           }
           Err(_invalid_color) => {
-            let Ok(()) = console_notifications::notify(
-              console_notifications::Application("Settings"),
-              "Enter six hex digits or leave blank to reset",
-              None,
-            );
+            let Ok(()) =
+              console_notifications::LocalNotifications::run(console_notifications::notify(
+                console_notifications::Application("Settings"),
+                "Enter six hex digits or leave blank to reset",
+                None,
+              ));
           }
         }
       });
@@ -170,7 +176,7 @@ fn color_row(
 }
 
 pub fn rows() -> Result<Vec<Row>, Never> {
-  let Ok(current) = ThemeSettings::current();
+  let Ok(current) = LocalPalette::run(ThemeSettings::current());
   let Ok(restart) = Command::external(
     Program::Systemctl,
     &[
@@ -203,7 +209,7 @@ pub fn rows() -> Result<Vec<Row>, Never> {
 
   let base_restart = restart_2.clone();
   let Ok(edit) = Handler::and_stay(move |showing| {
-    let Ok(current_2) = ThemeSettings::current();
+    let Ok(current_2) = LocalPalette::run(ThemeSettings::current());
     let Ok(custom) = current_2.base.custom_color();
     let color = match custom {
       ::core::option::Option::Some(present) => present,
@@ -218,11 +224,12 @@ pub fn rows() -> Result<Vec<Row>, Never> {
             explicit_value
           }
           Err(_invalid_base) => {
-            let Ok(()) = console_notifications::notify(
-              console_notifications::Application("Settings"),
-              "Enter a six-digit hex color, e.g. #6AABCF",
-              None,
-            );
+            let Ok(()) =
+              console_notifications::LocalNotifications::run(console_notifications::notify(
+                console_notifications::Application("Settings"),
+                "Enter a six-digit hex color, e.g. #6AABCF",
+                None,
+              ));
           }
         }
       });
@@ -237,7 +244,7 @@ pub fn rows() -> Result<Vec<Row>, Never> {
 
   let Ok(heading_2) = Row::naming("Individual colors", Aside(""));
   rows.push(heading_2);
-  let colors = match palette::spent_with(&current) {
+  let colors = match LocalPalette::run(palette::spent_with(&current)) {
     Ok(colors) => colors,
     Err(fault) => {
       console_core_logging::warn!("settings-panel: loading theme colors: {fault}");

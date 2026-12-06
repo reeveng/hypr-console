@@ -38,9 +38,9 @@ enum AsciiByteMatch {
 
 impl From<bool> for AsciiByteMatch {
   fn from(equal: bool) -> Self {
-    match bool::then_some(equal, ()) {
-      Some(()) => Self::Equal,
-      None => Self::Different,
+    match equal {
+      true => Self::Equal,
+      false => Self::Different,
     }
   }
 }

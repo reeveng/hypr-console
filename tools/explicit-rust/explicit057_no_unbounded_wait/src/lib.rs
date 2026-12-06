@@ -32,6 +32,7 @@
 extern crate rustc_hir;
 
 use clippy_utils::diagnostics::span_lint_and_help;
+use rustc_hir::def::{DefKind, Res};
 use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass, LintContext};
 
@@ -68,7 +69,14 @@ fn waits_without_end(path: &str) -> Option<&'static str> {
         "wait" if under(&["std", "sync", "Condvar"]) => Some(
             "`Condvar::wait` waits for a notify that a machine gone wrong may never send",
         ),
-        "read" | "read_exact" | "read_to_end" | "read_to_string" if under(&["std", "io"]) => Some(
+        "wait" if under(&["std", "process", "Child"]) => Some(
+            "`Child::wait` waits for process exit without a deadline",
+        ),
+        "status" if under(&["std", "process", "Command"]) => Some(
+            "`Command::status` waits for process exit without a deadline",
+        ),
+        "read" | "read_exact" | "read_to_end" | "read_to_string" | "read_line"
+        | "read_until" | "skip_until" if under(&["std", "io"]) => Some(
             "a blocking read waits for a device that may have stopped answering",
         ),
         _ => None,
@@ -81,12 +89,23 @@ impl<'tcx> LateLintPass<'tcx> for Explicit057NoUnboundedWait {
             return;
         }
 
-        let ExprKind::MethodCall(..) = expr.kind else {
-            return;
-        };
-
-        let Some(id) = cx.typeck_results().type_dependent_def_id(expr.hir_id) else {
-            return;
+        let id = match expr.kind {
+            ExprKind::MethodCall(..) => {
+                let Some(id) = cx.typeck_results().type_dependent_def_id(expr.hir_id) else {
+                    return;
+                };
+                id
+            }
+            ExprKind::Call(callee, _) => {
+                let ExprKind::Path(ref qpath) = callee.kind else {
+                    return;
+                };
+                let Res::Def(DefKind::AssocFn, id) = cx.qpath_res(qpath, callee.hir_id) else {
+                    return;
+                };
+                id
+            }
+            _ => return,
         };
 
         let Some(harm) = waits_without_end(cx.tcx.def_path_str(id).as_str()) else {

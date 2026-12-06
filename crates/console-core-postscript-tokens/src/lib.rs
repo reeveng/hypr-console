@@ -27,6 +27,11 @@
 //! an integer past `i32` is a fault rather than a real, and an octal escape
 //! past a byte says nothing.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
 mod array;
 mod bytes;
 pub mod decoding;
@@ -42,7 +47,7 @@ pub use crate::object::Object;
 pub use crate::string::String;
 
 use console_core_never::Never;
-use std::fmt;
+use core::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScanError {
@@ -63,7 +68,7 @@ impl fmt::Display for ScanError {
   }
 }
 
-impl std::error::Error for ScanError {}
+impl core::error::Error for ScanError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Remaining {

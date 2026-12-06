@@ -21,12 +21,12 @@ console-core-internal-programs.workspace = true
 console-core-iteration.workspace = true
 console-core-media-access-control-addresses.workspace = true
 console-core-never.workspace = true
+console-core-randomness.workspace = true
 console-core-state-machine.workspace = true
 console-core-words.workspace = true
 console-notifications.workspace = true
 console-program-contract.workspace = true
 console-waiting.workspace = true
-rustix.workspace = true
 
 [lints]
 workspace = true

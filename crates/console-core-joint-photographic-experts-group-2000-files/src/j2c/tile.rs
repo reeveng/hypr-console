@@ -373,13 +373,13 @@ fn parse_tile_part<'a>(
       }
       markers::EOC => break,
       markers::PPT => {
-        match ::core::primitive::bool::then_some(!main_header.ppm_packets.is_empty(), ()) {
-          ::core::option::Option::Some(()) => {
+        match main_header.ppm_packets.len() {
+          1.. => {
             return Err(<crate::error::DecodeError as ::core::convert::From<
               crate::error::TileError,
             >>::from(TileError::PpmPptConflict));
           }
-          ::core::option::Option::None => {}
+          0 => {}
         }
 
         reader.read_marker()?;
@@ -540,7 +540,7 @@ impl<'a> ComponentTile<'a> {
         .parameters
         .num_resolution_levels)
         .map(|r| {
-          let Ok(resolution_tile) = ResolutionTile::new(*self, r);
+          let Ok(resolution_tile) = ResolutionTile::from_level(*self, r);
 
           resolution_tile
         }),
@@ -562,16 +562,19 @@ impl<'a> ResolutionTile<'a> {
   pub(crate) fn new(
     component_tile: ComponentTile<'a>,
     resolution: u8,
-  ) -> core::result::Result<Self, console_core_never::Never> {
-    assert!(
-      component_tile
-        .component_info
-        .coding_style
-        .parameters
-        .num_resolution_levels
-        > resolution
-    );
+  ) -> core::result::Result<Option<Self>, console_core_never::Never> {
+    let Ok(levels) = component_tile.component_info.num_resolution_levels();
 
+    match (resolution < levels).then_some(()) {
+      Some(()) => Self::from_level(component_tile, resolution).map(Some),
+      None => Ok(None),
+    }
+  }
+
+  fn from_level(
+    component_tile: ComponentTile<'a>,
+    resolution: u8,
+  ) -> core::result::Result<Self, console_core_never::Never> {
     let rect = {
       let n_l = component_tile
         .component_info
@@ -635,15 +638,15 @@ impl<'a> ResolutionTile<'a> {
     };
 
     let decomposition_level = {
-      match ::core::primitive::bool::then_some(resolution == 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match resolution {
+        0 => {
           component_tile
             .component_info
             .coding_style
             .parameters
             .num_decomposition_levels
         }
-        ::core::option::Option::None => u8::wrapping_sub(
+        _ => u8::wrapping_sub(
           component_tile
             .component_info
             .coding_style
@@ -665,13 +668,10 @@ impl<'a> ResolutionTile<'a> {
   pub(crate) fn sub_band_rect(
     &self,
     sub_band_type: SubBandType,
-  ) -> core::result::Result<IntRect, console_core_never::Never> {
-    match ::core::primitive::bool::then_some(self.resolution == 0, ()) {
-      ::core::option::Option::Some(()) => {
-        assert_eq!(sub_band_type, SubBandType::LowLow);
-      }
-      ::core::option::Option::None => {}
-    }
+  ) -> core::result::Result<IntRect, TileError> {
+    (self.resolution != 0 || sub_band_type == SubBandType::LowLow)
+      .then_some(())
+      .ok_or(TileError::Invalid)?;
 
     let (xo_b, yo_b) = match sub_band_type {
       SubBandType::LowLow => (0, 0),

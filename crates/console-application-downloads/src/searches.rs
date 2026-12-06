@@ -1,9 +1,9 @@
 //! The subprocesses and accepted results owned by one open Downloads card.
 
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
-use std::thread::{self, JoinHandle};
 
 use console_actor::Actor;
+use console_concurrency::{Failed, HostWorkers, Worker};
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_state_machine::Machine;
@@ -28,7 +28,7 @@ pub(crate) struct Searches(SyncSender<Request>);
 
 pub(crate) struct SearchOwner {
   sending: SyncSender<Request>,
-  worker: Option<JoinHandle<()>>,
+  worker: Option<Worker>,
 }
 
 struct Start {
@@ -53,33 +53,39 @@ struct Workers {
 struct Task {
   key: Key,
   identity: ProcessIdentity,
-  worker: JoinHandle<()>,
+  worker: Worker,
   received: Receiver<Result<Looked, SearchFailure>>,
 }
 
 impl Task {
   fn cancel(&self) -> Result<(), Never> {
-    let Ok(_reached) = self.identity.interrupt(Insistence::Insist);
+    let Ok(_reached) = console_operating_system_linux::program_lifetime::LocalSignals::run(
+      self.identity.interrupt(Insistence::Insist),
+    );
 
     Ok(())
   }
 }
 
 impl Searches {
-  pub(crate) fn open() -> Result<(Self, SearchOwner), Never> {
-    let (sending, requests) = sync_channel(16);
-    let wake = sending.clone();
-    let worker = thread::spawn(move || {
-      let Ok(()) = boot(requests, &wake);
-    });
+  #[must_use]
+  pub(crate) fn open<Dependency: console_concurrency::Workers<StartError = std::io::Error>>()
+  -> impl console_concurrency::Effect<(Self, SearchOwner), std::io::Error, Dependency> {
+    |executor: &mut Dependency| {
+      let (sending, requests) = sync_channel(16);
+      let wake = sending.clone();
+      let worker = executor.start("downloads search supervisor".to_owned(), move || {
+        let Ok(()) = boot(requests, &wake);
+      })?;
 
-    Ok((
-      Searches(sending.clone()),
-      SearchOwner {
-        sending,
-        worker: Some(worker),
-      },
-    ))
+      Ok((
+        Searches(sending.clone()),
+        SearchOwner {
+          sending,
+          worker: Some(worker),
+        },
+      ))
+    }
   }
 
   pub(crate) fn start(
@@ -272,19 +278,21 @@ impl Workers {
     let Ok(identity) = child.identity();
     let (completed, received) = sync_channel(1);
     let wake_2 = wake.clone();
-    let worker = thread::Builder::new().spawn(move || {
-      let _scratch = scratch;
-      let completion = commands::finished(child, None);
-      let result = reviewed(completion, &word);
+    let worker = HostWorkers::run(move |executor: &mut HostWorkers| {
+      console_concurrency::Workers::start(executor, "downloads finder".to_owned(), move || {
+        let _scratch = scratch;
+        let completion = commands::finished(child, None);
+        let result = reviewed(completion, &word);
 
-      match completed.send(result) {
-        Ok(()) => {
-          let Ok(()) = ready(&wake_2);
+        match completed.send(result) {
+          Ok(()) => {
+            let Ok(()) = ready(&wake_2);
+          }
+          Err(_closed) => {
+            console_core_logging::trace!("downloads: closed before the search finished")
+          }
         }
-        Err(_closed) => {
-          console_core_logging::trace!("downloads: closed before the search finished")
-        }
-      }
+      })
     })?;
 
     self.jobs.push(Task {
@@ -353,17 +361,10 @@ fn ready(wake: &SyncSender<Request>) -> Result<(), Never> {
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "the card joins its supervisor after Close. The supervisor joins only completed work or finder process groups it has cancelled, and workers publish once into their own one-result channels"
-  )
-)]
-fn joined(worker: JoinHandle<()>) -> Result<(), Never> {
-  match worker.join() {
+fn joined(worker: Worker) -> Result<(), Never> {
+  match console_concurrency::Workers::join(&HostWorkers, worker) {
     Ok(()) => {}
-    Err(_panicked) => {
+    Err(Failed) => {
       console_core_logging::error!("downloads: a search worker stopped unexpectedly")
     }
   }
@@ -380,8 +381,10 @@ fn start_finder(kind: Kind, word: &str) -> std::io::Result<(Forked, Scratch)> {
   let Ok(flag) = kind.flag();
   let Ok(command) = Command::internal(FIND, &[flag, store::REPORT.spelling, at, "--", word]);
   let Ok(mut platform) = Linux::new(Timing::Background);
-  let invocation = console_program_runtime::commands::resolve(&mut platform, &command)?;
-  let child = platform.fork(&invocation, Streams::COLLECT)?;
+  let resolve = console_program_runtime::commands::resolve(&command);
+  let invocation = console_program_runtime::Effect::run(resolve, &mut platform)?;
+  let fork = commands::fork(&invocation, Streams::COLLECT);
+  let child = console_program_runtime::Effect::run(fork, &mut platform)?;
 
   Ok((child, scratch))
 }
@@ -404,11 +407,11 @@ fn reviewed(
     ExitStatus::Failure(_) | ExitStatus::Interrupt => {
       let detail = completed.error_output.trim();
 
-      match ::core::primitive::bool::then_some(detail.is_empty(), ()) {
-        ::core::option::Option::Some(()) => {
+      match detail.len() {
+        0 => {
           Err(SearchFailure::Process("the finder stopped".to_string()))
         }
-        ::core::option::Option::None => Err(SearchFailure::Process(detail.to_string())),
+        1.. => Err(SearchFailure::Process(detail.to_string())),
       }
     }
   }
@@ -489,17 +492,21 @@ mod tests {
   fn waiting(key: Key) -> std::io::Result<(Task, Receiver<ExitStatus>)> {
     let Ok(mut command) = Program::Sleep.command();
     command.arg("5");
-    let child = forked(&mut command)?;
+    let child = console_operating_system_linux::Effect::run(forked(), &mut command)?;
     let Ok(identity) = child.identity();
     let (send, receive) = sync_channel(1);
     let (_unused, received) = sync_channel(1);
-    let worker = thread::spawn(move || match commands::finished(child, None) {
-      Ok(done) => match send.send(done.status) {
-        Ok(()) => {}
-        Err(_ended) => eprintln!("the fixture ended before its job reported"),
+    let worker = console_concurrency::Workers::start(
+      &HostWorkers,
+      "downloads cancellation fixture".to_owned(),
+      move || match commands::finished(child, None) {
+        Ok(done) => match send.send(done.status) {
+          Ok(()) => {}
+          Err(_ended) => eprintln!("the fixture ended before its job reported"),
+        },
+        Err(fault) => eprintln!("the cancellation fixture failed: {fault}"),
       },
-      Err(fault) => eprintln!("the cancellation fixture failed: {fault}"),
-    });
+    )?;
 
     Ok((
       Task {
@@ -515,7 +522,7 @@ mod tests {
   #[test]
   fn cancellation_is_exact_and_closing_reaps_the_other_searches()
   -> Result<(), Box<dyn std::error::Error>> {
-    let booted = console_actor::boot::<Downloads>(())?;
+    let booted = console_actor::HostWorkers::run(console_actor::boot::<Downloads, _>(()))?;
     let first_key = Key {
       tab: 0,
       id: SearchId(1),
@@ -583,7 +590,7 @@ mod tests {
 
   #[test]
   fn only_the_pending_search_id_can_publish_a_result() -> Result<(), Box<dyn std::error::Error>> {
-    let booted = console_actor::boot::<Downloads>(())?;
+    let booted = console_actor::HostWorkers::run(console_actor::boot::<Downloads, _>(()))?;
     let key = Key {
       tab: 0,
       id: SearchId(2),

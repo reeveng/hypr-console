@@ -8,12 +8,13 @@ use std::time::{Duration, Instant};
 
 use console_core_never::Never;
 
-use crate::{Cause, Defect, Exit};
+use super::{LocalThreads, ThreadService, spawn};
+use crate::{Cause, Defect, Effect, Exit};
 
-#[doc = "A worker with a cooperative stop signal and an owned join handle."]
-pub struct Fiber<S, A, E: fmt::Display> {
-  stop: Option<S>,
-  worker: Option<JoinHandle<Exit<A, E>>>,
+#[doc = "Value worker with a cooperative stop signal and an owned join handle."]
+pub struct Fiber<Stop, Value, Failure: fmt::Display> {
+  stop: Option<Stop>,
+  worker: Option<JoinHandle<Exit<Value, Failure>>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -22,28 +23,42 @@ pub enum ScopeStatus {
   Finished,
 }
 
-impl<S, A: Send + 'static, E: fmt::Display + Send + 'static> Fiber<S, A, E> {
+impl From<bool> for ScopeStatus {
+    fn from(finished: bool) -> Self {
+        match finished {
+            true => Self::Finished,
+            false => Self::Running,
+        }
+    }
+}
+
+impl<Stop, Value: Send + 'static, Failure: fmt::Display + Send + 'static>
+  Fiber<Stop, Value, Failure>
+{
   #[doc = "Start a worker whose sole owner is the returned fiber."]
   #[doc = ""]
   #[doc = "Dropping the stop signal must be a nonblocking operation.'\""]
-  pub fn start(stop: S, run: impl FnOnce() -> Exit<A, E> + Send + 'static) -> io::Result<Self> {
-    let worker = thread::Builder::new().spawn(run)?;
+  #[must_use]
+  pub fn start<Dependency: ThreadService>(
+    stop: Stop,
+    run: impl FnOnce() -> Exit<Value, Failure> + Send + 'static,
+  ) -> impl Effect<Self, io::Error, Dependency> {
+    move |threads: &mut Dependency| {
+      let worker = spawn(thread::Builder::new(), run).run(threads)?;
 
-    Ok(Self {
-      stop: Some(stop),
-      worker: Some(worker),
-    })
+      Ok(Self {
+        stop: Some(stop),
+        worker: Some(worker),
+      })
+    }
   }
 }
 
-impl<S, A, E: fmt::Display> Fiber<S, A, E> {
+impl<Stop, Value, Failure: fmt::Display> Fiber<Stop, Value, Failure> {
   pub fn status(&self) -> Result<ScopeStatus, Never> {
     let finished = self.worker.as_ref().is_none_or(JoinHandle::is_finished);
 
-    Ok(match finished.then_some(()) {
-      Some(()) => ScopeStatus::Finished,
-      None => ScopeStatus::Running,
-    })
+    Ok(ScopeStatus::from(finished))
   }
 
   #[doc = "Deliver the stop signal, leaving the worker's exit available to join."]
@@ -62,7 +77,7 @@ impl<S, A, E: fmt::Display> Fiber<S, A, E> {
       reason = "Exit includes the joined worker's outcome"
     )
   )]
-  pub fn join(mut self) -> Exit<A, E> {
+  pub fn join(mut self) -> Exit<Value, Failure> {
     let Ok(_shutdown) = Shutdown::start(DEFAULT_SHUTDOWN);
 
     self.join_exit()
@@ -73,7 +88,7 @@ impl<S, A, E: fmt::Display> Fiber<S, A, E> {
     dylint_lib = "explicit002_infallible_result",
     expect(explicit002_infallible_result, reason = "the worker has a typed Exit")
   )]
-  fn join_exit(&mut self) -> Exit<A, E> {
+  fn join_exit(&mut self) -> Exit<Value, Failure> {
     let Ok(ended) = self.join_worker();
 
     match ended {
@@ -90,14 +105,14 @@ impl<S, A, E: fmt::Display> Fiber<S, A, E> {
       reason = "Exit includes the interrupted worker's outcome"
     )
   )]
-  pub fn interrupt(mut self) -> Exit<A, E> {
+  pub fn interrupt(mut self) -> Exit<Value, Failure> {
     let Ok(_shutdown) = Shutdown::start(DEFAULT_SHUTDOWN);
     let Ok(()) = self.request_interrupt();
 
     self.join_exit()
   }
 
-  fn join_worker(&mut self) -> Result<Option<Exit<A, E>>, Never> {
+  fn join_worker(&mut self) -> Result<Option<Exit<Value, Failure>>, Never> {
     let worker = match self.worker.take() {
       Some(worker) => worker,
       None => return Ok(None),
@@ -118,7 +133,7 @@ impl<S, A, E: fmt::Display> Fiber<S, A, E> {
   }
 }
 
-impl<S, A, E: fmt::Display> Drop for Fiber<S, A, E> {
+impl<Stop, Value, Failure: fmt::Display> Drop for Fiber<Stop, Value, Failure> {
   fn drop(&mut self) {
     let shutdown = self.worker.as_ref().map(|_| {
       let Ok(watchdog) = Shutdown::start(DEFAULT_SHUTDOWN);
@@ -133,6 +148,18 @@ impl<S, A, E: fmt::Display> Drop for Fiber<S, A, E> {
 }
 
 const DEFAULT_SHUTDOWN: Duration = Duration::from_secs(3);
+
+#[doc = "Join a scoped worker after its owner has signaled it to stop."]
+pub fn join_scoped<Value>(worker: thread::ScopedJoinHandle<'_, Value>) -> Result<Value, Defect> {
+    let Ok(_shutdown) = Shutdown::start(DEFAULT_SHUTDOWN);
+
+    #[cfg_attr(
+        dylint_lib = "explicit057_no_unbounded_wait",
+        expect(explicit057_no_unbounded_wait, reason = "the shutdown watchdog bounds the join and thread-local teardown")
+    )]
+    let joined = worker.join();
+    joined.map_err(Defect::Panic)
+}
 
 #[doc = "Leave the join in the owning thread so the watchdog can also bound native"]
 #[doc = "thread teardown, including thread-local destructors."]
@@ -152,9 +179,9 @@ impl Shutdown {
   fn start(budget: Duration) -> Result<Self, Never> {
     let started = Instant::now();
     let (cancel, waiting) = sync_channel(1);
-    let spawned = thread::Builder::new()
-      .name(String::from("effect-shutdown"))
-      .spawn(move || {
+    let spawned = LocalThreads::run(spawn(
+      thread::Builder::new().name(String::from("effect-shutdown")),
+      move || {
         let remaining = budget.saturating_sub(started.elapsed());
 
         match waiting.recv_timeout(remaining) {
@@ -162,7 +189,8 @@ impl Shutdown {
           Err(RecvTimeoutError::Disconnected) => return,
           Err(RecvTimeoutError::Timeout) => abort_shutdown(),
         }
-      });
+      },
+    ));
 
     match spawned {
       Ok(watchdog) => {
@@ -185,16 +213,16 @@ fn abort_shutdown() -> ! {
   std::process::abort()
 }
 
-#[doc = "A group of workers with a single shutdown budget."]
+#[doc = "Value group of workers with a single shutdown budget."]
 #[doc = ""]
-#[doc = "The scope signals every child before waiting. A worker still running at the"]
+#[doc = "The scope signals every child before waiting. Value worker still running at the"]
 #[doc = "deadline aborts the process so a service supervisor can restart it."]
-pub struct Scope<S, A, E: fmt::Display, Name = ()> {
-  children: Vec<(Name, Fiber<S, A, E>)>,
+pub struct Scope<Stop, Value, Failure: fmt::Display, Name = ()> {
+  children: Vec<(Name, Fiber<Stop, Value, Failure>)>,
   shutdown: Duration,
 }
 
-impl<S, A, E: fmt::Display, Name> Default for Scope<S, A, E, Name> {
+impl<Stop, Value, Failure: fmt::Display, Name> Default for Scope<Stop, Value, Failure, Name> {
   fn default() -> Self {
     let Ok(scope) = Self::with_shutdown_budget(DEFAULT_SHUTDOWN);
 
@@ -202,24 +230,29 @@ impl<S, A, E: fmt::Display, Name> Default for Scope<S, A, E, Name> {
   }
 }
 
-impl<S, A: Send + 'static, E: fmt::Display + Send + 'static, Name> Scope<S, A, E, Name> {
+impl<Stop, Value: Send + 'static, Failure: fmt::Display + Send + 'static, Name>
+  Scope<Stop, Value, Failure, Name>
+{
   #[doc = "Start a worker and register its lifetime with this scope."]
   #[doc = ""]
   #[doc = "Dropping the stop signal must be a nonblocking operation."]
-  pub fn fork_scoped(
+  #[must_use]
+  pub fn fork_scoped<Dependency: ThreadService>(
     &mut self,
     name: Name,
-    stop: S,
-    run: impl FnOnce() -> Exit<A, E> + Send + 'static,
-  ) -> io::Result<()> {
-    let worker = Fiber::start(stop, run)?;
-    self.children.push((name, worker));
+    stop: Stop,
+    run: impl FnOnce() -> Exit<Value, Failure> + Send + 'static,
+  ) -> impl Effect<(), io::Error, Dependency> {
+    move |threads: &mut Dependency| {
+      let worker = Fiber::start(stop, run).run(threads)?;
+      self.children.push((name, worker));
 
-    Ok(())
+      Ok(())
+    }
   }
 }
 
-impl<S, A, E: fmt::Display, Name> Scope<S, A, E, Name> {
+impl<Stop, Value, Failure: fmt::Display, Name> Scope<Stop, Value, Failure, Name> {
   pub fn with_shutdown_budget(shutdown: Duration) -> Result<Self, Never> {
     Ok(Self {
       children: Vec::new(),
@@ -228,11 +261,11 @@ impl<S, A, E: fmt::Display, Name> Scope<S, A, E, Name> {
   }
 
   #[doc = "Return each child's exit in registration order, including cleanup failures."]
-  pub fn close(mut self) -> Result<Vec<(Name, Exit<A, E>)>, Never> {
+  pub fn close(mut self) -> Result<Vec<(Name, Exit<Value, Failure>)>, Never> {
     self.shutdown()
   }
 
-  fn shutdown(&mut self) -> Result<Vec<(Name, Exit<A, E>)>, Never> {
+  fn shutdown(&mut self) -> Result<Vec<(Name, Exit<Value, Failure>)>, Never> {
     let _shutdown = (!self.children.is_empty()).then(|| {
       let Ok(watchdog) = Shutdown::start(self.shutdown);
 
@@ -253,7 +286,7 @@ impl<S, A, E: fmt::Display, Name> Scope<S, A, E, Name> {
   }
 }
 
-impl<S, A, E: fmt::Display, Name> Drop for Scope<S, A, E, Name> {
+impl<Stop, Value, Failure: fmt::Display, Name> Drop for Scope<Stop, Value, Failure, Name> {
   fn drop(&mut self) {
     let Ok(exits) = self.shutdown();
 
@@ -263,7 +296,9 @@ impl<S, A, E: fmt::Display, Name> Drop for Scope<S, A, E, Name> {
   }
 }
 
-fn report<A, E: fmt::Display>(ended: Option<Exit<A, E>>) -> Result<(), Never> {
+fn report<Value, Failure: fmt::Display>(
+  ended: Option<Exit<Value, Failure>>,
+) -> Result<(), Never> {
   match ended {
     Some(Exit::Failure(Cause::Interrupt) | Exit::Success(_)) | None => {}
     Some(Exit::Failure(cause)) => console_core_logging::warn!("scoped worker ended: {cause}"),
@@ -289,7 +324,7 @@ mod tests {
 
   #[test]
   fn closing_keeps_the_exit_of_a_worker_that_finishes() -> io::Result<()> {
-    let scope = Fiber::start((), || Exit::<_, Never>::Success(9))?;
+    let scope = LocalThreads::run(Fiber::start((), || Exit::<_, Never>::Success(9)))?;
 
     assert!(matches!(scope.interrupt(), Exit::Success(9)));
 
@@ -306,7 +341,7 @@ mod tests {
     let (stop_second, second_stopped) = sync_channel::<()>(1);
     let (finished, second_finished) = sync_channel(1);
     let mut scope = Scope::default();
-    scope.fork_scoped("first", stop_first, move || {
+    LocalThreads::run(scope.fork_scoped("first", stop_first, move || {
       assert_eq!(
         first_stopped.recv_timeout(budget),
         Err(RecvTimeoutError::Disconnected)
@@ -318,8 +353,8 @@ mod tests {
       );
 
       resource.scoped(&mut (), |_, _| Exit::Failure(Cause::Interrupt))
-    })?;
-    scope.fork_scoped("second", stop_second, move || {
+    }))?;
+    LocalThreads::run(scope.fork_scoped("second", stop_second, move || {
       assert_eq!(
         second_stopped.recv_timeout(budget),
         Err(RecvTimeoutError::Disconnected)
@@ -327,7 +362,7 @@ mod tests {
       assert_eq!(finished.try_send(()), Ok(()));
 
       Exit::Success(2_u32)
-    })?;
+    }))?;
     let Ok(exits) = scope.close();
 
     assert!(matches!(
@@ -342,9 +377,9 @@ mod tests {
 
   #[test]
   fn an_unwound_worker_reports_its_defect() -> io::Result<()> {
-    let scope = Fiber::start((), || -> Exit<(), Never> {
+    let scope = LocalThreads::run(Fiber::start((), || -> Exit<(), Never> {
       resume_unwind(Box::new("worker failed"))
-    })?;
+    }))?;
     let exit = scope.interrupt();
     assert!(matches!(
       exit,

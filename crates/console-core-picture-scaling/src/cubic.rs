@@ -133,9 +133,9 @@ enum CoefficientChange {
 
 impl From<bool> for CoefficientChange {
   fn from(increase: bool) -> Self {
-    match bool::then_some(increase, ()) {
-      Some(()) => Self::Raise,
-      None => Self::Lower,
+    match increase {
+      true => Self::Raise,
+      false => Self::Lower,
     }
   }
 }
@@ -200,9 +200,9 @@ enum Alpha {
 
 impl From<bool> for Alpha {
   fn from(varying: bool) -> Self {
-    match bool::then_some(varying, ()) {
-      Some(()) => Self::Associated,
-      None => Self::Straight,
+    match varying {
+      true => Self::Associated,
+      false => Self::Straight,
     }
   }
 }
@@ -243,9 +243,9 @@ enum ResizePlan {
 
 impl From<bool> for ResizePlan {
   fn from(unchanged: bool) -> Self {
-    match bool::then_some(unchanged, ()) {
-      Some(()) => Self::Unchanged,
-      None => Self::Resample,
+    match unchanged {
+      true => Self::Unchanged,
+      false => Self::Resample,
     }
   }
 }

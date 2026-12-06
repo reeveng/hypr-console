@@ -1,10 +1,13 @@
 //! Read the gain applied by the playback graph before the listener's volume.
-//! The output graph installs its peak smoother under a separate filename so
-//! PipeWire Pulse can refresh its own copy of the gain meter independently.
+//! The playback graphs install their processors under a separate filename
+//! so PipeWire Pulse can refresh its gain meter independently.
 
+use console_core_atomic_writes::Effect;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{LocalFiles, Reader, Writer};
+use console_core_places::LocalPlaces;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -19,23 +22,83 @@ const PAGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/console-playback-g
 const INTERVAL: Duration = Duration::from_millis(250);
 const EXPIRES: Duration = Duration::from_millis(750);
 
-fn directory() -> io::Result<PathBuf> {
-  let Ok(configured) = console_core_places::runtime();
+pub trait GainServices {
+  type Files: FileSystem + Reader + Writer;
+  type WaitingClock: Clock;
+
+  fn files(&mut self) -> &mut Self::Files;
+
+  fn runtime(&mut self) -> Result<Option<PathBuf>, Never>;
+
+  fn waiting_clock(&mut self) -> Result<Self::WaitingClock, Never>;
+}
+
+pub struct LocalGain(LocalFiles);
+
+impl LocalGain {
+  pub fn run<Value, Error>(
+    effect: impl console_core_atomic_writes::Effect<Value, Error, Self>,
+  ) -> Result<Value, Error> {
+    effect.run(&mut Self(LocalFiles))
+  }
+}
+
+impl GainServices for LocalGain {
+  type Files = LocalFiles;
+  type WaitingClock = LiveClock;
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.0
+  }
+
+  fn runtime(&mut self) -> Result<Option<PathBuf>, Never> {
+    LocalPlaces::run(console_core_places::runtime())
+  }
+
+  fn waiting_clock(&mut self) -> Result<LiveClock, Never> {
+    LiveClock::started()
+  }
+}
+
+fn directory(services: &mut impl GainServices) -> io::Result<PathBuf> {
+  let Ok(configured) = services.runtime();
   let runtime = configured.ok_or_else(|| io::Error::from(ErrorKind::NotFound))?;
 
   Ok(runtime.join(DIRECTORY))
 }
 
-pub fn prepare() -> io::Result<()> {
-  let directory = directory()?;
-  let plugin = directory.join(PLUGIN);
-  console_core_atomic_writes::whole_with_folders(&plugin, PAGE).map_err(io::Error::other)
+#[must_use]
+pub fn prepare<Dependency: GainServices>()
+-> impl console_core_atomic_writes::Effect<(), io::Error, Dependency> {
+  install(Plugin::Gain)
 }
 
-pub fn prepare_peak_smoothing() -> io::Result<()> {
-  let directory = directory()?;
-  let plugin = directory.join("console-peak-gain.so");
-  console_core_atomic_writes::whole_with_folders(&plugin, PAGE).map_err(io::Error::other)
+#[must_use]
+pub fn prepare_playback_processors<Dependency: GainServices>()
+-> impl console_core_atomic_writes::Effect<(), io::Error, Dependency> {
+  install(Plugin::Playback)
+}
+
+enum Plugin {
+  Gain,
+  Playback,
+}
+
+#[must_use]
+fn install<Dependency: GainServices>(
+  plugin: Plugin,
+) -> impl console_core_atomic_writes::Effect<(), io::Error, Dependency> {
+  move |services: &mut Dependency| {
+    let directory = directory(services)?;
+    let at = match plugin {
+      Plugin::Gain => directory.join(PLUGIN),
+      Plugin::Playback => directory.join("console-playback-processor.so"),
+    };
+
+    console_core_atomic_writes::whole_with_folders(&at, PAGE)
+      .run(services.files())
+      .map_err(io::Error::other)
+  }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -110,12 +173,12 @@ struct Display {
   shown: Option<BTreeMap<u32, i32>>,
 }
 
-enum Effect {
+enum MeterEffect {
   Redraw(BTreeMap<u32, i32>),
 }
 
 impl Display {
-  fn observe(&mut self, frame: Vec<Observation>, now: Duration) -> Result<Option<Effect>, Never> {
+  fn observe(&mut self, frame: Vec<Observation>, now: Duration) -> Result<Option<MeterEffect>, Never> {
     let mut next = BTreeMap::new();
     let mut fresh = BTreeMap::new();
 
@@ -153,14 +216,17 @@ impl Display {
       Some(()) => None,
       None => {
         self.shown = Some(gains.clone());
-        Some(Effect::Redraw(gains))
+        Some(MeterEffect::Redraw(gains))
       }
     })
   }
 }
 
-fn observed(directory: &Path) -> io::Result<Vec<Observation>> {
-  let entries = fs::read_dir(directory)?;
+fn observed(
+  directory: &Path,
+  files: &mut (impl FileSystem + Reader),
+) -> io::Result<Vec<Observation>> {
+  let entries = filesystem::read_directory(directory).run(files)?;
   let mut frame = Vec::new();
 
   for item in entries {
@@ -175,7 +241,7 @@ fn observed(directory: &Path) -> io::Result<Vec<Observation>> {
       Some(Err(_invalid_meter_name)) => continue,
       None => continue,
     };
-    let bytes = match console_core_atomic_writes::read_prefix(&entry.path(), 8) {
+    let bytes = match console_core_atomic_writes::read_prefix(&entry.path(), 8).run(files) {
       Ok(bytes) => bytes,
       Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
         Some(()) => continue,
@@ -193,8 +259,8 @@ fn observed(directory: &Path) -> io::Result<Vec<Observation>> {
   Ok(frame)
 }
 
-fn render(effect: Effect, output: &mut impl Write) -> io::Result<()> {
-  let Effect::Redraw(gains) = effect;
+fn render(effect: MeterEffect, output: &mut impl Write) -> io::Result<()> {
+  let MeterEffect::Redraw(gains) = effect;
 
   match gains.is_empty().then_some(()) {
     Some(()) => writeln!(output, "Waiting for active gain meters")?,
@@ -208,18 +274,25 @@ fn render(effect: Effect, output: &mut impl Write) -> io::Result<()> {
   output.flush()
 }
 
-pub fn watch(output: &mut impl Write) -> io::Result<()> {
-  let at = directory()?;
-  let Ok(clock) = LiveClock::started();
+#[must_use]
+pub fn watch<Dependency: GainServices>(
+  output: &mut impl Write,
+) -> impl console_core_atomic_writes::Effect<(), io::Error, Dependency> {
+  move |services: &mut Dependency| watch_with(output, services)
+}
+
+fn watch_with(output: &mut impl Write, services: &mut impl GainServices) -> io::Result<()> {
+  let at = directory(services)?;
+  let Ok(clock) = services.waiting_clock();
   let watching = iterate(
-    (Display::default(), clock, output),
-    |(mut display, mut timer, stream)| {
-      let reading = refresh(&mut display, &at, &timer, stream);
+    (Display::default(), clock, output, services),
+    |(mut display, mut timer, stream, services_2)| {
+      let reading = refresh(&mut display, &at, &timer, stream, services_2.files());
 
       Ok(match reading {
         Ok(()) => {
           let Ok(()) = timer.pause(INTERVAL);
-          Step::Again((display, timer, stream))
+          Step::Again((display, timer, stream, services_2))
         }
         Err(fault) => Step::Halt(Err(fault)),
       })
@@ -235,8 +308,9 @@ fn refresh(
   at: &Path,
   clock: &impl Clock,
   output: &mut impl Write,
+  files: &mut (impl FileSystem + Reader),
 ) -> io::Result<()> {
-  let frame = observed(at)?;
+  let frame = observed(at, files)?;
   let Ok(now) = clock.elapsed();
   let Ok(effect) = display.observe(frame, now);
 

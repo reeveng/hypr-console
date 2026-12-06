@@ -4,6 +4,9 @@
 //! bits follow to say where in the range. Codes of one length are handed out in the order the lines are
 //! listed (B.3), and decoding walks a tree of them one bit at a time.
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 

@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus};
@@ -71,7 +71,8 @@ fn git(root: &Path) -> Result<Command, Never> {
 }
 
 fn output(command: &mut Command) -> Result<Vec<u8>, Failure> {
-  let output = command.output()?;
+  let output =
+    console_program_lifetime::Effect::run(console_program_lifetime::capture_output(), command)?;
 
   match output.status.success().then_some(()) {
     Some(()) => Ok(output.stdout),
@@ -86,7 +87,8 @@ fn output(command: &mut Command) -> Result<Vec<u8>, Failure> {
 }
 
 fn checked(command: &mut Command) -> Result<(), Failure> {
-  let status = command.status()?;
+  let status =
+    console_program_lifetime::Effect::run(console_program_lifetime::wait_for_exit(), command)?;
 
   match status.success().then_some(()) {
     Some(()) => Ok(()),
@@ -186,7 +188,12 @@ impl Drop for Checkout {
         .arg(&self.baseline),
     );
 
-    match (removed, fs::metadata(&self.baseline)) {
+    match (
+      removed,
+      console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::metadata(&self.baseline),
+      ),
+    ) {
       (Err(fault), Ok(_preserved)) => {
         eprintln!(
           "explicit-ci: could not remove {}: {fault}",
@@ -198,7 +205,9 @@ impl Drop for Checkout {
       (Err(_no_checkout), Err(_unavailable)) => {}
     }
 
-    match fs::remove_dir_all(&self.scratch) {
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&self.scratch),
+    ) {
       Ok(()) => {}
       Err(fault) => eprintln!(
         "explicit-ci: could not remove {}: {fault}",
@@ -287,7 +296,13 @@ fn packages(root: &Path, paths: &[PathBuf]) -> Result<Vec<String>, Failure> {
       };
       let local = members.contains(&package.id)
         || (package.source.is_none() && relative.starts_with("forks"));
-      (local && (whole || affected.contains(relative))).then(|| package.name.to_string())
+      let name = match console_repository::RelativePath::new(Path::new(package.name.as_str())) {
+        Ok(name) => name,
+        Err(_invalid_package_name) => return None,
+      };
+      let generated = Path::new("generated").join(name);
+      (local && (whole || affected.contains(relative) || affected.contains(generated.as_path())))
+        .then(|| package.name.to_string())
     })
     .collect();
   packages.sort_unstable();
@@ -302,7 +317,10 @@ fn prepare(checkout: &Checkout, paths: &[PathBuf]) -> Result<Scope, Failure> {
     checked(fetch.args(["fetch", "--locked", "--manifest-path", "Cargo.toml"]))?;
   }
 
-  let Ok(cores) = console_operating_system_linux::cpu::cores();
+  let Ok(cores) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::cpu::cores(),
+    &mut console_operating_system_linux::cpu::LocalTopology,
+  );
   let results = for_each(cores, &[&checkout.baseline, &checkout.root], |root| {
     packages(root, paths)
   })?;
@@ -390,7 +408,8 @@ fn run_audit(
     None => {}
   }
 
-  let status = run.status()?;
+  let status =
+    console_program_lifetime::Effect::run(console_program_lifetime::wait_for_exit(), &mut run)?;
 
   Ok(status)
 }
@@ -410,14 +429,16 @@ fn baseline(checkout: &Checkout, packages: &[String]) -> Result<PathBuf, Failure
     }
   }
 
-  let entries = fs::read_dir(&destination)?;
+  let entries = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(&destination),
+  )?;
   let mut reports = entries.collect::<Result<Vec<_>, _>>()?;
-  reports.sort_by_key(fs::DirEntry::file_name);
+  reports.sort_by_key(console_core_atomic_writes::filesystem::DirectoryEntry::file_name);
   let located = reports
     .into_iter()
     .filter(|entry| entry.file_name().as_encoded_bytes().starts_with(b"run-"))
     .map(|entry| entry.path().join("remaining.json"))
-    .find(|path| matches!(fs::metadata(path), Ok(metadata) if metadata.is_file()))
+    .find(|path| matches!(console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::metadata(path)), Ok(metadata) if metadata.is_file()))
     .ok_or_else(|| io::Error::other("baseline audit produced no remaining.json"))?;
 
   Ok(located)
@@ -440,11 +461,11 @@ impl Diagnostic {
   }
 
   fn print(self, file: fs::File) -> io::Result<()> {
-    let reader = BufReader::new(file);
+    let Ok(lines) = console_core_bounded_reads::text_lines(BufReader::new(file), 1_048_576);
 
     match self {
       Self::Regression => {
-        for line in reader.lines().take(160) {
+        for line in lines.take(160) {
           let text = line?;
           eprintln!("{text}");
         }
@@ -453,7 +474,7 @@ impl Diagnostic {
         let Ok(limit) = index(60_u32);
         let mut tail = VecDeque::with_capacity(60);
 
-        for line in reader.lines() {
+        for line in lines {
           match (tail.len() == limit).then_some(()) {
             Some(()) => {
               let _oldest = tail.pop_front();
@@ -476,7 +497,9 @@ impl Diagnostic {
 }
 
 fn diagnostics(root: &Path, kind: Diagnostic) -> Result<(), Failure> {
-  let Ok(files) = console_core_directory_listing::files(root);
+  let Ok(files) = console_core_directory_listing::LocalDirectories::run(
+    console_core_directory_listing::files(root),
+  );
 
   for path in files {
     let Ok(matching) = kind.matches(&path);
@@ -484,7 +507,9 @@ fn diagnostics(root: &Path, kind: Diagnostic) -> Result<(), Failure> {
     match matching {
       Some(()) => {
         eprintln!("{}", path.display());
-        let file = fs::File::open(path)?;
+        let file = console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::open_read_only(path),
+        )?;
         kind.print(file)?;
       }
       None => {}
@@ -606,13 +631,21 @@ fn audit(base: &OsStr) -> Result<(), Failure> {
     [_, ..] => {}
   }
 
-  let Ok(configured) = console_core_temporary_directories::configured_root();
+  let Ok(configured) = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::configured_root(),
+  );
   let scratch = match configured {
-    Some(parent) => console_core_temporary_directories::private_under(&parent, "explicit-ci")?,
+    Some(parent) => console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private_under(&parent, "explicit-ci"),
+    )?,
     None => {
       let parent = root.join("target/explicit-ci-worktrees");
-      fs::create_dir_all(&parent)?;
-      console_core_temporary_directories::private_under(&parent, "explicit-ci")?
+      console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::create_folders(&parent),
+      )?;
+      console_core_temporary_directories::LocalTemporaryDirectories::run(
+        console_core_temporary_directories::private_under(&parent, "explicit-ci"),
+      )?
     }
   };
   let checkout = Checkout {

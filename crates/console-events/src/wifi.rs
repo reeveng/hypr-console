@@ -5,6 +5,7 @@ use std::{io, os::fd::OwnedFd};
 use crate::serving::Publisher;
 
 use console_bus::connection::{Bus, ConnectionError};
+use console_bus::connection::{Effect, LocalBus};
 use console_bus::messages::{Kind, Message};
 use console_bus::properties;
 use console_core_effect::LiveClock;
@@ -20,12 +21,13 @@ const LAST_SCAN: &str = "LastScan";
 pub(crate) const SCAN_COMPLETE: &str = "scan-complete";
 
 fn listen(stop: &OwnedFd) -> Result<Bus, ConnectionError> {
-  let mut bus = Bus::system_until(stop)?;
+  let mut bus = Bus::system_until(stop).run(&mut LocalBus)?;
   let interface = properties::INTERFACE;
   let member = properties::CHANGED;
-  bus.subscribe(&format!(
+  Bus::subscribe(&format!(
     "type='signal',sender='{SERVICE}',interface='{interface}',member='{member}',arg0='{WIRELESS}'"
-  ))?;
+  ))
+  .run(&mut bus)?;
 
   Ok(bus)
 }
@@ -64,7 +66,11 @@ fn scanned(message: &Message) -> Result<Worth, Never> {
   )
 }
 
-pub(crate) fn hold(clock: LiveClock, say: Publisher) -> io::Result<Worker> {
+#[must_use]
+pub(crate) fn hold<Dependency: console_operating_system_linux::latch::Wakeups>(
+  clock: LiveClock,
+  say: Publisher,
+) -> impl console_operating_system_linux::Effect<Worker, io::Error, Dependency> {
   sources::bus(clock, EventGroup::Wifi, say, listen, |message| {
     let Ok(worth) = scanned(message);
 

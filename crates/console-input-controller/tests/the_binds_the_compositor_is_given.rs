@@ -265,10 +265,26 @@ fn tiled_windows_use_physical_keys_for_swapping_resizing_and_stacking() -> Resul
       "window.resize({ x = 0, y = -32, relative = true })",
       RepeatMode::WhileHeld,
     ),
-    (above_left, "console-compositor tile-place left above", RepeatMode::Once),
-    (above_right, "console-compositor tile-place right above", RepeatMode::Once),
-    (below_left, "console-compositor tile-place left below", RepeatMode::Once),
-    (below_right, "console-compositor tile-place right below", RepeatMode::Once),
+    (
+      above_left,
+      "console-compositor tile-place left above",
+      RepeatMode::Once,
+    ),
+    (
+      above_right,
+      "console-compositor tile-place right above",
+      RepeatMode::Once,
+    ),
+    (
+      below_left,
+      "console-compositor tile-place left below",
+      RepeatMode::Once,
+    ),
+    (
+      below_right,
+      "console-compositor tile-place right below",
+      RepeatMode::Once,
+    ),
     (root, "layout('movetoroot')", RepeatMode::Once),
     (split, "layout('togglesplit')", RepeatMode::Once),
   ] {

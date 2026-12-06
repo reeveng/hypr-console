@@ -13,7 +13,10 @@
 //! skipped with a warning. Attachments are the exception: they are listed,
 //! and their payload is located rather than read.
 
-use std::collections::BTreeSet;
+#[cfg(not(any(feature = "std", test)))]
+use alloc::vec::Vec;
+
+use alloc::collections::BTreeSet;
 
 use console_core_byte_sources::ByteSource;
 use console_core_extensible_binary_meta_language::{Size, string, uint};
@@ -101,13 +104,13 @@ fn read_level1(file: &mut MkvFile, id: u32, data: &[u8]) -> Result<(), Never> {
 
       file.info = info;
     }
-    TRACKS => match ::core::primitive::bool::then_some(file.tracks.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    TRACKS => match file.tracks.len() {
+      0 => {
         let Ok(tracks) = parse_tracks(data, file.info.timestamp_scale);
 
         file.tracks = tracks;
       }
-      ::core::option::Option::None => {}
+      1.. => {}
     },
     CUES => {
       let Ok(()) = parse_cues(data, &mut file.cues);

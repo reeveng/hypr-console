@@ -4,11 +4,13 @@
 //! Nothing here can be tested without a machine, which is exactly why nothing
 //! here decides anything.
 
+use console_core_atomic_writes::filesystem::Ownership;
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use console_core_external_programs::Program;
+use console_core_external_programs::{Effect, Program};
 use console_core_never::Never;
 use console_core_places::Base;
 
@@ -21,13 +23,44 @@ pub struct Output {
   pub out: String,
 }
 
-pub fn run(arguments: &[&str]) -> Result<Output, Never> {
+pub trait Commands {
+  fn capture(&mut self, command: &mut Command) -> std::io::Result<std::process::Output>;
+
+  fn status(&mut self, command: &mut Command) -> std::io::Result<std::process::ExitStatus>;
+}
+
+pub struct LocalCommands;
+
+impl LocalCommands {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
+}
+
+impl Commands for LocalCommands {
+  fn capture(&mut self, command: &mut Command) -> std::io::Result<std::process::Output> {
+    console_program_lifetime::capture_output().run(command)
+  }
+
+  fn status(&mut self, command: &mut Command) -> std::io::Result<std::process::ExitStatus> {
+    console_program_lifetime::wait_for_exit().run(command)
+  }
+}
+
+#[must_use]
+pub fn run<'arguments, Dependency: Commands>(
+  arguments: &'arguments [&'arguments str],
+) -> impl Effect<Output, Never, Dependency> + 'arguments {
+  move |commands: &mut Dependency| read_output(arguments, commands)
+}
+
+fn read_output(arguments: &[&str], commands: &mut impl Commands) -> Result<Output, Never> {
   let (program, rest) = match arguments.split_first() {
     Some((program, rest)) => (program, rest),
     None => return Ok(Output { out: String::new() }),
   };
 
-  Ok(match Command::new(program).args(rest).output() {
+  Ok(match commands.capture(Command::new(program).args(rest)) {
     Ok(done) => match output_text(&done.stdout) {
       Ok(out) => Output { out },
       Err(fault) => {
@@ -52,7 +85,17 @@ pub struct CommandOutput {
   pub ran: Ran,
 }
 
-pub fn run_captured(arguments: &[&str]) -> Result<CommandOutput, Never> {
+#[must_use]
+pub fn run_captured<'arguments, Dependency: Commands>(
+  arguments: &'arguments [&'arguments str],
+) -> impl Effect<CommandOutput, Never, Dependency> + 'arguments {
+  move |commands: &mut Dependency| capture_arguments(arguments, commands)
+}
+
+fn capture_arguments(
+  arguments: &[&str],
+  commands: &mut impl Commands,
+) -> Result<CommandOutput, Never> {
   let (program, rest) = match arguments.split_first() {
     Some((program, rest)) => (program, rest),
     None => {
@@ -64,11 +107,21 @@ pub fn run_captured(arguments: &[&str]) -> Result<CommandOutput, Never> {
     }
   };
 
-  capture(Command::new(program).args(rest))
+  capture(Command::new(program).args(rest)).run(commands)
 }
 
-pub fn capture(command: &mut Command) -> Result<CommandOutput, Never> {
-  let output = command.output();
+#[must_use]
+pub fn capture<Dependency: Commands>(
+  command: &mut Command,
+) -> impl Effect<CommandOutput, Never, Dependency> {
+  move |commands: &mut Dependency| capture_command(command, commands)
+}
+
+fn capture_command(
+  command: &mut Command,
+  commands: &mut impl Commands,
+) -> Result<CommandOutput, Never> {
+  let output = commands.capture(command);
   let program = command.get_program();
 
   Ok(match output {
@@ -78,9 +131,9 @@ pub fn capture(command: &mut Command) -> Result<CommandOutput, Never> {
           Ok(diagnostic) => diagnostic,
           Err(fault) => format!("{program:?} returned a diagnostic in invalid UTF-8: {fault}"),
         };
-        let ran = match ::core::primitive::bool::then_some(done.status.success(), ()) {
-          ::core::option::Option::Some(()) => Ran::Fine,
-          ::core::option::Option::None => Ran::Badly,
+        let ran = match done.status.code() {
+          Some(0) => Ran::Fine,
+          Some(_) | None => Ran::Badly,
         };
 
         CommandOutput { out, said, ran }
@@ -105,17 +158,27 @@ fn output_text(bytes: &[u8]) -> Result<String, std::str::Utf8Error> {
   Ok(text.trim().to_owned())
 }
 
-pub fn run_seen(arguments: &[&str]) -> Result<Ran, Never> {
-  let (program, rest) = match arguments.split_first() {
-    Some((program, rest)) => (program, rest),
-    None => return Ok(Ran::Badly),
-  };
+#[must_use]
+pub fn run_seen<'arguments, Dependency: Commands>(
+  arguments: &'arguments [&'arguments str],
+) -> impl Effect<Ran, Never, Dependency> + 'arguments {
+  move |commands: &mut Dependency| {
+    let (program, rest) = match arguments.split_first() {
+      Some((program, rest)) => (program, rest),
+      None => return Ok(Ran::Badly),
+    };
 
-  see(Command::new(program).args(rest))
+    see(Command::new(program).args(rest)).run(commands)
+  }
 }
 
-pub fn see(command: &mut Command) -> Result<Ran, Never> {
-  let done = match command.status() {
+#[must_use]
+pub fn see<Dependency: Commands>(command: &mut Command) -> impl Effect<Ran, Never, Dependency> {
+  move |commands: &mut Dependency| see_command(command, commands)
+}
+
+fn see_command(command: &mut Command, commands: &mut impl Commands) -> Result<Ran, Never> {
+  let done = match commands.status(command) {
     Ok(done) => done.success(),
     Err(fault) => {
       eprintln!("console: starting {:?}: {fault}", command.get_program());
@@ -170,7 +233,9 @@ pub fn whoever() -> Result<&'static str, Never> {
 }
 
 fn homes() -> Result<Vec<String>, Never> {
-  let reading = match std::fs::read_dir("/home") {
+  let reading = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory("/home"),
+  ) {
     Ok(reading) => reading,
     Err(_unreadable) => return Ok(Vec::new()),
   };
@@ -178,7 +243,12 @@ fn homes() -> Result<Vec<String>, Never> {
   Ok(
     reading
       .flatten()
-      .filter(|found| std::fs::metadata(found.path()).is_ok_and(|metadata| metadata.is_dir()))
+      .filter(|found| {
+        console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::metadata(found.path()),
+        )
+        .is_ok_and(|metadata| metadata.is_dir())
+      })
       .filter_map(|found| match found.file_name().into_string() {
         Ok(name) => Some(name),
 
@@ -213,7 +283,10 @@ fn the_home_it_is_already_in() -> Result<Option<String>, Never> {
       let Ok(home) = home_path(User(name));
       let Ok(ours) = Base::Configuration.application_under(&home);
 
-      std::fs::metadata(ours).is_ok_and(|metadata| metadata.is_dir())
+      console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::metadata(ours),
+      )
+      .is_ok_and(|metadata| metadata.is_dir())
     })
     .collect();
 
@@ -225,12 +298,12 @@ fn the_home_it_is_already_in() -> Result<Option<String>, Never> {
 
 fn the_account_numbered_1000() -> Result<Option<String>, Never> {
   let Ok(id) = Program::Id.name();
-  let Ok(asked) = run(&[id, "-nu", "1000"]);
+  let Ok(asked) = LocalCommands::run(run(&[id, "-nu", "1000"]));
   let said = asked.out;
 
-  match ::core::primitive::bool::then_some(said.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Ok(None),
-    ::core::option::Option::None => {}
+  match said.len() {
+    0 => return Ok(None),
+    1.. => {}
   }
 
   println!("using the account numbered 1000 for the Console desktop: {said}");
@@ -248,7 +321,7 @@ pub fn user_systemctl(words: &[&str]) -> Result<CommandOutput, Never> {
     .chain(words.iter().copied())
     .collect();
 
-  run_captured(&arguments)
+  LocalCommands::run(run_captured(&arguments))
 }
 
 pub fn mine(words: &[&str]) -> Result<Output, Never> {
@@ -259,7 +332,7 @@ pub fn mine(words: &[&str]) -> Result<Output, Never> {
     .chain(words.iter().copied())
     .collect();
 
-  run(&arguments)
+  LocalCommands::run(run(&arguments))
 }
 
 pub fn in_the_session(command: &[&str]) -> Result<(), Never> {
@@ -279,7 +352,7 @@ pub fn in_the_session(command: &[&str]) -> Result<(), Never> {
     .into_iter()
     .chain(command.iter().copied())
     .collect();
-  let Ok(_) = run(&arguments);
+  let Ok(_) = LocalCommands::run(run(&arguments));
 
   Ok(())
 }
@@ -295,7 +368,7 @@ pub fn disk_free(at: &Path) -> Result<Output, Never> {
   let Ok(df) = Program::Df.name();
   let where_it_is = at.display().to_string();
 
-  run(&[df, "--block-size=1", "--output=avail", &where_it_is])
+  LocalCommands::run(run(&[df, "--block-size=1", "--output=avail", &where_it_is]))
 }
 
 pub fn sizes_under(roots: &[&str]) -> Result<Output, Never> {
@@ -306,7 +379,7 @@ pub fn sizes_under(roots: &[&str]) -> Result<Output, Never> {
     .chain(roots.iter().copied())
     .collect();
 
-  run(&arguments)
+  LocalCommands::run(run(&arguments))
 }
 
 #[cfg_attr(
@@ -341,11 +414,16 @@ pub fn stage_file(from: &Path, live: &str) -> Result<(), Unapplied> {
   let Ok(holds) = install::parent_directories(&on);
 
   for holding in holds {
-    match std::fs::create_dir(&holding) {
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(&holding),
+    ) {
       Ok(()) => {}
       Err(fault) => match ::core::primitive::bool::then_some(
         fault.kind() == std::io::ErrorKind::AlreadyExists
-          && std::fs::metadata(&holding).is_ok_and(|metadata| metadata.is_dir()),
+          && console_core_atomic_writes::LocalFiles::run(
+            console_core_atomic_writes::filesystem::metadata(&holding),
+          )
+          .is_ok_and(|metadata| metadata.is_dir()),
         (),
       ) {
         ::core::option::Option::Some(()) => continue,
@@ -358,8 +436,14 @@ pub fn stage_file(from: &Path, live: &str) -> Result<(), Unapplied> {
     let (uid, gid) =
       who.ok_or_else(|| Unapplied::NoUserFor(live.to_string(), owner.to_string()))?;
 
-    std::os::unix::fs::chown(&holding, Some(uid), Some(gid))
-      .map_err(|fault| complain("its directory's owner", fault))?;
+    LocalFiles::run(filesystem::set_owner(
+      &holding,
+      Ownership {
+        user: uid,
+        group: gid,
+      },
+    ))
+    .map_err(|fault| complain("its directory's owner", fault))?;
   }
 
   let Ok(staging) = laying::staged(to);
@@ -378,22 +462,35 @@ pub fn stage_file(from: &Path, live: &str) -> Result<(), Unapplied> {
 
   let Ok(mode) = modes::of(live, &held);
   let Ok(permissions) = permissions(mode);
-  console_core_atomic_writes::whole_with_permissions(&staged, &content, permissions)
-    .map_err(|fault| Unapplied::Unwritten(live.to_string(), fault))?;
+  LocalFiles::run(console_core_atomic_writes::whole_with_permissions(
+    &staged,
+    &content,
+    permissions,
+  ))
+  .map_err(|fault| Unapplied::Unwritten(live.to_string(), fault))?;
 
   let Ok(owner) = install::owner_of(live, User(whoever));
   let Ok(who) = who(&owner);
   let (uid, gid) =
     who.ok_or_else(|| Unapplied::NoUserFor(live.to_string(), owner.to_string()))?;
 
-  std::os::unix::fs::chown(&staged, Some(uid), Some(gid))
-    .map_err(|fault| complain("its owner", fault))
+  LocalFiles::run(filesystem::set_owner(
+    &staged,
+    Ownership {
+      user: uid,
+      group: gid,
+    },
+  ))
+  .map_err(|fault| complain("its owner", fault))
 }
 
 const MAX_STAGING_BYTES: u32 = 67_108_864;
 
 fn staging_bytes(from: &Path) -> std::io::Result<Vec<u8>> {
-  let held = console_core_atomic_writes::read_prefix(from, MAX_STAGING_BYTES.saturating_add(1))?;
+  let held = LocalFiles::run(console_core_atomic_writes::read_prefix(
+    from,
+    MAX_STAGING_BYTES.saturating_add(1),
+  ))?;
 
   match u32::try_from(held.len()) {
     Ok(0..=MAX_STAGING_BYTES) => Ok(held),
@@ -412,7 +509,7 @@ pub fn swap_file(live: &str) -> Result<Back, Unapplied> {
   let kept =
     beside.ok_or_else(|| Unapplied::NothingBeside(live.to_string(), "keep one beside"))?;
 
-  let back = match std::fs::hard_link(to, &kept) {
+  let back = match LocalFiles::run(filesystem::hard_link(to, &kept)) {
     Ok(()) => Back::Retained,
     Err(fault) => {
       let kind = fault.kind();
@@ -423,12 +520,12 @@ pub fn swap_file(live: &str) -> Result<Back, Unapplied> {
       ) {
         (true, _) => Back::Closed,
         (false, true) => {
-          console_core_atomic_writes::gone(&kept).map_err(
+          LocalFiles::run(console_core_atomic_writes::gone(&kept)).map_err(
             |console_core_atomic_writes::Ungone(_, removal)| {
               complain("removing an old backup", removal)
             },
           )?;
-          std::fs::hard_link(to, &kept)
+          LocalFiles::run(filesystem::hard_link(to, &kept))
             .map_err(|link| complain("keeping what was there", link))?;
 
           Back::Retained
@@ -450,9 +547,10 @@ pub fn swap_file(live: &str) -> Result<Back, Unapplied> {
     }
   };
 
-  std::fs::rename(staged, to).map_err(|fault| complain("moving it into place", fault))?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::rename(staged, to))
+    .map_err(|fault| complain("moving it into place", fault))?;
 
-  match console_core_atomic_writes::sync_parent_directory(to) {
+  match LocalFiles::run(console_core_atomic_writes::sync_parent_directory(to)) {
     Ok(()) => {}
     Err(fault) => eprintln!("console apply: {fault}"),
   }
@@ -478,11 +576,13 @@ pub fn put_back(laid: &Install) -> Result<(), Unapplied> {
         }
       };
 
-      std::fs::rename(kept, to).map_err(|fault| complain("putting back what was there", fault))
+      LocalFiles::run(console_core_atomic_writes::filesystem::rename(kept, to))
+        .map_err(|fault| complain("putting back what was there", fault))
     }
-    Back::Closed => {
-      std::fs::remove_file(to).map_err(|fault| complain("taking away what this put there", fault))
-    }
+    Back::Closed => console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(to),
+    )
+    .map_err(|fault| complain("taking away what this put there", fault)),
   }
 }
 
@@ -495,7 +595,7 @@ fn drop_beside(
   let Ok(found) = beside(Path::new(&on));
 
   match found {
-    Some(beside_2) => match console_core_atomic_writes::gone(&beside_2) {
+    Some(beside_2) => match LocalFiles::run(console_core_atomic_writes::gone(&beside_2)) {
       Ok(()) => {}
       Err(fault) => eprintln!("console apply: {fault}"),
     },
@@ -524,14 +624,20 @@ pub fn handed_over(at: &Path) -> Result<(), Unapplied> {
   let Ok(who) = who(whoever);
   let (uid, gid) = who.ok_or_else(|| Unapplied::NoUser(whoever.to_string()))?;
 
-  std::os::unix::fs::chown(at, Some(uid), Some(gid))
-    .map_err(|fault| Unapplied::Owner(at.to_path_buf(), fault))
+  LocalFiles::run(filesystem::set_owner(
+    at,
+    Ownership {
+      user: uid,
+      group: gid,
+    },
+  ))
+  .map_err(|fault| Unapplied::Owner(at.to_path_buf(), fault))
 }
 
 fn who(user: &str) -> Result<Option<(u32, u32)>, Never> {
   let number = |flag: &str| {
     let Ok(id) = Program::Id.name();
-    let Ok(said) = run(&[id, flag, user]);
+    let Ok(said) = LocalCommands::run(run(&[id, flag, user]));
 
     let number = match said.out.parse::<u32>() {
       Ok(number) => number,
@@ -555,7 +661,12 @@ fn who(user: &str) -> Result<Option<(u32, u32)>, Never> {
 }
 
 pub fn commit(root: &Path, what: &str, wrote: &[std::path::PathBuf]) -> Result<(), Never> {
-  match (wrote.is_empty(), std::fs::metadata(root.join(".git"))) {
+  match (
+    wrote.is_empty(),
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(root.join(".git")),
+    ),
+  ) {
     (false, Ok(_repository)) => {}
     (true, _) => return Ok(()),
     (false, Err(_no_repository_marker)) => return Ok(()),
@@ -572,34 +683,35 @@ pub fn commit(root: &Path, what: &str, wrote: &[std::path::PathBuf]) -> Result<(
     arguments
   };
   let said = |arguments_2: &[String]| {
-    let Ok(said) = run(&arguments_2.iter().map(String::as_str).collect::<Vec<_>>());
+    let Ok(said) = LocalCommands::run(run(
+      &arguments_2.iter().map(String::as_str).collect::<Vec<_>>(),
+    ));
 
     said
   };
   let _ = said(&arguments(&["add"]));
 
-  match ::core::primitive::bool::then_some(
-    !said(&arguments(&["status", "--porcelain"])).out.is_empty(),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match said(&arguments(&["status", "--porcelain"])).out.len() {
+    1.. => {
       let _ = said(&arguments(&["commit", "-m", what]));
     }
-    ::core::option::Option::None => {}
+    0 => {}
   }
 
   Ok(())
 }
 
 pub fn uncommitted(root: &Path) -> Result<Vec<String>, Never> {
-  match std::fs::metadata(root.join(".git")) {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata(root.join(".git")),
+  ) {
     Ok(_repository) => {}
     Err(_no_repository_marker) => return Ok(Vec::new()),
   }
 
   let root_2 = root.display().to_string();
   let Ok(git) = Program::Git.name();
-  let Ok(said) = run(&[git, "-C", &root_2, "status", "--porcelain"]);
+  let Ok(said) = LocalCommands::run(run(&[git, "-C", &root_2, "status", "--porcelain"]));
 
   Ok(
     said
@@ -638,13 +750,15 @@ impl laying::Lays for Here {
     let Ok(whoever) = whoever();
     let Ok(on) = install::on_machine(live, User(whoever));
 
-    match std::fs::symlink_metadata(&on) {
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::link_metadata(&on),
+    ) {
       Ok(_held) => Back::Retained,
       Err(fault) => {
-        match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ())
+        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
         {
-          ::core::option::Option::Some(()) => Back::Closed,
-          ::core::option::Option::None => {
+          ::core::cmp::Ordering::Equal => Back::Closed,
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
             eprintln!("console apply: {on}: {fault}");
 
             Back::Retained
@@ -680,8 +794,10 @@ fn line_of(laid: &Install) -> Result<String, Never> {
 
 fn wrote_plan(at: &Path, laid: &[Install]) -> Result<(), Unapplied> {
   match at.parent() {
-    Some(holding) => std::fs::create_dir_all(holding)
-      .map_err(|fault| Unapplied::Directory(at.to_path_buf(), fault))?,
+    Some(holding) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      holding,
+    ))
+    .map_err(|fault| Unapplied::Directory(at.to_path_buf(), fault))?,
     None => {}
   }
 
@@ -693,11 +809,12 @@ fn wrote_plan(at: &Path, laid: &[Install]) -> Result<(), Unapplied> {
       line
     })
     .collect();
-  console_core_atomic_writes::whole(at, written.as_bytes()).map_err(Unapplied::Wrote)
+  LocalFiles::run(console_core_atomic_writes::whole(at, written.as_bytes()))
+    .map_err(Unapplied::Wrote)
 }
 
 fn forget_plan(at: &Path) -> Result<(), Never> {
-  match console_core_atomic_writes::gone(at) {
+  match LocalFiles::run(console_core_atomic_writes::gone(at)) {
     Ok(()) => {}
     Err(fault) => eprintln!("console apply: {fault}"),
   }
@@ -720,7 +837,9 @@ mod tests {
     )
   )]
   fn staging_reads_large_programs_without_truncating_them() -> Result<(), Failure> {
-    let directory = console_core_temporary_directories::fresh("manifest-stage")?;
+    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("manifest-stage"),
+    )?;
     let at = directory.join("program");
     let file = std::fs::File::create(&at)?;
     let length = console_core_atomic_writes::MAX_TEXT_BYTES.saturating_add(1);
@@ -729,7 +848,9 @@ mod tests {
 
     file.set_len(u64::from(MAX_STAGING_BYTES).saturating_add(1))?;
     let oversized = staging_bytes(&at);
-    std::fs::remove_dir_all(directory)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      directory,
+    ))?;
 
     let staged_bytes = staged?;
     let staged_length = u32::try_from(staged_bytes.len())?;
@@ -749,7 +870,9 @@ mod tests {
       .parent()
       .and_then(Path::parent)
       .ok_or("the repository root")?;
-    let held = std::fs::read_to_string(root.join("desktop.conf"))?;
+    let held = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(root.join("desktop.conf")),
+    )?;
     let Ok(ours) = Base::Configuration.application_under(&Path::new("/home").join(USER));
     let under = format!("{}/", ours.display());
 

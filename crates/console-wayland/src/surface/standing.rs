@@ -162,10 +162,12 @@
 //! Each recorded `KeyPress` includes the effective XKB modifiers at the
 //! time of the press.
 
+use console_core_atomic_writes::{LocalFiles, filesystem::FileSystem};
 use console_core_geometry::{Insets, Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32};
 pub use console_core_pointer::{PointerCursor, PointerEvent};
+use console_core_time::monotonic_time;
 use std::io;
 use std::ops::ControlFlow;
 use std::os::fd::BorrowedFd;
@@ -206,7 +208,9 @@ use wayland_protocols::wp::text_input::zv3::client::{
   zwp_text_input_manager_v3, zwp_text_input_v3,
 };
 
+use console_response_times::LocalTiming;
 use console_response_times::frames::{Buffer, Committed, Frames, Presented};
+use console_waiting::clock::SystemMonotonicClock;
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols_wlr::layer_shell::v1::client::{
@@ -218,7 +222,7 @@ use console_input_keymaps::{
   Severity,
 };
 
-pub use console_input_key_symbols::Keysym;
+pub use console_input_key_symbols::{KeyPress, KeyPressKind, Keysym};
 
 use super::fingers::{Fingers, Touch};
 use super::region::{self, Fit};
@@ -326,35 +330,6 @@ pub enum KeyboardEvent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct KeyPress {
-  pub key: Keysym,
-  pub modifiers: u32,
-  pub kind: KeyPressKind,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyPressKind {
-  Initial,
-  Repeated,
-}
-
-impl KeyPress {
-  pub const CONTROL: u32 = 1 << 2;
-
-  pub fn unmodified(key: Keysym) -> Result<Self, Never> {
-    Self::with_modifiers(key, 0)
-  }
-
-  pub fn with_modifiers(key: Keysym, modifiers: u32) -> Result<Self, Never> {
-    Ok(Self {
-      key,
-      modifiers,
-      kind: KeyPressKind::Initial,
-    })
-  }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PhysicalKeyPress {
   pub code: u32,
   pub depressed_modifiers: u32,
@@ -397,6 +372,13 @@ pub enum Unlocked {
 pub enum Closed {
   Yes,
   No,
+}
+
+#[derive(Clone, Copy)]
+enum Closure {
+  Open,
+  WindowRequested,
+  Ended,
 }
 
 #[derive(Debug)]
@@ -1058,7 +1040,7 @@ pub struct Bound {
   anchor: Anchor,
   room: Room,
   scale: Scale,
-  closed: Closed,
+  closed: Closure,
   pointer_events: Vec<PointerEvent>,
   context_presses: Option<Vec<(f64, f64)>>,
   pointer: SeatPointer,
@@ -1246,7 +1228,7 @@ impl Bound {
       anchor: Anchor::Whole,
       room: Room::Over,
       scale: Scale::ONE,
-      closed: Closed::No,
+      closed: Closure::Open,
       pointer_events: Vec::new(),
       context_presses: None,
       pointer,
@@ -1261,23 +1243,46 @@ impl Bound {
 }
 
 impl Surface {
-  pub fn connect() -> Result<Surface, SurfaceError> {
-    let connection = crate::connect().map_err(SurfaceError::Compositor)?;
-    let (globals, queue) = registry::queue::<Bound>(&connection)
-      .map_err(|_| SurfaceError::Global("a list of globals"))?;
-    let hand = queue.handle();
-
-    let bound = Bound::bind(&globals, &hand)?;
-
-    Ok(Surface {
-      connection,
-      globals,
-      queue,
-      bound,
-    })
+  pub fn perform<Value, Failure>(
+    &mut self,
+    effect: impl crate::Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    crate::Effect::run(effect, self)
   }
 
-  pub fn show(&mut self, wanted: &Wanted) -> Result<(), SurfaceError> {
+  pub fn run<Value, Failure>(
+    effect: impl crate::Effect<Value, Failure, crate::LocalWayland>,
+  ) -> Result<Value, Failure> {
+    crate::LocalWayland::run(effect)
+  }
+
+  #[must_use]
+  pub fn connect<ConnectionService: crate::Connections>()
+  -> impl crate::Effect<Surface, SurfaceError, ConnectionService> {
+    move |wayland: &mut ConnectionService| {
+      let connection =
+        crate::Effect::run(crate::connect(), wayland).map_err(SurfaceError::Compositor)?;
+      let (globals, queue) = registry::queue::<Bound>(&connection)
+        .map_err(|_| SurfaceError::Global("a list of globals"))?;
+      let hand = queue.handle();
+
+      let bound = Bound::bind(&globals, &hand)?;
+
+      Ok(Surface {
+        connection,
+        globals,
+        queue,
+        bound,
+      })
+    }
+  }
+
+  #[must_use]
+  pub fn show(wanted: &Wanted) -> impl crate::Effect<(), SurfaceError, Self> {
+    move |surface: &mut Self| surface.show_layer(wanted)
+  }
+
+  fn show_layer(&mut self, wanted: &Wanted) -> Result<(), SurfaceError> {
     match self.bound.up {
       Some(_) => return Ok(()),
       None => {}
@@ -1331,18 +1336,19 @@ impl Surface {
       viewport,
       fraction,
     });
-    let Ok(timing) = Frames::shown(&wanted.namespace);
+    let Ok(timing) = LocalTiming::run(Frames::shown(&wanted.namespace));
 
     self.bound.timing = Some(timing);
 
     self.dispatched_until(|bound| match (bound.logical, bound.closed) {
-      (None, Closed::No) => Ready::No,
-      (Some(_), _) | (None, Closed::Yes) => Ready::Yes,
+      (None, Closure::Open) => Ready::No,
+      (Some(_), _) | (None, Closure::WindowRequested | Closure::Ended) => Ready::Yes,
     })
   }
 
-  pub fn show_window(&mut self, window: &Window) -> Result<(), SurfaceError> {
-    self.show_window_sized(
+  #[must_use]
+  pub fn show_window(window: &Window) -> impl crate::Effect<(), SurfaceError, Self> {
+    Self::show_window_sized(
       window,
       Size {
         width: 1,
@@ -1351,11 +1357,15 @@ impl Surface {
     )
   }
 
+  #[must_use]
   pub fn show_window_sized(
-    &mut self,
     window: &Window,
     size: Size<u32>,
-  ) -> Result<(), SurfaceError> {
+  ) -> impl crate::Effect<(), SurfaceError, Self> {
+    move |surface: &mut Self| surface.show_sized_window(window, size)
+  }
+
+  fn show_sized_window(&mut self, window: &Window, size: Size<u32>) -> Result<(), SurfaceError> {
     match self.bound.up {
       Some(_) => return Ok(()),
       None => {}
@@ -1396,13 +1406,13 @@ impl Surface {
       viewport,
       fraction,
     });
-    let Ok(timing) = Frames::shown(&window.app_id);
+    let Ok(timing) = LocalTiming::run(Frames::shown(&window.app_id));
 
     self.bound.timing = Some(timing);
 
     self.dispatched_until(|bound| match (bound.logical, bound.closed) {
-      (None, Closed::No) => Ready::No,
-      (Some(_), _) | (None, Closed::Yes) => Ready::Yes,
+      (None, Closure::Open) => Ready::No,
+      (Some(_), _) | (None, Closure::WindowRequested | Closure::Ended) => Ready::Yes,
     })
   }
 
@@ -1432,7 +1442,12 @@ impl Surface {
     }
   }
 
-  pub fn lock(&mut self, namespace: &str) -> Result<Lock, SurfaceError> {
+  #[must_use]
+  pub fn lock(namespace: &str) -> impl crate::Effect<Lock, SurfaceError, Self> {
+    move |surface: &mut Self| surface.request_lock(namespace)
+  }
+
+  fn request_lock(&mut self, namespace: &str) -> Result<Lock, SurfaceError> {
     match self.bound.up {
       Some(_) => return Ok(self.bound.lock),
       None => {}
@@ -1475,7 +1490,7 @@ impl Surface {
       viewport,
       fraction,
     });
-    let Ok(timing) = Frames::shown(namespace);
+    let Ok(timing) = LocalTiming::run(Frames::shown(namespace));
 
     self.bound.timing = Some(timing);
 
@@ -1491,7 +1506,12 @@ impl Surface {
     Ok(self.bound.lock)
   }
 
-  pub fn unlock(&mut self) -> Result<Unlocked, SurfaceError> {
+  #[must_use]
+  pub fn unlock() -> impl crate::Effect<Unlocked, SurfaceError, Self> {
+    Self::release_lock
+  }
+
+  fn release_lock(&mut self) -> Result<Unlocked, SurfaceError> {
     match self.bound.lock {
       Lock::Acquired => {}
       Lock::Waiting | Lock::Denied => return Ok(Unlocked::NotYet),
@@ -1503,7 +1523,7 @@ impl Surface {
     };
 
     session.unlock_and_destroy();
-    let Ok(()) = self.hide();
+    let Ok(()) = self.hide_surface();
 
     self.bound.lock = Lock::Waiting;
     self
@@ -1582,9 +1602,14 @@ impl Surface {
     Ok(())
   }
 
-  pub fn hide(&mut self) -> Result<(), Never> {
+  #[must_use]
+  pub fn hide() -> impl crate::Effect<(), Never, Self> {
+    Self::hide_surface
+  }
+
+  fn hide_surface(&mut self) -> Result<(), Never> {
     let Ok(()) = self.bound.cancel_drawing();
-    let Ok(()) = self.clear_layer();
+    let Ok(()) = self.perform(Self::clear_layer());
     let Ok(()) = self.bound.keys.repeat.stop();
     self.bound.animation = None;
     self.bound.pointer_events.clear();
@@ -1634,7 +1659,7 @@ impl Surface {
 
     match self.bound.timing.take() {
       Some(timing) => {
-        let Ok(()) = timing.finish();
+        let Ok(()) = LocalTiming::run(timing.finish());
       }
       None => {}
     }
@@ -1655,7 +1680,21 @@ impl Surface {
   }
 
   pub fn closed(&self) -> Result<Closed, Never> {
-    Ok(self.bound.closed)
+    Ok(match self.bound.closed {
+      Closure::Open => Closed::No,
+      Closure::WindowRequested | Closure::Ended => Closed::Yes,
+    })
+  }
+
+  #[doc = "Consume an xdg-toplevel close request when the window handles it as Back."]
+  pub fn take_window_close_request(&mut self) -> Result<Option<()>, Never> {
+    Ok(match self.bound.closed {
+      Closure::WindowRequested => {
+        self.bound.closed = Closure::Open;
+        Some(())
+      }
+      Closure::Open | Closure::Ended => None,
+    })
   }
 
   pub fn keyboard_events(&mut self) -> Result<Vec<KeyboardEvent>, Never> {
@@ -1712,38 +1751,41 @@ impl Surface {
     Ok(presses)
   }
 
-  pub fn capture_shortcuts(&mut self) -> Result<(), SurfaceError> {
-    match self.bound.shortcut_capture {
-      Some(_) => return Ok(()),
-      None => {}
+  #[must_use]
+  pub fn capture_shortcuts() -> impl crate::Effect<(), SurfaceError, Self> {
+    move |presentation: &mut Self| {
+      match presentation.bound.shortcut_capture {
+        Some(_) => return Ok(()),
+        None => {}
+      }
+
+      let up = presentation.bound.up.as_ref().ok_or(SurfaceError::Global(
+        "a surface for keyboard shortcut capture",
+      ))?;
+      let seat = presentation
+        .bound
+        .seat
+        .as_ref()
+        .ok_or(SurfaceError::Global("a keyboard seat"))?;
+      let hand = presentation.queue.handle();
+      let manager = presentation
+        .globals
+        .bind::<zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1, _, _>(
+          &hand, 1..=1, (),
+        )
+        .map_err(|_| SurfaceError::Global("zwp_keyboard_shortcuts_inhibit_manager_v1"))?;
+      let inhibitor = manager.inhibit_shortcuts(&up.surface, seat, &hand, ());
+
+      manager.destroy();
+      let Ok(()) = presentation.bound.keys.repeat.stop();
+      presentation.bound.shortcut_capture = Some(ShortcutCapture {
+        inhibitor,
+        inhibition: Inhibition::Inactive,
+        presses: Vec::new(),
+      });
+
+      Ok(())
     }
-
-    let up = self.bound.up.as_ref().ok_or(SurfaceError::Global(
-      "a surface for keyboard shortcut capture",
-    ))?;
-    let seat = self
-      .bound
-      .seat
-      .as_ref()
-      .ok_or(SurfaceError::Global("a keyboard seat"))?;
-    let hand = self.queue.handle();
-    let manager = self
-      .globals
-      .bind::<zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1, _, _>(
-        &hand, 1..=1, (),
-      )
-      .map_err(|_| SurfaceError::Global("zwp_keyboard_shortcuts_inhibit_manager_v1"))?;
-    let inhibitor = manager.inhibit_shortcuts(&up.surface, seat, &hand, ());
-
-    manager.destroy();
-    let Ok(()) = self.bound.keys.repeat.stop();
-    self.bound.shortcut_capture = Some(ShortcutCapture {
-      inhibitor,
-      inhibition: Inhibition::Inactive,
-      presses: Vec::new(),
-    });
-
-    Ok(())
   }
 
   pub fn shortcut_presses(&mut self) -> Result<Vec<ShortcutPress>, Never> {
@@ -1879,7 +1921,7 @@ impl Surface {
   fn handled_input(&mut self) -> Result<(), Never> {
     match self.bound.timing.as_mut() {
       Some(timing) => {
-        let Ok(()) = timing.handled_input();
+        let Ok(()) = LocalTiming::run(timing.handled_input());
       }
       ::core::option::Option::None => {}
     }
@@ -1887,23 +1929,27 @@ impl Surface {
     Ok(())
   }
 
+  #[must_use]
   pub fn draw(
-    &mut self,
     paint: impl FnOnce(&mut [u8], Size<u32>, Scale) -> Result<(), Never>,
-  ) -> Result<(), SurfaceError> {
-    self.draw_with(&mut (), |(), pixels, device, scale| {
-      paint(pixels, device, scale)
-    })
+  ) -> impl crate::Effect<(), SurfaceError, Self> {
+    move |presentation: &mut Self| {
+      presentation.perform(Self::draw_with(&mut (), |(), pixels, device, scale| {
+        paint(pixels, device, scale)
+      }))
+    }
   }
 
   #[doc = "Paint a whole frame from transparent pixels in the surface's reusable workspace."]
+  #[must_use]
   pub fn redraw(
-    &mut self,
     paint: impl FnOnce(&mut [u8], Size<u32>, Scale) -> Result<(), Never>,
-  ) -> Result<(), SurfaceError> {
-    self.draw_from(PaintStart::Blank, &mut (), |(), pixels, device, scale| {
-      paint(pixels, device, scale)
-    })
+  ) -> impl crate::Effect<(), SurfaceError, Self> {
+    move |presentation: &mut Self| {
+      presentation.draw_from(PaintStart::Blank, &mut (), |(), pixels, device, scale| {
+        paint(pixels, device, scale)
+      })
+    }
   }
 
   pub fn animation_frame(&self) -> Result<AnimationFrame, Never> {
@@ -1913,18 +1959,23 @@ impl Surface {
     })
   }
 
-  pub fn pace_animation(&mut self) -> Result<(), SurfaceError> {
-    match (&self.bound.up, &self.bound.animation) {
-      (Some(up), None) => {
-        let callback = up.surface.frame(&self.queue.handle(), AnimationCallback);
-        self.bound.animation = Some(callback);
-        up.surface.commit();
-        let _flushed = self.flush()?;
+  #[must_use]
+  pub fn pace_animation() -> impl crate::Effect<(), SurfaceError, Self> {
+    move |presentation: &mut Self| {
+      match (&presentation.bound.up, &presentation.bound.animation) {
+        (Some(up), None) => {
+          let callback = up
+            .surface
+            .frame(&presentation.queue.handle(), AnimationCallback);
+          presentation.bound.animation = Some(callback);
+          up.surface.commit();
+          let _flushed = presentation.flush()?;
+        }
+        (None, _) | (_, Some(_)) => {}
       }
-      (None, _) | (_, Some(_)) => {}
-    }
 
-    Ok(())
+      Ok(())
+    }
   }
 
   #[must_use]
@@ -1935,55 +1986,68 @@ impl Surface {
     })
   }
 
-  pub fn clear_layer(&mut self) -> Result<(), Never> {
-    match self.bound.region.take() {
-      Some(region) => {
-        drop(region);
+  #[must_use]
+  pub fn clear_layer() -> impl crate::Effect<(), Never, Self> {
+    move |presentation: &mut Self| {
+      match presentation.bound.region.take() {
+        Some(region) => {
+          drop(region);
 
-        match self.flush() {
-          Ok(_sent_or_pending) => {}
-          Err(fault) => {
-            console_core_logging::warn!("could not clear a Wayland surface layer: {fault}")
+          match presentation.flush() {
+            Ok(_sent_or_pending) => {}
+            Err(fault) => {
+              console_core_logging::warn!("could not clear a Wayland surface layer: {fault}")
+            }
           }
         }
+        None => {}
       }
-      None => {}
-    }
 
-    Ok(())
+      Ok(())
+    }
   }
 
+  #[must_use]
   pub fn draw_layer(
-    &mut self,
     part: Part,
     paint: impl FnOnce(&mut [u8], Size<u32>, Scale) -> Result<(), Never>,
-  ) -> Result<Visible, SurfaceError> {
-    self.draw_layer_with(part, &mut (), |(), pixels, device, scale| {
-      paint(pixels, device, scale)
-    })
+  ) -> impl crate::Effect<Visible, SurfaceError, Self> {
+    move |presentation: &mut Self| {
+      presentation.perform(Self::draw_layer_with(
+        part,
+        &mut (),
+        |(), pixels, device, scale| paint(pixels, device, scale),
+      ))
+    }
   }
 
+  #[must_use]
   pub fn draw_layer_with<State>(
-    &mut self,
     part: Part,
     state: &mut State,
     paint: impl FnOnce(&mut State, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
-  ) -> Result<Visible, SurfaceError> {
-    let drawn = self.draw_region_with(part, RegionPixels::Paint, state, paint)?;
-    self.commit_region(drawn)
+  ) -> impl crate::Effect<Visible, SurfaceError, Self> {
+    move |presentation: &mut Self| {
+      let drawn = presentation.draw_region_with(part, RegionPixels::Paint, state, paint)?;
+      presentation.commit_region(drawn)
+    }
   }
 
   #[doc = "Present a packed device-pixel tile in a reusable child buffer."]
+  #[must_use]
   pub fn draw_packed_layer(
-    &mut self,
     part: Part,
     patch: &Patch,
-  ) -> Result<Visible, SurfaceError> {
-    let drawn =
-      self.draw_region_with(part, RegionPixels::Packed(patch), &mut (), |(), _, _, _| {
-        Ok(())
-      })?;
-    self.commit_region(drawn)
+  ) -> impl crate::Effect<Visible, SurfaceError, Self> {
+    move |presentation: &mut Self| {
+      let drawn = presentation.draw_region_with(
+        part,
+        RegionPixels::Packed(patch),
+        &mut (),
+        |(), _, _, _| Ok(()),
+      )?;
+      presentation.commit_region(drawn)
+    }
   }
 
   fn commit_region(&mut self, drawn: Option<RegionUpdate>) -> Result<Visible, SurfaceError> {
@@ -1999,30 +2063,35 @@ impl Surface {
 
   #[doc = "Present a region and its transparent input backdrop in one flush."]
   #[doc = "A region that cannot be drawn leaves the presentation request untouched."]
+  #[must_use]
   pub fn draw_layer_on_backdrop(
-    &mut self,
     part: Part,
     finished: &mut Option<DrawingSender>,
     paint: impl FnOnce(&mut [u8], Size<u32>, Scale) -> Result<(), Never>,
-  ) -> Result<Visible, SurfaceError> {
-    let drawn = self.draw_region_with(
-      part,
-      RegionPixels::Paint,
-      &mut (),
-      |(), pixels, size, scale| paint(pixels, size, scale),
-    )?;
-    self.commit_backdrop(drawn, finished)
+  ) -> impl crate::Effect<Visible, SurfaceError, Self> {
+    move |presentation: &mut Self| {
+      let drawn = presentation.draw_region_with(
+        part,
+        RegionPixels::Paint,
+        &mut (),
+        |(), pixels, size, scale| paint(pixels, size, scale),
+      )?;
+      presentation.commit_backdrop(drawn, finished)
+    }
   }
 
+  #[must_use]
   pub fn draw_prepared_layer<State>(
-    &mut self,
     part: Part,
     finished: &mut Option<DrawingSender>,
     (prepared, state): (&mut Option<PreparedFrame>, &mut State),
     paint: impl FnOnce(&mut State, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
-  ) -> Result<Visible, SurfaceError> {
-    let drawn = self.draw_region_with(part, RegionPixels::Prepare(prepared), state, paint)?;
-    self.commit_backdrop(drawn, finished)
+  ) -> impl crate::Effect<Visible, SurfaceError, Self> {
+    move |presentation: &mut Self| {
+      let drawn =
+        presentation.draw_region_with(part, RegionPixels::Prepare(prepared), state, paint)?;
+      presentation.commit_backdrop(drawn, finished)
+    }
   }
 
   fn commit_backdrop(
@@ -2124,21 +2193,25 @@ impl Surface {
     Ok(Some(RegionUpdate { parent, position }))
   }
 
+  #[must_use]
   pub fn draw_notifying(
-    &mut self,
     finished: DrawingSender,
     paint: impl FnOnce(&mut [u8], Size<u32>, Scale) -> Result<(), Never>,
-  ) -> Result<(), SurfaceError> {
-    self.draw_notifying_from(PaintStart::Previous, finished, paint)
+  ) -> impl crate::Effect<(), SurfaceError, Self> {
+    move |presentation: &mut Self| {
+      presentation.draw_notifying_from(PaintStart::Previous, finished, paint)
+    }
   }
 
   #[doc = "Paint a whole frame from transparent pixels and report its presentation."]
+  #[must_use]
   pub fn redraw_notifying(
-    &mut self,
     finished: DrawingSender,
     paint: impl FnOnce(&mut [u8], Size<u32>, Scale) -> Result<(), Never>,
-  ) -> Result<(), SurfaceError> {
-    self.draw_notifying_from(PaintStart::Blank, finished, paint)
+  ) -> impl crate::Effect<(), SurfaceError, Self> {
+    move |presentation: &mut Self| {
+      presentation.draw_notifying_from(PaintStart::Blank, finished, paint)
+    }
   }
 
   fn draw_notifying_from(
@@ -2263,12 +2336,12 @@ impl Surface {
     Ok(())
   }
 
+  #[must_use]
   pub fn draw_with<State>(
-    &mut self,
     state: &mut State,
     paint: impl FnOnce(&mut State, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
-  ) -> Result<(), SurfaceError> {
-    self.draw_from(PaintStart::Previous, state, paint)
+  ) -> impl crate::Effect<(), SurfaceError, Self> {
+    move |presentation: &mut Self| presentation.draw_from(PaintStart::Previous, state, paint)
   }
 
   fn draw_from<State>(
@@ -2337,115 +2410,127 @@ impl Surface {
 
   #[doc = "Update the retained device pixels and submit them when a buffer is available."]
   #[doc = "Call again after a release to submit any pending pixels."]
+  #[must_use]
   pub fn draw_retained(
-    &mut self,
     update: impl FnOnce(&mut Retained, Size<u32>) -> io::Result<()>,
-  ) -> Result<Visible, SurfaceError> {
-    let (logical, up) = match (self.bound.logical, self.bound.up.as_ref()) {
-      (Some(logical), Some(up)) => (logical, up),
-      (None, _) | (_, None) => return Ok(Visible::NotYet),
-    };
-    let Ok(device) = self.bound.scale.device(logical);
-    let Ok(painting) = start_painting(self.bound.timing.as_ref());
-    update(&mut self.bound.retained, device).map_err(SurfaceError::Memory)?;
-    let Ok(retained_size) = self.bound.retained.size();
+  ) -> impl crate::Effect<Visible, SurfaceError, Self> {
+    move |presentation: &mut Self| {
+      let (logical, up) = match (presentation.bound.logical, presentation.bound.up.as_ref()) {
+        (Some(logical), Some(up)) => (logical, up),
+        (None, _) | (_, None) => return Ok(Visible::NotYet),
+      };
+      let Ok(device) = presentation.bound.scale.device(logical);
+      let Ok(painting) = start_painting(presentation.bound.timing.as_ref());
+      update(&mut presentation.bound.retained, device).map_err(SurfaceError::Memory)?;
+      let Ok(retained_size) = presentation.bound.retained.size();
 
-    match (retained_size == device).then_some(()) {
-      Some(()) => {}
-      None => return Ok(Visible::NotYet),
-    }
-
-    let geometry = Some((logical, self.bound.scale));
-
-    match (geometry != self.bound.retained_geometry).then_some(()) {
-      Some(()) => {
-        let Ok(()) = self.bound.retained.invalidate(Change::Full);
-        self.bound.retained_geometry = geometry;
+      match (retained_size == device).then_some(()) {
+        Some(()) => {}
+        None => return Ok(Visible::NotYet),
       }
-      None => {}
-    }
 
-    let shown = match self.bound.shown.as_ref() {
-      Some(frame) => {
-        let Ok(revision) = frame.ownership.revision();
-        revision
+      let geometry = Some((logical, presentation.bound.scale));
+
+      match (geometry != presentation.bound.retained_geometry).then_some(()) {
+        Some(()) => {
+          let Ok(()) = presentation.bound.retained.invalidate(Change::Full);
+          presentation.bound.retained_geometry = geometry;
+        }
+        None => {}
       }
-      None => BufferRevision::default(),
-    };
-    let Ok(pending_damage) = self.bound.retained.damage_since(shown);
 
-    match pending_damage {
-      Change::Clean => return Ok(Visible::Yes),
-      Change::Partial(_) | Change::Full => {}
+      let shown = match presentation.bound.shown.as_ref() {
+        Some(frame) => {
+          let Ok(revision) = frame.ownership.revision();
+          revision
+        }
+        None => BufferRevision::default(),
+      };
+      let Ok(pending_damage) = presentation.bound.retained.damage_since(shown);
+
+      match pending_damage {
+        Change::Clean => return Ok(Visible::Yes),
+        Change::Partial(_) | Change::Full => {}
+      }
+
+      let hand = presentation.queue.handle();
+      let available = retained_frame(
+        &mut presentation.bound.spare,
+        &presentation.bound.shm,
+        &hand,
+        device,
+      )?;
+      let mut frame = match available {
+        Some(released) => released,
+        None => return Ok(Visible::NotYet),
+      };
+      let Ok(mut revision) = frame.ownership.revision();
+      let Ok(memory) = frame.storage.retained_memory();
+      let damage = presentation
+        .bound
+        .retained
+        .prepare(memory, &mut revision, shown)
+        .map_err(SurfaceError::Memory)?;
+      let Ok(()) = submit_retained(up, &frame, logical, damage);
+
+      let Ok(held) = frame.ownership.held();
+      let Ok(()) = frame.ownership.request(BufferEvent::Submit(revision));
+      let Ok(()) = presentation.bound.present(frame);
+      let Ok(()) = record_frame(Timing {
+        bound: &mut presentation.bound,
+        painting,
+        held,
+        hand: &hand,
+        region: None,
+      });
+
+      match presentation.bound.up.as_ref() {
+        Some(active) => active.surface.commit(),
+        None => return Ok(Visible::NotYet),
+      }
+
+      let _flushed = presentation.flush()?;
+
+      Ok(Visible::Yes)
     }
-
-    let hand = self.queue.handle();
-    let available = retained_frame(&mut self.bound.spare, &self.bound.shm, &hand, device)?;
-    let mut frame = match available {
-      Some(released) => released,
-      None => return Ok(Visible::NotYet),
-    };
-    let Ok(mut revision) = frame.ownership.revision();
-    let Ok(memory) = frame.storage.retained_memory();
-    let damage = self
-      .bound
-      .retained
-      .prepare(memory, &mut revision, shown)
-      .map_err(SurfaceError::Memory)?;
-    let Ok(()) = submit_retained(up, &frame, logical, damage);
-
-    let Ok(held) = frame.ownership.held();
-    let Ok(()) = frame.ownership.request(BufferEvent::Submit(revision));
-    let Ok(()) = self.bound.present(frame);
-    let Ok(()) = record_frame(Timing {
-      bound: &mut self.bound,
-      painting,
-      held,
-      hand: &hand,
-      region: None,
-    });
-
-    match self.bound.up.as_ref() {
-      Some(active) => active.surface.commit(),
-      None => return Ok(Visible::NotYet),
-    }
-
-    let _flushed = self.flush()?;
-
-    Ok(Visible::Yes)
   }
 
   #[doc = "Update a logical region of the displayed frame in place before repairing a released buffer."]
   #[doc = "The painter must confine writes to the supplied region."]
+  #[must_use]
   pub fn draw_over(
-    &mut self,
     part: Part,
     paint: impl FnOnce(&mut [u8], Size<u32>, Scale) -> Result<(), Never>,
-  ) -> Result<Visible, SurfaceError> {
-    let scale = self.bound.scale;
-    let geometry = self.retained_source()?;
-    let configured = match geometry {
-      Some(available) => available,
-      None => return Ok(Visible::NotYet),
-    };
-    let Ok(partial) = configured.area(part);
-    let area = match partial {
-      Some(area) => area,
-      None => return Ok(Visible::NotYet),
-    };
+  ) -> impl crate::Effect<Visible, SurfaceError, Self> {
+    move |presentation: &mut Self| {
+      let scale = presentation.bound.scale;
+      let geometry = presentation.retained_source()?;
+      let configured = match geometry {
+        Some(available) => available,
+        None => return Ok(Visible::NotYet),
+      };
+      let Ok(partial) = configured.area(part);
+      let area = match partial {
+        Some(area) => area,
+        None => return Ok(Visible::NotYet),
+      };
 
-    self.draw_retained(|retained, current| {
-      retained.paint(area, |pixels| paint(pixels, current, scale))
-    })
+      presentation.perform(Self::draw_retained(|retained, current| {
+        retained.paint(area, |pixels| paint(pixels, current, scale))
+      }))
+    }
   }
 
   #[doc = "Apply prepared device pixels to an existing parent surface."]
-  pub fn draw_patch(&mut self, patch: &Patch) -> Result<Visible, SurfaceError> {
-    let geometry = self.retained_source()?;
+  #[must_use]
+  pub fn draw_patch(patch: &Patch) -> impl crate::Effect<Visible, SurfaceError, Self> {
+    move |presentation: &mut Self| {
+      let geometry = presentation.retained_source()?;
 
-    match geometry {
-      Some(_) => self.draw_retained(|retained, _| retained.patch(patch)),
-      None => Ok(Visible::NotYet),
+      match geometry {
+        Some(_) => presentation.perform(Self::draw_retained(|retained, _| retained.patch(patch))),
+        None => Ok(Visible::NotYet),
+      }
     }
   }
 
@@ -2485,23 +2570,24 @@ impl Surface {
   }
 
   fn flush(&mut self) -> Result<Flushed, SurfaceError> {
-    match waiting::flush(&self.connection) {
+    match crate::run_shared(waiting::flush(), &self.connection) {
       Ok(sent) => Ok(sent),
       Err(fault) => {
-        self.bound.closed = Closed::Yes;
+        self.bound.closed = Closure::Ended;
         Err(SurfaceError::Went(fault))
       }
     }
   }
 
-  #[cfg_attr(
-    all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
-    expect(
-      explicit039_no_reading_the_clock,
-      reason = "this is the Wayland polling boundary that measures time for the repeat scheduler"
-    )
-  )]
+  #[must_use]
   pub fn wait(
+    also: &[BorrowedFd<'_>],
+    until: Option<Duration>,
+  ) -> impl crate::Effect<(), SurfaceError, Self> {
+    move |surface: &mut Self| surface.wait_for_events(also, until)
+  }
+
+  fn wait_for_events(
     &mut self,
     also: &[BorrowedFd<'_>],
     until: Option<Duration>,
@@ -2513,21 +2599,24 @@ impl Surface {
       ::core::option::Option::None => {}
     }
 
-    let Ok(repeat) = self.bound.keys.repeat.until(Instant::now());
+    let Ok(before_wait) = SystemMonotonicClock::run(monotonic_time());
+    let Ok(repeat) = self.bound.keys.repeat.until(before_wait);
     let deadline = match (until, repeat) {
       (Some(caller), Some(keyboard)) => Some(caller.min(keyboard)),
       (caller, keyboard) => caller.or(keyboard),
     };
 
-    match waiting::wait(
-      &self.connection,
-      &mut self.queue,
-      &mut self.bound,
-      also,
-      deadline,
+    match crate::Effect::run(
+      waiting::wait(also, deadline),
+      &mut waiting::EventDispatch {
+        connection: &self.connection,
+        queue: &mut self.queue,
+        state: &mut self.bound,
+      },
     ) {
       Ok(()) | Err(WaitError::Poll(_)) => {
-        let Ok(due) = self.bound.keys.repeat.due(Instant::now());
+        let Ok(after_wait) = SystemMonotonicClock::run(monotonic_time());
+        let Ok(due) = self.bound.keys.repeat.due(after_wait);
 
         match due {
           Some(code) => {
@@ -2539,11 +2628,11 @@ impl Surface {
         Ok(())
       }
       Err(WaitError::Closed) => {
-        self.bound.closed = Closed::Yes;
+        self.bound.closed = Closure::Ended;
         Err(SurfaceError::Hung)
       }
       Err(WaitError::Wayland(fault)) => {
-        self.bound.closed = Closed::Yes;
+        self.bound.closed = Closure::Ended;
         Err(SurfaceError::Went(fault))
       }
     }
@@ -2552,7 +2641,7 @@ impl Surface {
 
 impl Drop for Surface {
   fn drop(&mut self) {
-    let Ok(()) = self.hide();
+    let Ok(()) = self.hide_surface();
   }
 }
 
@@ -2561,7 +2650,7 @@ fn start_painting(
 ) -> Result<Option<console_response_times::frames::Painting>, Never> {
   Ok(match timing {
     Some(timing_2) => {
-      let Ok(painting) = timing_2.painting();
+      let Ok(painting) = LocalTiming::run(timing_2.painting());
 
       Some(painting)
     }
@@ -2607,7 +2696,7 @@ fn record_frame(timing: Timing<'_>) -> Result<(), Never> {
     (None, _) | (_, None) => return Ok(()),
   };
 
-  let Ok(committed) = tally.committed(painting_3, held);
+  let Ok(committed) = LocalTiming::run(tally.committed(painting_3, held));
 
   let surface = region.or_else(|| bound.up.as_ref().map(|up| &up.surface));
 
@@ -2710,8 +2799,8 @@ mod tests {
   #[ignore = "run just test e2e-wayland in a disposable NixOS VM"]
   fn a_prepared_region_is_repainted_only_when_its_size_changes() -> Result<(), TestFailure> {
     let _ = std::fs::metadata("/etc/console-test-vm")?;
-    let mut surface = Surface::connect()?;
-    surface.show_window_sized(
+    let mut surface = Surface::run(Surface::connect())?;
+    surface.perform(Surface::show_window_sized(
       &Window {
         app_id: "org.console.PreparedFrameCheck".to_string(),
         title: "Console prepared frame check".to_string(),
@@ -2720,7 +2809,7 @@ mod tests {
         width: 800,
         height: 600,
       },
-    )?;
+    ))?;
     let part = Part {
       at: Point { x: 16, y: 20 },
       size: Size {
@@ -2740,7 +2829,7 @@ mod tests {
         height: 120,
       },
     ] {
-      let visible = surface.draw_prepared_layer(
+      let visible = surface.perform(Surface::draw_prepared_layer(
         Part { size, ..part },
         &mut finished,
         (&mut cache, &mut painted),
@@ -2750,7 +2839,7 @@ mod tests {
 
           Ok(())
         },
-      )?;
+      ))?;
       assert_eq!(visible, Visible::Yes);
     }
 
@@ -2760,7 +2849,7 @@ mod tests {
     let started = Instant::now();
 
     for _ in 0..12 {
-      let visible = surface.draw_prepared_layer(
+      let visible = surface.perform(Surface::draw_prepared_layer(
         part,
         &mut finished,
         (&mut cache, &mut ()),
@@ -2769,13 +2858,13 @@ mod tests {
 
           Ok(())
         },
-      )?;
+      ))?;
       assert_eq!(visible, Visible::Yes);
-      surface.pace_animation()?;
+      surface.perform(Surface::pace_animation())?;
       assert_eq!(surface.animation_frame(), Ok(AnimationFrame::Waiting));
 
       'feedback: for _ in 0..16 {
-        surface.wait(&[], Some(Duration::from_millis(100)))?;
+        surface.perform(Surface::wait(&[], Some(Duration::from_millis(100))))?;
 
         match surface.animation_frame() {
           Ok(AnimationFrame::Ready) => break 'feedback,
@@ -2795,8 +2884,8 @@ mod tests {
   #[ignore = "run just test e2e-wayland in a disposable NixOS VM"]
   fn region_presentation() -> Result<(), TestFailure> {
     let _ = std::fs::metadata("/etc/console-test-vm")?;
-    let mut surface = Surface::connect()?;
-    surface.show_window_sized(
+    let mut surface = Surface::run(Surface::connect())?;
+    surface.perform(Surface::show_window_sized(
       &Window {
         app_id: "org.console.RegionCheck".to_string(),
         title: "Console region check".to_string(),
@@ -2805,12 +2894,12 @@ mod tests {
         width: 800,
         height: 600,
       },
-    )?;
+    ))?;
     assert_eq!(surface.layer_support(), Ok(LayerSupport::Available));
-    surface.draw(|pixels, _, _| {
+    surface.perform(Surface::draw(|pixels, _, _| {
       pixels.fill(255);
       Ok(())
-    })?;
+    }))?;
     let Ok(configured) = surface.logical();
     let logical = configured.ok_or("missing configured dimensions")?;
     let part = Part {
@@ -2821,15 +2910,17 @@ mod tests {
       },
     };
     let base = measure_redraws(&mut surface, |target, shade| {
-      target.draw_over(part, |pixels, device, _| {
+      target.perform(Surface::draw_over(part, |pixels, device, _| {
         let Ok(damage) = super::on_the_device(part, logical, device);
         shade_damage(pixels, device, damage, shade)
-      })
+      }))
     })?;
     let baseline_late_frames = late_frames(&surface)?;
 
     let child = measure_redraws(&mut surface, |target, shade| {
-      target.draw_layer(part, |pixels, _, _| shade_pixels(pixels, shade))
+      target.perform(Surface::draw_layer(part, |pixels, _, _| {
+        shade_pixels(pixels, shade)
+      }))
     })?;
     let total_late_frames = late_frames(&surface)?;
     let child_late_frames = total_late_frames.saturating_sub(baseline_late_frames);
@@ -2850,7 +2941,7 @@ mod tests {
       "child surface redraw: median {:?}, {child_late_frames} late frames",
       child.get(6)
     );
-    let Ok(()) = surface.hide();
+    let Ok(()) = surface.perform(Surface::hide());
 
     Ok(())
   }
@@ -2866,11 +2957,11 @@ mod tests {
       let shown = draw(surface, shade)?;
       assert_eq!(shown, Visible::Yes);
       times.push(started.elapsed());
-      surface.wait(&[], Some(FRAME_GAP))?;
+      surface.perform(Surface::wait(&[], Some(FRAME_GAP)))?;
     }
 
     for _ in 0..3 {
-      surface.wait(&[], Some(FRAME_GAP))?;
+      surface.perform(Surface::wait(&[], Some(FRAME_GAP)))?;
     }
 
     times.sort_unstable();
@@ -3080,7 +3171,7 @@ mod tests {
   fn a_keymap_over_the_limit_is_refused_before_reading() -> Result<(), Box<dyn std::error::Error>>
   {
     let empty = std::fs::File::open("/dev/null")?;
-    let too_large = read_keymap(std::os::fd::OwnedFd::from(empty), u32::MAX);
+    let too_large = LocalFiles::run(read_keymap(std::os::fd::OwnedFd::from(empty), u32::MAX));
 
     assert!(
       matches!(too_large, Err(KeymapError::Read(fault)) if fault.kind() == io::ErrorKind::InvalidData)
@@ -3288,7 +3379,7 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Bound {
 
         bound.logical = Some(logical);
       }
-      zwlr_layer_surface_v1::Event::Closed => bound.closed = Closed::Yes,
+      zwlr_layer_surface_v1::Event::Closed => bound.closed = Closure::Ended,
       _ => {}
     }
   }
@@ -3390,7 +3481,10 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Bound {
           height: height_2,
         };
       }
-      xdg_toplevel::Event::Close => bound.closed = Closed::Yes,
+      xdg_toplevel::Event::Close => match bound.closed {
+        Closure::Open | Closure::WindowRequested => bound.closed = Closure::WindowRequested,
+        Closure::Ended => {}
+      },
       _ => {}
     }
   }
@@ -3643,13 +3737,6 @@ impl Bound {
 
 impl Dispatch<wl_keyboard::WlKeyboard, ()> for Bound {
   #[cfg_attr(
-    all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
-    expect(
-      explicit039_no_reading_the_clock,
-      reason = "the Wayland dispatch boundary timestamps receipt of the press for the repeat scheduler"
-    )
-  )]
-  #[cfg_attr(
     dylint_lib = "explicit016_no_wildcard_arm",
     allow(
       explicit016_no_wildcard_arm,
@@ -3682,7 +3769,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Bound {
       } => {
         let Ok(()) = bound.keys.repeat.stop();
 
-        match read_keymap(fd, size) {
+        match LocalFiles::run(read_keymap(fd, size)) {
           Ok(typing) => bound.keys.typing = Some(typing),
           Err(why) => console_core_logging::warn!("{why}"),
         }
@@ -3724,7 +3811,8 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Bound {
         state: wayland_client::WEnum::Value(wl_keyboard::KeyState::Pressed),
         ..
       } => {
-        let Ok(()) = bound.key_down(key, Instant::now());
+        let Ok(received) = SystemMonotonicClock::run(monotonic_time());
+        let Ok(()) = bound.key_down(key, received);
       }
       wl_keyboard::Event::Key {
         key,
@@ -3807,7 +3895,19 @@ impl std::fmt::Display for KeymapError {
   }
 }
 
-fn read_keymap(fd: std::os::fd::OwnedFd, size: u32) -> Result<Typing, KeymapError> {
+#[must_use]
+fn read_keymap<Dependency: FileSystem>(
+  descriptor: std::os::fd::OwnedFd,
+  size: u32,
+) -> impl crate::Effect<Typing, KeymapError, Dependency> {
+  move |files: &mut Dependency| read_keymap_with(descriptor, size, files)
+}
+
+fn read_keymap_with(
+  descriptor: std::os::fd::OwnedFd,
+  size: u32,
+  files: &mut impl FileSystem,
+) -> Result<Typing, KeymapError> {
   const MAX_KEYMAP_BYTES: u32 = 4 * 1024 * 1024;
 
   match ::core::primitive::bool::then_some(size <= MAX_KEYMAP_BYTES, ()) {
@@ -3820,7 +3920,7 @@ fn read_keymap(fd: std::os::fd::OwnedFd, size: u32) -> Result<Typing, KeymapErro
     }
   }
 
-  let file = std::fs::File::from(fd);
+  let file = std::fs::File::from(descriptor);
   let Ok(many) = index(size);
   #[cfg_attr(
     dylint_lib = "explicit088_no_arriving_length",
@@ -3841,10 +3941,13 @@ fn read_keymap(fd: std::os::fd::OwnedFd, size: u32) -> Result<Typing, KeymapErro
     None => {}
   }
 
-  let compiled = Context::default().keymap_from_bytes(
-    (Vec::<Diagnostic>::new(), Severity::Error),
-    None,
-    &text,
+  let compiled = crate::Effect::run(
+    Context::default().keymap_from_bytes(
+      (Vec::<Diagnostic>::new(), Severity::Error),
+      None,
+      &text,
+    ),
+    files,
   );
 
   let keymap = match compiled {
@@ -4206,14 +4309,14 @@ impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, Committed> for B
         let at = Duration::new(seconds, tv_nsec);
         let refresh_2 = Duration::from_nanos(u64::from(refresh));
 
-        let Ok(()) = tally.presented(
+        let Ok(()) = LocalTiming::run(tally.presented(
           *committed,
           Presented {
             clock,
             at,
             refresh: refresh_2,
           },
-        );
+        ));
       }
       wp_presentation_feedback::Event::Discarded => {
         let Ok(()) = tally.discarded(*committed);

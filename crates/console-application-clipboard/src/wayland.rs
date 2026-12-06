@@ -31,7 +31,7 @@ use rustix::process::{DumpableBehavior, set_dumpable_behavior};
 
 use crate::copying::{self, Copying};
 use crate::history::{Capture, Contents, Format, History, OWN_OFFER, PNG, format};
-use crate::ipc::{self, Peer, Reply, Request};
+use crate::ipc::{self, Effect, LocalClipboard, Peer, Reply, Request};
 
 const TRANSFER_TIME: Duration = Duration::from_secs(2);
 const PASTE_TIME: Duration = Duration::from_millis(150);
@@ -604,7 +604,7 @@ impl Clipboard {
   }
 
   fn change_capture(&mut self, capture: Capture) -> Result<Reply, Never> {
-    match ipc::set_capture(capture) {
+    match LocalClipboard::run(ipc::set_capture(capture)) {
       Ok(()) => {}
       Err(fault) => {
         console_core_logging::warn!("couldn’t save clipboard privacy setting: {fault}");
@@ -621,8 +621,24 @@ impl Clipboard {
 
 type WatchError = Box<dyn std::error::Error>;
 
-pub fn read_system_text(clock: impl Fn() -> Instant) -> Result<Option<String>, WatchError> {
-  let connection = console_wayland::connect()?;
+#[must_use]
+pub fn read_system_text<Dependency: console_wayland::Connections>(
+  clock: &impl console_core_time::MonotonicClock<Instant = Instant>,
+) -> impl Effect<Option<String>, WatchError, Dependency> {
+  move |wayland: &mut Dependency| {
+    read_connected(|| {
+      let Ok(now) = time_from(clock);
+
+      now
+    }, wayland)
+  }
+}
+
+fn read_connected(
+  clock: impl Fn() -> Instant,
+  wayland: &mut impl console_wayland::Connections,
+) -> Result<Option<String>, WatchError> {
+  let connection = console_wayland::connect().run(wayland)?;
   let (globals, mut queue) = registry::queue::<Clipboard>(&connection)?;
   let hand = queue.handle();
   let manager: ExtDataControlManagerV1 = globals.bind(&hand, 1..=1, ())?;
@@ -639,16 +655,58 @@ pub fn read_system_text(clock: impl Fn() -> Instant) -> Result<Option<String>, W
   })
 }
 
-pub fn watch(seed: u64, clock: impl Fn() -> Instant) -> Result<(), WatchError> {
-  set_dumpable_behavior(DumpableBehavior::NotDumpable)?;
-  let connection = console_wayland::connect()?;
+pub trait WatchServices: ipc::ClipboardServices + console_wayland::Connections {
+  fn restrict_process_dumps(&mut self) -> io::Result<()>;
+}
+
+impl console_wayland::Connections for LocalClipboard {
+  fn connect(&mut self) -> Result<Connection, client::ConnectError> {
+    console_wayland::LocalWayland::run(console_wayland::connect())
+  }
+}
+
+impl WatchServices for LocalClipboard {
+  fn restrict_process_dumps(&mut self) -> io::Result<()> {
+    set_dumpable_behavior(DumpableBehavior::NotDumpable)?;
+    Ok(())
+  }
+}
+
+#[must_use]
+pub fn watch<Dependency: WatchServices>(
+  seed: u64,
+  clock: &impl console_core_time::MonotonicClock<Instant = Instant>,
+) -> impl Effect<(), WatchError, Dependency> {
+  move |services: &mut Dependency| {
+    watch_with(seed, || {
+      let Ok(now) = time_from(clock);
+
+      now
+    }, services)
+  }
+}
+
+#[must_use]
+fn time_from(
+  mut clock: &impl console_core_time::MonotonicClock<Instant = Instant>,
+) -> Result<Instant, Never> {
+  Effect::run(console_core_time::monotonic_time(), &mut clock)
+}
+
+fn watch_with(
+  seed: u64,
+  clock: impl Fn() -> Instant,
+  services: &mut impl WatchServices,
+) -> Result<(), WatchError> {
+  services.restrict_process_dumps()?;
+  let connection = console_wayland::connect().run(services)?;
   let (globals, queue) = registry::queue::<Clipboard>(&connection)?;
   let hand = queue.handle();
   let manager: ExtDataControlManagerV1 = globals.bind(&hand, 1..=1, ())?;
   let seat = registry::seat(&globals, &hand, 1..=1)?;
   let device = manager.get_data_device(&seat, &hand, ());
-  let listener = ipc::listen()?;
-  let capture = ipc::capture()?;
+  let listener = ipc::listen().run(services)?;
+  let capture = ipc::capture().run(services)?;
   let Ok(history) = History::new(capture, seed);
   let Ok(clipboard) = Clipboard::new(history, clock());
   let service = Service {

@@ -10,6 +10,7 @@ name = "console_vocabulary"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-atomic-writes.workspace = true
 console-core-directory-listing.workspace = true
 console-core-external-programs.workspace = true
 console-core-initialization-files.workspace = true

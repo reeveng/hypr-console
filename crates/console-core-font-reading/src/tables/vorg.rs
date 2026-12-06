@@ -1,6 +1,6 @@
 //! The [VORG (Vertical Origin)](https://docs.microsoft.com/en-us/typography/opentype/spec/vorg) table.
 
-include!("../../generated/generated_vorg.rs");
+include!("../../../../generated/console-core-font-reading/generated_vorg.rs");
 
 impl Vorg<'_> {
   #[must_use]

@@ -27,15 +27,17 @@ use std::io;
 use std::path::PathBuf;
 
 use console_concurrency::{Latest, WorkerStopped};
-use console_core_atomic_writes::{Stored, open_lock_file, publish};
+use console_core_atomic_writes::{Reader, Stored, Writer, open_lock_file, publish};
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
+use console_core_places::Locations;
 use console_operating_system_linux::program_runtime::commands::{Linux, Timing};
 use console_program_contract::{Command, Executable};
-use console_program_runtime::commands::{Launch, Streams};
-use rustix::fs::{FlockOperation, flock};
+use console_program_runtime::Effect;
+use console_program_runtime::commands::{Launch, Platform, Streams};
 
-use crate::notes::{self, Note};
+pub use crate::notes::LocalNotes;
+use crate::notes::{self, Note, PanelStorage};
 
 pub const NOTE: Note<'static> = Note {
   program: "panels",
@@ -79,8 +81,8 @@ struct LiveNote {
 }
 
 impl LiveNote {
-  fn find() -> Result<Option<Self>, Never> {
-    let Ok(runtime) = console_core_places::application_runtime();
+  fn find(places: &mut impl Locations) -> Result<Option<Self>, Never> {
+    let Ok(runtime) = console_core_places::application_runtime().run(places);
 
     Ok(runtime.map(|directory| Self {
       file: directory.join(LIVE_NOTE),
@@ -88,8 +90,8 @@ impl LiveNote {
     }))
   }
 
-  fn read(&self) -> Result<Option<String>, Never> {
-    let Ok(record) = console_core_atomic_writes::read(&self.file);
+  fn read(&self, files: &mut impl Reader) -> Result<Option<String>, Never> {
+    let Ok(record) = console_core_atomic_writes::read(&self.file).run(files);
 
     Ok(match record {
       Stored::Text(said) => Some(said),
@@ -101,8 +103,8 @@ impl LiveNote {
     })
   }
 
-  fn publish(&self, record: &str) -> Result<(), Never> {
-    match publish(&self.file, record.as_bytes()) {
+  fn publish(&self, record: &str, files: &mut impl Writer) -> Result<(), Never> {
+    match publish(&self.file, record.as_bytes()).run(files) {
       Ok(()) => {}
       Err(fault) => {
         console_core_logging::warn!("console-panel: publishing the panel record: {fault}")
@@ -112,13 +114,17 @@ impl LiveNote {
     Ok(())
   }
 
-  fn save(&self, store: impl FnOnce(&str) -> Result<(), Never>) -> io::Result<()> {
-    let lock = open_lock_file(&self.lock)?;
-    flock(&lock, FlockOperation::LockExclusive)?;
+  fn save<Storage: PanelStorage>(
+    &self,
+    store: impl FnOnce(&str, &mut Storage) -> Result<(), Never>,
+    storage: &mut Storage,
+  ) -> io::Result<()> {
+    let lock = open_lock_file(&self.lock).run(storage.files())?;
+    storage.lock_for_save(&lock)?;
 
-    match self.read() {
+    match self.read(storage.files()) {
       Ok(Some(latest)) => {
-        let Ok(()) = store(&latest);
+        let Ok(()) = store(&latest, storage);
       }
       Ok(None) => {}
     }
@@ -126,8 +132,12 @@ impl LiveNote {
     Ok(())
   }
 
-  fn save_reported(&self, store: impl FnOnce(&str) -> Result<(), Never>) -> Result<(), Never> {
-    match self.save(store) {
+  fn save_reported<Storage: PanelStorage>(
+    &self,
+    store: impl FnOnce(&str, &mut Storage) -> Result<(), Never>,
+    storage: &mut Storage,
+  ) -> Result<(), Never> {
+    match self.save(store, storage) {
       Ok(()) => {}
       Err(fault) => {
         console_core_logging::warn!("console-panel: saving the panel record: {fault}")
@@ -144,36 +154,52 @@ pub struct Journal {
 }
 
 impl Journal {
-  pub fn start() -> io::Result<Self> {
-    let Ok(found) = LiveNote::find();
-    let live =
-      found.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "panel session directory"))?;
-    let journal = Self::with_note(live, |record| notes::write(NOTE, record))?;
-    let Ok(()) = journal.wake();
+  #[must_use]
+  pub fn start<Dependency: PanelStorage>() -> impl Effect<Self, io::Error, Dependency> {
+    |storage: &mut Dependency| {
+      let Ok(found) = LiveNote::find(storage.places());
+      let live = found
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "panel session directory"))?;
+      let journal = Self::with_note(live, |record, storage_2| {
+        notes::write(NOTE, record).run(storage_2)
+      })?;
+      let Ok(()) = journal.wake();
 
-    Ok(journal)
+      Ok(journal)
+    }
   }
 
   fn with_note(
     live: LiveNote,
-    mut store: impl FnMut(&str) -> Result<(), Never> + Send + 'static,
+    mut store: impl FnMut(&str, &mut LocalNotes) -> Result<(), Never> + Send + 'static,
   ) -> io::Result<Self> {
     let saving = LiveNote {
       file: live.file.clone(),
       lock: live.lock.clone(),
     };
-    let worker = Latest::start("panel journal".to_owned(), move || {
-      saving.save_reported(&mut store)
-    })?;
+    let worker = console_concurrency::HostWorkers::run(Latest::start(
+      "panel journal".to_owned(),
+      move || {
+        let Ok(mut storage) = LocalNotes::new();
+
+        saving.save_reported(&mut store, &mut storage)
+      },
+    ))?;
 
     Ok(Self { live, worker })
   }
 
-  pub fn remember(&self, open: Option<&LeftOpen>) -> Result<(), Never> {
-    let Ok(record) = record(open);
-    let Ok(()) = self.live.publish(&record);
+  #[must_use]
+  pub fn remember<Dependency: PanelStorage>(
+    &self,
+    open: Option<&LeftOpen>,
+  ) -> impl Effect<(), Never, Dependency> {
+    move |storage: &mut Dependency| {
+      let Ok(record) = record(open);
+      let Ok(()) = self.live.publish(&record, storage.files());
 
-    self.wake()
+      self.wake()
+    }
   }
 
   fn wake(&self) -> Result<(), Never> {
@@ -206,37 +232,57 @@ fn record(open: Option<&LeftOpen>) -> Result<String, Never> {
   }
 }
 
-pub fn remember_directly(open: Option<&LeftOpen>, published: impl FnOnce()) -> Result<(), Never> {
+#[must_use]
+pub fn remember_directly<Dependency: PanelStorage>(
+  open: Option<&LeftOpen>,
+  published: impl FnOnce(),
+) -> impl Effect<(), Never, Dependency> {
+  move |storage: &mut Dependency| remember_with(open, published, storage)
+}
+
+fn remember_with(
+  open: Option<&LeftOpen>,
+  published: impl FnOnce(),
+  storage: &mut impl PanelStorage,
+) -> Result<(), Never> {
   let Ok(record) = record(open);
-  let Ok(found) = LiveNote::find();
+  let Ok(found) = LiveNote::find(storage.places());
 
   match found {
     Some(live) => {
-      let Ok(()) = live.publish(&record);
+      let Ok(()) = live.publish(&record, storage.files());
       published();
 
-      live.save_reported(|latest| notes::write(NOTE, latest))
+      live.save_reported(
+        |latest, storage_2| notes::write(NOTE, latest).run(storage_2),
+        storage,
+      )
     }
     None => {
       published();
 
-      notes::write(NOTE, &record)
+      notes::write(NOTE, &record).run(storage)
     }
   }
 }
 
-pub fn load() -> Result<Option<LeftOpen>, Never> {
-  let Ok(found) = LiveNote::find();
+#[must_use]
+pub fn load<Dependency: PanelStorage>() -> impl Effect<Option<LeftOpen>, Never, Dependency> {
+  |storage: &mut Dependency| load_with(storage)
+}
+
+fn load_with(storage: &mut impl PanelStorage) -> Result<Option<LeftOpen>, Never> {
+  let Ok(found) = LiveNote::find(storage.places());
 
   match found {
-    Some(live) => match live.read() {
+    Some(live) => match live.read(storage.files()) {
       Ok(Some(record)) => return read(&record),
       Ok(None) => {}
     },
     None => {}
   }
 
-  let Ok(said) = notes::read(NOTE);
+  let Ok(said) = notes::read(NOTE).run(storage);
 
   match said {
     Some(said_2) => read(&said_2),
@@ -244,19 +290,25 @@ pub fn load() -> Result<Option<LeftOpen>, Never> {
   }
 }
 
-pub fn started(program: InternalProgram, arguments: Vec<String>) -> Result<(), Never> {
-  let command = Command {
-    program: Executable::Internal(program),
-    arguments,
-  };
+#[must_use]
+pub fn started<CommandPlatform: Platform>(
+  program: InternalProgram,
+  arguments: Vec<String>,
+) -> impl Effect<(), CommandPlatform::Error, CommandPlatform> {
+  move |platform: &mut CommandPlatform| {
+    let command = Command {
+      program: Executable::Internal(program),
+      arguments,
+    };
+    console_program_runtime::commands::spawn(&command, Streams::QUIET, Launch::Application)
+      .run(platform)
+  }
+}
+
+pub fn run_launch(effect: impl Effect<(), io::Error, Linux>) -> Result<(), Never> {
   let Ok(mut platform) = Linux::new(Timing::Background);
 
-  match console_program_runtime::commands::spawn(
-    &mut platform,
-    &command,
-    Streams::QUIET,
-    Launch::Application,
-  ) {
+  match effect.run(&mut platform) {
     Ok(()) => {}
     Err(fault) => console_core_logging::warn!("console-panels: putting a panel back: {fault}"),
   }
@@ -289,7 +341,9 @@ mod tests {
   #[test]
   fn a_slow_save_does_not_delay_dismissal_or_put_back_an_older_panel()
   -> Result<(), Box<dyn std::error::Error>> {
-    let here = console_core_temporary_directories::private("left-open")?;
+    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("left-open"),
+    )?;
     let live = LiveNote {
       file: here.join(LIVE_NOTE),
       lock: here.join(SAVE_LOCK),
@@ -298,13 +352,13 @@ mod tests {
     let (release, allowed) = sync_channel(1);
     let (saved, observed) = sync_channel(2);
     let deadline = Duration::from_secs(2);
-    let journal = Journal::with_note(live, move |record| {
-      match (record == "first").then_some(()) {
-        Some(()) => {
+    let journal = Journal::with_note(live, move |record, _storage| {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(record), &::core::convert::identity("first")) {
+        ::core::cmp::Ordering::Equal => {
           assert_eq!(started.try_send(()), Ok(()));
           assert_eq!(allowed.recv_timeout(deadline), Ok(()));
         }
-        None => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
       }
 
       assert_eq!(saved.try_send(record.to_owned()), Ok(()));
@@ -318,15 +372,13 @@ mod tests {
       who: "second".to_owned(),
       arguments: Vec::new(),
     };
-    let Ok(()) = journal.remember(Some(&first));
+    let Ok(()) = LocalNotes::run(journal.remember(Some(&first)));
     saving.recv_timeout(deadline)?;
-    let Ok(()) = journal.remember(Some(&second));
-    let Ok(()) = journal.remember(None);
+    let Ok(()) = LocalNotes::run(journal.remember(Some(&second)));
+    let Ok(()) = LocalNotes::run(journal.remember(None));
 
     assert_eq!(
-      journal
-        .live
-        .read()
+      LocalNotes::run(|storage: &mut LocalNotes| journal.live.read(storage.files()))
         .map(|current| current.as_deref() == Some("")),
       Ok(true)
     );

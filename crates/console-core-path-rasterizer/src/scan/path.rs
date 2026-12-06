@@ -4,6 +4,8 @@ use core::ops::Range;
 
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index};
+#[cfg(all(not(feature = "std"), feature = "no-std-float"))]
+use console_core_paths::NoStdFloat;
 use console_core_paths::SaturateCast;
 
 use crate::blitter::SpanBlitter;

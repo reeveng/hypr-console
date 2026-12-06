@@ -17,6 +17,9 @@
 //! the whole picture. Rows a caller takes as they come are coloured into a
 //! single row, handed on before the next is coloured.
 
+#[cfg(not(any(feature = "std", test)))]
+use alloc::vec::Vec;
+
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -100,7 +103,7 @@ pub(crate) fn coloured(
 
   let luma_rows = luma.pixels.chunks_exact(luma_stride.max(1));
   let alpha_rows = alpha.chunks_exact(wide.max(1));
-  let no_alpha = std::iter::repeat_n(None, luma_rows.len().saturating_sub(alpha_rows.len()));
+  let no_alpha = core::iter::repeat_n(None, luma_rows.len().saturating_sub(alpha_rows.len()));
   let alphas = alpha_rows.map(Some).chain(no_alpha);
   let sources = (first..).zip(luma_rows.zip(alphas).map(|(luma_2, alpha_2)| Row {
     luma: luma_2,

@@ -244,9 +244,9 @@ pub fn bind(held: &[String], pressed: &str) -> Result<Option<String>, Never> {
 
   let mut said = words.join(JOINED);
 
-  match ::core::primitive::bool::then_some(said.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => said.push_str(JOINED),
+  match said.len() {
+    0 => {}
+    1.. => said.push_str(JOINED),
   }
 
   Ok(Some(format!("{said}code:{}", code.0.saturating_add(X11))))

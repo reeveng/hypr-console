@@ -14,7 +14,9 @@
 //! A spine item that is not a page -- an image the spine names directly, which
 //! some comics do -- is still read in order, as a picture on its own.
 
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 
 use console_core_markup_tokens::Token;
 use console_core_never::Never;
@@ -28,8 +30,8 @@ pub enum PublicationError {
   NoChapters,
 }
 
-impl std::fmt::Display for PublicationError {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for PublicationError {
+  fn fmt(&self, to: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     match self {
       PublicationError::NoContainer => {
         write!(to, "this book does not say where its contents are")
@@ -43,7 +45,7 @@ impl std::fmt::Display for PublicationError {
   }
 }
 
-impl std::error::Error for PublicationError {}
+impl core::error::Error for PublicationError {}
 
 pub const CONTAINER: &str = "META-INF/container.xml";
 
@@ -255,6 +257,7 @@ pub fn parse(package: Package<'_>) -> Result<Publication, PublicationError> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use alloc::vec;
 
   const PACKAGE: &str = r#"<?xml version="1.0"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="2.0">

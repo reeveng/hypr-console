@@ -56,9 +56,9 @@ pub(crate) enum ClipMatrix {
 
 impl From<bool> for ClipMatrix {
   fn from(identity: bool) -> Self {
-    match identity.then_some(()) {
-      Some(()) => Self::Identity,
-      None => Self::NonIdentity,
+    match identity {
+      true => Self::Identity,
+      false => Self::NonIdentity,
     }
   }
 }
@@ -249,9 +249,9 @@ pub(crate) enum GrainOverlap {
 
 impl From<bool> for GrainOverlap {
   fn from(overlap: bool) -> Self {
-    match overlap.then_some(()) {
-      Some(()) => Self::Previous,
-      None => Self::Current,
+    match overlap {
+      true => Self::Previous,
+      false => Self::Current,
     }
   }
 }
@@ -769,8 +769,8 @@ fn grain_picture_offset<'a, BD: BitDepth>(
   Ok(base + offset)
 }
 
+#[cfg(test)]
 #[cfg(all(
-  test,
   not(feature = "c-ffi"),
   any(target_arch = "aarch64", target_arch = "x86_64")
 ))]
@@ -1369,8 +1369,8 @@ impl Rav1dFilmGrainDSPContext {
   }
 }
 
+#[cfg(test)]
 #[cfg(all(
-  test,
   not(feature = "c-ffi"),
   any(target_arch = "aarch64", target_arch = "x86_64")
 ))]

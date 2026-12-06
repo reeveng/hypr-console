@@ -1,22 +1,32 @@
 //! Sample one focused, visible window and account for elapsed time between samples.
 
+use console_core_places::LocalPlaces;
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use console_applications::entry::{self, DesktopEntry, Worth};
 use console_compositor::socket;
+use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_atomic_writes::whole;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
+use console_operating_system_linux::calendar::LinuxClock;
+use console_operating_system_linux::program_lifetime::SystemMonotonicClock;
+use console_operating_system_linux::unix_datagram::LocalDatagrams;
+use console_operating_system_linux::{Effect, run_shared};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::idle::{Idle, SeatState};
-use crate::{APP_ID, DAY, Paths, Result, browser::Sites, now, private_directory, report, stored};
+use crate::idle::{Idle, LocalMonitor, SeatState};
+use crate::{APP_ID, DAY, Failure, LocalPrivateDirectories, Paths, PrivateDirectories, Result};
+use crate::{
+  browser::{LocalInputWait, Sites},
+  now, private_directory, report, stored,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Activity {
@@ -64,8 +74,11 @@ pub struct Window {
 const HISTORY_DAYS: u64 = 31;
 const DAY_BYTES: u32 = 16 * 1024 * 1024;
 
-fn body<T: DeserializeOwned>(request: &str) -> Result<T> {
-  let reply = socket::send(request)?;
+fn body<T: DeserializeOwned>(
+  request: &str,
+  compositor: &mut impl socket::Connection,
+) -> Result<T> {
+  let reply = socket::send(request).run(compositor)?;
   let body = serde_json::from_slice(&reply)?;
   Ok(body)
 }
@@ -126,16 +139,20 @@ impl MonitorPower {
   }
 }
 
-pub fn focused() -> Result<Option<Window>> {
-  let answer = body::<Option<Properties>>("j/activewindow")?;
+#[must_use]
+pub fn focused<Dependency: socket::Connection>()
+-> impl Effect<Option<Window>, Failure, Dependency> {
+  |compositor: &mut Dependency| {
+    let answer = body::<Option<Properties>>("j/activewindow", compositor)?;
 
-  match answer {
-    Some(properties) => {
-      let reply = FocusedReply::readings(properties)?;
-      let Ok(focused) = window(&reply);
-      Ok(focused)
+    match answer {
+      Some(properties) => {
+        let reply = FocusedReply::readings(properties)?;
+        let Ok(focused) = window(&reply);
+        Ok(focused)
+      }
+      None => Ok(None),
     }
-    None => Ok(None),
   }
 }
 
@@ -206,12 +223,14 @@ fn window(
 
 #[must_use]
 fn app_names() -> core::result::Result<BTreeMap<String, String>, console_core_never::Never> {
-  let Ok(roots) = console_core_places::applications();
-  let Ok(paths) = entry::files(&roots);
+  let Ok(roots) = LocalPlaces::run(console_core_places::applications());
+  let Ok(paths) = console_applications::LocalDesktopFiles::run(entry::files(&roots));
   let mut names = BTreeMap::new();
 
   for path in paths {
-    let text = match fs::read_to_string(&path) {
+    let text = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&path),
+    ) {
       Ok(text) => text,
       Err(_unreadable_desktop_entry) => continue,
     };
@@ -250,10 +269,11 @@ fn app_names() -> core::result::Result<BTreeMap<String, String>, console_core_ne
 
 fn observe(
   sites: &Sites,
-  idle: &Idle<'_>,
+  idle: &Idle,
   names: &BTreeMap<String, String>,
 ) -> Result<(Option<Activity>, &'static str)> {
-  let mut lock = body::<Properties>("j/locked")?;
+  let mut compositor = console_compositor::LocalCompositor::default();
+  let mut lock = body::<Properties>("j/locked", &mut compositor)?;
   let locked = property(&mut lock, "locked")?;
 
   match locked {
@@ -271,7 +291,7 @@ fn observe(
   }
 
   let window = {
-    let optional_window = focused()?;
+    let optional_window = focused().run(&mut compositor)?;
 
     match optional_window {
       Some(matched_window) => matched_window,
@@ -279,7 +299,7 @@ fn observe(
     }
   };
 
-  let outputs = body::<Vec<Properties>>("j/monitors")?;
+  let outputs = body::<Vec<Properties>>("j/monitors", &mut compositor)?;
   let monitors = outputs
     .into_iter()
     .map(MonitorPower::readings)
@@ -321,9 +341,9 @@ fn day_path(paths: &Paths, day: u64) -> core::result::Result<PathBuf, console_co
   )
 }
 
-fn read_day(paths: &Paths, day: u64) -> Result<Vec<Span>> {
+fn read_day(paths: &Paths, day: u64, files: &mut impl FileSystem) -> Result<Vec<Span>> {
   let Ok(at) = day_path(paths, day);
-  let original = stored::read::<Vec<StoredSpan>>(&at, DAY_BYTES)?;
+  let original = stored::read::<Vec<StoredSpan>, _>(&at, DAY_BYTES).run(files)?;
 
   Ok(match original {
     Some(spans) => spans.into_iter().map(Span::from).collect(),
@@ -331,16 +351,22 @@ fn read_day(paths: &Paths, day: u64) -> Result<Vec<Span>> {
   })
 }
 
-pub fn read_history(paths: &Paths, now: u64) -> Result<Vec<Span>> {
-  let last = now.wrapping_div(DAY);
-  let mut history = Vec::new();
+#[must_use]
+pub fn read_history<Dependency: FileSystem>(
+  paths: &Paths,
+  now: u64,
+) -> impl Effect<Vec<Span>, Failure, Dependency> {
+  move |files: &mut Dependency| {
+    let last = now.wrapping_div(DAY);
+    let mut history = Vec::new();
 
-  for day in last.saturating_sub(HISTORY_DAYS)..=last {
-    let spans = read_day(paths, day)?;
-    history.extend(spans);
+    for day in last.saturating_sub(HISTORY_DAYS)..=last {
+      let spans = read_day(paths, day, files)?;
+      history.extend(spans);
+    }
+
+    Ok(history)
   }
-
-  Ok(history)
 }
 
 fn append(
@@ -373,7 +399,7 @@ impl History {
     let mut days = BTreeMap::new();
 
     for day in last.saturating_sub(HISTORY_DAYS)..=last {
-      let spans = read_day(paths, day)?;
+      let spans = read_day(paths, day, &mut LocalFiles)?;
 
       match bool::then_some(!spans.is_empty(), ()) {
         Some(()) => {
@@ -411,13 +437,13 @@ impl History {
             },
           );
           let data = serde_json::to_vec(values)?;
-          whole(
+          LocalFiles::run(whole(
             &({
               let Ok(explicit_value) = day_path(paths, day);
               explicit_value
             }),
             &data,
-          )?;
+          ))?;
         }
         None => {}
       }
@@ -482,22 +508,54 @@ fn between(
   }))
 }
 
-pub fn record(paths: &Paths) -> Result<()> {
-  private_directory(&paths.runtime)?;
-  private_directory(&paths.state.join("days"))?;
-  let lock = open(
-    paths.runtime.join("recorder.lock"),
-    OFlags::CREATE | OFlags::WRONLY | OFlags::CLOEXEC,
-    Mode::RUSR | Mode::WUSR,
-  )?;
+pub trait RecorderServices: PrivateDirectories {
+  fn claim(&mut self, path: &Path) -> Result<Option<rustix::fd::OwnedFd>>;
 
-  match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-    Ok(()) => {}
-    Err(rustix::io::Errno::WOULDBLOCK) => return Ok(()),
-    Err(fault) => return Err(Box::new(fault)),
+  fn monitor(&mut self, record: impl FnOnce(&Idle) -> Result<()>) -> Result<()>;
+}
+
+pub struct LocalRecorder;
+
+impl PrivateDirectories for LocalRecorder {
+  fn create_private(&mut self, path: &Path) -> std::io::Result<()> {
+    private_directory(path).run(&mut LocalPrivateDirectories)
+  }
+}
+
+impl RecorderServices for LocalRecorder {
+  fn claim(&mut self, path: &Path) -> Result<Option<rustix::fd::OwnedFd>> {
+    let lock = open(
+      path,
+      OFlags::CREATE | OFlags::WRONLY | OFlags::CLOEXEC,
+      Mode::RUSR | Mode::WUSR,
+    )?;
+
+    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+      Ok(()) => Ok(Some(lock)),
+      Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+      Err(fault) => Err(Box::new(fault)),
+    }
   }
 
-  crate::idle::with_monitor(|idle| record_samples(paths, idle))
+  fn monitor(&mut self, record: impl FnOnce(&Idle) -> Result<()>) -> Result<()> {
+    crate::idle::with_monitor(record).run(&mut LocalMonitor)
+  }
+}
+
+#[must_use]
+pub fn record<Dependency: RecorderServices>(
+  paths: &Paths,
+) -> impl Effect<(), Failure, Dependency> {
+  move |services: &mut Dependency| {
+    private_directory(&paths.runtime).run(services)?;
+    private_directory(&paths.state.join("days")).run(services)?;
+    let claimed = services.claim(&paths.runtime.join("recorder.lock"))?;
+    let _lock = match claimed {
+      Some(lock) => lock,
+      None => return Ok(()),
+    };
+    services.monitor(|idle| record_samples(paths, idle))
+  }
 }
 
 struct Recording {
@@ -509,10 +567,10 @@ struct Recording {
   last_fault: Option<String>,
 }
 
-fn record_samples(paths: &Paths, idle: &Idle<'_>) -> Result<()> {
-  let sites = Sites::bind(paths)?;
+fn record_samples(paths: &Paths, idle: &Idle) -> Result<()> {
+  let sites = Sites::bind(paths).run(&mut (LocalFiles, LocalDatagrams))?;
   let Ok(names) = app_names();
-  let Ok(wall) = now();
+  let Ok(wall) = run_shared(now(), &LinuxClock);
   let history = History::load(paths, wall)?;
   let recording = Recording {
     sites,
@@ -532,9 +590,9 @@ fn record_samples(paths: &Paths, idle: &Idle<'_>) -> Result<()> {
 }
 
 impl Recording {
-  fn tick(&mut self, paths: &Paths, idle: &Idle<'_>) -> Result<()> {
-    let interval = paths.interval()?;
-    let Ok(wall) = now();
+  fn tick(&mut self, paths: &Paths, idle: &Idle) -> Result<()> {
+    let interval = LocalFiles::run(paths.interval())?;
+    let Ok(wall) = run_shared(now(), &LinuxClock);
     let day = wall.saturating_div(DAY);
 
     match bool::then_some(day != self.day, ()) {
@@ -565,9 +623,10 @@ impl Recording {
         (None, "Waiting for Hyprland")
       }
     };
+    let Ok(monotonic) = SystemMonotonicClock::run(console_core_time::monotonic_time());
     let current = Sample {
       wall,
-      monotonic: Instant::now(),
+      monotonic,
       activity,
     };
     let previous_span = self.previous.take().and_then(|previous| {
@@ -595,14 +654,16 @@ impl Recording {
 
 fn receive_before_next_sample(paths: &Paths, sites: &mut Sites, started: Instant) -> Result<()> {
   let ended = iterate(sites, |sites_2| -> core::result::Result<_, Never> {
-    let interval = match paths.interval() {
+    let interval = match LocalFiles::run(paths.interval()) {
       Ok(interval) => Duration::from_secs(interval),
       Err(fault) => return Ok(Step::Halt(Err(fault))),
     };
 
-    match started.elapsed().cmp(&interval) {
+    let Ok(at) = SystemMonotonicClock::run(console_core_time::monotonic_time());
+
+    match at.saturating_duration_since(started).cmp(&interval) {
       std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => Ok(Step::Halt(Ok(()))),
-      std::cmp::Ordering::Less => Ok(match sites_2.wait_for_signal() {
+      std::cmp::Ordering::Less => Ok(match sites_2.wait_for_signal().run(&mut LocalInputWait) {
         Ok(()) => Step::Again(sites_2),
         Err(fault) => Step::Halt(Err(fault)),
       }),

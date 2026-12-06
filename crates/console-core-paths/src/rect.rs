@@ -759,13 +759,13 @@ impl FloatRectangle {
       [] => return Ok(None),
       [Point { x, y }] => return Self::from_xywh(*x, *y, 0.0, 0.0),
       [first, second] => {
-        let (left, right) = match ::core::primitive::bool::then_some(first.x < second.x, ()) {
-          ::core::option::Option::Some(()) => (first.x, second.x),
-          ::core::option::Option::None => (second.x, first.x),
+        let (left, right) = match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(first.x), &::core::convert::identity(second.x)) {
+          ::core::option::Option::Some(::core::cmp::Ordering::Less) => (first.x, second.x),
+          ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => (second.x, first.x),
         };
-        let (top, bottom) = match ::core::primitive::bool::then_some(first.y < second.y, ()) {
-          ::core::option::Option::Some(()) => (first.y, second.y),
-          ::core::option::Option::None => (second.y, first.y),
+        let (top, bottom) = match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(first.y), &::core::convert::identity(second.y)) {
+          ::core::option::Option::Some(::core::cmp::Ordering::Less) => (first.y, second.y),
+          ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => (second.y, first.y),
         };
 
         return Self::from_ltrb(left, top, right, bottom);

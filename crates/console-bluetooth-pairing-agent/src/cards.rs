@@ -93,9 +93,9 @@ pub fn read(said: &str) -> Result<Option<Card>, Never> {
       summary: summary.trim().to_string(),
       body: body.trim().to_string(),
     }),
-    None => match ::core::primitive::bool::then_some(whole.is_empty(), ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(Card {
+    None => match whole.len() {
+      0 => None,
+      1.. => Some(Card {
         summary: whole.to_string(),
         body: String::new(),
       }),
@@ -119,9 +119,9 @@ pub fn told(answer: &Answer) -> Result<Option<Notification>, Never> {
     },
   };
 
-  let body = match ::core::primitive::bool::then_some(card.body.is_empty(), ()) {
-    ::core::option::Option::Some(()) => None,
-    ::core::option::Option::None => Some(card.body),
+  let body = match card.body.len() {
+    0 => None,
+    1.. => Some(card.body),
   };
 
   Ok(Some(Notification {

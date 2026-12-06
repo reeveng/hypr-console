@@ -609,12 +609,9 @@ impl DatabaseExt for Database {
         })
         .contains(&glyph_id.0)
       })?;
-      let node = match ::core::primitive::bool::then_some(
-        doc_record.start_glyph_id == doc_record.end_glyph_id,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Node::Group(Box::new(tree.root)),
-        ::core::option::Option::None => {
+      let node = match ::core::cmp::Ord::cmp(&::core::convert::identity(doc_record.start_glyph_id), &::core::convert::identity(doc_record.end_glyph_id)) {
+        ::core::cmp::Ordering::Equal => Node::Group(Box::new(tree.root)),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           let Ok(node_by_id) = tree.node_by_id(&format!("glyph{}", glyph_id.0));
 
           node_by_id

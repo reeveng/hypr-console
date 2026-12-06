@@ -40,6 +40,7 @@
 //! The word is [`Input::word`], so the file and `buttons.toml` spell it the
 //! same way.
 
+use console_core_atomic_writes::LocalFiles;
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
@@ -74,7 +75,7 @@ pub fn of(text: &str) -> Result<Input, Never> {
 
 pub fn read(home: &Path) -> Result<Input, Never> {
   let Ok(at) = path_in(home);
-  let Ok(held) = console_core_atomic_writes::read(&at);
+  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at));
   let Ok(text) = held.text();
 
   match text {
@@ -91,11 +92,15 @@ pub fn remember(home: &Path, on: Input) -> Result<(), Unbound> {
     None => return Err(Unbound::Rootless),
   };
 
-  std::fs::create_dir_all(under).map_err(|fault| Unbound::Holding(under.to_path_buf(), fault))?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    under,
+  ))
+  .map_err(|fault| Unbound::Holding(under.to_path_buf(), fault))?;
 
   let Ok(word) = on.word();
 
-  console_core_atomic_writes::whole(&at, word.as_bytes()).map_err(Unbound::Writing)
+  LocalFiles::run(console_core_atomic_writes::whole(&at, word.as_bytes()))
+    .map_err(Unbound::Writing)
 }
 
 #[cfg(test)]
@@ -106,7 +111,9 @@ mod tests {
   fn scratch(
     test: &str,
   ) -> Result<std::path::PathBuf, console_core_temporary_directories::Unmade> {
-    console_core_temporary_directories::fresh(&format!("bindings-{test}"))
+    console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(&format!("bindings-{test}")),
+    )
   }
 
   #[test]
@@ -152,7 +159,9 @@ mod tests {
     remember(&home, Input::Keyboard)?;
 
     let Ok(at) = path_in(&home);
-    let text = std::fs::read_to_string(&at)?;
+    let text = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&at),
+    )?;
 
     assert_eq!(text, "keyboard");
 

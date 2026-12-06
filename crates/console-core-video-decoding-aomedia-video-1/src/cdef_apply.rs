@@ -388,14 +388,14 @@ fn cdef_line_sources<BD: BitDepth>(
     samples
   });
   let (filter, filter_offsets, previous_row, following_row) =
-    match (coded_width != display_width).then_some(()) {
-      Some(()) => (
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(coded_width), &::core::convert::identity(display_width)) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => (
         &f.lf.cdef_line_buf,
         f.lf.cdef_lpf_line,
         superblock_row.wrapping_sub(1).wrapping_mul(4),
         superblock_row.wrapping_mul(4).wrapping_add(2),
       ),
-      None => {
+      ::core::cmp::Ordering::Equal => {
         let Ok(sb_shift) = console_core_number_conversion::wrapped::<_, u32>(sequence.sb128);
         let row = superblock_row.wrapping_mul(4_i32.wrapping_shl(sb_shift));
         let following = row.wrapping_add(4_i32.wrapping_mul(i32::from(sequence.sb128)));
@@ -709,13 +709,13 @@ fn filter_cdef_row<BD: BitDepth>(row: CdefFilterRow<'_, '_, BD>) -> Rav1dResult 
 
       let block_mask = 3_u32.wrapping_shl((bx & 30).cast_unsigned());
 
-      match (noskip_mask & block_mask == 0).then_some(()) {
-        Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(noskip_mask & block_mask), &::core::convert::identity(0)) {
+        ::core::cmp::Ordering::Equal => {
           last_skip = true;
           row.edges.insert(CdefEdgeFlags::HAVE_LEFT);
           continue 'blocks;
         }
-        None => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
       }
 
       let Ok(left_planes) = match last_skip.then_some(()) {

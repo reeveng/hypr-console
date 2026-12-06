@@ -96,9 +96,9 @@ impl<'a> Pages<'a> {
     }
 
     Ok(
-      match ::core::primitive::bool::then_some(pages.is_empty(), ()) {
-        ::core::option::Option::Some(()) => None,
-        ::core::option::Option::None => Some(Self { pages, xref }),
+      match pages.len() {
+        0 => None,
+        1.. => Some(Self { pages, xref }),
       },
     )
   }

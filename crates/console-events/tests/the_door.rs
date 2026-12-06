@@ -22,7 +22,7 @@
 pub mod pool;
 
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
@@ -95,7 +95,8 @@ fn a_door_that_cannot_open_is_not_asked_again_as_fast_as_the_machine_turns() -> 
   let queued = UnixStream::connect(&at)?;
   let before = on_the_processor(&mut stat)?;
   let Ok(patience) = Schedule::of(REFUSING);
-  let Ok(_refused_all_along) = until(patience, || Ok(Ready::NotYet));
+  let Ok(_refused_all_along) =
+    console_waiting::clock::LiveClock::run(until(patience, || Ok(Ready::NotYet)));
   let after = on_the_processor(&mut stat)?;
   let spun = after.saturating_sub(before);
 
@@ -125,9 +126,14 @@ fn a_door_that_cannot_open_is_not_asked_again_as_fast_as_the_machine_turns() -> 
     .map_err(|_| "the pool stopped listening to its own source")?;
 
   queued.set_read_timeout(Some(BEFORE_LONG))?;
-  let mut told = String::new();
-
-  BufReader::new(queued).read_line(&mut told)?;
+  let limit = u32::try_from(console_events::serving::REQUEST_BYTES)?;
+  let Ok(mut frame) = console_core_bounded_reads::Line::new(
+    limit,
+    console_core_bounded_reads::LineEnding::Required,
+  );
+  let arrived = console_core_bounded_reads::Effect::run(frame.read(), &mut BufReader::new(queued))?;
+  let bytes = arrived.ok_or("the queued peer closed before publishing")?;
+  let told = std::str::from_utf8(bytes)?;
 
   assert!(
     told.contains("let in at last"),

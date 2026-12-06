@@ -1,4 +1,4 @@
-//! Control Center opens from the top edge with a swipe or click.
+//! Swipe down from the top edge to open Control Center.
 //!
 //! It is here because a screenshot had no answer for a hand holding nothing.
 //! The paddle with L2 and Super+S are the pad's and the keyboard's, and the

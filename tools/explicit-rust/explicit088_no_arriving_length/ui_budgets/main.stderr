@@ -1,0 +1,43 @@
+warning: `DEFLATE output limit` is handed a length nothing here wrote, measured or put a ceiling on
+  --> $DIR/main.rs:12:5
+   |
+LL |     console_core_deflate::inflate(bytes, declared);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: refuse a declared length over a `const` that says what the most is, or pass it through `min` beside one, and let the buffer grow as the bytes really arrive. Where the number was bounded before it was handed in, allow this rule here and let the reason say where
+   = note: `#[warn(explicit088_no_arriving_length)]` on by default
+
+warning: `zlib output limit` is handed a length nothing here wrote, measured or put a ceiling on
+  --> $DIR/main.rs:14:5
+   |
+LL |     console_core_deflate::zlib::decode(bytes, declared);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: refuse a declared length over a `const` that says what the most is, or pass it through `min` beside one, and let the buffer grow as the bytes really arrive. Where the number was bounded before it was handed in, allow this rule here and let the reason say where
+
+warning: LZW decoding needs an independently bounded output limit
+  --> $DIR/main.rs:25:23
+   |
+LL |         output_limit: None,
+   |                       ^^^^
+   |
+   = help: specify `Some(limit)` and cap that limit using a byte budget chosen by the caller
+
+warning: LZW decoding needs an independently bounded output limit
+  --> $DIR/main.rs:29:23
+   |
+LL |         output_limit: Some(declared),
+   |                       ^^^^^^^^^^^^^^
+   |
+   = help: specify `Some(limit)` and cap that limit using a byte budget chosen by the caller
+
+warning: LZW decoding needs an independently bounded output limit
+  --> $DIR/main.rs:36:31
+   |
+LL |     parameters.output_limit = None;
+   |                               ^^^^
+   |
+   = help: specify `Some(limit)` and cap that limit using a byte budget chosen by the caller
+
+warning: 5 warnings emitted
+

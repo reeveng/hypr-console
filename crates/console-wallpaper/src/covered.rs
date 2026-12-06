@@ -87,7 +87,9 @@ pub fn something_over_it(layers: &[console_compositor::Layer]) -> Result<Covered
 }
 
 pub fn now(told: &mut Notified) -> Result<Covered, Never> {
-  let (front, layers) = match console_compositor::ask_together(ActiveWorkspace, Layers) {
+  let (front, layers) = match console_compositor::LocalCompositor::run(
+    console_compositor::ask_together(ActiveWorkspace, Layers),
+  ) {
     Ok(observed) => observed,
     Err(why) => {
       match *told {
@@ -137,6 +139,15 @@ pub fn worth_waking_for(line: &str) -> Result<Worth, Never> {
 pub enum Worth {
   Waking,
   Ignoring,
+}
+
+impl From<bool> for Worth {
+  fn from(wakes: bool) -> Self {
+    match wakes {
+      true => Self::Waking,
+      false => Self::Ignoring,
+    }
+  }
 }
 
 #[cfg(test)]

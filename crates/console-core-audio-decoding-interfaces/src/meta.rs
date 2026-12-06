@@ -165,9 +165,9 @@ pub enum BooleanValue {
 
 impl From<bool> for BooleanValue {
   fn from(value: bool) -> Self {
-    match bool::then_some(value, ()) {
-      Some(()) => Self::True,
-      None => Self::False,
+    match value {
+      true => Self::True,
+      false => Self::False,
     }
   }
 }

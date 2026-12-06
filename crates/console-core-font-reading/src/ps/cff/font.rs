@@ -487,8 +487,8 @@ impl<'a> CffFontRef<'a> {
     };
 
     match scaled_matrix.as_ref() {
-      Some(matrix) => match ::core::primitive::bool::then_some(matrix.scale != self.upem, ()) {
-        ::core::option::Option::Some(()) => {
+      Some(matrix) => match ::core::cmp::Ord::cmp(&::core::convert::identity(matrix.scale), &::core::convert::identity(self.upem)) {
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           let Ok(value_3) = Fixed::from_i32(64);
 
           let original_scale = match scale {
@@ -502,7 +502,7 @@ impl<'a> CffFontRef<'a> {
 
           scale = Some(value_4);
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Equal => {}
       },
       None => {}
     }
@@ -525,8 +525,9 @@ impl<'a> CffFontRef<'a> {
   ) -> Result<Option<Fixed>, Error> {
     let charstrings = self.top_dict.charstrings.clone();
     let Ok(blend) = self.blend_state(subfont.vs_index, coords);
-    let subrs = match ::core::primitive::bool::then_some(subfont.subrs_offset != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    let subrs = match subfont.subrs_offset {
+      0 => Index::Empty,
+      _ => {
         let Ok(value_19) = console_core_number_conversion::indices_from(
           ({
             let Ok(migrated_value) =
@@ -538,7 +539,6 @@ impl<'a> CffFontRef<'a> {
         let data = self.data.get(value_19).ok_or(ReadError::OutOfBounds)?;
         Index::new(data, self.version)?
       }
-      ::core::option::Option::None => Index::Empty,
     };
     let Ok(value_5) = gid.to_u32();
 

@@ -5,17 +5,23 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.kani.flags]
+features = "surface"
+
 [dependencies]
+console-core-atomic-writes = { workspace = true, optional = true }
 console-core-geometry = { workspace = true, features = ["std"] }
 console-core-highlight = { workspace = true, optional = true }
 console-core-logging.workspace = true
 console-core-never.workspace = true
-console-core-state-machine = { workspace = true, optional = true }
+console-core-state-machine.workspace = true
 console-core-number-conversion.workspace = true
 console-core-pointer = { workspace = true, optional = true }
+console-core-time = { workspace = true, optional = true }
 console-input-key-symbols = { workspace = true, optional = true }
 console-input-keymaps = { workspace = true, optional = true }
 console-response-times = { workspace = true, optional = true }
+console-waiting = { workspace = true, optional = true }
 rustix.workspace = true
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
@@ -24,12 +30,14 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 
 [features]
 surface = [
+    "dep:console-core-atomic-writes",
     "dep:console-core-highlight",
     "dep:console-core-pointer",
-    "dep:console-core-state-machine",
+    "dep:console-core-time",
     "dep:console-input-key-symbols",
     "dep:console-input-keymaps",
     "dep:console-response-times",
+    "dep:console-waiting",
 ]
 virtual-keyboard = ["dep:wayland-protocols-misc"]
 

@@ -18,6 +18,7 @@ name = "status_bar"
 harness = false
 
 [dependencies]
+console-core-time.workspace = true
 console-operating-system-linux.workspace = true
 console-concurrency.workspace = true
 console-applications.workspace = true

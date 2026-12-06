@@ -1,14 +1,25 @@
 use std::io::{self, Write};
 use std::process::Stdio;
 use std::sync::mpsc::{self, SyncSender};
+use std::time::Duration;
 
 use console_core_external_programs::Program;
 use console_core_geometry::Rectangle;
+use console_core_internal_programs::LocalInternalPrograms;
 use console_core_internal_programs::{CLIPBOARD_COPY_TEXT, InternalProgram};
 use console_core_never::Never;
+use console_operating_system_linux::program_runtime::commands::{
+  CaptureBudget, capture_command, command_status,
+};
+use console_operating_system_linux::{Effect, screen_capture};
 use console_program_lifetime::{let_go, threads};
 
 const OCR_LANGUAGES: &str = "eng+nld+fra";
+const OCR_BUDGET: CaptureBudget = CaptureBudget {
+  time: Duration::from_secs(30),
+  stdout_bytes: 4 * 1024 * 1024,
+  stderr_bytes: 256 * 1024,
+};
 
 pub(super) enum Request {
   Text(Rectangle<i64>),
@@ -45,19 +56,21 @@ fn finish(request: Request) -> Result<(), Never> {
         notify("Couldn’t capture text")
       }
     },
-    Request::Screenshot(region) => match console_application_camera::screenshot(region) {
-      Ok(shot) => match shot.announce() {
-        Ok(()) => Ok(()),
+    Request::Screenshot(region) => {
+      match screen_capture::screenshot(region).run(&mut screen_capture::Local) {
+        Ok(shot) => match shot.announce().run(&mut screen_capture::Local) {
+          Ok(()) => Ok(()),
+          Err(fault) => {
+            console_core_logging::warn!("couldn’t announce screenshot: {fault}");
+            notify("Screenshot saved to Pictures")
+          }
+        },
         Err(fault) => {
-          console_core_logging::warn!("couldn’t announce screenshot: {fault}");
-          notify("Screenshot saved to Pictures")
+          console_core_logging::warn!("screenshot: {fault}");
+          notify("Couldn’t save screenshot")
         }
-      },
-      Err(fault) => {
-        console_core_logging::warn!("screenshot: {fault}");
-        notify("Couldn’t save screenshot")
       }
-    },
+    }
   }
 }
 
@@ -67,11 +80,7 @@ enum Captured {
 }
 
 fn capture(region: Rectangle<i64>) -> io::Result<Captured> {
-  let geometry = format!(
-    "{},{} {}x{}",
-    region.origin.x, region.origin.y, region.size.width, region.size.height
-  );
-  let text = recognize(&geometry)?;
+  let text = recognize(region)?;
   let text_2 = text.trim_end();
 
   match text_2.as_bytes() {
@@ -83,14 +92,8 @@ fn capture(region: Rectangle<i64>) -> io::Result<Captured> {
   Ok(Captured::Copied)
 }
 
-fn recognize(geometry: &str) -> io::Result<String> {
-  let Ok(mut grabbing) = Program::Grim.command();
-  grabbing
-    .args(["-g", geometry, "-"])
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped());
-  let mut grim =
-    let_go(&mut grabbing).map_err(|fault| io::Error::other(format!("grim: {fault}")))?;
+fn recognize(region: Rectangle<i64>) -> io::Result<String> {
+  let mut grim = screen_capture::stream(region).run(&mut screen_capture::Local)?;
   let Ok(picture) = grim.take_stdout();
   let Ok(mut reading) = Program::Tesseract.command();
 
@@ -99,7 +102,7 @@ fn recognize(geometry: &str) -> io::Result<String> {
       reading.stdin(picture_2);
     }
     ::core::option::Option::None => {
-      match grim.wait() {
+      match console_program_lifetime::LocalChildren::run(grim.wait()) {
         Ok(_reaped) => {}
         Err(fault) => {
           console_core_logging::warn!("waiting for grim after missing image stream: {fault}");
@@ -110,11 +113,10 @@ fn recognize(geometry: &str) -> io::Result<String> {
     }
   }
 
-  let text = reading
-    .args(["stdin", "stdout", "--psm", "6", "-l", OCR_LANGUAGES])
-    .output();
+  reading.args(["stdin", "stdout", "--psm", "6", "-l", OCR_LANGUAGES]);
+  let text = capture_command(OCR_BUDGET).run(&mut reading);
   drop(reading);
-  let grabbed = grim.wait();
+  let grabbed = console_program_lifetime::LocalChildren::run(grim.wait());
   let text_2 = text.map_err(|fault| io::Error::other(format!("tesseract: {fault}")))?;
   let grabbed_2 = grabbed?;
 
@@ -142,17 +144,17 @@ fn recognize(geometry: &str) -> io::Result<String> {
 }
 
 fn copy(text: &str) -> io::Result<()> {
-  let Ok(mut copying) = InternalProgram::Clipboard.command();
+  let Ok(mut copying) = LocalInternalPrograms::run(InternalProgram::Clipboard.command());
   copying
     .arg(CLIPBOARD_COPY_TEXT.spelling)
     .stdin(Stdio::piped());
-  let mut clipboard = let_go(&mut copying)?;
+  let mut clipboard = console_program_lifetime::Effect::run(let_go(), &mut copying)?;
   let Ok(input) = clipboard.take_stdin();
   let written = match input {
     Some(mut input_2) => input_2.write_all(text.as_bytes()),
     None => Err(io::Error::other("clipboard opened no text stream")),
   };
-  let status = clipboard.wait()?;
+  let status = console_program_lifetime::LocalChildren::run(clipboard.wait())?;
   written?;
 
   match CommandOutcome::from(status.success()) {
@@ -174,9 +176,9 @@ enum CommandOutcome {
 
 impl From<bool> for CommandOutcome {
   fn from(succeeded: bool) -> Self {
-    match bool::then_some(succeeded, ()) {
-      Some(()) => Self::Succeeded,
-      None => Self::Failed,
+    match succeeded {
+      true => Self::Succeeded,
+      false => Self::Failed,
     }
   }
 }
@@ -188,7 +190,8 @@ pub(super) fn notify(message: &str) -> Result<(), Never> {
     ..Default::default()
   };
   let Ok(mut saying) = options.command(message, None);
-  let result = saying.stdin(Stdio::null()).status();
+  saying.stdin(Stdio::null());
+  let result = command_status(Duration::from_secs(10)).run(&mut saying);
 
   match result {
     Ok(status) => match CommandOutcome::from(status.success()) {

@@ -148,9 +148,9 @@ impl Point {
     &self,
   ) -> core::result::Result<crate::IsFiniteAnswer, console_core_never::Never> {
     Ok(
-      match ::core::primitive::bool::then_some((self.x * self.y).is_finite(), ()) {
-        ::core::option::Option::Some(()) => crate::IsFiniteAnswer::Yes,
-        ::core::option::Option::None => crate::IsFiniteAnswer::No,
+      match ((self.x * self.y)).classify() {
+        ::core::num::FpCategory::Normal | ::core::num::FpCategory::Subnormal | ::core::num::FpCategory::Zero => crate::IsFiniteAnswer::Yes,
+        ::core::num::FpCategory::Nan | ::core::num::FpCategory::Infinite => crate::IsFiniteAnswer::No,
       },
     )
   }
@@ -255,9 +255,9 @@ impl Point {
     let mag2 = self.x * self.x + self.y * self.y;
 
     Ok(
-      match ::core::primitive::bool::then_some(mag2.is_finite(), ()) {
-        ::core::option::Option::Some(()) => mag2.sqrt(),
-        ::core::option::Option::None => {
+      match (mag2).classify() {
+        ::core::num::FpCategory::Normal | ::core::num::FpCategory::Subnormal | ::core::num::FpCategory::Zero => mag2.sqrt(),
+        ::core::num::FpCategory::Nan | ::core::num::FpCategory::Infinite => {
           let xx = f64::from(self.x);
           let yy = f64::from(self.y);
 

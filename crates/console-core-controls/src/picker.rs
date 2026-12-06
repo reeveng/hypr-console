@@ -340,9 +340,9 @@ impl Picker<'_> {
       None => 0,
     };
 
-    let before = match ::core::primitive::bool::then_some(standing == 0, ()) {
-      ::core::option::Option::Some(()) => inks.quiet,
-      ::core::option::Option::None => inks.said,
+    let before = match standing {
+      0 => inks.quiet,
+      _ => inks.said,
     };
     let after = match ::core::primitive::bool::then_some(standing >= last, ()) {
       ::core::option::Option::Some(()) => inks.quiet,

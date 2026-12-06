@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use console_core_arguments::read;
 use console_device::migrating::{COMMAND, Migrate, Migration};
-use console_device_name::device;
+use console_device_name::{LocalDeviceName, device};
 use console_operating_system_linux::program_runtime::Pure;
 
 #[cfg_attr(
@@ -21,7 +21,7 @@ use console_operating_system_linux::program_runtime::Pure;
   )
 )]
 fn main() -> ExitCode {
-  let host = match device() {
+  let host = match LocalDeviceName::run(device()) {
     Ok(host) => host,
     Err(fault) => {
       eprintln!("console-migrate: {fault}");
@@ -41,15 +41,17 @@ fn main() -> ExitCode {
   };
   let Ok(migration) = Migration::of(&host, &line);
 
-  match console_repository::root() {
-    Ok(root) => match std::env::set_current_dir(&root) {
-      Ok(()) => {}
-      Err(fault) => {
-        eprintln!("console-migrate: {}: {fault}", root.display());
+  match console_repository::LocalFiles::run(console_repository::root()) {
+    Ok(root) => {
+      match console_repository::LocalFiles::run(console_repository::change_directory(&root)) {
+        Ok(()) => {}
+        Err(fault) => {
+          eprintln!("console-migrate: {}: {fault}", root.display());
 
-        return ExitCode::FAILURE;
+          return ExitCode::FAILURE;
+        }
       }
-    },
+    }
     Err(fault) => {
       eprintln!("console-migrate: {fault}");
 
@@ -57,9 +59,11 @@ fn main() -> ExitCode {
     }
   }
 
-  let Ok(how) = console_operating_system_linux::program_runtime::run::<Migrate, Pure>(
-    "console-migrate",
-    &migration,
+  let Ok(how) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::program_runtime::run::<Migrate, Pure>(
+      "console-migrate",
+      &migration,
+    ),
     &mut Pure,
   );
 

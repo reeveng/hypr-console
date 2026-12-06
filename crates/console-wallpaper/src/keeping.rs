@@ -26,6 +26,7 @@
 //! costs a handheld -- so how long to sleep for is a decision like any other,
 //! and one a test can hold against the clock rather than against a stopwatch.
 
+use std::cmp::Ordering;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -125,7 +126,28 @@ pub struct Sky<'a> {
   weather_timer: Option<Timer>,
   weather_delay: Duration,
   weather_attempt: u64,
-  weather_job: Option<Task>,
+  weather_job: WeatherTask,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum WeatherTask {
+  Idle,
+  Pending(Task),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinnedFile {
+  Available,
+  Missing,
+}
+
+impl From<bool> for PinnedFile {
+  fn from(available: bool) -> Self {
+    match available {
+      true => Self::Available,
+      false => Self::Missing,
+    }
+  }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -134,7 +156,7 @@ pub struct Observation {
   pub elapsed: Elapsed,
   pub at: Coordinates,
   pub wanted: Wanted,
-  pub pinned_file: bool,
+  pub pinned_file: PinnedFile,
   pub rules: Rules,
   pub covered: Covered,
 }
@@ -217,7 +239,7 @@ impl<'a> Machine for Sun<'a> {
       weather_timer: None,
       weather_delay: ASK_SOONER,
       weather_attempt: 0,
-      weather_job: None,
+      weather_job: WeatherTask::Idle,
     })
   }
 
@@ -280,12 +302,15 @@ impl<'a> Machine for Sun<'a> {
       Event::Custom(WallpaperEvent::WeatherLocation(at)) => {
         let Ok(()) = ask_weather(&mut state, &at, effects);
       }
-      Event::Replied(answer) => match answer.job.filter(|job| Some(*job) == state.weather_job) {
-        Some(_) => {
-          state.weather_job = None;
-          let Ok(()) = effects.offer(Effect::Custom(WallpaperEffect::ReadWeather(answer)));
-        }
-        None => {}
+      Event::Replied(answer) => match (state.weather_job, answer.job) {
+        (WeatherTask::Pending(expected), Some(completed)) => match completed.cmp(&expected) {
+          Ordering::Equal => {
+            state.weather_job = WeatherTask::Idle;
+            let Ok(()) = effects.offer(Effect::Custom(WallpaperEffect::ReadWeather(answer)));
+          }
+          Ordering::Less | Ordering::Greater => {}
+        },
+        (WeatherTask::Idle, _) | (WeatherTask::Pending(_), None) => {}
       },
       Event::Custom(WallpaperEvent::Weather(weather)) => {
         let Ok(()) = weather_arrived(&mut state, weather, effects);
@@ -390,10 +415,7 @@ fn configuration_changed(
       || (changed.parent() == Some(rules)
         && changed.extension().is_some_and(|kind| kind == "toml")));
 
-  Ok(match bool::then_some(affects_wallpaper, ()) {
-    Some(()) => Worth::Waking,
-    None => Worth::Ignoring,
-  })
+  Ok(Worth::from(affects_wallpaper))
 }
 
 fn observe(
@@ -401,25 +423,19 @@ fn observe(
   reading: Observation,
   effects: &mut Effects,
 ) -> Result<(), Never> {
-  let pinned = match bool::then_some(
-    reading.pinned_file && !matches!(reading.wanted.selection, Selection::Following),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => Some(reading.wanted.picture.as_str()),
-    ::core::option::Option::None => {
+  let pinned = match (reading.pinned_file, &reading.wanted.selection) {
+    (PinnedFile::Available, Selection::Still | Selection::Live(_)) => {
+      Some(reading.wanted.picture.as_str())
+    }
+    (PinnedFile::Available, Selection::Following) | (PinnedFile::Missing, _) => {
       let Ok(pinned) = choose::pinned(state.pictures, &reading.wanted);
       pinned.map(|picture| picture.name.as_str())
     }
   };
 
-  match ::core::primitive::bool::then_some(
-    state.going == Going::Once && state.weather_attempt == 0 && pinned.is_none(),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return ask_weather(state, &reading.at, effects);
-    }
-    ::core::option::Option::None => {}
+  match (state.going, state.weather_attempt, pinned) {
+    (Going::Once, 0, None) => return ask_weather(state, &reading.at, effects),
+    (Going::Once, 0, Some(_)) | (Going::Once, 1.., _) | (Going::KeepGoing, _, _) => {}
   }
 
   let Ok(outside) = Outside::at(&reading.at, reading.seconds, state.weather);
@@ -447,11 +463,9 @@ fn ask_weather(
   at: &Coordinates,
   effects: &mut Effects,
 ) -> Result<(), Never> {
-  match state.weather_job.is_some().then_some(()) {
-    ::core::option::Option::Some(()) => {
-      return Ok(());
-    }
-    ::core::option::Option::None => {}
+  match state.weather_job {
+    WeatherTask::Pending(_) => return Ok(()),
+    WeatherTask::Idle => {}
   }
 
   state.weather_attempt = state.weather_attempt.saturating_add(1);
@@ -459,7 +473,7 @@ fn ask_weather(
     owner: WEATHER_OWNER,
     id: JobId(state.weather_attempt),
   };
-  state.weather_job = Some(job);
+  state.weather_job = WeatherTask::Pending(job);
   let Ok(url) = conditions::request_url(at);
   let Ok(arguments) = conditions::request_arguments(&url);
   let Ok(command) = console_program_contract::Command::external(Program::Curl, &arguments);
@@ -472,12 +486,11 @@ fn weather_arrived(
   weather: Option<Weather>,
   effects: &mut Effects,
 ) -> Result<(), Never> {
-  state.weather = weather.or(state.weather);
-
-  match (state.going == Going::KeepGoing).then_some(()) {
-    ::core::option::Option::Some(()) => {
+  match state.going {
+    Going::KeepGoing => {
       let interval = match weather {
-        Some(_) => {
+        Some(observed) => {
+          state.weather = Some(observed);
           state.weather_delay = ASK_SOONER;
           ASK_AGAIN
         }
@@ -498,15 +511,15 @@ fn weather_arrived(
         effects,
       );
     }
-    ::core::option::Option::None => {}
+    Going::Once => state.weather = weather.or(state.weather),
   }
 
   effects.offer(Effect::Custom(WallpaperEffect::Observe))
 }
 
 fn stop(state: &mut Sky<'_>, effects: &mut Effects) -> Result<(), Never> {
-  match (state.going == Going::KeepGoing).then_some(()) {
-    ::core::option::Option::Some(()) => {
+  match state.going {
+    Going::KeepGoing => {
       let Ok(()) = effects.offer(Effect::Unsubscribe(COMPOSITOR));
 
       let Ok(watch) = configuration_watch(state.rule_directory);
@@ -518,13 +531,13 @@ fn stop(state: &mut Sky<'_>, effects: &mut Effects) -> Result<(), Never> {
         None => {}
       }
     }
-    ::core::option::Option::None => {}
+    Going::Once => {}
   }
 
   let Ok(()) = change_timer(&mut state.look_timer, None, Subscription::Timer, effects);
   let Ok(()) = change_timer(&mut state.weather_timer, None, Subscription::Once, effects);
 
-  state.weather_job = None;
+  state.weather_job = WeatherTask::Idle;
 
   Ok(())
 }
@@ -574,9 +587,9 @@ fn looked(
   let settling = state
     .covered_since
     .map(|since| SETTLE.saturating_sub(elapsed.saturating_sub(since)));
-  let away = match ::core::primitive::bool::then_some(settling == Some(Duration::ZERO), ()) {
-    ::core::option::Option::Some(()) => Away::PutIt,
-    ::core::option::Option::None => Away::NotYet,
+  let away = match settling {
+    Some(Duration::ZERO) => Away::PutIt,
+    Some(_) | None => Away::NotYet,
   };
 
   match chosen {
@@ -584,14 +597,14 @@ fn looked(
       let Ok(put) = putting(state, chosen_2, away);
       let Ok(()) = effects.offer_all(put);
     }
-    ::core::option::Option::None => {}
+    None => match state.going {
+      Going::Once => return effects.offer(Effect::Stop(Exit::Success)),
+      Going::KeepGoing => {}
+    },
   }
 
   match state.going {
-    Going::Once => match chosen {
-      Some(_) => Ok(()),
-      None => effects.offer(Effect::Stop(Exit::Success)),
-    },
+    Going::Once => Ok(()),
     Going::KeepGoing => {
       let waiting = match settling.filter(|_| away == Away::NotYet) {
         Some(left) => LOOK_AGAIN.min(left.max(SOONEST)),

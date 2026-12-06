@@ -1,5 +1,5 @@
 error: boolean return value is forbidden
-  --> $DIR/configured.rs:10:30
+  --> $DIR/configured.rs:19:30
    |
 LL |     fn classify(byte: u8) -> bool {
    |                              ^^^^
@@ -9,10 +9,7 @@ help: return the configured enum and update every direct call
    |
 LL ~     fn classify(byte: u8) -> self::ByteClass {
 LL |         // Both values have the same classification.
-LL ~         match ::core::primitive::bool::then_some(::core::matches!(byte, 0 | 27), ()) {
-LL +             ::core::option::Option::Some(()) => self::ByteClass::Control,
-LL +             ::core::option::Option::None => self::ByteClass::Data,
-LL +         }
+LL ~         <self::ByteClass as ::core::convert::From<::core::primitive::bool>>::from(::core::matches!(byte, 0 | 27))
 LL |     }
 LL |
 LL |     pub fn count(bytes: &[u8]) -> usize {

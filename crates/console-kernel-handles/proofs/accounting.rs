@@ -27,6 +27,27 @@ fn charges_never_wrap_or_exceed_the_jobs_share() {
 }
 
 #[kani::proof]
+fn a_refund_returns_exactly_its_charge_or_rejects_an_over_refund() {
+  let charged = kani::any::<u64>();
+  let amount = kani::any::<u64>();
+  let outcome = refund_charge(ByteCount(charged), amount);
+
+  match outcome {
+    Ok(remaining) => assert_eq!(
+      u128::from(remaining) + u128::from(amount),
+      u128::from(charged)
+    ),
+    Err(error) => {
+      assert_eq!(error, HandleError::BadState);
+      assert!(amount > charged);
+    }
+  }
+
+  kani::cover!(outcome == Ok(0) && amount > 0);
+  kani::cover!(outcome.is_err());
+}
+
+#[kani::proof]
 fn receipt_releases_message_bytes_and_transfers_only_the_handle_charge() {
   let sender: u64 = kani::any();
   let sender_share: u64 = kani::any();

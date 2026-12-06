@@ -13,6 +13,9 @@
 //! is what the reader did before it came under the rules. Writing a whole entry
 //! is the muxer's, which waits in `forks/` for a rewrite of its own.
 
+#[cfg(not(any(feature = "std", test)))]
+use alloc::{format, string::String, vec, vec::Vec};
+
 use core::num::{NonZeroU8, NonZeroU64};
 
 use console_core_computer_concepts::ByteOrder;
@@ -1894,13 +1897,13 @@ mod tests {
   use crate::bytes::building::{boxed, full, words};
   use console_core_geometry::Size;
 
-  type Outcome = Result<(), Box<dyn std::error::Error>>;
+  type Outcome = Result<(), Box<dyn core::error::Error>>;
 
   fn parsed(
     built: &[u8],
     handler: &[u8; 4],
     flavour: Flavour,
-  ) -> Result<SampleEntry, Box<dyn std::error::Error>> {
+  ) -> Result<SampleEntry, Box<dyn core::error::Error>> {
     let Ok(mut walked) = boxes(built);
     let first = walked.next().ok_or("no entry")?;
     let view = first?;

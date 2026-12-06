@@ -425,9 +425,9 @@ enum BufferFit {
 
 impl From<bool> for BufferFit {
   fn from(fits: bool) -> Self {
-    match bool::then_some(fits, ()) {
-      Some(()) => Self::Fits,
-      None => Self::Incompatible,
+    match fits {
+      true => Self::Fits,
+      false => Self::Incompatible,
     }
   }
 }

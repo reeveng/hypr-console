@@ -54,9 +54,9 @@ enum ZeroRunField {
 
 impl From<bool> for ZeroRunField {
   fn from(present: bool) -> Self {
-    match bool::then_some(present, ()) {
-      Some(()) => Self::Read,
-      None => Self::Absent,
+    match present {
+      true => Self::Read,
+      false => Self::Absent,
     }
   }
 }

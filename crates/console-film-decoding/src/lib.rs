@@ -40,6 +40,7 @@ use console_core_byte_sources::FileSource;
 use console_core_geometry::Size;
 use console_core_iteration::Step;
 use console_core_never::Never;
+pub use console_core_state_machine::portable::{Effect, run_shared};
 use console_core_subtitle_files::Cue;
 pub use console_core_subtitle_files::Seconds;
 
@@ -114,10 +115,36 @@ pub struct Film {
   seconds: Seconds,
 }
 
-pub fn open(at: &Path) -> Result<Option<Film>, FilmError> {
-  let file = File::open(at).map_err(|fault| FilmError::Unopened(at.to_path_buf(), fault))?;
-  let opened =
-    FileSource::new(file).map_err(|fault| FilmError::Unopened(at.to_path_buf(), fault))?;
+pub trait FilmFiles {
+  fn open(&mut self, at: &Path) -> std::io::Result<FileSource>;
+}
+
+pub struct LocalFilmFiles;
+
+impl LocalFilmFiles {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
+}
+
+impl FilmFiles for LocalFilmFiles {
+  fn open(&mut self, at: &Path) -> std::io::Result<FileSource> {
+    let file = File::open(at)?;
+    FileSource::new(file)
+  }
+}
+
+#[must_use]
+pub fn open<Dependency: FilmFiles>(
+  at: &Path,
+) -> impl Effect<Option<Film>, FilmError, Dependency> {
+  move |files: &mut Dependency| read_film(at, files)
+}
+
+fn read_film(at: &Path, files: &mut impl FilmFiles) -> Result<Option<Film>, FilmError> {
+  let opened = files
+    .open(at)
+    .map_err(|fault| FilmError::Unopened(at.to_path_buf(), fault))?;
   let read = tracks::read(&opened);
 
   let read_3 = match read {
@@ -178,20 +205,25 @@ impl Film {
     }))
   }
 
-  pub fn cues(&self, subtitles: &Subtitles) -> Result<Vec<Cue>, FilmError> {
-    tracks::cues(&self.container, &self.opened, subtitles)
-      .map_err(|fault| FilmError::Unread(self.at.clone(), fault))
+  #[must_use]
+  pub fn cues<'film>(subtitles: &Subtitles) -> impl Effect<Vec<Cue>, FilmError, &'film Self> {
+    move |film: &mut &'film Self| {
+      tracks::cues(&film.container, &film.opened, subtitles)
+        .map_err(|fault| FilmError::Unread(film.at.clone(), fault))
+    }
   }
 
-  pub fn first_picture(
-    &self,
+  #[must_use]
+  pub fn first_picture<'film>(
     workers: &impl console_core_parallel_execution::Workers,
-  ) -> Result<Option<Picture>, FilmError> {
-    let pictures = self.pictures(Seconds(0.0), workers)?;
+  ) -> impl Effect<Option<Picture>, FilmError, &'film Self> {
+    move |film: &mut &'film Self| {
+      let pictures = film.pictures(Seconds(0.0), workers)?;
 
-    match pictures {
-      Some(mut pictures_2) => pictures_2.next_picture(),
-      None => Ok(None),
+      match pictures {
+        Some(mut reader) => Pictures::next_picture().run(&mut reader),
+        None => Ok(None),
+      }
     }
   }
 }
@@ -213,7 +245,12 @@ pub struct Pictures<'a> {
 }
 
 impl Pictures<'_> {
-  pub fn next_picture(&mut self) -> Result<Option<Picture>, FilmError> {
+  #[must_use]
+  pub fn next_picture() -> impl Effect<Option<Picture>, FilmError, Self> {
+    Self::read_picture
+  }
+
+  fn read_picture(&mut self) -> Result<Option<Picture>, FilmError> {
     let walked = console_core_iteration::iterate(&mut *self, |pictures| {
       let Ok(step) = pictures.step();
 

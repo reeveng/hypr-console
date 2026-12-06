@@ -2,7 +2,9 @@
 
 use std::ffi::OsString;
 use std::io::{self, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use console_core_never::Never;
 use console_kernel::compute::hosted::{CHECKSUM_KERNEL, Checksums, Output};
@@ -89,14 +91,14 @@ fn fractal(
   target: Target<'_>,
   Fractal { side, steps }: Fractal,
   input: &[u32],
-  shader: &Path,
+  shader: Option<&Path>,
 ) -> io::Result<Vec<u32>> {
   compute::map(
     target,
     Map {
       program: MapProgram {
         kernel: &MANDELBROT,
-        spirv: Some(shader),
+        spirv: shader,
       },
       input,
       dimensions: [side, side, 1],
@@ -105,9 +107,119 @@ fn fractal(
   )
 }
 
+fn fractal_batch(columns: &[u32], rows: &[u32], limit: u32) -> Result<Vec<u32>, Never> {
+  let mut output = Vec::with_capacity(columns.len().saturating_mul(rows.len()));
+
+  for &row in rows {
+    let y = f32::from_bits(row);
+
+    for &column in columns {
+      let x = f32::from_bits(column);
+      let mut real = 0.0f32;
+      let mut imaginary = 0.0f32;
+      let mut steps = 0u32;
+
+      'steps: for _ in 0..limit {
+        let real_squared = real * real;
+        let imaginary_squared = imaginary * imaginary;
+
+        match (real_squared + imaginary_squared >= 4.0).then_some(()) {
+          Some(()) => break 'steps,
+          None => {}
+        }
+
+        let next_real = real_squared - imaginary_squared + x;
+        imaginary = 2.0 * real * imaginary + y;
+        real = next_real;
+        steps = steps.wrapping_add(1);
+      }
+
+      output.push(steps);
+    }
+  }
+
+  Ok(output)
+}
+
+fn time_cpu(
+  expected: &[u32],
+  mut calculate: impl FnMut() -> io::Result<Vec<u32>>,
+) -> io::Result<Duration> {
+  let mut total = Duration::ZERO;
+
+  for run in 0..=REPETITIONS {
+    let start = Instant::now();
+    let actual = calculate()?;
+    let elapsed = start.elapsed();
+
+    match (actual == expected).then_some(()) {
+      Some(()) => {}
+      None => return Err(io::Error::other("Mandelbrot results differ")),
+    }
+
+    match run {
+      0 => {}
+      _ => total = total.saturating_add(elapsed),
+    }
+  }
+
+  Ok(total / REPETITIONS)
+}
+
+fn run_cpu() -> io::Result<()> {
+  const SIDE: u32 = 256;
+  let parameters = Fractal {
+    side: SIDE,
+    steps: 512,
+  };
+  let Ok(side) = console_core_number_conversion::index(SIDE);
+  let Ok(mixed) = fractal_input(SIDE);
+  let uniform = vec![2.0f32.to_bits(); mixed.len()];
+  let uniform_result = fractal(Target::SerialCpu, parameters, &uniform, None)?;
+
+  match uniform_result.iter().all(|&steps| steps == 1).then_some(()) {
+    Some(()) => {}
+    None => {
+      return Err(io::Error::other(
+        "uniform Mandelbrot input must escape after one step",
+      ));
+    }
+  }
+
+  println!("Mandelbrot mean over {REPETITIONS} checked runs (ms)");
+  println!(
+    "{:<12} {:>10} {:>10} {:>10}",
+    "Input", "Serial", "CPU auto", "Rust batch"
+  );
+
+  for (name, input) in [("Uniform exit", uniform), ("Mixed exit", mixed)] {
+    let (columns, rows) = input
+      .split_at_checked(side)
+      .ok_or_else(|| io::Error::other("missing Mandelbrot columns"))?;
+    let calculate = |target| fractal(target, parameters, &input, None);
+    let expected = calculate(Target::SerialCpu)?;
+    let serial = time_cpu(&expected, || calculate(Target::SerialCpu))?;
+    let parallel = time_cpu(&expected, || calculate(Target::Cpu))?;
+    let batch = time_cpu(&expected, || {
+      let Ok(output) = fractal_batch(columns, rows, parameters.steps);
+      Ok(output)
+    })?;
+    println!(
+      "{name:<12} {:>10.3} {:>10.3} {:>10.3}",
+      serial.as_secs_f64() * 1_000.0,
+      parallel.as_secs_f64() * 1_000.0,
+      batch.as_secs_f64() * 1_000.0,
+    );
+  }
+
+  Ok(())
+}
+
 enum Profile {
   Standard,
   Large,
+  Arena,
+  Interleave,
 }
 
 struct Programs<'a> {
@@ -116,8 +228,7 @@ struct Programs<'a> {
   image: &'a Path,
 }
 
-const USAGE: &str =
-  "usage: compute-benchmark WORKER CHECKSUM.spv MANDELBROT.spv [standard|large]";
+const USAGE: &str = "usage: compute-benchmark --cpu | WORKER CHECKSUM.spv MANDELBROT.spv [standard|large|arena|interleave]";
 
 fn parse_profile(arguments: &[OsString]) -> io::Result<Profile> {
   match arguments {
@@ -125,12 +236,14 @@ fn parse_profile(arguments: &[OsString]) -> io::Result<Profile> {
     [name] => match name.to_str() {
       Some("standard") => Ok(Profile::Standard),
       Some("large") => Ok(Profile::Large),
+      Some("arena") => Ok(Profile::Arena),
+      Some("interleave") => Ok(Profile::Interleave),
       Some(_) | None => Err(io::Error::other(
-        "expected the standard or large benchmark profile",
+        "expected the standard, large, arena, or interleave benchmark profile",
       )),
     },
     [_, _, ..] => Err(io::Error::other(
-      "expected the standard or large benchmark profile",
+      "expected the standard, large, arena, or interleave benchmark profile",
     )),
   }
 }
@@ -140,6 +253,8 @@ fn main() -> io::Result<()> {
   let mode = arguments.first().and_then(|name| name.to_str());
 
   match (mode, arguments.as_slice()) {
+    (Some("--cpu"), [_]) => run_cpu(),
+    (Some("--cpu"), _) => Err(io::Error::other(USAGE)),
     (Some("--emit-shader"), [_, name]) => {
       let kernel = match name.to_str() {
         Some("checksum-bench") => &CHECKSUM_KERNEL,
@@ -167,6 +282,12 @@ fn main() -> io::Result<()> {
 }
 
 fn run(programs: Programs<'_>, profile: Profile) -> io::Result<()> {
+  let larger: &[(u32, u32)] = match profile {
+    Profile::Standard => &[],
+    Profile::Large => &[(1024, 512), (2048, 512), (1024, 4096)],
+    Profile::Arena => return run_arena(programs),
+    Profile::Interleave => return run_interleave(programs),
+  };
   let Ok(worker) = Vulkan::new(programs.worker.to_path_buf());
   let Ok(mut router) = Router::new(Some(&worker), RoutingPolicy::default());
   println!(
@@ -192,11 +313,6 @@ fn run(programs: Programs<'_>, profile: Profile) -> io::Result<()> {
     })?;
   }
 
-  let larger: &[(u32, u32)] = match profile {
-    Profile::Standard => &[],
-    Profile::Large => &[(1024, 512), (2048, 512), (1024, 4096)],
-  };
-
   for (side, steps) in [(64, 512), (256, 512), (512, 512)]
     .into_iter()
     .chain(larger.iter().copied())
@@ -211,10 +327,189 @@ fn run(programs: Programs<'_>, profile: Profile) -> io::Result<()> {
     let Ok(input) = fractal_input(side);
     let parameters = Fractal { side, steps };
     measure(&mut router, work, |target| {
-      fractal(target, parameters, &input, programs.image)
+      fractal(target, parameters, &input, Some(programs.image))
     })?;
   }
 
+  Ok(())
+}
+
+fn measure_arena<T: Eq>(
+  worker: &Path,
+  name: &str,
+  size: u32,
+  calculate: impl Fn(Target<'_>) -> io::Result<T>,
+) -> io::Result<()> {
+  let expected = calculate(Target::SerialCpu)?;
+  let Ok(device) = Vulkan::new(worker.to_path_buf());
+  let checked_call = || {
+    let start = Instant::now();
+    let actual = calculate(Target::RequireVulkan(&device))?;
+    let elapsed = start.elapsed();
+
+    match (actual == expected).then_some(()) {
+      Some(()) => Ok(elapsed.as_secs_f64() * 1_000.0),
+      None => Err(io::Error::other(format!(
+        "{name} GPU result differs at size {size}"
+      ))),
+    }
+  };
+  let first = checked_call()?;
+  let mut warm = [0.0; 32];
+
+  for sample in &mut warm {
+    let checked_value = checked_call()?;
+    *sample = checked_value;
+  }
+
+  warm.sort_unstable_by(f64::total_cmp);
+  let p50 = warm
+    .get(15)
+    .ok_or_else(|| io::Error::other("missing warm p50"))?;
+  let p95 = warm
+    .get(30)
+    .ok_or_else(|| io::Error::other("missing warm p95"))?;
+  println!("{name:<16} {size:>8} {first:>10.3} {p50:>10.3} {p95:>10.3}");
+  Ok(())
+}
+
+fn run_arena(programs: Programs<'_>) -> io::Result<()> {
+  println!("First request in a new worker and 32 warm requests (ms), checked against CPU");
+  println!(
+    "{:<16} {:>8} {:>10} {:>10} {:>10}",
+    "Workload", "Size", "First", "Warm p50", "Warm p95"
+  );
+
+  for count in [64u32, 4_096, MAX_BLOCKS] {
+    let blocks: Vec<Block> = (0..count)
+      .map(|index| {
+        let [first, ..] = index.to_le_bytes();
+        [first; 256]
+      })
+      .collect();
+    let effect = Checksums::new(&blocks, Output::Sum)
+      .map_err(|fault| io::Error::other(format!("{fault:?}")))?;
+    measure_arena(programs.worker, "checksum sum", count, |target| {
+      effect.calculate(target, Some(programs.checksum))
+    })?;
+  }
+
+  for side in [64u32, 256, 512] {
+    let Ok(input) = fractal_input(side);
+    let parameters = Fractal { side, steps: 512 };
+    measure_arena(
+      programs.worker,
+      "Mandelbrot",
+      side.saturating_mul(side),
+      |target| fractal(target, parameters, &input, Some(programs.image)),
+    )?;
+  }
+
+  Ok(())
+}
+
+fn run_interleave(programs: Programs<'_>) -> io::Result<()> {
+  let Ok(device) = Vulkan::new(programs.worker.to_path_buf());
+  let shaders = [programs.image];
+
+  let passes = [compute::Pass {
+    shader: 0,
+    groups: [1, 1, 1],
+    push: [0; 8],
+  }];
+  let seed = [0x1234_5678; 4];
+  let initial = device.dispatch(compute::Batch {
+    shaders: &shaders,
+    passes: &passes,
+    input: &seed,
+    arena_words: 8,
+    output: 0..8,
+  })?;
+
+  match (initial == [seed, [0; 4]].concat()).then_some(()) {
+    Some(()) => {}
+    None => {
+      return Err(io::Error::other(
+        "the seeded arena did not contain the input and clear tail",
+      ));
+    }
+  }
+
+  let clean = device.dispatch(compute::Batch {
+    shaders: &shaders,
+    passes: &passes,
+    input: &[],
+    arena_words: 4,
+    output: 0..4,
+  })?;
+
+  match clean.as_slice() {
+    [0, 0, 0, 0] => {}
+    _ => {
+      return Err(io::Error::other(
+        "the next dispatch did not receive a clear arena",
+      ));
+    }
+  }
+
+  let export = || {
+    device.export(compute::Batch {
+      shaders: &shaders,
+      passes: &passes,
+      input: &seed,
+      arena_words: 8,
+      output: 2..6,
+    })
+  };
+  let retained = std::fs::File::from({
+    let checked_value = export()?;
+    checked_value
+  });
+  let retained_metadata = retained.metadata()?;
+  let started = Instant::now();
+
+  for _ in 0..REPETITIONS {
+    let reply = device.dispatch(compute::Batch {
+      shaders: &shaders,
+      passes: &passes,
+      input: &[],
+      arena_words: 4,
+      output: 0..4,
+    })?;
+
+    match reply.as_slice() {
+      [0, 0, 0, 0] => {}
+      _ => {
+        return Err(io::Error::other(
+          "interleaved readback exposed uncleared arena contents",
+        ));
+      }
+    }
+
+    let next = std::fs::File::from({
+      let checked_value_2 = export()?;
+      checked_value_2
+    });
+    let metadata = next.metadata()?;
+    let distinct =
+      (retained_metadata.dev(), retained_metadata.ino()) != (metadata.dev(), metadata.ino());
+    let same_size = metadata.len() == retained_metadata.len();
+
+    match (distinct, same_size) {
+      (true, true) => {}
+      (false, _) => return Err(io::Error::other("an export reused a live buffer")),
+      (true, false) => {
+        return Err(io::Error::other(
+          "the export size changed between dispatches",
+        ));
+      }
+    }
+  }
+
+  println!(
+    "Mean per readback/export pair over {REPETITIONS} checked pairs (ms) {:.3}",
+    started.elapsed().as_secs_f64() * 1_000.0 / f64::from(REPETITIONS),
+  );
   Ok(())
 }
 

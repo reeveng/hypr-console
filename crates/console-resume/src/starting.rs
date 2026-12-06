@@ -28,18 +28,20 @@
 //! that does not exist -- so a lone argument carrying spaces is read back as the
 //! words it used to be.
 
+use console_core_places::session::LocalSessions;
 use std::borrow::Cow;
 use std::collections::HashMap;
 
 use console_compositor::Window;
 
 use crate::Unresumed;
+use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::{Installed, installed};
 use console_core_never::Never;
 
 pub fn on_path(command: &str) -> Result<Installed, Never> {
   match command.split_whitespace().next() {
-    Some(binary) => installed(binary.trim_matches('\'')),
+    Some(binary) => LocalPrograms::run(installed(binary.trim_matches('\''))),
     None => Ok(Installed::No),
   }
 }
@@ -126,8 +128,10 @@ fn command_from_argv(arguments: &[String]) -> Result<String, Never> {
 fn from_its_command_line(window: &Window) -> Result<String, Unresumed> {
   let at = format!("/proc/{}/cmdline", window.pid);
 
-  let said =
-    std::fs::read_to_string(&at).map_err(|fault| Unresumed::Unsaid(at.clone(), fault))?;
+  let said = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(&at),
+  )
+  .map_err(|fault| Unresumed::Unsaid(at.clone(), fault))?;
 
   let arguments: Vec<String> = said
     .split('\0')
@@ -151,7 +155,8 @@ fn from_its_command_line(window: &Window) -> Result<String, Unresumed> {
       ::core::result::Result::Ok(value) => ::core::option::Option::Some(value),
       ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
     }?;
-    let Ok(arguments_3) = console_core_places::session::arguments(pid_2, application);
+    let Ok(arguments_3) =
+      LocalSessions::run(console_core_places::session::arguments(pid_2, application));
     Some(
       std::iter::once(executable.to_owned())
         .chain({
@@ -175,7 +180,10 @@ fn from_its_command_line(window: &Window) -> Result<String, Unresumed> {
 fn from_its_executable(window: &Window) -> Result<String, Unresumed> {
   let at = format!("/proc/{}/exe", window.pid);
 
-  let target = std::fs::read_link(&at).map_err(|fault| Unresumed::Unsaid(at.clone(), fault))?;
+  let target = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_link(&at),
+  )
+  .map_err(|fault| Unresumed::Unsaid(at.clone(), fault))?;
 
   match target.file_name() {
     Some(named) => match named.to_str() {
@@ -210,7 +218,8 @@ const ASKING: [Describe; 4] = [
 ];
 
 pub fn from_desktop_files() -> Result<HashMap<String, String>, Never> {
-  let found = console_applications::found::machine()?;
+  let found =
+    console_applications::found::LocalDiscovery::run(console_applications::found::machine())?;
 
   Ok(
     found

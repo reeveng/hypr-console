@@ -12,9 +12,9 @@ pub enum ZeroProximity {
 
 impl From<bool> for ZeroProximity {
   fn from(near_zero: bool) -> Self {
-    match near_zero.then_some(()) {
-      Some(()) => Self::NearZero,
-      None => Self::Nonzero,
+    match near_zero {
+      true => Self::NearZero,
+      false => Self::Nonzero,
     }
   }
 }
@@ -43,9 +43,9 @@ pub(crate) enum LengthValidity {
 
 impl From<bool> for LengthValidity {
   fn from(valid: bool) -> Self {
-    match valid.then_some(()) {
-      Some(()) => Self::Valid,
-      None => Self::Invalid,
+    match valid {
+      true => Self::Valid,
+      false => Self::Invalid,
     }
   }
 }
@@ -95,15 +95,15 @@ impl ViewBox {
         ::core::option::Option::None => {
           let s = match ::core::primitive::bool::then_some(self.aspect.slice, ()) {
             ::core::option::Option::Some(()) => {
-              match ::core::primitive::bool::then_some(sx < sy, ()) {
-                ::core::option::Option::Some(()) => sy,
-                ::core::option::Option::None => sx,
+              match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(sx), &::core::convert::identity(sy)) {
+                ::core::option::Option::Some(::core::cmp::Ordering::Less) => sy,
+                ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => sx,
               }
             }
-            ::core::option::Option::None => match ::core::primitive::bool::then_some(sx > sy, ())
+            ::core::option::Option::None => match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(sx), &::core::convert::identity(sy))
             {
-              ::core::option::Option::Some(()) => sy,
-              ::core::option::Option::None => sx,
+              ::core::option::Option::Some(::core::cmp::Ordering::Greater) => sy,
+              ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::None => sx,
             },
           };
 

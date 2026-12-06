@@ -4,8 +4,8 @@ use console_core_never::Never;
 
 use crate::lua::{self, Exec};
 use crate::{
-  Action, BindingFlag, Carrying, Direction, DispatchResult, LaunchRules, Request, WindowAction,
-  WindowChange, onto, request,
+  Action, BindingFlag, Carrying, Direction, DispatchResult, Effect, LaunchRules, Request,
+  WindowAction, WindowChange, onto, request, socket,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,10 +68,15 @@ impl Operation<'_> {
     }
   }
 
-  pub fn apply(self) -> Result<DispatchResult, Never> {
-    let Ok(script) = Script::operations(&[self]);
+  #[must_use]
+  pub fn apply<CompositorConnection: socket::Connection>(
+    self,
+  ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
+    move |connection: &mut CompositorConnection| {
+      let Ok(script) = Script::operations(&[self]);
 
-    script.run()
+      script.run().run(connection)
+    }
   }
 }
 
@@ -97,7 +102,10 @@ impl Script {
     Ok(Self(lua))
   }
 
-  pub fn run(&self) -> Result<DispatchResult, Never> {
+  #[must_use]
+  pub fn run<CompositorConnection: socket::Connection>(
+    &self,
+  ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
     request(Request::Script, &self.0)
   }
 }
@@ -108,10 +116,16 @@ impl std::fmt::Display for Script {
   }
 }
 
-pub fn launch(command: &str, rules: &LaunchRules) -> Result<DispatchResult, Never> {
-  let Ok(script) = lua::exec(command, Exec::WithRules(rules));
+#[must_use]
+pub fn launch<CompositorConnection: socket::Connection>(
+  command: &str,
+  rules: &LaunchRules,
+) -> impl Effect<DispatchResult, Never, CompositorConnection> {
+  move |connection: &mut CompositorConnection| {
+    let Ok(script) = lua::exec(command, Exec::WithRules(rules));
 
-  request(Request::Script, &script)
+    request(Request::Script, &script).run(connection)
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

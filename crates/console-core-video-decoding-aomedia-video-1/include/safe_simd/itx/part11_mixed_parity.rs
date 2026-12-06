@@ -1,10 +1,10 @@
 
 
+#[cfg(test)]
 #[cfg(all(
-    test,
-    target_arch = "x86_64",
-    feature = "bitdepth_8",
-    not(feature = "c-ffi")
+  target_arch = "x86_64",
+  feature = "bitdepth_8",
+  not(feature = "c-ffi")
 ))]
 mod mixed_parity_tests {
     use super::*;

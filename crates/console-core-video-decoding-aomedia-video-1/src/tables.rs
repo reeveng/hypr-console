@@ -430,6 +430,13 @@ pub static dav1d_max_txfm_size_for_bs: [[TxfmSize; 4]; BlockSize::COUNT] = {
   ]
 };
 
+#[cfg_attr(
+  dylint_lib = "explicit004_no_panic",
+  expect(
+    explicit004_no_panic,
+    reason = "the mode tables are generated only in static initializers, where a missing ordinal fails compilation"
+  )
+)]
 const fn mode_table<T: Copy, const N: usize>(
   initial_value: T,
   entries: [(u8, T); N],

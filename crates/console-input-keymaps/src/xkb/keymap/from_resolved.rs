@@ -155,12 +155,12 @@ impl Building<'_> {
 
     modifiers.sort_unstable_by(|l, r| l.name.cmp(&r.name));
 
-    match ::core::primitive::bool::then_some(modifiers.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match modifiers.len() {
+      0 => {
         let Ok(dummy) = VirtualModifier::dummy();
         modifiers.push(dummy);
       }
-      ::core::option::Option::None => {}
+      1.. => {}
     }
 
     Ok(modifiers)
@@ -273,12 +273,12 @@ impl Building<'_> {
       raw
     });
 
-    match ::core::primitive::bool::then_some(indicators.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match indicators.len() {
+      0 => {
         let Ok(dummy) = Indicator::dummy();
         indicators.push(dummy);
       }
-      ::core::option::Option::None => {}
+      1.. => {}
     }
 
     Ok(indicators)
@@ -308,9 +308,9 @@ impl Building<'_> {
       None => ModComponentMask::NONE,
     };
 
-    let mod_components = match ::core::primitive::bool::then_some(modifier_mask.0 == 0, ()) {
-      ::core::option::Option::Some(()) => ModComponentMask::NONE,
-      ::core::option::Option::None => {
+    let mod_components = match modifier_mask.0 {
+      0 => ModComponentMask::NONE,
+      _ => {
         match ::core::primitive::bool::then_some(asked_components == ModComponentMask::NONE, ()) {
           ::core::option::Option::Some(()) => ModComponentMask::EFFECTIVE,
           ::core::option::Option::None => asked_components,
@@ -514,9 +514,9 @@ impl Building<'_> {
       Some(key_type) => {
         let Ok(levels) = self.levels(modmap, group);
 
-        match ::core::primitive::bool::then_some(levels.is_empty(), ()) {
-          ::core::option::Option::Some(()) => None,
-          ::core::option::Option::None => {
+        match levels.len() {
+          0 => None,
+          1.. => {
             self.used_types.insert(key_type);
 
             Some(KeyGroup { key_type, levels })
@@ -803,9 +803,9 @@ fn action_modifiers(
 ) -> Result<Option<ModifierMask>, Never> {
   let Ok(mask) = action_mask(modifiers, modmap, mods);
 
-  Ok(match ::core::primitive::bool::then_some(mask.0 == 0, ()) {
-    ::core::option::Option::Some(()) => None,
-    ::core::option::Option::None => Some(mask),
+  Ok(match mask.0 {
+    0 => None,
+    _ => Some(mask),
   })
 }
 
@@ -1181,9 +1181,9 @@ fn virtual_modifier(
   };
 
   Ok(
-    match ::core::primitive::bool::then_some(values.0 == 0, ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(values),
+    match values.0 {
+      0 => None,
+      _ => Some(values),
     },
   )
 }

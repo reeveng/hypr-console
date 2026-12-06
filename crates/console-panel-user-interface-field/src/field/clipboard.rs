@@ -1,18 +1,23 @@
 //! The clipboard effects issued by an editor and the worker that carries them out.
 
+use std::fs::File;
 use std::io::{self, Write};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::process::Stdio;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
-use console_concurrency::Latest;
+use console_concurrency::{HostWorkers, Latest, Workers};
+use console_core_internal_programs::LocalInternalPrograms;
 use console_core_internal_programs::{CLIPBOARD_COPY_TEXT, CLIPBOARD_READ_TEXT, InternalProgram};
 use console_core_never::Never;
 use console_core_number_conversion::index;
+use console_core_state_machine::portable;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
 };
 use console_draw_surface::{KeyPress, KeyPressKind, Keysym};
+use console_operating_system_linux::latch::{self, Latch, LocalWakeups};
+use console_operating_system_linux::program_lifetime::{LocalPipes, PipeService};
 
 const CAPACITY: u32 = 4;
 const COMMAND_MODIFIERS: u32 = 1 | KeyPress::CONTROL | (1 << 3) | (1 << 6);
@@ -172,7 +177,9 @@ impl Clipboard {
     };
     let mut notices = [0; 4];
 
-    match rustix::io::read(&worker.ready, &mut notices) {
+    let heard = LocalPipes.read(worker.ready.as_fd(), &mut notices);
+
+    match heard {
       Ok(_) => {}
       Err(rustix::io::Errno::AGAIN) => return Ok(None),
       Err(fault) => {
@@ -232,7 +239,7 @@ impl Clipboard {
     let worker = match self.worker.as_ref() {
       Some(worker) => worker,
       None => {
-        let started = Worker::start()?;
+        let started = HostWorkers::run(Worker::start())?;
         self.worker.insert(started)
       }
     };
@@ -255,34 +262,46 @@ struct Worker {
 }
 
 impl Worker {
-  fn start() -> io::Result<Self> {
-    let (ready, notify) = rustix::pipe::pipe_with(
-      rustix::pipe::PipeFlags::CLOEXEC | rustix::pipe::PipeFlags::NONBLOCK,
-    )?;
-    let Ok(capacity) = index(CAPACITY);
-    let (work, jobs) = sync_channel(capacity);
-    let (publish, replies) = sync_channel(capacity);
-    let wake = Latest::start("editor-clipboard".to_owned(), move || {
-      for job in jobs.try_iter().take(capacity) {
-        let Ok(()) = perform(job, &publish, &notify);
-      }
+  #[must_use]
+  fn start<Dependency: Workers<StartError = io::Error>>()
+  -> impl portable::Effect<Self, io::Error, Dependency> {
+    move |workers: &mut Dependency| {
+      let Latch {
+        waiting: ready,
+        saying: notify,
+      } = LocalWakeups::run(latch::pipe())?;
+      let Ok(capacity) = index(CAPACITY);
+      let (work, jobs) = sync_channel(capacity);
+      let (publish, replies) = sync_channel(capacity);
+      let mut clipboard = LocalClipboard;
+      let start = Latest::start("editor-clipboard".to_owned(), move || {
+        for job in jobs.try_iter().take(capacity) {
+          let Ok(()) = perform(job, &publish, &notify, &mut clipboard);
+        }
 
-      Ok(())
-    })?;
+        Ok(())
+      });
+      let wake = portable::Effect::run(start, workers)?;
 
-    Ok(Self {
-      work,
-      replies,
-      ready,
-      wake,
-    })
+      Ok(Self {
+        work,
+        replies,
+        ready,
+        wake,
+      })
+    }
   }
 }
 
-fn perform(work: Work, replies: &SyncSender<Reply>, notify: &OwnedFd) -> Result<(), Never> {
+fn perform(
+  work: Work,
+  replies: &SyncSender<Reply>,
+  notify: &File,
+  clipboard: &mut impl ClipboardContents,
+) -> Result<(), Never> {
   let reply = match work {
     Work::Write { text, cut } => {
-      let change = match put_on_clipboard(&text) {
+      let change = match portable::Effect::run(copy_text(&text), clipboard) {
         Ok(()) => Some(Change::Cut),
         Err(fault) => {
           console_core_logging::warn!("copying editor selection: {fault}");
@@ -292,7 +311,7 @@ fn perform(work: Work, replies: &SyncSender<Reply>, notify: &OwnedFd) -> Result<
       cut.map(|id| Reply { id, change })
     }
     Work::Read(id) => {
-      let text = match clipboard_text() {
+      let text = match portable::Effect::run(read_text(), clipboard) {
         Ok(text) => text,
         Err(fault) => {
           console_core_logging::warn!("pasting into an editor: {fault}");
@@ -308,7 +327,8 @@ fn perform(work: Work, replies: &SyncSender<Reply>, notify: &OwnedFd) -> Result<
 
   match reply {
     Some(answer) => match replies.send(answer) {
-      Ok(()) => match rustix::io::write(notify, &[1]) {
+      Ok(()) => match LocalPipes::run(|pipes: &mut LocalPipes| pipes.write(notify.as_fd(), &[1]))
+      {
         Ok(_) => {}
         Err(rustix::io::Errno::AGAIN | rustix::io::Errno::PIPE) => return Ok(()),
         Err(fault) => console_core_logging::warn!("waking clipboard editor: {fault}"),
@@ -321,41 +341,64 @@ fn perform(work: Work, replies: &SyncSender<Reply>, notify: &OwnedFd) -> Result<
   Ok(())
 }
 
-fn clipboard_text() -> io::Result<Option<String>> {
-  let Ok(mut command) = InternalProgram::Clipboard.command();
-  let copied = command
-    .arg(CLIPBOARD_READ_TEXT.spelling)
-    .stdin(Stdio::null())
-    .output()?;
+trait ClipboardContents {
+  fn read_text(&mut self) -> io::Result<Option<String>>;
 
-  match copied.status.success().then_some(()) {
-    Some(()) => String::from_utf8(copied.stdout)
-      .map(Some)
-      .map_err(io::Error::other),
-    None => Ok(None),
+  fn copy_text(&mut self, text: &str) -> io::Result<()>;
+}
+
+struct LocalClipboard;
+
+impl ClipboardContents for LocalClipboard {
+  fn read_text(&mut self) -> io::Result<Option<String>> {
+    let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Clipboard.command());
+    command
+      .arg(CLIPBOARD_READ_TEXT.spelling)
+      .stdin(Stdio::null());
+    let copied = portable::Effect::run(console_program_lifetime::capture_output(), &mut command)?;
+
+    match copied.status.success().then_some(()) {
+      Some(()) => String::from_utf8(copied.stdout)
+        .map(Some)
+        .map_err(io::Error::other),
+      None => Ok(None),
+    }
+  }
+
+  fn copy_text(&mut self, text: &str) -> io::Result<()> {
+    let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Clipboard.command());
+    command
+      .arg(CLIPBOARD_COPY_TEXT.spelling)
+      .stdin(Stdio::piped());
+    let mut copying = portable::Effect::run(console_program_lifetime::let_go(), &mut command)?;
+    let Ok(pipe) = copying.take_stdin();
+    let written = match pipe {
+      Some(mut input) => input.write_all(text.as_bytes()),
+      None => Err(io::Error::other("clipboard opened no text stream")),
+    };
+    let status = console_program_lifetime::LocalChildren::run(copying.wait())?;
+    written?;
+
+    match status.success().then_some(()) {
+      Some(()) => Ok(()),
+      None => Err(io::Error::other(format!(
+        "clipboard copy exited with {status}"
+      ))),
+    }
   }
 }
 
-fn put_on_clipboard(text: &str) -> io::Result<()> {
-  let Ok(mut command) = InternalProgram::Clipboard.command();
-  command
-    .arg(CLIPBOARD_COPY_TEXT.spelling)
-    .stdin(Stdio::piped());
-  let mut copying = console_program_lifetime::let_go(&mut command)?;
-  let Ok(pipe) = copying.take_stdin();
-  let written = match pipe {
-    Some(mut input) => input.write_all(text.as_bytes()),
-    None => Err(io::Error::other("clipboard opened no text stream")),
-  };
-  let status = copying.wait()?;
-  written?;
+#[must_use]
+fn read_text<Dependency: ClipboardContents>()
+-> impl portable::Effect<Option<String>, io::Error, Dependency> {
+  Dependency::read_text
+}
 
-  match status.success().then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(io::Error::other(format!(
-      "clipboard copy exited with {status}"
-    ))),
-  }
+#[must_use]
+fn copy_text<Dependency: ClipboardContents>(
+  text: &str,
+) -> impl portable::Effect<(), io::Error, Dependency> {
+  move |clipboard: &mut Dependency| clipboard.copy_text(text)
 }
 
 #[cfg(test)]

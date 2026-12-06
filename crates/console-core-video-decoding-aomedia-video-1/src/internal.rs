@@ -622,9 +622,9 @@ pub(crate) enum GrainOutputPolicy {
 
 impl From<bool> for GrainOutputPolicy {
   fn from(apply_grain: bool) -> Self {
-    match apply_grain.then_some(()) {
-      Some(()) => Self::Synthesized,
-      None => Self::Original,
+    match apply_grain {
+      true => Self::Synthesized,
+      false => Self::Original,
     }
   }
 }
@@ -638,9 +638,9 @@ pub(crate) enum LayerOutputPolicy {
 
 impl From<bool> for LayerOutputPolicy {
   fn from(all_layers: bool) -> Self {
-    match all_layers.then_some(()) {
-      Some(()) => Self::All,
-      None => Self::HighestSpatial,
+    match all_layers {
+      true => Self::All,
+      false => Self::HighestSpatial,
     }
   }
 }
@@ -654,9 +654,9 @@ pub(crate) enum FrameVisibilityPolicy {
 
 impl From<bool> for FrameVisibilityPolicy {
   fn from(include_invisible: bool) -> Self {
-    match include_invisible.then_some(()) {
-      Some(()) => Self::IncludeInvisible,
-      None => Self::VisibleOnly,
+    match include_invisible {
+      true => Self::IncludeInvisible,
+      false => Self::VisibleOnly,
     }
   }
 }
@@ -1207,9 +1207,9 @@ enum ChromaNeighborRequirement {
 
 impl From<bool> for ChromaNeighborRequirement {
   fn from(required: bool) -> Self {
-    match required.then_some(()) {
-      Some(()) => Self::Read,
-      None => Self::Unused,
+    match required {
+      true => Self::Read,
+      false => Self::Unused,
     }
   }
 }

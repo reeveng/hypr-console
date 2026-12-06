@@ -47,6 +47,8 @@
 //! hands back the [`Subscriptions`] and the receiver separately, and each goes
 //! to whoever does that half.
 
+use crate::Effect;
+use crate::unix_stream::LocalSocket;
 use std::collections::BTreeSet;
 use std::io::{BufReader, Write};
 use std::net::Shutdown;
@@ -59,8 +61,10 @@ use std::time::Duration;
 use console_core_bounded_reads::{Line, LineEnding, LinePart};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
-use console_core_reconnect::{Round, keep};
+use console_core_reconnect::{Round, Wait, retry};
 use console_program_contract::{Change, EventGroup};
+use console_program_lifetime::threads::{Exit, Fiber, LocalThreads};
+use console_waiting::clock::{Clock, LiveClock};
 
 use super::place;
 use crate::unix_stream::receive_line;
@@ -80,8 +84,6 @@ pub struct Subscriber {
 )]
 pub struct Subscriptions {
   desired: Arc<Mutex<Wanted>>,
-  sender: SyncSender<Received>,
-  _open: SyncSender<()>,
   at: Option<PathBuf>,
 }
 
@@ -94,10 +96,17 @@ pub enum Received {
 struct Wanted {
   event_groups: BTreeSet<EventGroup>,
   connection: Connection,
+  worker: Option<Fiber<SyncSender<()>, (), Never>>,
+  destination: Option<Destination>,
+}
+
+enum Destination {
+  Mailbox(SyncSender<Received>),
+  Callback(Box<dyn Fn(Received) -> Delivery + Send + Sync>),
 }
 
 enum Connection {
-  Dormant(Receiver<()>),
+  Dormant,
   Reconnecting,
   Established(UnixStream),
   Closed,
@@ -149,9 +158,9 @@ impl Subscriptions {
     let Ok(wanted) = lock(&self.desired);
 
     Ok(
-      match ::core::primitive::bool::then_some(wanted.event_groups.is_empty(), ()) {
-        ::core::option::Option::Some(()) => Desired::None,
-        ::core::option::Option::None => Desired::Some,
+      match wanted.event_groups.len() {
+        0 => Desired::None,
+        1.. => Desired::Some,
       },
     )
   }
@@ -159,40 +168,72 @@ impl Subscriptions {
   pub fn subscribe(&self, event_group: &EventGroup) -> Result<(), Never> {
     let Ok(mut wanted) = lock(&self.desired);
 
-    match ::core::primitive::bool::then_some(wanted.event_groups.insert(event_group.clone()), ())
+    match wanted
+      .event_groups
+      .insert(event_group.clone())
+      .then_some(())
     {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(()),
+      Some(()) => {
+        let Ok(()) = send(&mut wanted, &Message::Subscribe(event_group.clone()));
+      }
+      None => {}
     }
 
-    let Ok(()) = send(&mut wanted, &Message::Subscribe(event_group.clone()));
-
-    let stopped = match std::mem::replace(&mut wanted.connection, Connection::Reconnecting) {
-      Connection::Dormant(stopped) => stopped,
-      ongoing @ (Connection::Reconnecting | Connection::Established(_) | Connection::Closed) => {
-        wanted.connection = ongoing;
-
-        return Ok(());
-      }
-    };
-
-    drop(wanted);
-
-    let at = match &self.at {
-      Some(at) => at,
-      None => return Ok(()),
+    let at = match (&self.at, &wanted.connection) {
+      (Some(at), Connection::Dormant) => at,
+      _ => return Ok(()),
     };
 
     #[cfg_attr(
       dylint_lib = "explicit081_no_shared_ownership",
-      expect(
-        explicit081_no_shared_ownership,
-        reason = "downgrade supplies the reconnect worker with a non-owning reference; the subscriptions handle retains sole permanent ownership"
-      )
+      expect(explicit081_no_shared_ownership, reason = "the reconnect worker holds a weak observation of the sole Subscriptions owner")
     )]
-    let worker = Arc::downgrade(&self.desired);
+    let owner = Arc::downgrade(&self.desired);
+    let at_2 = at.clone();
+    let destination = match wanted.destination.take() {
+      Some(destination) => destination,
+      None => return Ok(()),
+    };
+    let (stop, stopped) = sync_channel(0);
+    let (to_worker, start_work) = sync_channel(1);
 
-    keep_connected(at.clone(), worker, self.sender.clone(), stopped)
+    match LocalThreads::run(Fiber::start(stop, move || {
+      let output = match start_work.recv_timeout(REPLY_DEADLINE) {
+        Ok(delivery) => delivery,
+        Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return Exit::Success(()),
+      };
+      let Ok(clock) = LiveClock::started();
+      let Ok(()) = retry(
+        || {
+          let Ok(round) = round(&at_2, &owner, &output, &stopped);
+          round
+        },
+        || clock.elapsed(),
+        |gap| match stopped.recv_timeout(gap) {
+          Err(RecvTimeoutError::Timeout) => Wait::Elapsed,
+          Ok(()) | Err(RecvTimeoutError::Disconnected) => Wait::Interrupted,
+        },
+      );
+
+      Exit::Success(())
+    })) {
+      Ok(worker) => match to_worker.try_send(destination) {
+        Ok(()) => {
+          wanted.connection = Connection::Reconnecting;
+          wanted.worker = Some(worker);
+        }
+        Err(TrySendError::Full(recovered) | TrySendError::Disconnected(recovered)) => {
+          wanted.destination = Some(recovered);
+          console_core_logging::warn!("console-events: reconnect worker could not take its destination");
+        }
+      },
+      Err(fault) => {
+        wanted.destination = Some(destination);
+        console_core_logging::warn!("console-events: starting reconnect worker: {fault}");
+      }
+    }
+
+    Ok(())
   }
 
   pub fn unsubscribe(&self, event_group: &EventGroup) -> Result<(), Never> {
@@ -209,35 +250,121 @@ impl Subscriptions {
 
 impl Drop for Subscriptions {
   fn drop(&mut self) {
-    let connection = {
+    let (connection, worker) = {
       let Ok(mut wanted) = lock(&self.desired);
+      let connection = std::mem::replace(&mut wanted.connection, Connection::Closed);
 
-      std::mem::replace(&mut wanted.connection, Connection::Closed)
+      (connection, wanted.worker.take())
     };
     let Ok(()) = close_connection(connection);
+    drop(worker);
   }
 }
 
-pub fn connect(event_groups: &[EventGroup]) -> Result<Subscriber, Never> {
-  let at = match place::socket() {
-    Ok(at) => Some(at),
-    Err(fault) => {
-      console_core_logging::warn!("console-events: {fault}, so there is no pool to ask");
-
-      None
-    }
-  };
-
-  started(at, event_groups)
+pub enum Endpoint<'a> {
+  Default,
+  Path(&'a Path),
 }
 
-pub fn connect_at(socket: &Path, event_groups: &[EventGroup]) -> Result<Subscriber, Never> {
-  started(Some(socket.to_path_buf()), event_groups)
+pub trait Service {
+  fn connect(
+    &mut self,
+    endpoint: Endpoint<'_>,
+    event_groups: &[EventGroup],
+  ) -> Result<Subscriber, Never>;
 }
 
-fn started(at: Option<PathBuf>, event_groups: &[EventGroup]) -> Result<Subscriber, Never> {
-  let (sender, receiver) = sync_channel(256);
-  let (open, stopped) = sync_channel(0);
+pub trait CallbackService {
+  fn connect_with(
+    &mut self,
+    endpoint: Endpoint<'_>,
+    event_groups: &[EventGroup],
+    receive: impl Fn(Received) -> Delivery + Send + Sync + 'static,
+  ) -> Result<Subscriptions, Never>;
+}
+
+pub struct LocalSubscriptions;
+
+impl LocalSubscriptions {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl Service for LocalSubscriptions {
+  fn connect(
+    &mut self,
+    endpoint: Endpoint<'_>,
+    event_groups: &[EventGroup],
+  ) -> Result<Subscriber, Never> {
+    let (sender, receiver) = sync_channel(256);
+    let Ok(at) = socket(endpoint);
+    let Ok(subscriptions) = started(at, event_groups, Destination::Mailbox(sender));
+
+    Ok(Subscriber {
+      subscriptions,
+      receiver,
+    })
+  }
+}
+
+impl CallbackService for LocalSubscriptions {
+  fn connect_with(
+    &mut self,
+    endpoint: Endpoint<'_>,
+    event_groups: &[EventGroup],
+    receive: impl Fn(Received) -> Delivery + Send + Sync + 'static,
+  ) -> Result<Subscriptions, Never> {
+    let Ok(at) = socket(endpoint);
+    started(at, event_groups, Destination::Callback(Box::new(receive)))
+  }
+}
+
+#[must_use]
+pub fn connect<ServiceProvider: Service>(
+  event_groups: &[EventGroup],
+) -> impl Effect<Subscriber, Never, ServiceProvider> {
+  move |service: &mut ServiceProvider| service.connect(Endpoint::Default, event_groups)
+}
+
+fn socket(endpoint: Endpoint<'_>) -> Result<Option<PathBuf>, Never> {
+  Ok(match endpoint {
+    Endpoint::Path(at) => Some(at.to_path_buf()),
+    Endpoint::Default => match console_core_places::LocalPlaces::run(place::socket()) {
+      Ok(at) => Some(at),
+      Err(fault) => {
+        console_core_logging::warn!("console-events: {fault}, so there is no pool to ask");
+        None
+      }
+    },
+  })
+}
+
+#[doc = "Deliver directly on the subscription worker. The receiver must return without blocking."]
+#[must_use]
+pub fn connect_with<'a, ServiceProvider: CallbackService>(
+  endpoint: Endpoint<'a>,
+  event_groups: &'a [EventGroup],
+  receive: impl Fn(Received) -> Delivery + Send + Sync + 'static,
+) -> impl Effect<Subscriptions, Never, ServiceProvider> + 'a {
+  move |service: &mut ServiceProvider| service.connect_with(endpoint, event_groups, receive)
+}
+
+#[must_use]
+pub fn connect_at<ServiceProvider: Service>(
+  socket: &Path,
+  event_groups: &[EventGroup],
+) -> impl Effect<Subscriber, Never, ServiceProvider> {
+  move |service: &mut ServiceProvider| service.connect(Endpoint::Path(socket), event_groups)
+}
+
+fn started(
+  at: Option<PathBuf>,
+  event_groups: &[EventGroup],
+  destination: Destination,
+) -> Result<Subscriptions, Never> {
   #[cfg_attr(
     dylint_lib = "explicit081_no_shared_ownership",
     expect(
@@ -248,15 +375,11 @@ fn started(at: Option<PathBuf>, event_groups: &[EventGroup]) -> Result<Subscribe
   let subscriptions = Subscriptions {
     desired: Arc::new(Mutex::new(Wanted {
       event_groups: BTreeSet::new(),
-      connection: Connection::Dormant(stopped),
+      connection: Connection::Dormant,
+      worker: None,
+      destination: Some(destination),
     })),
-    sender,
-    _open: open,
     at,
-  };
-  let subscriber = Subscriber {
-    subscriptions,
-    receiver,
   };
 
   for event_group in event_groups {
@@ -267,23 +390,10 @@ fn started(at: Option<PathBuf>, event_groups: &[EventGroup]) -> Result<Subscribe
         reason = "the event groups the connection is opened with, which it is stopped listening by being dropped -- the pair this rule is about is an event group added part way through a life that goes on"
       )
     )]
-    let Ok(()) = subscriber.subscribe(event_group);
+    let Ok(()) = subscriptions.subscribe(event_group);
   }
 
-  Ok(subscriber)
-}
-
-fn keep_connected(
-  at: PathBuf,
-  desired: Reconnect,
-  sender: SyncSender<Received>,
-  stopped: Receiver<()>,
-) -> Result<(), Never> {
-  keep(move || {
-    let Ok(round) = round(&at, &desired, &sender, &stopped);
-
-    round
-  })
+  Ok(subscriptions)
 }
 
 enum Interest {
@@ -300,14 +410,14 @@ fn interest(desired: &Reconnect) -> Result<Interest, Never> {
 
   Ok(match wanted.connection {
     Connection::Closed => Interest::Gone,
-    Connection::Dormant(_) | Connection::Reconnecting | Connection::Established(_) => {
+    Connection::Dormant | Connection::Reconnecting | Connection::Established(_) => {
       Interest::Active
     }
   })
 }
 
 fn open_connection(socket: &Path) -> std::io::Result<UnixStream> {
-  let stream = crate::unix_stream::connect(socket)?;
+  let stream = crate::unix_stream::connect(socket).run(&mut LocalSocket)?;
   stream.set_write_timeout(Some(WRITE_DEADLINE))?;
 
   Ok(stream)
@@ -316,7 +426,7 @@ fn open_connection(socket: &Path) -> std::io::Result<UnixStream> {
 fn round(
   socket: &Path,
   desired: &Reconnect,
-  sender: &SyncSender<Received>,
+  destination: &Destination,
   stopped: &Receiver<()>,
 ) -> Result<Round, Never> {
   let Ok(interest) = interest(desired);
@@ -348,21 +458,21 @@ fn round(
   let Ok(subscribed) = subscribed(desired, stream);
 
   match subscribed {
-    SubscribeResult::Subscribed => read_events(reading, desired, sender, stopped),
+    SubscribeResult::Subscribed => read_events(reading, desired, destination, stopped),
     SubscribeResult::Rejected => Ok(Round::Another),
     SubscribeResult::Closed => Ok(Round::Finished),
   }
 }
 
 #[derive(Copy, Clone)]
-enum Delivery {
+pub enum Delivery {
   Sent,
   Closed,
 }
 
 fn deliver(
   desired: &Reconnect,
-  sender: &SyncSender<Received>,
+  destination: &Destination,
   stopped: &Receiver<()>,
   event: Received,
 ) -> Result<Delivery, Never> {
@@ -373,6 +483,11 @@ fn deliver(
       Interest::Gone => return Ok(Step::Halt(Delivery::Closed)),
       Interest::Active => {}
     }
+
+    let sender = match destination {
+      Destination::Mailbox(sender) => sender,
+      Destination::Callback(receive) => return Ok(Step::Halt(receive(pending))),
+    };
 
     Ok(match sender.try_send(pending) {
       Ok(()) => Step::Halt(Delivery::Sent),
@@ -397,10 +512,10 @@ fn deliver(
 fn read_events(
   reading: UnixStream,
   desired: &Reconnect,
-  sender: &SyncSender<Received>,
+  destination: &Destination,
   stopped: &Receiver<()>,
 ) -> Result<Round, Never> {
-  let Ok(connected) = deliver(desired, sender, stopped, Received::Connected);
+  let Ok(connected) = deliver(desired, destination, stopped, Received::Connected);
 
   match connected {
     Delivery::Sent => {}
@@ -418,7 +533,7 @@ fn read_events(
     )
   )]
   'reading: loop {
-    match receive_line(&mut input, &mut frame, None, REPLY_DEADLINE) {
+    match receive_line(&mut frame, None, REPLY_DEADLINE).run(&mut input) {
       Ok(LinePart::Complete) => {}
       Ok(LinePart::End | LinePart::Partial) => break 'reading,
       Err(fault) => {
@@ -444,7 +559,7 @@ fn read_events(
 
     match message {
       Some(Message::Publish(change)) => {
-        let Ok(delivered) = deliver(desired, sender, stopped, Received::Event(change));
+        let Ok(delivered) = deliver(desired, destination, stopped, Received::Event(change));
 
         match delivered {
           Delivery::Sent => {}
@@ -467,7 +582,7 @@ fn disconnected(desired: &Reconnect) -> Result<Round, Never> {
 
   Ok(match wanted.connection {
     Connection::Closed => Round::Finished,
-    Connection::Dormant(_) | Connection::Reconnecting | Connection::Established(_) => {
+    Connection::Dormant | Connection::Reconnecting | Connection::Established(_) => {
       wanted.connection = Connection::Reconnecting;
 
       Round::Another
@@ -505,7 +620,7 @@ fn subscribed(desired: &Reconnect, mut stream: UnixStream) -> Result<SubscribeRe
 
   match wanted.connection {
     Connection::Closed => return Ok(SubscribeResult::Closed),
-    Connection::Dormant(_) | Connection::Reconnecting | Connection::Established(_) => {}
+    Connection::Dormant | Connection::Reconnecting | Connection::Established(_) => {}
   }
 
   for event_group in &wanted.event_groups {
@@ -531,7 +646,7 @@ fn send(wanted: &mut Wanted, message: &Message) -> Result<(), Never> {
 
   let sent = match &mut wanted.connection {
     Connection::Established(stream) => writeln!(stream, "{spelled}"),
-    Connection::Dormant(_) | Connection::Reconnecting | Connection::Closed => return Ok(()),
+    Connection::Dormant | Connection::Reconnecting | Connection::Closed => return Ok(()),
   };
 
   match sent {
@@ -555,7 +670,7 @@ fn close_connection(connection: Connection) -> Result<(), Never> {
         console_core_logging::trace!("console-events: closing a subscription: {fault}")
       }
     },
-    Connection::Dormant(_) | Connection::Reconnecting | Connection::Closed => {}
+    Connection::Dormant | Connection::Reconnecting | Connection::Closed => {}
   }
 
   Ok(())

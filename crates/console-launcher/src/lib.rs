@@ -46,11 +46,13 @@
 //! built on top of it, and a surface that has to know about both belongs over
 //! the two of them.
 
+use console_core_places::LocalPlaces;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use console_actor::{Actor, SendError};
+use console_applications::found::LocalDiscovery;
 use console_applications::{counts, entry, found, narrow};
 use console_core_arguments::{
   Command, CommandLine, Flag, NoSubcommand, Operands, Presence, Takes, read,
@@ -224,7 +226,7 @@ fn standing() -> Result<console_screen::Shape, Never> {
 }
 
 fn shape() -> Result<Shape, Never> {
-  let hers = console_core_places::home()?;
+  let hers = LocalPlaces::run(console_core_places::home())?;
   let Ok(standing) = standing();
   let usual = Shape::usual(standing)?;
 
@@ -244,13 +246,13 @@ fn shape() -> Result<Shape, Never> {
 }
 
 fn home() -> Result<HomeScreen, Never> {
-  let Ok(known) = found::load_cached();
+  let Ok(known) = LocalDiscovery::run(found::load_cached());
 
   home_with(&known.applications)
 }
 
 fn home_with(applications: &BTreeMap<String, entry::Application>) -> Result<HomeScreen, Never> {
-  let Ok(found) = console_core_places::home();
+  let Ok(found) = LocalPlaces::run(console_core_places::home());
 
   let hers = match found {
     Some(hers) => hers,
@@ -276,7 +278,7 @@ fn home_with(applications: &BTreeMap<String, entry::Application>) -> Result<Home
 }
 
 fn keep(home: &HomeScreen) -> Result<(), Never> {
-  let Ok(found) = console_core_places::home();
+  let Ok(found) = LocalPlaces::run(console_core_places::home());
 
   let hers = match found {
     Some(hers) => hers,
@@ -338,7 +340,7 @@ fn place_in(mut home: HomeScreen, spot: Spot, name: &str) -> Result<HomeScreen, 
 }
 
 fn everything() -> Result<Everything, Never> {
-  let machine = found::machine()?;
+  let machine = LocalDiscovery::run(found::machine())?;
 
   with_counts(machine)
 }
@@ -346,7 +348,7 @@ fn everything() -> Result<Everything, Never> {
 fn with_counts(found: found::Found) -> Result<Everything, Never> {
   let names: Vec<String> = found.applications.keys().cloned().collect();
 
-  let counted = found::load_counts()?;
+  let counted = LocalDiscovery::run(found::load_counts())?;
 
   let order = counts::order(&names, &counted)?;
 
@@ -458,7 +460,7 @@ struct Catalogs {
 impl Catalogs {
   fn cached(&self) -> Result<Option<&Everything>, Never> {
     let remembered = self.cached.get_or_init(|| {
-      let Ok(found) = found::load_cached();
+      let Ok(found) = LocalDiscovery::run(found::load_cached());
       let Ok(all) = with_counts(found);
 
       all
@@ -579,11 +581,13 @@ fn asked_for(asked: &[String]) -> Result<For, Never> {
 fn start(application: Option<&entry::Application>, chosen: &str) -> Result<(), Never> {
   match application {
     Some(application_2) => {
-      let command = found::command(application_2)?;
+      let command = LocalDiscovery::run(found::command(application_2))?;
 
       match command {
         Some(arguments) => {
-          let Ok(()) = console_panel_user_interface::running::left_running(&arguments);
+          let Ok(()) = console_panel_user_interface::running::pressed(
+            console_panel_user_interface::running::left_running(&arguments),
+          );
         }
         None => {}
       }
@@ -597,7 +601,7 @@ fn start(application: Option<&entry::Application>, chosen: &str) -> Result<(), N
 }
 
 fn looked_up(said: &str) -> Result<(), Never> {
-  let chosen = engines::current()?;
+  let chosen = engines::LocalDefaults::run(engines::current())?;
   let known = engines::one(&chosen)?;
 
   let engine = match known {
@@ -614,7 +618,9 @@ fn looked_up(said: &str) -> Result<(), Never> {
 
   eprintln!("the menu was asked {said:?}: {address}");
   let Ok(opening) = console_default_applications::opening::arguments(&address);
-  let Ok(()) = console_panel_user_interface::running::left_running(&opening);
+  let Ok(()) = console_panel_user_interface::running::pressed(
+    console_panel_user_interface::running::left_running(&opening),
+  );
 
   Ok(())
 }

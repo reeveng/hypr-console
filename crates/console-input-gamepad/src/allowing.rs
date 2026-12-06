@@ -10,11 +10,12 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::{Unwritten, whole_with_permissions};
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
-use console_waiting::{Schedule, clock::LiveClock, until_some_handed_on_result};
+use console_operating_system_linux::program_lifetime::alongside;
+use console_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
 
 const MODULE: &str = "/etc/modules-load.d/uinput.conf";
 const RULE: &str = "/etc/udev/rules.d/99-uinput.rules";
@@ -190,8 +191,12 @@ fn perform(step: Step) -> Result<(), InstallError> {
 }
 
 fn write(path: &Path, text: &str) -> Result<(), InstallError> {
-  whole_with_permissions(path, text.as_bytes(), Permissions::from_mode(0o644))
-    .map_err(InstallError::Write)
+  LocalFiles::run(whole_with_permissions(
+    path,
+    text.as_bytes(),
+    Permissions::from_mode(0o644),
+  ))
+  .map_err(InstallError::Write)
 }
 
 fn system_command(program: Program, arguments: &[&str]) -> Result<(), InstallError> {
@@ -202,19 +207,26 @@ fn system_command(program: Program, arguments: &[&str]) -> Result<(), InstallErr
     .env("PATH", "/usr/bin")
     .current_dir("/")
     .stdin(Stdio::null());
-  let mut child = alongside(&mut command).map_err(|fault| InstallError::Start(program, fault))?;
+  let mut child = console_operating_system_linux::Effect::run(alongside(), &mut command)
+    .map_err(|fault| InstallError::Start(program, fault))?;
   let Ok(mut clock) = LiveClock::started();
   let Ok(schedule) = Schedule::asking_every(COMMAND_TIME, Duration::from_millis(25));
-  let finished =
-    until_some_handed_on_result(&mut clock, schedule, &mut child, BoundToParent::try_wait)
-      .map_err(|fault| InstallError::Wait(program, fault))?;
+  let finished = console_waiting::Effect::run(
+    until_some_handed_result(schedule, &mut child, |child_2| {
+      console_operating_system_linux::program_lifetime::LocalChildren::run(child_2.try_wait())
+    }),
+    &mut clock,
+  )
+  .map_err(|fault| InstallError::Wait(program, fault))?;
 
   match finished {
     Some(status) => match status.success().then_some(()) {
       Some(()) => Ok(()),
       None => Err(InstallError::Command(program, status)),
     },
-    None => match child.terminate_within(REAP_TIME) {
+    None => match console_operating_system_linux::program_lifetime::LiveClock::run(
+      child.terminate_within(REAP_TIME),
+    ) {
       Ok(_stopped) => Err(InstallError::TimedOut(program)),
       Err(fault) => Err(InstallError::StopTimedOut(program, fault)),
     },

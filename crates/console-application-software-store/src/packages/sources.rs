@@ -3,8 +3,11 @@
 use std::convert::Infallible;
 use std::io;
 
-use console_core_external_programs::{Installed, Program};
-use console_package_manager::catalogue::{Catalogue, Manager, Package};
+use console_core_external_programs::LocalPrograms;
+use console_core_external_programs::{Effect, Installed, Program};
+use console_package_manager::catalogue::{
+  Catalogue, LocalPackages, Manager, Package, PackageServices,
+};
 use console_package_manager::system;
 use console_package_manager::user::Profile;
 
@@ -18,30 +21,35 @@ pub struct Inventory {
   pub terminal: Installed,
 }
 
-pub fn inventory(profile: &Profile) -> Result<Inventory, Infallible> {
-  let Ok(catalogue) = Catalogue::read();
-  let Ok(nix) = Manager::Nix.availability();
-  let Ok(pacman_changes) = system::applications::can_change();
-  let Ok(terminal) = has(Program::Alacritty);
-  let listed = match nix {
-    Installed::Yes => super::list(profile),
-    Installed::No => Ok(Vec::new()),
-  };
+#[must_use]
+pub fn inventory<Dependency: PackageServices>(
+  profile: &Profile,
+) -> impl Effect<Inventory, Infallible, Dependency> {
+  move |services: &mut Dependency| {
+    let Ok(catalogue) = Catalogue::read_installed().run(services);
+    let Ok(nix) = Manager::Nix.availability().run(services);
+    let Ok(pacman_changes) = system::applications::can_change().run(services.pacman());
+    let Ok(terminal) = has(Program::Alacritty).run(services.flatpak());
+    let listed = match nix {
+      Installed::Yes => super::list(profile).run(services),
+      Installed::No => Ok(Vec::new()),
+    };
 
-  Ok(Inventory {
-    nix,
-    profile: listed,
-    catalogue,
-    pacman_changes,
-    terminal,
-  })
+    Ok(Inventory {
+      nix,
+      profile: listed,
+      catalogue,
+      pacman_changes,
+      terminal,
+    })
+  }
 }
 
 pub fn install(package: &Package, profile: &Profile) -> io::Result<()> {
-  package.source.install(profile, || {
-    let mut terminal = Program::Alacritty.provide()?;
+  LocalPackages::run(package.source.install(profile, || {
+    let mut terminal = LocalPrograms::run(Program::Alacritty.provide())?;
     terminal.arg("-e");
 
     Ok(terminal)
-  })
+  }))
 }

@@ -60,7 +60,8 @@ fn how_many(named: &str, usual: u64) -> Result<u64, Never> {
   )
 )]
 fn subscribed(at: &Path, counted: &Counted) -> Result<(), Never> {
-  let Ok(subscriber) = connect_at(at, &[EventGroup::Sound]);
+  let Ok(subscriber) =
+    console_events::subscription::LocalSubscriptions::run(connect_at(at, &[EventGroup::Sound]));
   let Ok(heard) = subscriber.received();
 
   for word in heard {
@@ -128,14 +129,14 @@ fn until_counted(
 ) -> Result<Outcome, Never> {
   let Ok(schedule) = Schedule::asking_every(patience, EVERY_SO_OFTEN);
 
-  console_waiting::until(schedule, || {
+  console_waiting::clock::LiveClock::run(console_waiting::until(schedule, || {
     Ok(
       match ::core::primitive::bool::then_some(count.load(Ordering::SeqCst) >= wanted, ()) {
         ::core::option::Option::Some(()) => Ready::Yes,
         ::core::option::Option::None => Ready::NotYet,
       },
     )
-  })
+  }))
 }
 
 #[test]

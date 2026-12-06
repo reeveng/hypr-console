@@ -76,7 +76,7 @@ use client::protocol::{
   wl_touch,
 };
 use client::{Connection, Dispatch, DispatchError, EventQueue, QueueHandle, delegate_noop};
-use console_wayland::{client, protocols_misc, protocols_wlr, registry};
+use console_wayland::{Connections, Effect, client, protocols_misc, protocols_wlr, registry};
 use protocols_misc::zwp_virtual_keyboard_v1::client::{
   zwp_virtual_keyboard_manager_v1, zwp_virtual_keyboard_v1,
 };
@@ -217,8 +217,22 @@ impl std::fmt::Display for SurfaceError {
 impl std::error::Error for SurfaceError {}
 
 impl Screen {
-  pub fn connect() -> Result<Screen, SurfaceError> {
-    let connection = console_wayland::connect().map_err(SurfaceError::Compositor)?;
+  pub fn perform<Value, Failure>(
+    &mut self,
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(self)
+  }
+
+  #[must_use]
+  pub fn connect<Dependency: Connections>() -> impl Effect<Screen, SurfaceError, Dependency> {
+    |wayland: &mut Dependency| Self::connect_with(wayland)
+  }
+
+  fn connect_with(wayland: &mut impl Connections) -> Result<Screen, SurfaceError> {
+    let connection = console_wayland::connect()
+      .run(wayland)
+      .map_err(SurfaceError::Compositor)?;
     let (globals, queue) = registry::queue::<Board>(&connection)
       .map_err(|_| SurfaceError::Global("the compositor's list of globals"))?;
     let hand = queue.handle();
@@ -279,7 +293,12 @@ impl Screen {
     })
   }
 
-  pub fn show(&mut self, tall: u32) -> Result<(), SurfaceError> {
+  #[must_use]
+  pub fn show(tall: u32) -> impl Effect<(), SurfaceError, Self> {
+    move |screen: &mut Self| screen.show_layer(tall)
+  }
+
+  fn show_layer(&mut self, tall: u32) -> Result<(), SurfaceError> {
     match ::core::primitive::bool::then_some(self.board.up.is_some(), ()) {
       ::core::option::Option::Some(()) => return Ok(()),
       ::core::option::Option::None => {}
@@ -339,7 +358,12 @@ impl Screen {
     Ok(())
   }
 
-  pub fn hide(&mut self) -> Result<(), Never> {
+  #[must_use]
+  pub fn hide() -> impl Effect<(), Never, Self> {
+    Self::hide_layer
+  }
+
+  fn hide_layer(&mut self) -> Result<(), Never> {
     let up = match self.board.up.take() {
       Some(up) => up,
       None => return Ok(()),
@@ -396,7 +420,15 @@ impl Screen {
     )
   }
 
+  #[must_use]
   pub fn draw(
+    keep: Keep,
+    paint: impl FnOnce(&mut [u8], u32, u32),
+  ) -> impl Effect<Drawn, SurfaceError, Self> {
+    move |screen: &mut Self| screen.draw_frame(keep, paint)
+  }
+
+  fn draw_frame(
     &mut self,
     keep: Keep,
     paint: impl FnOnce(&mut [u8], u32, u32),
@@ -440,7 +472,12 @@ impl Screen {
     Ok(Drawn::Yes)
   }
 
-  pub fn draw_kept(&mut self) -> Result<Drawn, SurfaceError> {
+  #[must_use]
+  pub fn draw_kept() -> impl Effect<Drawn, SurfaceError, Self> {
+    Self::redraw_frame
+  }
+
+  fn redraw_frame(&mut self) -> Result<Drawn, SurfaceError> {
     let Ok(available_target) = self.board.target();
     let (up, target) = match self.board.up.as_ref().zip(available_target) {
       Some(configured) => configured,
@@ -461,7 +498,12 @@ impl Screen {
     Ok(Drawn::Yes)
   }
 
-  pub fn draw_prepared(&mut self, prepared: PreparedFrame) -> Result<Drawn, SurfaceError> {
+  #[must_use]
+  pub fn draw_prepared(prepared: PreparedFrame) -> impl Effect<Drawn, SurfaceError, Self> {
+    move |screen: &mut Self| screen.present_prepared(prepared)
+  }
+
+  fn present_prepared(&mut self, prepared: PreparedFrame) -> Result<Drawn, SurfaceError> {
     let Ok(available_target) = self.board.target();
     let (up, target) = match self.board.up.as_ref().zip(available_target) {
       Some(configured) => configured,
@@ -498,8 +540,9 @@ impl Screen {
     Ok(())
   }
 
-  pub fn send_keys(&self) -> Result<(), SurfaceError> {
-    self.flush().map(|_pending_output_is_retried_in_wait| ())
+  #[must_use]
+  pub fn send_keys() -> impl Effect<(), SurfaceError, Self> {
+    |screen: &mut Self| screen.flush().map(|_pending_output_is_retried_in_wait| ())
   }
 
   fn flush(&self) -> Result<Flushed, SurfaceError> {
@@ -509,7 +552,15 @@ impl Screen {
     }
   }
 
+  #[must_use]
   pub fn wait_with(
+    also: &[BorrowedFd<'_>],
+    until: Option<std::time::Duration>,
+  ) -> impl Effect<u32, SurfaceError, Self> {
+    move |screen: &mut Self| screen.wait_for_events(also, until)
+  }
+
+  fn wait_for_events(
     &mut self,
     also: &[BorrowedFd<'_>],
     until: Option<std::time::Duration>,
@@ -617,20 +668,26 @@ impl Screen {
     Ok(spoke)
   }
 
-  pub fn wait(&mut self) -> Result<(), SurfaceError> {
-    self
-      .queue
-      .blocking_dispatch(&mut self.board)
-      .map(|_| ())
-      .map_err(SurfaceError::Closed)
+  #[must_use]
+  pub fn wait() -> impl Effect<(), SurfaceError, Self> {
+    |screen: &mut Self| {
+      screen
+        .queue
+        .blocking_dispatch(&mut screen.board)
+        .map(|_| ())
+        .map_err(SurfaceError::Closed)
+    }
   }
 
-  pub fn catch_up(&mut self) -> Result<(), SurfaceError> {
-    self
-      .queue
-      .roundtrip(&mut self.board)
-      .map(|_| ())
-      .map_err(SurfaceError::Closed)
+  #[must_use]
+  pub fn catch_up() -> impl Effect<(), SurfaceError, Self> {
+    |screen: &mut Self| {
+      screen
+        .queue
+        .roundtrip(&mut screen.board)
+        .map(|_| ())
+        .map_err(SurfaceError::Closed)
+    }
   }
 }
 
@@ -1049,7 +1106,9 @@ mod tests {
     let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
       .with_file_name("console-onscreen")
       .join("src/lib.rs");
-    let held = std::fs::read_to_string(at)?;
+    let held = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(at),
+    )?;
     let name = held
       .lines()
       .find_map(|line| {

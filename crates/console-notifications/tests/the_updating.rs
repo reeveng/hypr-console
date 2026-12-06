@@ -16,6 +16,7 @@
 //! because what is worth knowing is what the script does and not what
 //! libnotify does.
 
+use console_core_atomic_writes::LocalFiles;
 use std::error::Error;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -33,10 +34,16 @@ struct Subscriber {
 
 impl Subscriber {
   fn new(named: &str) -> Result<Self, Failure> {
-    let here = console_core_temporary_directories::fresh(&format!("console-updating-{named}"))?;
+    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(&format!("console-updating-{named}")),
+    )?;
 
-    std::fs::create_dir_all(here.join("bin"))?;
-    std::fs::create_dir_all(here.join("run"))?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      here.join("bin"),
+    ))?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      here.join("run"),
+    ))?;
 
     let at = here.join("bin/notify-send");
     let script = format!(
@@ -44,11 +51,11 @@ impl Subscriber {
       here.join("shown").display()
     );
 
-    console_core_atomic_writes::whole_with_permissions(
+    LocalFiles::run(console_core_atomic_writes::whole_with_permissions(
       &at,
       script.as_bytes(),
       std::fs::Permissions::from_mode(0o755),
-    )?;
+    ))?;
 
     Ok(Subscriber { here })
   }
@@ -63,29 +70,37 @@ impl Subscriber {
     )]
     let given = std::env::var("PATH")?;
     let path = format!("{}:{given}", self.here.join("bin").display());
-    let _status = Command::new(UPDATING)
-      .arg(word)
-      .env("PATH", path)
-      .env("XDG_RUNTIME_DIR", self.here.join("run"))
-      .status()?;
+    let _status = console_program_lifetime::Effect::run(
+      console_program_lifetime::wait_for_exit(),
+      Command::new(UPDATING)
+        .arg(word)
+        .env("PATH", path)
+        .env("XDG_RUNTIME_DIR", self.here.join("run")),
+    )?;
 
     Ok(())
   }
 
   fn shown(&self) -> Result<Vec<String>, console_core_atomic_writes::Unread> {
-    let shown = console_core_atomic_writes::text_or_empty(&self.here.join("shown"))?;
+    let shown = LocalFiles::run(console_core_atomic_writes::text_or_empty(
+      &self.here.join("shown"),
+    ))?;
 
     Ok(shown.lines().map(str::to_string).collect())
   }
 
   fn kept(&self) -> Result<String, console_core_atomic_writes::Unread> {
-    console_core_atomic_writes::text_or_empty(&self.here.join("run/console/updating"))
+    LocalFiles::run(console_core_atomic_writes::text_or_empty(
+      &self.here.join("run/console/updating"),
+    ))
   }
 }
 
 impl Drop for Subscriber {
   fn drop(&mut self) {
-    let _cleanup_cannot_fail_the_update_test = std::fs::remove_dir_all(&self.here);
+    let _cleanup_cannot_fail_the_update_test = LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&self.here),
+    );
   }
 }
 

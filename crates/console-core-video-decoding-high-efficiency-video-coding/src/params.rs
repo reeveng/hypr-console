@@ -36,9 +36,9 @@ pub enum PictureTool {
 
 impl From<bool> for PictureTool {
   fn from(enabled: bool) -> Self {
-    match enabled.then_some(()) {
-      Some(()) => Self::Enabled,
-      None => Self::Disabled,
+    match enabled {
+      true => Self::Enabled,
+      false => Self::Disabled,
     }
   }
 }
@@ -1049,16 +1049,16 @@ fn read_sps_format(r: &mut BitReader) -> Result<SpsFormat> {
   ensure(id < 16, || "sps_seq_parameter_set_id out of range")?;
   let chroma_format_idc = r.read_ue()?;
   ensure(chroma_format_idc <= 3, || "chroma_format_idc out of range")?;
-  let separate_colour_plane = match ::core::primitive::bool::then_some(chroma_format_idc == 3, ())
+  let separate_colour_plane = match chroma_format_idc
   {
-    ::core::option::Option::Some(()) => matches!(
+    3 => matches!(
       {
         let checked_value_18 = r.read_flag()?;
         checked_value_18
       },
       FlagBit::One
     ),
-    ::core::option::Option::None => false,
+    _ => false,
   };
   let width = r.read_ue()?;
   let height = r.read_ue()?;
@@ -1477,9 +1477,9 @@ impl Sps {
 
   pub fn sub_height_c(&self) -> core::result::Result<u32, console_core_never::Never> {
     Ok(
-      match ::core::primitive::bool::then_some(self.chroma_format_idc == 1, ()) {
-        ::core::option::Option::Some(()) => 2,
-        ::core::option::Option::None => 1,
+      match self.chroma_format_idc {
+        1 => 2,
+        _ => 1,
       },
     )
   }

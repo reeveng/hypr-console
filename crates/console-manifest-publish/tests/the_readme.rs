@@ -30,15 +30,17 @@ fn every_place_the_readme_links_to_is_in_the_tree() -> Result<(), Box<dyn std::e
 
   for target in targets.iter().copied().filter(|target| *target != FORKS_AT) {
     let relative = RelativePath::new(Path::new(target))?;
-    let opened = std::fs::File::open(Path::new(ROOT).join(relative));
+    let opened = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::open_read_only(Path::new(ROOT).join(relative)),
+    );
 
     match opened {
       Ok(_file) => {}
       Err(fault) => {
-        match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ())
+        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
         {
-          ::core::option::Option::Some(()) => missing.push(target),
-          ::core::option::Option::None => return Err(Box::new(fault)),
+          ::core::cmp::Ordering::Equal => missing.push(target),
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Box::new(fault)),
         }
       }
     }

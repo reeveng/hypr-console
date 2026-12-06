@@ -6,10 +6,14 @@ mod model;
 use std::cmp::Ordering;
 use std::time::{Duration, Instant};
 
+use console_core_atomic_writes::LocalFiles;
 use console_core_geometry::{Point, Size};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32};
+use console_operating_system_linux::calendar::LinuxClock;
+use console_operating_system_linux::program_lifetime::SystemMonotonicClock;
+use console_operating_system_linux::{Effect, run_shared};
 use console_panel_user_interface::activity::{
   self, Action, BrowserHistory, Frame, KeyAction, Kind, Lane, LaneView, Page, Period, Press,
   Refresh, Scope, Source, Theme, View, duration,
@@ -23,7 +27,7 @@ use console_panel_user_interface::ui::surface::{
 use crate::activity::{Span, read_history};
 use crate::history::{Bounds, RefreshHistory};
 use crate::report::Recorder;
-use crate::{APP_ID, Paths, Result, now};
+use crate::{APP_ID, Failure, Paths, Result, now};
 use calendar::{CURRENT_DAY, Day, local_days, time_range};
 
 const WINDOW_TITLE: &str = "Habits";
@@ -108,16 +112,16 @@ impl Dashboard {
   }
 
   fn new(paths: &Paths) -> Result<Self> {
-    let Ok(at) = now();
+    let Ok(at) = run_shared(now(), &LinuxClock);
     let calendar = local_days(at)?;
     let day = CURRENT_DAY;
     let today = calendar.last().ok_or("calendar has no current day")?;
     let today_ticks = today.ticks((0..24).step_by(3))?;
     let ticks = timeline_ticks(today)?;
-    let recorder = Recorder::read(paths)?;
+    let recorder = LocalFiles::run(Recorder::read(paths))?;
     Ok(Self {
       history: {
-        let checked_value = read_history(paths, at)?;
+        let checked_value = LocalFiles::run(read_history(paths, at))?;
         checked_value
       },
       calendar,
@@ -140,8 +144,8 @@ impl Dashboard {
   }
 
   fn refresh(&mut self, paths: &Paths) -> Result<Refresh> {
-    let Ok(at) = now();
-    let recorder = Recorder::read(paths)?;
+    let Ok(at) = run_shared(now(), &LinuxClock);
+    let recorder = LocalFiles::run(Recorder::read(paths))?;
     let today = self.calendar.last().ok_or("calendar has no current day")?;
     let new_day = !(today.start..today.end).contains(&at);
     let Ok(state) = recorder_state(recorder.as_ref(), at);
@@ -161,7 +165,7 @@ impl Dashboard {
       None => {}
     }
 
-    let history = read_history(paths, at)?;
+    let history = LocalFiles::run(read_history(paths, at))?;
 
     match bool::then_some(new_day, ()) {
       Some(()) => {
@@ -326,18 +330,52 @@ fn timeline_ticks(day: &Day) -> Result<Vec<(u64, String)>> {
   day.ticks((0..24).step_by(4))
 }
 
-pub fn open(paths: &Paths) -> Result<()> {
+pub trait DashboardServices {
+  fn theme(&mut self) -> Result<Theme>;
+
+  fn connect(&mut self) -> Result<Surface>;
+
+  fn monotonic(&mut self) -> core::result::Result<Instant, Never>;
+}
+
+pub struct LocalDashboard;
+
+impl DashboardServices for LocalDashboard {
+  fn theme(&mut self) -> Result<Theme> {
+    let theme = Theme::current()?;
+    Ok(theme)
+  }
+
+  fn connect(&mut self) -> Result<Surface> {
+    let surface = Surface::run(Surface::connect())?;
+    Ok(surface)
+  }
+
+  fn monotonic(&mut self) -> core::result::Result<Instant, Never> {
+    SystemMonotonicClock::run(console_core_time::monotonic_time())
+  }
+}
+
+#[must_use]
+pub fn open<Dependency: DashboardServices>(
+  paths: &Paths,
+) -> impl Effect<(), Failure, Dependency> {
+  move |services: &mut Dependency| show(paths, services)
+}
+
+fn show(paths: &Paths, services: &mut impl DashboardServices) -> Result<()> {
   let app = Dashboard::new(paths)?;
-  let theme = Theme::current()?;
+  let theme = services.theme()?;
   let Ok(history) = RefreshHistory::new();
-  let mut surface = Surface::connect()?;
-  surface.show_window_sized(
+  let mut surface = services.connect()?;
+  surface.perform(Surface::show_window_sized(
     &Window {
       app_id: String::from(APP_ID),
       title: String::from(WINDOW_TITLE),
     },
     activity::WINDOW_SIZE,
-  )?;
+  ))?;
+  let Ok(at) = services.monotonic();
   let starting = WindowSession {
     app,
     theme,
@@ -346,12 +384,12 @@ pub fn open(paths: &Paths) -> Result<()> {
     frame: Frame::default(),
     scrollbar_grab: None,
     drawing: Drawing::Needed,
-    last_refresh: Instant::now(),
+    last_refresh: at,
     last_problem: None,
   };
-  let outcome = iterate(starting, |mut window| {
-    Ok(match window.turn(paths) {
-      Ok(WindowChange::StayOpen) => Step::Again(window),
+  let outcome = iterate((starting, services), |(mut window, desktop)| {
+    Ok(match window.turn(paths, desktop) {
+      Ok(WindowChange::StayOpen) => Step::Again((window, desktop)),
       Ok(WindowChange::Close) => Step::Halt(Ok(())),
       Err(fault) => Step::Halt(Err(fault)),
     })
@@ -378,9 +416,15 @@ struct WindowSession {
 }
 
 impl WindowSession {
-  fn turn(&mut self, paths: &Paths) -> Result<WindowChange> {
+  fn turn(
+    &mut self,
+    paths: &Paths,
+    services: &mut impl DashboardServices,
+  ) -> Result<WindowChange> {
     self.draw()?;
-    self.surface.wait(&[], Some(Duration::from_secs(1)))?;
+    self
+      .surface
+      .perform(Surface::wait(&[], Some(Duration::from_secs(1))))?;
 
     let closed = self.surface.closed()?;
 
@@ -412,8 +456,10 @@ impl WindowSession {
       }
     }
 
-    let Ok(()) = self.refresh(paths);
-    let Ok(()) = self.refresh_browser_history(paths);
+    let Ok(refreshed_at) = services.monotonic();
+    let Ok(()) = self.refresh(paths, refreshed_at);
+    let Ok(history_at) = services.monotonic();
+    let Ok(()) = self.refresh_browser_history(paths, history_at);
     let Ok(target) = self.frame.targets.under_pointer(&self.surface);
     let Ok(feedback) = self.app.hover.observe(target);
 
@@ -475,13 +521,16 @@ impl WindowSession {
     activity::draw(&view, room, self.theme)
   }
 
-  fn refresh_browser_history(&mut self, paths: &Paths) -> std::result::Result<(), Never> {
+  fn refresh_browser_history(
+    &mut self,
+    paths: &Paths,
+    at: Instant,
+  ) -> std::result::Result<(), Never> {
     let Ok(available) = self.app.browser_bounds();
     let bounds = match available {
       Some(current) => current,
       None => return Ok(()),
     };
-    let at = Instant::now();
     let Ok(received) = self.history.receive(bounds, at);
 
     match self.app.page {
@@ -574,10 +623,13 @@ impl WindowSession {
     Ok(change)
   }
 
-  fn refresh(&mut self, paths: &Paths) -> core::result::Result<(), Never> {
-    match self.last_refresh.elapsed().cmp(&Duration::from_secs(1)) {
+  fn refresh(&mut self, paths: &Paths, at: Instant) -> core::result::Result<(), Never> {
+    match at
+      .saturating_duration_since(self.last_refresh)
+      .cmp(&Duration::from_secs(1))
+    {
       Ordering::Less => return Ok(()),
-      Ordering::Equal | Ordering::Greater => self.last_refresh = Instant::now(),
+      Ordering::Equal | Ordering::Greater => self.last_refresh = at,
     }
 
     match self.app.refresh(paths) {

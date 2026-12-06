@@ -76,9 +76,9 @@ impl Fingers {
       Touch::Up { id } => {
         self.pressed.retain(|(which, _)| *which != id);
 
-        match ::core::primitive::bool::then_some(self.pressed.is_empty(), ()) {
-          ::core::option::Option::Some(()) => Some(PointerEvent::Up),
-          ::core::option::Option::None => None,
+        match self.pressed.len() {
+          0 => Some(PointerEvent::Up),
+          1.. => None,
         }
       }
       Touch::Cancelled => {

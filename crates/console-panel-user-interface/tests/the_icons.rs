@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
 use console_panel_user_interface::icons::EVERY;
-use console_repository::sources::{Spelled, Word, of_every_crate, spells};
+use console_repository::sources::{LocalSources, Spelled, Word, of_every_crate, spells};
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -28,7 +28,7 @@ fn sources() -> Result<Vec<PathBuf>, Never> {
   let ourself = root.join(file!());
   let declaring = root.join("crates/console-panel-user-interface/src/icons.rs");
 
-  of_every_crate(root, &[&ourself, &declaring])
+  LocalSources::run(of_every_crate(root, &[&ourself, &declaring]))
 }
 
 #[test]
@@ -41,7 +41,9 @@ fn nothing_hands_gtk_an_icon_name_it_spelled_itself() -> Result<(), Failure> {
   let Ok(every) = sources();
 
   for at in every {
-    let said = std::fs::read_to_string(&at)?;
+    let said = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&at),
+    )?;
 
     for door in &doors {
       for rest in said.split(door.as_str()).skip(1) {

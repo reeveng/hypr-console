@@ -29,7 +29,9 @@ pub fn rows(
     Handler::Run(vec![buttons.to_owned()]),
   );
   let mut rows = vec![way_back, heading, shortcuts];
-  let Ok(registered) = console_input_mapping::table::special_workspaces();
+  let Ok(registered) = console_input_mapping::table::LocalMappings::run(
+    console_input_mapping::table::special_workspaces(),
+  );
   let saved = load();
   let workspaces = match saved {
     Ok(workspaces) => workspaces,
@@ -90,7 +92,8 @@ pub fn app_rows(
     Some(apps) => apps.clone(),
     None => Applications::new(),
   };
-  let Ok(applications) = editors::installed();
+  let Ok(applications) =
+    console_default_applications::LocalDesktopPreferences::run(editors::installed());
 
   for app in applications {
     let Ok(classes) = app.window_classes();
@@ -175,10 +178,10 @@ fn workspace_label(workspace: &str) -> Result<&str, Never> {
 }
 
 fn load() -> std::io::Result<Workspaces> {
-  let Ok(at) = quick_workspace::path();
+  let Ok(at) = quick_workspace::LocalPlaces::run(quick_workspace::path());
   let file = at.ok_or_else(|| std::io::Error::other("No configuration directory"))?;
 
-  quick_workspace::load_workspaces(&file)
+  quick_workspace::LocalFiles::run(quick_workspace::load_workspaces(&file))
 }
 
 fn read_error(fault: &std::io::Error) -> Result<Row, Never> {
@@ -189,33 +192,36 @@ fn read_error(fault: &std::io::Error) -> Result<Row, Never> {
 }
 
 pub fn save(assignment: &Assignment) -> Result<(), Never> {
-  let Ok(at) = quick_workspace::path();
+  let Ok(at) = quick_workspace::LocalPlaces::run(quick_workspace::path());
   let changed = at
     .as_deref()
     .ok_or_else(|| std::io::Error::other("No configuration directory"))
-    .and_then(|file: &Path| quick_workspace::save_assignment(file, assignment));
+    .and_then(|file: &Path| {
+      quick_workspace::LocalFiles::run(quick_workspace::save_assignment(file, assignment))
+    });
 
   match changed {
     Ok(()) => {
-      let Ok(outcome) = quick_workspace::reload();
+      let Ok(outcome) = console_compositor::LocalCompositor::run(quick_workspace::reload());
 
       match outcome {
         DispatchResult::Success => {}
         DispatchResult::Failure(fault) => {
-          let Ok(()) = console_notifications::notify(
-            console_notifications::Application("Settings"),
-            "Quick Workspace settings saved",
-            Some(&format!("Reload failed. {fault}")),
-          );
+          let Ok(()) =
+            console_notifications::LocalNotifications::run(console_notifications::notify(
+              console_notifications::Application("Settings"),
+              "Quick Workspace settings saved",
+              Some(&format!("Reload failed. {fault}")),
+            ));
         }
       }
     }
     Err(fault) => {
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Settings"),
         "Could not save Quick Workspace settings",
         Some(&fault.to_string()),
-      );
+      ));
     }
   }
 

@@ -78,8 +78,6 @@
 //! error when a position or signed offset exceeds the machine's range.
 //! [`fixed_index`] and [`fixed_offset`] take a platform index or offset back
 //! into a fixed-width value for storage between library calls.
-//! The default `std` feature provides nearest-integer float rounding. Disabling
-//! it keeps the width, byte, duration and truncating conversions usable in `no_std`.
 #![cfg_attr(
   dylint_lib = "explicit051_no_machine_width",
   allow(
@@ -87,7 +85,11 @@
     reason = "this crate is the one place a quantity meets the width the standard library measures a list in"
   )
 )]
-#![cfg_attr(not(feature = "std"), no_std)]
+#![no_std]
+#![forbid(unsafe_code)]
+
+#[cfg(test)]
+extern crate std;
 
 const SIGN: u64 = 1 << 63;
 const EXPONENT: u64 = 0x7FF;
@@ -125,9 +127,9 @@ enum Sign {
 
 impl From<bool> for Sign {
   fn from(negative: bool) -> Self {
-    match bool::then_some(negative, ()) {
-      Some(()) => Self::Negative,
-      None => Self::Nonnegative,
+    match negative {
+      true => Self::Negative,
+      false => Self::Nonnegative,
     }
   }
 }
@@ -139,9 +141,9 @@ enum Saturation {
 
 impl From<bool> for Saturation {
   fn from(above_zero: bool) -> Self {
-    match bool::then_some(above_zero, ()) {
-      Some(()) => Self::Upper,
-      None => Self::Lower,
+    match above_zero {
+      true => Self::Upper,
+      false => Self::Lower,
     }
   }
 }
@@ -152,6 +154,11 @@ enum Split {
   Whole { magnitude: u64, sign: Sign },
 }
 
+enum Rounding {
+  TowardZero,
+  Nearest,
+}
+
 #[cfg_attr(
   dylint_lib = "explicit067_no_unit_less_quantity",
   expect(
@@ -159,12 +166,12 @@ enum Split {
     reason = "this decodes a numeric IEEE-754 representation into sign and magnitude; any physical unit belongs to the caller, not to the representation being decoded"
   )
 )]
-fn apart(value: f64) -> Result<Split, Never> {
+fn apart(value: f64, rounding: Rounding) -> Result<Split, Never> {
   let bits = value.to_bits();
   let sign = Sign::from(bits & SIGN != 0);
   let raw = bits.wrapping_shr(52) & EXPONENT;
   let mantissa = bits & MANTISSA;
-  const LAST_SUBUNIT_EXPONENT: u64 = BIAS - 1;
+  const HALF_EXPONENT: u64 = BIAS - 1;
 
   match raw {
     EXPONENT => {
@@ -173,8 +180,16 @@ fn apart(value: f64) -> Result<Split, Never> {
         _payload => Split::NotANumber,
       });
     }
-    0..=LAST_SUBUNIT_EXPONENT => {
+    0..HALF_EXPONENT => {
       return Ok(Split::Whole { magnitude: 0, sign });
+    }
+    HALF_EXPONENT => {
+      let magnitude = match rounding {
+        Rounding::TowardZero => 0,
+        Rounding::Nearest => 1,
+      };
+
+      return Ok(Split::Whole { magnitude, sign });
     }
     _whole_exponent => {}
   }
@@ -189,7 +204,17 @@ fn apart(value: f64) -> Result<Split, Never> {
   let significand = IMPLIED | mantissa;
   let magnitude = match shift {
     52.. => significand.wrapping_shl(shift.saturating_sub(52)),
-    0..=51 => significand.wrapping_shr(52u32.saturating_sub(shift)),
+    0..=51 => {
+      let fractional_bits = 52u32.saturating_sub(shift);
+      let carry = match rounding {
+        Rounding::TowardZero => 0,
+        Rounding::Nearest => 1u64.wrapping_shl(fractional_bits.saturating_sub(1)),
+      };
+
+      significand
+        .saturating_add(carry)
+        .wrapping_shr(fractional_bits)
+    }
   };
 
   Ok(Split::Whole { magnitude, sign })
@@ -249,16 +274,17 @@ macro_rules! both {
         #[doc = concat!("Saturating at ", $ends, ", and zero for NaN.")]
         #[doc = concat!("and [`", stringify!($toward), "`] is the right one.")]
         #[cfg_attr(dylint_lib = "explicit067_no_unit_less_quantity", expect(explicit067_no_unit_less_quantity, reason = "this is a numeric rounding and width-conversion boundary shared by quantities of different units; the caller owns the unit"))]
-        #[cfg(feature = "std")]
         pub fn $whole(value: f64) -> Result<$kind, Never> {
-            $toward(value.round())
+            let Ok(taken) = apart(value, Rounding::Nearest);
+
+            $held(taken)
         }
 
         #[doc = concat!("`value` as a `", stringify!($kind), "`, rounded toward zero.")]
         #[doc = concat!("Saturating at ", $ends, ", and zero for NaN.")]
         #[cfg_attr(dylint_lib = "explicit067_no_unit_less_quantity", expect(explicit067_no_unit_less_quantity, reason = "this is a numeric rounding and width-conversion boundary shared by quantities of different units; the caller owns the unit"))]
         pub fn $toward(value: f64) -> Result<$kind, Never> {
-            let Ok(taken) = apart(value);
+            let Ok(taken) = apart(value, Rounding::TowardZero);
 
             $held(taken)
         }
@@ -499,9 +525,10 @@ impl Float for isize {
   }
 }
 
-#[cfg(all(test, feature = "std"))]
+#[cfg(test)]
 mod tests {
   use super::*;
+  use std::{vec, vec::Vec};
 
   #[test]
   fn the_nearest_whole_number_is_the_one_rounding_gives() {

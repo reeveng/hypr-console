@@ -13,6 +13,10 @@
 
 use console_core_never::Never;
 use console_core_words::Words;
+pub use console_defaults::LocalDefaults;
+use console_defaults::Store;
+
+use crate::Effect;
 
 pub const SETTING: &str = "measuring";
 
@@ -44,7 +48,7 @@ pub fn read(said: Option<&str>) -> Result<Measuring, Never> {
   match found {
     Some(chosen) => Ok(chosen),
     None => {
-      eprintln!(
+      console_core_logging::warn!(
         "console-response-times: {SETTING}={said} is neither on nor off; measuring stays on",
         said = said_3
       );
@@ -54,13 +58,17 @@ pub fn read(said: Option<&str>) -> Result<Measuring, Never> {
   }
 }
 
-pub fn current() -> Result<Measuring, Never> {
-  let told = console_defaults::setting(SETTING)?;
+#[must_use]
+pub fn current<Dependency: Store>() -> impl Effect<Measuring, Never, Dependency> {
+  |defaults: &mut Dependency| {
+    let Ok(told) = console_defaults::setting(SETTING).run(defaults);
 
-  read(told.as_deref())
+    read(told.as_deref())
+  }
 }
 
-pub fn choose(chosen: Measuring) -> Result<(), Never> {
+#[must_use]
+pub fn choose<Dependency: Store>(chosen: Measuring) -> impl Effect<(), Never, Dependency> {
   let Ok(key) = chosen.key();
 
   console_defaults::set(console_defaults::Setting {

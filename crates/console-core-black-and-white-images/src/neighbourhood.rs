@@ -8,6 +8,8 @@
 //! when the one below it is the tap one column to its right, whatever the
 //! adaptive pixels were moved to.
 
+use alloc::vec::Vec;
+
 use console_core_geometry::Point;
 use console_core_never::Never;
 
@@ -42,7 +44,7 @@ impl Neighbourhood {
   pub(crate) fn new(taps: Vec<Tap>) -> Result<Neighbourhood, Never> {
     let mut keep = 0u32;
     let mut fresh = Vec::new();
-    let lower = std::iter::once(None).chain(taps.iter().map(Some));
+    let lower = core::iter::once(None).chain(taps.iter().map(Some));
 
     for ((bit, tap), below) in (0u32..).zip(&taps).zip(lower) {
       let rolled = match below {

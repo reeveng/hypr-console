@@ -42,7 +42,7 @@ pub fn go(profile: &str) -> Result<Go, Failure> {
   let Ok(world_2) = World::of(world);
   let Ok(devices) = Devices::new(seen, world_2);
   let Ok(root) = root();
-  let profiles = every_profile(&root)?;
+  let profiles = console_input_gamepad::profile::LocalFiles::run(every_profile(&root))?;
   let go = LegionGo::new(profiles, devices, TestClock::default(), profile)?;
 
   Ok(go)

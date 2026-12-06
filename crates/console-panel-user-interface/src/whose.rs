@@ -30,9 +30,9 @@ thread_local! {
 }
 
 pub fn set_owner(who: &str) -> Result<(), Never> {
-  let said = match ::core::primitive::bool::then_some(who.is_empty(), ()) {
-    ::core::option::Option::Some(()) => None,
-    ::core::option::Option::None => Some(who.to_string()),
+  let said = match who.len() {
+    0 => None,
+    1.. => Some(who.to_string()),
   };
 
   WHOSE.with(|held| held.set(said));

@@ -1,19 +1,16 @@
 // run-rustfix
+// rustfix-only-machine-applicable
 // edition:2024
 
+#![warn(explicit019_no_if)]
+
 fn choice(wide: bool, request: Option<(u8, u8)>) -> u8 {
-    match ::core::primitive::bool::then_some(wide, ()) {
-        ::core::option::Option::Some(()) => {
-            9
-        },
-        ::core::option::Option::None => match request {
-            Some((left, right)) => {
-                left + right
-            },
-            ::core::option::Option::None => {
-                0
-            },
-        },
+    if wide {
+        9
+    } else if let Some((left, right)) = request {
+        left + right
+    } else {
+        0
     }
 }
 
@@ -28,14 +25,10 @@ fn unpack(request: Option<u8>) -> u8 {
 }
 
 fn multiline(left: bool, right: bool) -> u8 {
-    match {
-        ::core::primitive::bool::then_some((left
-        && right) || left, ())
-    } {
-        ::core::option::Option::Some(()) => {
-            return 1;
-        },
-        ::core::option::Option::None => {},
+    if (left
+        && right) || left
+    {
+        return 1;
     }
     0
 }
@@ -53,32 +46,23 @@ impl Drop for Decision<'_> {
 }
 
 fn branch(flag: bool) -> u8 {
-    match ::core::primitive::bool::then_some(flag, ()) {
-        ::core::option::Option::Some(()) => {
-            return 1;
-        },
-        ::core::option::Option::None => {},
+    if flag {
+        return 1;
     }
 
     2
 }
 
 fn has_text(mut value: Option<String>) -> Option<String> {
-    match value {
-        ::core::option::Option::Some(_) => {
-            value.take()
-        },
-        ::core::option::Option::None => {
-            None
-        },
+    if value.is_some() {
+        value.take()
+    } else {
+        None
     }
 }
 
 fn has_no_text(value: Option<String>) -> u8 {
-    match value {
-        None => { 0 },
-        ::core::option::Option::Some(_) => { 1 },
-    }
+    if let None = value { 0 } else { 1 }
 }
 
 fn score(count: u8) -> u8 {
@@ -89,18 +73,13 @@ fn score(count: u8) -> u8 {
 }
 
 fn inferred() -> u8 {
-    match {
-        ::core::primitive::bool::then_some(Default::default(), ())
-    } {
-        ::core::option::Option::Some(()) => { 1 },
-        ::core::option::Option::None => { 0 },
-    }
+    if Default::default() { 1 } else { 0 }
 }
 
 fn is_present(value: Option<String>) -> u8 {
-    match value {
-        ::core::option::Option::Some(_) => 1,
-        ::core::option::Option::None => 0,
+    match !value.is_none() {
+        true => 1,
+        false => 0,
     }
 }
 
@@ -115,33 +94,25 @@ fn recover_failures(mut value: Result<String, String>) -> Result<String, String>
 }
 
 const fn has_value(value: Option<u8>) -> u8 {
-    match value {
-        ::core::option::Option::Some(_) => { 1 },
-        ::core::option::Option::None => { 0 },
-    }
+    if value.is_some() { 1 } else { 0 }
 }
 
 fn drops_after_match() {
     let dropped = Cell::new(false);
-    match ::core::primitive::bool::then_some(Decision(&dropped).ask(), ()) {
-        ::core::option::Option::Some(()) => assert!(!dropped.get()),
-        ::core::option::Option::None => assert!(!dropped.get()),
+    match Decision(&dropped).ask() {
+        true => assert!(!dropped.get()),
+        false => assert!(!dropped.get()),
     }
     assert!(dropped.get());
 }
 
 fn main() {
     let dropped = Cell::new(false);
-    let value = match {
-        ::core::primitive::bool::then_some(Decision(&dropped).ask(), ())
-    } {
-        ::core::option::Option::Some(()) => {
-            assert!(dropped.get());
-            3
-        },
-        ::core::option::Option::None => {
-            0
-        },
+    let value = if Decision(&dropped).ask() {
+        assert!(dropped.get());
+        3
+    } else {
+        0
     };
     assert_eq!(value, 3);
     assert_eq!(branch(true), 1);

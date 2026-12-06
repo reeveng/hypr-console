@@ -14,6 +14,9 @@ name = "login-window"
 path = "src/bin/login-window.rs"
 
 [dependencies]
+console-program-lifetime.workspace = true
+console-core-time.workspace = true
+console-waiting.workspace = true
 console-bus.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-operating-system-linux.workspace = true

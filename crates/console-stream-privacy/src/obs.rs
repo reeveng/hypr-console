@@ -1,34 +1,84 @@
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::ffi::OsStr;
-use std::fs::{self, File};
+use std::fs::{File, Metadata};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
 use std::path::Path;
 
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, LocalFiles};
 use console_core_state_machine::Never;
 use rustix::fs::{Mode, OFlags};
 
 use console_stream_privacy::{Obs, Output};
 
-const READ_LIMIT: u32 = 1024 * 1024;
+const READ_LIMIT: u64 = 1024 * 1024;
+const PROCESS_RECORD_BYTES: u32 = 4096;
 
 #[derive(Default)]
 pub struct Logs {
   progress: BTreeMap<(u64, u64), Progress>,
 }
 
+pub trait LogFiles {
+  type Files: FileSystem;
+
+  fn files(&mut self) -> &mut Self::Files;
+
+  fn open_descriptor(&mut self, at: &Path) -> io::Result<File>;
+}
+
+pub struct LocalLogFiles(LocalFiles);
+
+impl LocalLogFiles {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self(LocalFiles))
+  }
+}
+
+impl LogFiles for LocalLogFiles {
+  type Files = LocalFiles;
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.0
+  }
+
+  fn open_descriptor(&mut self, at: &Path) -> io::Result<File> {
+    let descriptor = rustix::fs::open(
+      at,
+      OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
+      Mode::empty(),
+    )?;
+    Ok(File::from(descriptor))
+  }
+}
+
 impl Logs {
-  pub fn read(&mut self, proc: &Path, uid: u32) -> io::Result<Obs> {
-    let processes = fs::read_dir(proc)?;
+  #[must_use]
+  pub fn read<'logs, Dependency: LogFiles>(
+    &'logs mut self,
+    processes: &'logs Path,
+    user: u32,
+  ) -> impl Effect<Obs, io::Error, Dependency> + 'logs {
+    move |files: &mut Dependency| self.read_logs(processes, user, files)
+  }
+
+  fn read_logs(
+    &mut self,
+    processes: &Path,
+    user: u32,
+    files: &mut impl LogFiles,
+  ) -> io::Result<Obs> {
+    let processes_2 = filesystem::read_directory(processes).run(files.files())?;
     let mut reading = Obs::CLOSED;
     let mut previous = std::mem::take(&mut self.progress);
 
-    for process in processes.flatten() {
+    for process in processes_2.flatten() {
       let path = process.path();
-      let Ok(kind) = process_kind(&path, uid);
+      let Ok(kind) = process_kind(&path, user, files.files());
 
       let Ok(observed) = match kind {
-        Process::Obs => self.read_process(&path, &mut previous),
+        Process::Obs => self.read_process(&path, &mut previous, files),
         Process::Other => continue,
       };
       let Ok(combined) = combine(reading, observed);
@@ -42,8 +92,9 @@ impl Logs {
     &mut self,
     process: &Path,
     previous: &mut BTreeMap<(u64, u64), Progress>,
+    files: &mut impl LogFiles,
   ) -> Result<Obs, Never> {
-    let fds = match fs::read_dir(process.join("fd")) {
+    let fds = match filesystem::read_directory(process.join("fd")).run(files.files()) {
       Ok(fds) => fds,
       Err(_descriptors_unavailable) => return Ok(Obs::UNREADABLE),
     };
@@ -51,7 +102,7 @@ impl Logs {
     let mut reading = None;
 
     for fd in fds.flatten() {
-      let (file, metadata) = match open_log(&fd.path()) {
+      let (file, metadata) = match open_log(&fd.path(), files) {
         Ok(Some(log)) => log,
         Ok(None) => continue,
         Err(_descriptor_unavailable) => continue,
@@ -113,13 +164,19 @@ enum Process {
   Other,
 }
 
-fn process_kind(process: &Path, uid: u32) -> Result<Process, Never> {
+fn process_kind(
+  process: &Path,
+  user: u32,
+  files: &mut impl FileSystem,
+) -> Result<Process, Never> {
   let is_obs = process
     .file_name()
     .is_some_and(|name| name.as_bytes().iter().all(u8::is_ascii_digit))
-    && fs::metadata(process).is_ok_and(|metadata| metadata.uid() == uid)
-    && fs::read(process.join("comm")).is_ok_and(|name| name == b"obs\n")
-    && fs::read(process.join("stat")).is_ok_and(|stat| {
+    && filesystem::metadata(process)
+      .run(files)
+      .is_ok_and(|metadata| metadata.uid() == user)
+    && process_record(&process.join("comm"), files).is_ok_and(|name| name == b"obs\n")
+    && process_record(&process.join("stat"), files).is_ok_and(|stat| {
       stat.rsplit(|byte| *byte == b')').next().is_some_and(
         |tail| matches!(tail.get(1), Some(state) if !matches!(state, b'Z' | b'X' | b'x')),
       )
@@ -131,8 +188,18 @@ fn process_kind(process: &Path, uid: u32) -> Result<Process, Never> {
   })
 }
 
-fn open_log(fd: &Path) -> io::Result<Option<(File, fs::Metadata)>> {
-  let target = fs::read_link(fd)?;
+fn process_record(at: &Path, files: &mut impl FileSystem) -> io::Result<Vec<u8>> {
+  let file = filesystem::open_read_only(at).run(files)?;
+
+  console_core_bounded_reads::run(
+    file,
+    console_core_bounded_reads::bytes(PROCESS_RECORD_BYTES),
+  )
+  .map_err(io::Error::from)
+}
+
+fn open_log(fd: &Path, files: &mut impl LogFiles) -> io::Result<Option<(File, Metadata)>> {
+  let target = filesystem::read_link(fd).run(files.files())?;
   let name = target.as_os_str().as_bytes();
   let log_name = match name.strip_suffix(b" (deleted)") {
     Some(before_deleted) => before_deleted,
@@ -155,19 +222,14 @@ fn open_log(fd: &Path) -> io::Result<Option<(File, fs::Metadata)>> {
     ::core::option::Option::None => {}
   }
 
-  let link = fs::symlink_metadata(fd)?;
+  let link = filesystem::link_metadata(fd).run(files.files())?;
 
   match link.mode() & 0o200 {
     0 => return Ok(None),
     _writable => {}
   }
 
-  let opened = rustix::fs::open(
-    fd,
-    OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
-    Mode::empty(),
-  )?;
-  let file = File::from(opened);
+  let file = files.open_descriptor(fd)?;
   let metadata = file.metadata()?;
 
   Ok(metadata.is_file().then_some((file, metadata)))
@@ -212,8 +274,12 @@ impl Progress {
     }
 
     file.seek(SeekFrom::Start(self.offset))?;
-    let bytes = console_core_bounded_reads::bytes(file.take(u64::from(READ_LIMIT)), READ_LIMIT)?;
-    let read = u32::try_from(bytes.len()).map_err(io::Error::other)?;
+    let limit = u32::try_from(READ_LIMIT).map_err(io::Error::other)?;
+    let bytes = console_core_bounded_reads::run(
+      file.take(READ_LIMIT),
+      console_core_bounded_reads::bytes(limit),
+    )?;
+    let read = u64::try_from(bytes.len()).map_err(io::Error::other)?;
 
     let mut complete_bytes = 0_u64;
 
@@ -245,7 +311,7 @@ impl Progress {
 
     match (read, complete_bytes) {
       (READ_LIMIT, 0) => {
-        self.offset = self.offset.wrapping_add(u64::from(read));
+        self.offset = self.offset.wrapping_add(read);
         self.skipping_line = true;
       }
       (_, _) => {
@@ -300,7 +366,9 @@ fn marker(line: &[u8]) -> Result<Option<Mark>, Never> {
 mod tests {
   use super::*;
   use Output::{Active, Idle};
+  use console_core_atomic_writes::LocalFiles;
   use console_core_atomic_writes::whole;
+  use std::fs;
   use std::io::Cursor;
 
   #[test]
@@ -353,22 +421,24 @@ mod tests {
   #[test]
   fn a_stale_log_has_no_effect_without_a_running_obs_holding_it()
   -> Result<(), Box<dyn std::error::Error>> {
-    let root = console_core_temporary_directories::fresh("stream-privacy")?;
+    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("stream-privacy"),
+    )?;
     let proc = root.join("proc");
     let running = proc.join("1234");
     let log_dir = root.join("obs-studio/logs");
     let log = log_dir.join("current.txt");
     fs::create_dir_all(running.join("fd"))?;
     fs::create_dir_all(&log_dir)?;
-    whole(&running.join("comm"), b"obs\n")?;
-    whole(&running.join("stat"), b"1234 (obs) S 1 2\n")?;
-    whole(&log, b"00:00:01.000: ==== Streaming Start ======\n")?;
+    LocalFiles::run(whole(&running.join("comm"), b"obs\n"))?;
+    LocalFiles::run(whole(&running.join("stat"), b"1234 (obs) S 1 2\n"))?;
+    LocalFiles::run(whole(&log, b"00:00:01.000: ==== Streaming Start ======\n"))?;
     std::os::unix::fs::symlink(log, running.join("fd/11"))?;
     std::os::unix::fs::symlink(log_dir.join("rotated.txt"), running.join("fd/12"))?;
     let mut logs = Logs::default();
     let uid = rustix::process::getuid().as_raw();
 
-    let read = logs.read(&proc, uid)?;
+    let read = LocalLogFiles::run(logs.read(&proc, uid))?;
     assert_eq!(
       read,
       Obs {
@@ -376,8 +446,8 @@ mod tests {
         recording: Idle
       }
     );
-    whole(&running.join("stat"), b"1234 (obs) Z 1 2\n")?;
-    let logs_read = logs.read(&proc, uid)?;
+    LocalFiles::run(whole(&running.join("stat"), b"1234 (obs) Z 1 2\n"))?;
+    let logs_read = LocalLogFiles::run(logs.read(&proc, uid))?;
     assert_eq!(logs_read, Obs::CLOSED);
 
     Ok(())

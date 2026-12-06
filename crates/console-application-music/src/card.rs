@@ -12,10 +12,12 @@ mod queue;
 
 use catalog::{albums_page, manage_effect, review_page};
 use console_core_arguments::{Command, Operands};
+use console_core_atomic_writes::LocalFiles;
 use console_core_iteration::{Step, iterate};
 use console_core_localization::positional;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted};
+use console_core_places::LocalPlaces;
 use metadata::suggestions_page;
 use std::collections::VecDeque;
 use std::path::Path;
@@ -116,19 +118,19 @@ fn carry(
       showing.replace(row_2)
     }
     Effect::Custom(MusicEffect::Notify(said)) => {
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Music Library"),
         said,
         None,
-      );
+      ));
     }
     Effect::Custom(MusicEffect::ForgetTyping) => showing.forget_typing(),
     Effect::Custom(MusicEffect::Shuffle(order)) => {
-      player::shuffle(*order)?;
+      player::LocalPlayer::run(player::shuffle(*order))?;
       showing.refresh();
     }
     Effect::Custom(MusicEffect::Repeat(over)) => {
-      player::repeat(*over)?;
+      player::LocalPlayer::run(player::repeat(*over))?;
       showing.refresh();
     }
 
@@ -176,7 +178,7 @@ fn play_track(path: &Path, showing: &dyn Showing) -> Result<(), Never> {
 }
 
 fn playing_rows(held: &Panel) -> Result<Vec<Row>, Never> {
-  let asked = player::playing()?;
+  let asked = player::LocalPlayer::run(player::playing())?;
 
   match asked.as_ref() {
     Some(playing) => {
@@ -220,9 +222,9 @@ fn playing_card(held: &Panel, playing: &Playing) -> Result<Vec<Row>, Never> {
     None => ascii::room(TALL)?,
   };
 
-  let under = match ::core::primitive::bool::then_some(playing.album.trim().is_empty(), ()) {
-    ::core::option::Option::Some(()) => playing.artist.clone(),
-    ::core::option::Option::None => format!("{} \u{2014} {}", playing.artist, playing.album),
+  let under = match playing.album.trim().as_bytes() {
+    [] => playing.artist.clone(),
+    [_, ..] => format!("{} \u{2014} {}", playing.artist, playing.album),
   };
 
   let markup = drawn.markup()?;
@@ -273,8 +275,8 @@ fn head_row(head: Head<'_>) -> Result<Row, Never> {
 }
 
 fn scrub_row() -> Result<Row, Never> {
-  let position = player::position()?;
-  let total = player::length()?;
+  let position = player::LocalPlayer::run(player::position())?;
+  let total = player::LocalPlayer::run(player::length())?;
   let done = clock(position)?;
 
   let whole = match ::core::primitive::bool::then_some(total > 0, ()) {
@@ -293,11 +295,11 @@ fn scrub_row() -> Result<Row, Never> {
   let Ok(row_2) = row.picturing(Picture::Bar(bar));
   let Ok(row_3) = row_2.adjusting(move |directory| {
     let Ok(step) = scrub_to(scrub, directory);
-    let Ok(()) = player::seek(step);
+    let Ok(()) = player::LocalPlayer::run(player::seek(step));
   });
 
   row_3.seeking(|showing, frac| {
-    let Ok(()) = player::seek(player::TrackFraction(frac));
+    let Ok(()) = player::LocalPlayer::run(player::seek(player::TrackFraction(frac)));
 
     showing.refresh();
   })
@@ -335,8 +337,8 @@ fn scrub_to(scrub: Scrub, directory: i32) -> Result<player::TrackFraction, Never
 }
 
 fn transport_row(held: &Panel, playing: &Playing, at: u32) -> Result<Row, Never> {
-  let shuffling = player::shuffling()?;
-  let over = player::over()?;
+  let shuffling = player::LocalPlayer::run(player::shuffling())?;
+  let over = player::LocalPlayer::run(player::over())?;
   let shuffle = held.clone();
   let repeat = held.clone();
 
@@ -347,13 +349,13 @@ fn transport_row(held: &Panel, playing: &Playing, at: u32) -> Result<Row, Never>
       Order::AsListed => Active::No,
     },
     move |showing| {
-      let Ok(shuffling_2) = player::shuffling();
+      let Ok(shuffling_2) = player::LocalPlayer::run(player::shuffling());
 
       let Ok(()) = press(&shuffle, MusicEvent::Shuffling(shuffling_2), showing);
     },
   );
   let Ok(previous) = ButtonPress::new(Icon::Previous, Active::No, |showing| {
-    let Ok(()) = player::previous();
+    let Ok(()) = player::LocalPlayer::run(player::previous());
 
     showing.refresh();
   });
@@ -364,14 +366,14 @@ fn transport_row(held: &Panel, playing: &Playing, at: u32) -> Result<Row, Never>
     },
     Active::No,
     |showing| {
-      let Ok(()) = player::play_pause();
+      let Ok(()) = player::LocalPlayer::run(player::play_pause());
 
       showing.refresh();
     },
   );
   let Ok(playing_3) = playing_2.chief();
   let Ok(next) = ButtonPress::new(Icon::Next, Active::No, |showing| {
-    let Ok(()) = player::next();
+    let Ok(()) = player::LocalPlayer::run(player::next());
 
     showing.refresh();
   });
@@ -385,7 +387,7 @@ fn transport_row(held: &Panel, playing: &Playing, at: u32) -> Result<Row, Never>
       Over::Again | Over::Round => Active::Yes,
     },
     move |showing| {
-      let Ok(over_2) = player::over();
+      let Ok(over_2) = player::LocalPlayer::run(player::over());
 
       let Ok(()) = press(&repeat, MusicEvent::Repeating(over_2), showing);
     },
@@ -399,9 +401,9 @@ fn transport_row(held: &Panel, playing: &Playing, at: u32) -> Result<Row, Never>
 fn music_rows(held: &Panel, folder: &Path, songs: Vec<Song>) -> Result<Vec<Row>, Never> {
   let typed = typed_in(held)?;
 
-  match ::core::primitive::bool::then_some(typed.is_empty(), ()) {
-    ::core::option::Option::Some(()) => in_the_folder(held, folder, songs),
-    ::core::option::Option::None => answering(held, folder, &songs, &typed),
+  match typed.len() {
+    0 => in_the_folder(held, folder, songs),
+    1.. => answering(held, folder, &songs, &typed),
   }
 }
 
@@ -449,7 +451,8 @@ fn visible_songs(folder: &Path) -> Result<Vec<Song>, Never> {
 }
 
 fn included(mut songs: Vec<Song>) -> Result<Vec<Song>, Never> {
-  let Ok(()) = crate::suggestions::apply_saved(&mut songs);
+  let Ok(()) =
+    crate::suggestions::LocalMetadata::run(crate::suggestions::apply_saved(&mut songs));
   let selected = selection()?;
   songs.retain(|song| selected.visibility(&song.path) == Ok(Visibility::Included));
 
@@ -459,13 +462,13 @@ fn included(mut songs: Vec<Song>) -> Result<Vec<Song>, Never> {
 fn answering(held: &Panel, folder: &Path, songs: &[Song], word: &str) -> Result<Vec<Row>, Never> {
   let found = looking::ranked(songs, word)?;
 
-  match ::core::primitive::bool::then_some(found.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match found.len() {
+    0 => {
       let Ok(row) = Row::placeholder(&format!("No Results for \u{201c}{word}\u{201d}"));
 
       return Ok(vec![row]);
     }
-    ::core::option::Option::None => {}
+    1.. => {}
   }
 
   let mut rows: Vec<Row> = Vec::new();
@@ -481,17 +484,17 @@ fn answering(held: &Panel, folder: &Path, songs: &[Song], word: &str) -> Result<
 }
 
 fn songs(folder: &Path) -> Result<Vec<Song>, Never> {
-  let Ok(cache) = console_core_places::Base::Cache.user();
+  let Ok(cache) = LocalPlaces::run(console_core_places::Base::Cache.user());
 
   let cache_3 = match cache {
     Some(cache_2) => cache_2,
-    None => return looking::songs(folder, &library::things, &[]),
+    None => return LocalFiles::run(looking::songs(folder, &library::things, &[])),
   };
 
   let at = looking::at(&cache_3)?;
-  let known = looking::load(&at)?;
+  let Ok(known) = console_core_atomic_writes::LocalFiles::run(looking::load(&at));
 
-  looking::songs(folder, &library::things, &known)
+  LocalFiles::run(looking::songs(folder, &library::things, &known))
 }
 
 fn played(held: &Panel, song: &Song, folder: &Path) -> Result<Row, Never> {
@@ -521,7 +524,7 @@ fn shown_in_the_files(
       match runs {
         Some(runs_2) => {
           let Ok(whole) = running::words_of(runs_2);
-          let Ok(()) = running::left_running(&whole);
+          let Ok(()) = running::pressed(running::left_running(&whole));
         }
         None => {}
       }
@@ -650,7 +653,7 @@ fn library_rows(held: &Panel, purpose: Holds) -> Result<LoadedRows, Never> {
 }
 
 fn now_playing_shortcut() -> Result<Option<Row>, Never> {
-  let playing = player::playing()?;
+  let playing = player::LocalPlayer::run(player::playing())?;
   let playing_3 = match playing {
     Some(playing_2) => match playing_2.sound {
       Sound::Playing | Sound::Paused => playing_2,

@@ -309,8 +309,8 @@ impl VolumeRun {
     let length = u64::from(size.width)
       .saturating_mul(u64::from(size.height))
       .saturating_mul(4);
-    let first = Shared::of(length)?;
-    let second = Shared::of(length)?;
+    let first = console_draw_surface::memory::LocalSharedMemory::run(Shared::of(length))?;
+    let second = console_draw_surface::memory::LocalSharedMemory::run(Shared::of(length))?;
     initial.write_tile(&first)?;
     initial.write_tile(&second)?;
 

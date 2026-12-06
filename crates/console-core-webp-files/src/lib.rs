@@ -30,6 +30,14 @@
 //! are damage, and a bitstream that ends before its pixels do is refused
 //! rather than drawn in part.
 
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+#[cfg(not(any(feature = "std", test)))]
+use alloc::vec::Vec;
+
 mod alpha;
 mod animation;
 #[cfg(test)]
@@ -81,9 +89,9 @@ enum CanvasCoverage {
 
 impl From<bool> for CanvasCoverage {
   fn from(full_canvas: bool) -> Self {
-    match bool::then_some(full_canvas, ()) {
-      Some(()) => Self::FullCanvas,
-      None => Self::PlacedFrame,
+    match full_canvas {
+      true => Self::FullCanvas,
+      false => Self::PlacedFrame,
     }
   }
 }
@@ -111,8 +119,8 @@ pub enum WebpError {
   TooLarge,
 }
 
-impl std::fmt::Display for WebpError {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for WebpError {
+  fn fmt(&self, to: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     match self {
       WebpError::NotAWebp => write!(to, "this is not a WebP"),
       WebpError::Truncated => write!(to, "the file ends before the picture in it does"),
@@ -122,7 +130,7 @@ impl std::fmt::Display for WebpError {
   }
 }
 
-impl std::error::Error for WebpError {}
+impl core::error::Error for WebpError {}
 
 impl From<PastTheEnd> for WebpError {
   fn from(_cut: PastTheEnd) -> WebpError {
@@ -313,7 +321,7 @@ fn resized<T: Clone>(storage: &mut Vec<T>, count: u64, element: T) -> Result<(),
 
   let Ok(needed) = index(count);
   storage.truncate(needed);
-  storage.extend(std::iter::repeat_n(
+  storage.extend(core::iter::repeat_n(
     element,
     needed.saturating_sub(storage.len()),
   ));

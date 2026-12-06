@@ -30,7 +30,13 @@
 //! is, and [`Shape`] is the one place a size is asked which of its sides is
 //! longer.
 
-use std::fmt;
+#![no_std]
+#![forbid(unsafe_code)]
+
+#[cfg(test)]
+extern crate alloc;
+
+use core::fmt;
 
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
@@ -70,7 +76,7 @@ impl fmt::Display for ParseError {
   }
 }
 
-impl std::error::Error for ParseError {}
+impl core::error::Error for ParseError {}
 
 impl Transform {
   pub fn of(number: i64) -> Result<Transform, ParseError> {
@@ -262,6 +268,7 @@ impl Mounted {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use alloc::{vec, vec::Vec};
 
   const HANDHELD: Size<u32> = Size {
     width: 1600,

@@ -60,9 +60,9 @@ pub struct Called<'a>(pub &'a str);
 
 impl Piece {
   pub fn new(unit: &str, said: Called<'_>) -> Result<Piece, Never> {
-    let said_2 = match ::core::primitive::bool::then_some(said.0.trim().is_empty(), ()) {
-      ::core::option::Option::Some(()) => unit.to_string(),
-      ::core::option::Option::None => said.0.trim().to_string(),
+    let said_2 = match said.0.trim().as_bytes() {
+      [] => unit.to_string(),
+      [_, ..] => said.0.trim().to_string(),
     };
 
     Ok(Piece {
@@ -135,24 +135,24 @@ impl Standing {
       None => {}
     }
 
-    match ::core::primitive::bool::then_some(!self.midway.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match self.midway.len() {
+      1.. => {
         lines.push(format!(
           "Some files are new and some are old: {}. Run `console apply` to finish it.",
           self.midway.join(", ")
         ));
       }
-      ::core::option::Option::None => {}
+      0 => {}
     }
 
-    match ::core::primitive::bool::then_some(!self.leftovers.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match self.leftovers.len() {
+      1.. => {
         lines.push(format!(
           "A half-written copy is left beside {}. Run `console apply` to clear it.",
           self.leftovers.join(", ")
         ));
       }
-      ::core::option::Option::None => {}
+      0 => {}
     }
 
     match &self.cramped {
@@ -160,18 +160,18 @@ impl Standing {
       None => {}
     }
 
-    match ::core::primitive::bool::then_some(!self.adrift.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match self.adrift.len() {
+      1.. => {
         lines.push(format!(
           "Changed since the last update: {}. Run `console check` to see what.",
           self.adrift.join(", ")
         ));
       }
-      ::core::option::Option::None => {}
+      0 => {}
     }
 
-    match ::core::primitive::bool::then_some(!self.failing.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match self.failing.len() {
+      1.. => {
         let Ok(named) = self
           .failing
           .iter()
@@ -183,11 +183,11 @@ impl Standing {
           named.join(", ")
         ));
       }
-      ::core::option::Option::None => {}
+      0 => {}
     }
 
-    match ::core::primitive::bool::then_some(!self.restarted.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match self.restarted.len() {
+      1.. => {
         let Ok(counted) = self
           .restarted
           .iter()
@@ -203,7 +203,7 @@ impl Standing {
           counted.join(", ")
         ));
       }
-      ::core::option::Option::None => {}
+      0 => {}
     }
 
     let Ok(summary) = self.summary();
@@ -217,14 +217,14 @@ impl Standing {
       ::core::option::Option::None => {}
     }
 
-    match ::core::primitive::bool::then_some(!self.midway.is_empty(), ()) {
-      ::core::option::Option::Some(()) => return Ok("Update stopped halfway".to_string()),
-      ::core::option::Option::None => {}
+    match self.midway.len() {
+      1.. => return Ok("Update stopped halfway".to_string()),
+      0 => {}
     }
 
-    match ::core::primitive::bool::then_some(!self.leftovers.is_empty(), ()) {
-      ::core::option::Option::Some(()) => return Ok("Update didn't finish".to_string()),
-      ::core::option::Option::None => {}
+    match self.leftovers.len() {
+      1.. => return Ok("Update didn't finish".to_string()),
+      0 => {}
     }
 
     match ::core::primitive::bool::then_some(self.cramped.is_some(), ()) {
@@ -232,14 +232,14 @@ impl Standing {
       ::core::option::Option::None => {}
     }
 
-    match ::core::primitive::bool::then_some(!self.adrift.is_empty(), ()) {
-      ::core::option::Option::Some(()) => return Ok("Files have changed".to_string()),
-      ::core::option::Option::None => {}
+    match self.adrift.len() {
+      1.. => return Ok("Files have changed".to_string()),
+      0 => {}
     }
 
-    match ::core::primitive::bool::then_some(!self.failing.is_empty(), ()) {
-      ::core::option::Option::Some(()) => return Ok("Something didn't start".to_string()),
-      ::core::option::Option::None => {}
+    match self.failing.len() {
+      1.. => return Ok("Something didn't start".to_string()),
+      0 => {}
     }
 
     Ok("Something keeps restarting".to_string())

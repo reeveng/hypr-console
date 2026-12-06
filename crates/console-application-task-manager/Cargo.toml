@@ -15,6 +15,7 @@ console-actor.workspace = true
 console-applications.workspace = true
 console-compositor.workspace = true
 console-core-arguments.workspace = true
+console-core-atomic-writes.workspace = true
 console-core-never.workspace = true
 console-core-places.workspace = true
 console-core-state-machine.workspace = true

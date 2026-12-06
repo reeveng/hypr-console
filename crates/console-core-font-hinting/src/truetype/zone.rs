@@ -785,9 +785,9 @@ impl GraphicsState<'_> {
     &mut self,
     opcode: u8,
   ) -> Result<PointDisplacement, HintErrorKind> {
-    let (zone, point_ix) = match ::core::primitive::bool::then_some((opcode & 1) != 0, ()) {
-      ::core::option::Option::Some(()) => (self.zp0, self.rp1),
-      ::core::option::Option::None => (self.zp1, self.rp2),
+    let (zone, point_ix) = match opcode & 1 {
+      0 => (self.zp1, self.rp2),
+      _ => (self.zp0, self.rp1),
     };
     let Ok(zone_data) = self.zone(zone);
     let point = zone_data.point(point_ix)?;

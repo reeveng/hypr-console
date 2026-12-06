@@ -80,7 +80,9 @@ fn requested(asked: &mut TcpStream) -> std::io::Result<()> {
 }
 
 fn into(named: &str) -> Result<PathBuf, console_core_temporary_directories::Unmade> {
-  let folder = console_core_temporary_directories::fresh(named)?;
+  let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh(named),
+  )?;
 
   Ok(folder.join("cover.part"))
 }
@@ -107,13 +109,15 @@ fn a_refusal_that_comes_with_a_picture_leaves_no_picture() -> Result<(), Box<dyn
   let (from, serving) = answering("404 Not Found")?;
   let into = into("downloads-cover-refused")?;
 
-  let fetched = covers::fetched(&from, &into);
+  let fetched = covers::LocalCovers::run(covers::fetched(&from, &into));
 
   finished(serving)?;
 
   assert_eq!(fetched, Ok(Fetched::Failed));
 
-  match std::fs::read(&into) {
+  match console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(
+    &into,
+  )) {
     Ok(_) => {
       return Err(Box::from(
         "the placeholder a 404 carried was kept as the cover",
@@ -130,11 +134,13 @@ fn a_picture_the_server_sends_is_kept() -> Result<(), Box<dyn Error>> {
   let (from, serving) = answering("200 OK")?;
   let into = into("downloads-cover-arrived")?;
 
-  let fetched = covers::fetched(&from, &into);
+  let fetched = covers::LocalCovers::run(covers::fetched(&from, &into));
 
   finished(serving)?;
 
-  let kept = std::fs::read(&into)?;
+  let kept = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read(&into),
+  )?;
 
   assert_eq!(fetched, Ok(Fetched::Arrived));
   assert_eq!(kept, PICTURE);

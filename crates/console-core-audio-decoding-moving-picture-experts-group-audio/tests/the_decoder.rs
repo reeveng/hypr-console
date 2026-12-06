@@ -254,6 +254,7 @@ fn expected(name: &str) -> Result<Vec<&'static str>, Failure> {
   )
 }
 
+#[cfg(test)]
 fn check(name: &str, file: &[u8], ts: u64) -> Result<(), Failure> {
   let produced = lines(name, file, ts)?;
   let wanted = expected(name)?;
@@ -452,12 +453,9 @@ fn the_constructed_layer_one_mono_stream_matches_an_independent_decoder() -> Res
     let packet = match whole.next_packet() {
       Ok(packet) => packet,
       Err(console_core_audio_decoding_interfaces::errors::Error::IoError(fault)) => {
-        match ::core::primitive::bool::then_some(
-          fault.kind() == std::io::ErrorKind::UnexpectedEof,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => break,
-          ::core::option::Option::None => return Err(Failure::from(fault)),
+        match fault.kind().cmp(&std::io::ErrorKind::UnexpectedEof) {
+          ::core::cmp::Ordering::Equal => break,
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Failure::from(fault)),
         }
       }
       Err(fault) => return Err(Failure::from(fault)),

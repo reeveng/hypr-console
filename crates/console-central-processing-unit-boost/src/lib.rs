@@ -78,9 +78,12 @@
 //! the desktop exactly as it was before any of this: slower, and working. It
 //! says so once and goes on.
 
-use console_core_atomic_writes::{Stored, read};
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, LocalFiles, Reader, Stored, Writer, read};
 use console_core_never::Never;
+use console_core_places::{LocalPlaces, Locations};
 use std::fmt;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -123,13 +126,65 @@ pub enum Boost {
   Off,
 }
 
-impl HighPowerMode {
-  pub fn of(cpus: &Path) -> Result<Self, Never> {
-    let Ok(note) = note();
-    let Ok(mut hurrying) = HighPowerMode::new(cpus, &note);
-    let Ok(_left) = hurrying.put_back_what_was_left();
+pub trait BoostServices {
+  type Places: Locations;
+  type Files: FileSystem + Reader + Writer;
 
-    Ok(hurrying)
+  fn places(&mut self) -> &mut Self::Places;
+
+  fn files(&mut self) -> &mut Self::Files;
+
+  fn write_hint(&mut self, at: &Path, word: &str) -> io::Result<()>;
+}
+
+pub struct LocalBoost {
+  places: LocalPlaces,
+  files: LocalFiles,
+}
+
+impl LocalBoost {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self {
+      places: LocalPlaces,
+      files: LocalFiles,
+    })
+  }
+}
+
+impl BoostServices for LocalBoost {
+  type Places = LocalPlaces;
+  type Files = LocalFiles;
+
+  fn places(&mut self) -> &mut Self::Places {
+    &mut self.places
+  }
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.files
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit040_no_torn_write",
+    allow(
+      explicit040_no_torn_write,
+      reason = "a processor hint is a kernel control file; the kernel accepts the requested word as a single write"
+    )
+  )]
+  fn write_hint(&mut self, at: &Path, word: &str) -> io::Result<()> {
+    std::fs::write(at, word)
+  }
+}
+
+impl HighPowerMode {
+  #[must_use]
+  pub fn of<Dependency: BoostServices>(cpus: &Path) -> impl Effect<Self, Never, Dependency> {
+    move |services: &mut Dependency| {
+      let Ok(note) = note().run(services.places());
+      let Ok(mut hurrying) = HighPowerMode::new(cpus, &note);
+      let Ok(_left) = hurrying.put_back_what_was_left().run(services);
+
+      Ok(hurrying)
+    }
   }
 
   pub fn new(cpus: &Path, note: &Path) -> Result<Self, Never> {
@@ -142,18 +197,25 @@ impl HighPowerMode {
     })
   }
 
-  pub fn put_back_what_was_left(&mut self) -> Result<Left, Never> {
-    let Ok(note) = read(&self.note);
+  #[must_use]
+  pub fn put_back_what_was_left<Dependency: BoostServices>(
+    &mut self,
+  ) -> impl Effect<Left, Never, Dependency> {
+    move |services: &mut Dependency| self.restore_saved(services)
+  }
+
+  fn restore_saved(&mut self, services: &mut impl BoostServices) -> Result<Left, Never> {
+    let Ok(note) = read(&self.note).run(services.files());
 
     let held = match note {
       Stored::Absent => return Ok(Left::None),
       Stored::Text(held) => held,
       Stored::Failed(fault) => {
-        eprintln!(
+        console_core_logging::warn!(
           "console-haste: {} is what says which words the processors are holding, and                      it will not be read: {fault}. They may be left at {HURRY}; a reboot is what                      puts them back.",
           self.note.display()
         );
-        let Ok(()) = forget(&self.note);
+        let Ok(()) = forget(&self.note, services.files());
 
         return Ok(Left::None);
       }
@@ -162,16 +224,9 @@ impl HighPowerMode {
     let Ok((words, torn)) = words_in(&held);
 
     for (hint, was) in &words {
-      #[cfg_attr(
-        dylint_lib = "explicit040_no_torn_write",
-        allow(
-          explicit040_no_torn_write,
-          reason = "a hint is a kernel knob under `/sys` rather than a file: there is nothing beside it to write and nothing to rename over, and what it holds is the word last written to it"
-        )
-      )]
-      match std::fs::write(hint, was) {
+      match services.write_hint(hint, was) {
         Ok(()) => {}
-        Err(fault) => eprintln!(
+        Err(fault) => console_core_logging::warn!(
           "console-haste: {} was left hurried by a run that did not finish and will                      not take {was} back: {fault}",
           hint.display()
         ),
@@ -179,13 +234,13 @@ impl HighPowerMode {
     }
 
     for line in &torn {
-      eprintln!(
+      console_core_logging::warn!(
         "console-haste: {} holds a line this cannot read: {line}",
         self.note.display()
       );
     }
 
-    let Ok(()) = forget(&self.note);
+    let Ok(()) = forget(&self.note, services.files());
 
     Ok(match words.as_slice() {
       [] => Left::None,
@@ -200,7 +255,19 @@ impl HighPowerMode {
     })
   }
 
-  pub fn boost(&mut self, now: Instant) -> Result<(), Never> {
+  #[must_use]
+  pub fn boost<Dependency: BoostServices>(
+    &mut self,
+    now: Instant,
+  ) -> impl Effect<(), Never, Dependency> {
+    move |services: &mut Dependency| self.begin_boost(now, services)
+  }
+
+  fn begin_boost(
+    &mut self,
+    now: Instant,
+    services: &mut impl BoostServices,
+  ) -> Result<(), Never> {
     let ending = match now.checked_add(FOR) {
       Some(ending) => ending,
       None => return Ok(()),
@@ -217,10 +284,10 @@ impl HighPowerMode {
     let mut taking: Entries = Vec::new();
     let mut unreadable: Option<PathBuf> = None;
 
-    let Ok(hints) = self.hints();
+    let Ok(hints) = self.hints(services.files());
 
     for hint in hints {
-      let Ok(stored) = read(&hint);
+      let Ok(stored) = read(&hint).run(services.files());
 
       match stored {
         Stored::Text(previous) => {
@@ -248,7 +315,7 @@ impl HighPowerMode {
       [_first, ..] => {}
     }
 
-    match wrote_note(&self.note, &taking) {
+    match wrote_note(&self.note, &taking, services.files()) {
       Ok(()) => {}
       Err(_unwritten) => {
         let Ok(()) = self.complain_about_the_note();
@@ -260,14 +327,7 @@ impl HighPowerMode {
     let mut writes = HintWrites::None;
 
     for (hint, was) in taking {
-      #[cfg_attr(
-        dylint_lib = "explicit040_no_torn_write",
-        allow(
-          explicit040_no_torn_write,
-          reason = "a hint is a kernel knob under `/sys` rather than a file: there is nothing beside it to write and nothing to rename over, and what it holds is the word last written to it"
-        )
-      )]
-      match std::fs::write(&hint, HURRY) {
+      match services.write_hint(&hint, HURRY) {
         Ok(()) => {
           self.was.push((hint, was));
           writes = HintWrites::Different;
@@ -286,7 +346,19 @@ impl HighPowerMode {
     Ok(())
   }
 
-  pub fn settle(&mut self, now: Instant) -> Result<(), Never> {
+  #[must_use]
+  pub fn settle<Dependency: BoostServices>(
+    &mut self,
+    now: Instant,
+  ) -> impl Effect<(), Never, Dependency> {
+    move |services: &mut Dependency| self.restore_when_due(now, services)
+  }
+
+  fn restore_when_due(
+    &mut self,
+    now: Instant,
+    services: &mut impl BoostServices,
+  ) -> Result<(), Never> {
     let until = match self.until {
       Some(until) => until,
       None => return Ok(()),
@@ -298,14 +370,7 @@ impl HighPowerMode {
     }
 
     for (hint, was) in std::mem::take(&mut self.was) {
-      #[cfg_attr(
-        dylint_lib = "explicit040_no_torn_write",
-        allow(
-          explicit040_no_torn_write,
-          reason = "a hint is a kernel knob under `/sys` rather than a file: there is nothing beside it to write and nothing to rename over, and what it holds is the word last written to it"
-        )
-      )]
-      match std::fs::write(&hint, &was) {
+      match services.write_hint(&hint, &was) {
         Ok(()) => {}
         Err(_unwritten) => {
           let Ok(()) = self.complain(&hint);
@@ -313,24 +378,28 @@ impl HighPowerMode {
       }
     }
 
-    let Ok(()) = forget(&self.note);
+    let Ok(()) = forget(&self.note, services.files());
 
     self.until = None;
 
     Ok(())
   }
 
-  fn hints(&self) -> Result<Vec<PathBuf>, Never> {
-    let reading = match std::fs::read_dir(&self.cpus) {
+  fn hints(&self, files: &mut impl FileSystem) -> Result<Vec<PathBuf>, Never> {
+    let reading = match filesystem::read_directory(&self.cpus).run(files) {
       Ok(reading) => reading,
       Err(_unreadable) => return Ok(Vec::new()),
     };
 
-    let mut hints: Vec<PathBuf> = reading
-      .filter_map(Result::ok)
-      .map(|one| one.path().join(HINT))
-      .filter(|hint| matches!(std::fs::metadata(hint), Ok(_attributes)))
-      .collect();
+    let mut hints = Vec::new();
+
+    for hint in reading.filter_map(Result::ok).map(|entry| entry.path().join(HINT)) {
+      match filesystem::metadata(&hint).run(files) {
+        Ok(_attributes) => hints.push(hint),
+        Err(_hint_unavailable) => continue,
+      }
+    }
+
     hints.sort();
 
     Ok(hints)
@@ -343,7 +412,7 @@ impl HighPowerMode {
     }
 
     self.complaint = ValidationError::Reported;
-    eprintln!(
+    console_core_logging::warn!(
       "console-haste: {} will not take a word, so panels open at whatever \
              clock the machine happens to be at",
       hint.display()
@@ -359,7 +428,7 @@ impl HighPowerMode {
     }
 
     self.complaint = ValidationError::Reported;
-    eprintln!(
+    console_core_logging::warn!(
       "console-haste: {} cannot be written, so the processors are left alone: hurrying \
              them without writing down what they held is how they get stuck at {HURRY}",
       self.note.display()
@@ -375,14 +444,17 @@ pub enum Left {
   Restore,
 }
 
-pub fn note() -> Result<PathBuf, Never> {
-  let Ok(runtime) = console_core_places::runtime_or_user();
+#[must_use]
+pub fn note<Dependency: Locations>() -> impl Effect<PathBuf, Never, Dependency> {
+  |places: &mut Dependency| {
+    let Ok(runtime) = console_core_places::runtime_or_user().run(places);
 
-  Ok(
-    runtime
-      .join(console_core_places::APPLICATION)
-      .join("hurried"),
-  )
+    Ok(
+      runtime
+        .join(console_core_places::APPLICATION)
+        .join("hurried"),
+    )
+  }
 }
 
 #[derive(Debug)]
@@ -408,9 +480,14 @@ impl From<console_core_atomic_writes::Unwritten> for Unnoted {
   }
 }
 
-fn wrote_note(at: &Path, words: &[(PathBuf, String)]) -> Result<(), Unnoted> {
+fn wrote_note(
+  at: &Path,
+  words: &[(PathBuf, String)],
+  files: &mut (impl FileSystem + Writer),
+) -> Result<(), Unnoted> {
   match at.parent() {
-    Some(holding) => std::fs::create_dir_all(holding)
+    Some(holding) => filesystem::create_folders(holding)
+      .run(files)
       .map_err(|fault| Unnoted::Holding(at.to_path_buf(), fault))?,
     None => {}
   }
@@ -420,7 +497,9 @@ fn wrote_note(at: &Path, words: &[(PathBuf, String)]) -> Result<(), Unnoted> {
     .map(|(hint, was)| format!("{was}\t{}\n", hint.display()))
     .collect();
 
-  console_core_atomic_writes::whole(at, written.as_bytes()).map_err(Unnoted::Writing)
+  console_core_atomic_writes::whole(at, written.as_bytes())
+    .run(files)
+    .map_err(Unnoted::Writing)
 }
 
 type Entries = Vec<(PathBuf, String)>;
@@ -441,11 +520,13 @@ fn words_in(held: &str) -> Result<(Entries, Error), Never> {
   Ok((words, torn))
 }
 
-fn forget(at: &Path) -> Result<(), Never> {
-  match console_core_atomic_writes::gone(at) {
+fn forget(at: &Path, files: &mut impl Writer) -> Result<(), Never> {
+  match console_core_atomic_writes::gone(at).run(files) {
     Ok(()) => {}
     Err(fault) => {
-      eprintln!("console-haste: {fault}. The words in it go back at every start until it does.")
+      console_core_logging::warn!(
+        "console-haste: {fault}. The words in it go back at every start until it does."
+      )
     }
   }
 
@@ -480,18 +561,27 @@ mod tests {
   }
 
   fn processors(named: &str, cores: u32) -> Result<PathBuf, Box<dyn Error>> {
-    let here = console_core_temporary_directories::fresh(&format!("haste-{named}"))?;
+    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(&format!("haste-{named}")),
+    )?;
 
     for core in 0..cores {
       let Ok(processor) = ProcessorName::new(core);
       let at = here.join(processor).join("cpufreq");
 
-      std::fs::create_dir_all(&at)?;
-      console_core_atomic_writes::whole(&at.join("energy_performance_preference"), b"power\n")?;
+      LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(&at))?;
+      LocalFiles::run(console_core_atomic_writes::whole(
+        &at.join("energy_performance_preference"),
+        b"power\n",
+      ))?;
     }
 
-    std::fs::create_dir_all(here.join("cpufreq"))?;
-    std::fs::create_dir_all(here.join("cpuidle"))?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      here.join("cpufreq"),
+    ))?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      here.join("cpuidle"),
+    ))?;
 
     Ok(here)
   }
@@ -499,7 +589,9 @@ mod tests {
   fn said(at: &Path, core: u32) -> Result<String, std::io::Error> {
     let Ok(processor) = ProcessorName::new(core);
     let hint = at.join(processor).join(HINT);
-    let written = std::fs::read_to_string(hint)?;
+    let written = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(hint),
+    )?;
 
     Ok(written.trim().to_string())
   }
@@ -511,7 +603,7 @@ mod tests {
     let Ok(mut hurrying) = HighPowerMode::new(&at, &at.join(NOTE));
     let now = Instant::now();
 
-    let Ok(()) = hurrying.boost(now);
+    let Ok(()) = LocalBoost::run(hurrying.boost(now));
     let Ok(on) = hurrying.on();
 
     assert_eq!(on, Boost::On);
@@ -523,13 +615,13 @@ mod tests {
     }
 
     let halfway = time_after(now, FOR / 2)?;
-    let Ok(()) = hurrying.settle(halfway);
+    let Ok(()) = LocalBoost::run(hurrying.settle(halfway));
     let hint = said(&at, 0)?;
 
     assert_eq!(hint, HURRY);
 
     let deadline = time_after(now, FOR)?;
-    let Ok(()) = hurrying.settle(deadline);
+    let Ok(()) = LocalBoost::run(hurrying.settle(deadline));
     let Ok(on_2) = hurrying.on();
 
     assert_eq!(on_2, Boost::Off);
@@ -550,11 +642,11 @@ mod tests {
     let Ok(mut hurrying) = HighPowerMode::new(&at, &at.join(NOTE));
     let now = Instant::now();
 
-    let Ok(()) = hurrying.boost(now);
+    let Ok(()) = LocalBoost::run(hurrying.boost(now));
     let halfway = time_after(now, FOR / 2)?;
-    let Ok(()) = hurrying.boost(halfway);
+    let Ok(()) = LocalBoost::run(hurrying.boost(halfway));
     let deadline = time_after(now, FOR)?;
-    let Ok(()) = hurrying.settle(deadline);
+    let Ok(()) = LocalBoost::run(hurrying.settle(deadline));
     let Ok(on) = hurrying.on();
 
     assert_eq!(on, Boost::On);
@@ -563,7 +655,7 @@ mod tests {
     assert_eq!(hint, HURRY);
 
     let extended_deadline = time_after(halfway, FOR)?;
-    let Ok(()) = hurrying.settle(extended_deadline);
+    let Ok(()) = LocalBoost::run(hurrying.settle(extended_deadline));
     let Ok(on_2) = hurrying.on();
 
     assert_eq!(on_2, Boost::Off);
@@ -578,13 +670,13 @@ mod tests {
   fn what_goes_back_is_what_was_there() -> Result<(), Box<dyn Error>> {
     let at = processors("kept", 1)?;
     let hint = at.join("cpu0").join(HINT);
-    console_core_atomic_writes::whole(&hint, b"performance\n")?;
+    LocalFiles::run(console_core_atomic_writes::whole(&hint, b"performance\n"))?;
 
     let Ok(mut hurrying) = HighPowerMode::new(&at, &at.join(NOTE));
     let now = Instant::now();
-    let Ok(()) = hurrying.boost(now);
+    let Ok(()) = LocalBoost::run(hurrying.boost(now));
     let deadline = time_after(now, FOR)?;
-    let Ok(()) = hurrying.settle(deadline);
+    let Ok(()) = LocalBoost::run(hurrying.settle(deadline));
     let hint_2 = said(&at, 0)?;
 
     assert_eq!(hint_2, "performance");
@@ -596,10 +688,13 @@ mod tests {
   fn a_processor_that_is_already_hurrying_is_not_written_to() -> Result<(), Box<dyn Error>> {
     let at = processors("standing", 1)?;
     let hint = at.join("cpu0").join(HINT);
-    console_core_atomic_writes::whole(&hint, format!("{HURRY}\n").as_bytes())?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &hint,
+      format!("{HURRY}\n").as_bytes(),
+    ))?;
 
     let Ok(mut hurrying) = HighPowerMode::new(&at, &at.join(NOTE));
-    let Ok(()) = hurrying.boost(Instant::now());
+    let Ok(()) = LocalBoost::run(hurrying.boost(Instant::now()));
     let Ok(on) = hurrying.on();
 
     assert_eq!(on, Boost::Off);
@@ -612,16 +707,18 @@ mod tests {
 
   #[test]
   fn processors_that_cannot_be_hurried_are_not_an_error() -> Result<(), Box<dyn Error>> {
-    let here = console_core_temporary_directories::fresh("haste-none")?;
+    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("haste-none"),
+    )?;
     let at = here.join("nowhere");
     let Ok(mut hurrying) = HighPowerMode::new(&at, &at.join(NOTE));
     let now = Instant::now();
-    let Ok(()) = hurrying.boost(now);
+    let Ok(()) = LocalBoost::run(hurrying.boost(now));
     let Ok(on) = hurrying.on();
 
     assert_eq!(on, Boost::Off);
     let deadline = time_after(now, FOR)?;
-    let Ok(()) = hurrying.settle(deadline);
+    let Ok(()) = LocalBoost::run(hurrying.settle(deadline));
 
     Ok(())
   }
@@ -630,7 +727,7 @@ mod tests {
   fn a_run_that_stops_mid_hurry_leaves_its_words_written_down() -> Result<(), Box<dyn Error>> {
     let at = processors("stopped", 3)?;
     let Ok(mut dying) = HighPowerMode::new(&at, &at.join(NOTE));
-    let Ok(()) = dying.boost(Instant::now());
+    let Ok(()) = LocalBoost::run(dying.boost(Instant::now()));
     drop(dying);
 
     for core in 0..3 {
@@ -640,7 +737,9 @@ mod tests {
     }
 
     let note = at.join(NOTE);
-    let held = std::fs::read_to_string(&note)?;
+    let held = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&note),
+    )?;
     assert_eq!(
       held.lines().count(),
       3,
@@ -654,11 +753,11 @@ mod tests {
   fn the_next_daemon_puts_back_what_a_stopped_one_left() -> Result<(), Box<dyn Error>> {
     let at = processors("nextone", 3)?;
     let Ok(mut dying) = HighPowerMode::new(&at, &at.join(NOTE));
-    let Ok(()) = dying.boost(Instant::now());
+    let Ok(()) = LocalBoost::run(dying.boost(Instant::now()));
     drop(dying);
 
     let Ok(mut coming_up) = HighPowerMode::new(&at, &at.join(NOTE));
-    let Ok(left) = coming_up.put_back_what_was_left();
+    let Ok(left) = LocalBoost::run(coming_up.put_back_what_was_left());
 
     assert_eq!(left, Left::Restore);
 
@@ -669,7 +768,7 @@ mod tests {
     }
 
     assert!(
-      matches!(read(&at.join(NOTE)), Ok(Stored::Absent)),
+      matches!(LocalFiles::run(read(&at.join(NOTE))), Ok(Stored::Absent)),
       "the note outlived the words going back"
     );
 
@@ -681,15 +780,15 @@ mod tests {
   {
     let at = processors("forever", 2)?;
     let Ok(mut dying) = HighPowerMode::new(&at, &at.join(NOTE));
-    let Ok(()) = dying.boost(Instant::now());
+    let Ok(()) = LocalBoost::run(dying.boost(Instant::now()));
     drop(dying);
 
     let Ok(mut after) = HighPowerMode::new(&at, &at.join(NOTE));
-    let Ok(_left) = after.put_back_what_was_left();
+    let Ok(_left) = LocalBoost::run(after.put_back_what_was_left());
     let now = Instant::now();
-    let Ok(()) = after.boost(now);
+    let Ok(()) = LocalBoost::run(after.boost(now));
     let deadline = time_after(now, FOR)?;
-    let Ok(()) = after.settle(deadline);
+    let Ok(()) = LocalBoost::run(after.settle(deadline));
 
     for core in 0..2 {
       let hint = said(&at, core)?;
@@ -708,17 +807,20 @@ mod tests {
     for core in 0..2 {
       let Ok(processor) = ProcessorName::new(core);
       let hint = at.join(processor).join(HINT);
-      console_core_atomic_writes::whole(&hint, format!("{HURRY}\n").as_bytes())?;
+      LocalFiles::run(console_core_atomic_writes::whole(
+        &hint,
+        format!("{HURRY}\n").as_bytes(),
+      ))?;
     }
 
     let Ok(mut hurrying) = HighPowerMode::new(&at, &at.join(NOTE));
-    let Ok(()) = hurrying.boost(Instant::now());
+    let Ok(()) = LocalBoost::run(hurrying.boost(Instant::now()));
 
     let Ok(on) = hurrying.on();
 
     assert_eq!(on, Boost::Off, "a hurry was started with nothing to change");
     assert!(
-      matches!(read(&at.join(NOTE)), Ok(Stored::Absent)),
+      matches!(LocalFiles::run(read(&at.join(NOTE))), Ok(Stored::Absent)),
       "a word no one overwrote was written down"
     );
 
@@ -731,16 +833,16 @@ mod tests {
     let Ok(mut hurrying) = HighPowerMode::new(&at, &at.join(NOTE));
     let now = Instant::now();
 
-    let Ok(()) = hurrying.boost(now);
+    let Ok(()) = LocalBoost::run(hurrying.boost(now));
     assert!(
-      matches!(read(&at.join(NOTE)), Ok(Stored::Text(_))),
+      matches!(LocalFiles::run(read(&at.join(NOTE))), Ok(Stored::Text(_))),
       "nothing was written down during the hurry"
     );
 
     let deadline = time_after(now, FOR)?;
-    let Ok(()) = hurrying.settle(deadline);
+    let Ok(()) = LocalBoost::run(hurrying.settle(deadline));
     assert!(
-      matches!(read(&at.join(NOTE)), Ok(Stored::Absent)),
+      matches!(LocalFiles::run(read(&at.join(NOTE))), Ok(Stored::Absent)),
       "the note outlived the hurry"
     );
 
@@ -752,10 +854,13 @@ mod tests {
   -> Result<(), Box<dyn Error>> {
     let at = processors("nonote", 2)?;
     let blocked = at.join("in-the-way");
-    console_core_atomic_writes::whole(&blocked, b"not a directory")?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &blocked,
+      b"not a directory",
+    ))?;
 
     let Ok(mut hurrying) = HighPowerMode::new(&at, &blocked.join("hurried"));
-    let Ok(()) = hurrying.boost(Instant::now());
+    let Ok(()) = LocalBoost::run(hurrying.boost(Instant::now()));
 
     let Ok(on) = hurrying.on();
 
@@ -787,11 +892,19 @@ mod tests {
   #[test]
   fn a_path_with_a_tab_in_it_still_reads_as_one_path() -> Result<(), Box<dyn Error>> {
     let odd = PathBuf::from("/sys/a\tfolder/hint");
-    let at = console_core_temporary_directories::fresh("haste-tab")?;
+    let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("haste-tab"),
+    )?;
     let note = at.join("hurried");
-    wrote_note(&note, &[(odd.clone(), "power".to_string())])?;
+    wrote_note(
+      &note,
+      &[(odd.clone(), "power".to_string())],
+      &mut LocalFiles,
+    )?;
 
-    let held = std::fs::read_to_string(&note)?;
+    let held = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&note),
+    )?;
     let Ok((words, torn)) = words_in(&held);
     assert_eq!(words, [(odd, "power".to_string())]);
     assert!(
@@ -799,20 +912,24 @@ mod tests {
       "a path with a tab in it was read as a torn line"
     );
 
-    std::fs::remove_dir_all(&at)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &at,
+    ))?;
 
     Ok(())
   }
 
   #[test]
   fn nothing_to_read_and_cannot_be_read_are_told_apart() -> Result<(), Box<dyn Error>> {
-    let at = console_core_temporary_directories::fresh("haste-held")?;
+    let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("haste-held"),
+    )?;
 
-    let Ok(nothing) = read(&at.join("nothing-here"));
+    let Ok(nothing) = LocalFiles::run(read(&at.join("nothing-here")));
 
     assert_eq!(nothing, Stored::Absent);
 
-    let Ok(held) = read(&at);
+    let Ok(held) = LocalFiles::run(read(&at));
 
     let read_as = match held {
       Stored::Failed(_) => "a fault",
@@ -825,7 +942,9 @@ mod tests {
       "a directory read as something other than a fault"
     );
 
-    std::fs::remove_dir_all(&at)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &at,
+    ))?;
 
     Ok(())
   }

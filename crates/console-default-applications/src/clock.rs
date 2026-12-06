@@ -11,8 +11,11 @@
 //! and `says` is what a person is offered instead -- the hour itself, written
 //! both ways, which is the only thing anyone actually wants to compare.
 
+use console_core_atomic_writes::Effect;
 use console_core_never::Never;
 use console_core_words::Words;
+pub use console_defaults::LocalDefaults;
+use console_defaults::Store;
 
 const SETTING: &str = "clock";
 
@@ -48,18 +51,20 @@ pub fn read(said: &str) -> Result<Clock, Never> {
   )
 }
 
-pub fn clock() -> Result<Clock, Never> {
-  let told = console_defaults::setting(SETTING)?;
+#[must_use]
+pub fn clock<SettingsStore: Store>() -> impl Effect<Clock, Never, SettingsStore> {
+  move |settings: &mut SettingsStore| {
+    let told = console_defaults::setting(SETTING).run(settings)?;
 
-  let said = match told {
-    Some(said) => said,
-    None => String::new(),
-  };
-
-  read(&said)
+    read(match told.as_deref() {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => "",
+    })
+  }
 }
 
-pub fn choose(clock: Clock) -> Result<(), Never> {
+#[must_use]
+pub fn choose<SettingsStore: Store>(clock: Clock) -> impl Effect<(), Never, SettingsStore> {
   let Ok(key) = clock.key();
 
   console_defaults::set(console_defaults::Setting {

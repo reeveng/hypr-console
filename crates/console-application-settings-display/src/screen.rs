@@ -32,9 +32,13 @@
 //! backlight costs no one anything, and one panel here goes dark at full.
 
 use std::ffi::OsString;
+use std::io;
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+pub use console_core_atomic_writes::{Effect, LocalFiles};
 use console_core_never::Never;
+use console_core_places::Locations;
 
 pub const UNDER: &str = "/sys/class/backlight";
 
@@ -87,6 +91,23 @@ pub struct Was(pub i64);
 pub enum Moved {
   Yes,
   No,
+}
+
+pub trait BacklightControl {
+  fn write_level(&mut self, at: &Path, level: i64) -> io::Result<()>;
+}
+
+impl BacklightControl for LocalFiles {
+  fn write_level(&mut self, at: &Path, level: i64) -> io::Result<()> {
+    #[cfg_attr(
+      dylint_lib = "explicit040_no_torn_write",
+      allow(
+        explicit040_no_torn_write,
+        reason = "the backlight is a kernel knob rather than a file: there is nothing beside it to write and nothing to rename over, and what it holds is whatever was last written to it"
+      )
+    )]
+    std::fs::write(at, format!("{level}\n"))
+  }
 }
 
 impl Panel {
@@ -162,32 +183,30 @@ impl Panel {
     }
   }
 
-  pub fn now(&self) -> Result<Option<i64>, Never> {
-    let Ok(at) = self.brightness();
+  #[must_use]
+  pub fn now<Dependency: FileSystem>(&self) -> impl Effect<Option<i64>, Never, Dependency> {
+    move |files: &mut Dependency| {
+      let Ok(at) = self.brightness();
 
-    let said = match std::fs::read_to_string(at) {
-      Ok(said) => said,
-      Err(_the_panel_is_not_readable) => return Ok(None),
-    };
-
-    let Ok(now) = whole(&said);
-
-    Ok(now)
+      match filesystem::read_text(at).run(files) {
+        Ok(said) => whole(&said),
+        Err(_the_panel_is_not_readable) => Ok(None),
+      }
+    }
   }
 
-  pub fn set(&self, to: i64) -> Result<Moved, Never> {
-    let Ok(at) = self.brightness();
+  #[must_use]
+  pub fn set<Dependency: BacklightControl>(
+    &self,
+    to: i64,
+  ) -> impl Effect<Moved, Never, Dependency> {
+    move |control: &mut Dependency| {
+      let Ok(at) = self.brightness();
 
-    #[cfg_attr(
-      dylint_lib = "explicit040_no_torn_write",
-      allow(
-        explicit040_no_torn_write,
-        reason = "the backlight is a kernel knob rather than a file: there is nothing beside it to write and nothing to rename over, and what it holds is whatever was last written to it"
-      )
-    )]
-    match std::fs::write(at, format!("{to}\n")) {
-      Ok(()) => Ok(Moved::Yes),
-      Err(_the_panel_would_not_take_it) => Ok(Moved::No),
+      match control.write_level(&at, to) {
+        Ok(()) => Ok(Moved::Yes),
+        Err(_the_panel_would_not_take_it) => Ok(Moved::No),
+      }
     }
   }
 }
@@ -199,8 +218,13 @@ pub fn whole(said: &str) -> Result<Option<i64>, Never> {
   })
 }
 
-pub fn read(at: &Path) -> Result<Option<Panel>, Never> {
-  let said = match std::fs::read_to_string(at.join("max_brightness")) {
+#[must_use]
+pub fn read<Dependency: FileSystem>(at: &Path) -> impl Effect<Option<Panel>, Never, Dependency> {
+  move |files: &mut Dependency| read_panel(at, files)
+}
+
+fn read_panel(at: &Path, files: &mut impl FileSystem) -> Result<Option<Panel>, Never> {
+  let said = match filesystem::read_text(at.join("max_brightness")).run(files) {
     Ok(said) => said,
     Err(_not_a_backlight) => return Ok(None),
   };
@@ -217,17 +241,23 @@ pub fn read(at: &Path) -> Result<Option<Panel>, Never> {
   Ok(Some(panel))
 }
 
-pub fn kind_of(at: &Path) -> Result<Kind, Never> {
-  let said = match std::fs::read_to_string(at.join("type")) {
-    Ok(said) => said,
-    Err(_it_will_not_say) => return Ok(Kind::Unsaid),
-  };
-
-  Kind::parse(&said)
+#[must_use]
+pub fn kind_of<Dependency: FileSystem>(at: &Path) -> impl Effect<Kind, Never, Dependency> {
+  move |files: &mut Dependency| match filesystem::read_text(at.join("type")).run(files) {
+    Ok(said) => Kind::parse(&said),
+    Err(_it_will_not_say) => Ok(Kind::Unsaid),
+  }
 }
 
-pub fn find_panel(under: &Path) -> Result<Option<Panel>, Never> {
-  let held = match std::fs::read_dir(under) {
+#[must_use]
+pub fn find_panel<Dependency: FileSystem>(
+  under: &Path,
+) -> impl Effect<Option<Panel>, Never, Dependency> {
+  move |files: &mut Dependency| choose_panel(under, files)
+}
+
+fn choose_panel(under: &Path, files: &mut impl FileSystem) -> Result<Option<Panel>, Never> {
+  let held = match filesystem::read_directory(under).run(files) {
     Ok(held) => held,
     Err(_no_backlight_on_this_machine) => return Ok(None),
   };
@@ -236,11 +266,11 @@ pub fn find_panel(under: &Path) -> Result<Option<Panel>, Never> {
 
   for one in held.flatten() {
     let at = one.path();
-    let Ok(read) = read(&at);
+    let Ok(read) = read(&at).run(files);
 
     match read {
       Some(panel) => {
-        let Ok(kind) = kind_of(&at);
+        let Ok(kind) = kind_of(&at).run(files);
 
         every.push((kind, one.file_name(), panel));
       }
@@ -253,7 +283,8 @@ pub fn find_panel(under: &Path) -> Result<Option<Panel>, Never> {
   Ok(every.into_iter().next().map(|(_kind, _name, panel)| panel))
 }
 
-pub fn here() -> Result<Option<Panel>, Never> {
+#[must_use]
+pub fn here<Dependency: FileSystem>() -> impl Effect<Option<Panel>, Never, Dependency> {
   find_panel(Path::new(UNDER))
 }
 
@@ -261,10 +292,12 @@ pub fn brightness_label(points: i64) -> Result<String, Never> {
   Ok(format!("Brightness {points}%"))
 }
 
-pub fn remembered() -> Result<Option<PathBuf>, Never> {
-  let run = console_core_places::application_runtime()?;
-
-  Ok(run.map(|run_2| run_2.join("dim")))
+#[must_use]
+pub fn remembered<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
+  |places: &mut Dependency| {
+    let Ok(runtime) = console_core_places::application_runtime().run(places);
+    Ok(runtime.map(|directory| directory.join("dim")))
+  }
 }
 
 #[cfg(test)]
@@ -429,7 +462,9 @@ mod tests {
   #[test]
   fn a_machine_with_no_backlight_says_so_rather_than_naming_a_path_nothing_is_at() {
     assert_eq!(
-      find_panel(Path::new("/sys/class/backlight/nothing-is-here")),
+      LocalFiles::run(find_panel(Path::new(
+        "/sys/class/backlight/nothing-is-here"
+      ))),
       Ok(None)
     );
   }

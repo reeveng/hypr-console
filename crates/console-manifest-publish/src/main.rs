@@ -18,6 +18,7 @@
 //! the private tree and leaves no `target` there at all, which is why that
 //! went unseen for as long as it did.
 
+use console_core_atomic_writes::LocalFiles;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -133,7 +134,7 @@ fn run(publication: Publication) -> Result<ExitCode, Unpublished> {
     export_only,
     private_identifiers,
   } = publication;
-  let repository = console_repository::root()?;
+  let repository = console_repository::LocalFiles::run(console_repository::root())?;
   let identifiers = match private_identifiers {
     Some(file) => {
       let source = read(&file)?;
@@ -159,7 +160,9 @@ fn run(publication: Publication) -> Result<ExitCode, Unpublished> {
 const KEPT: [&str; 2] = [".git", "target"];
 
 fn clear_directory(where_: &Path) -> Result<(), Unpublished> {
-  let held = match std::fs::read_dir(where_) {
+  let held = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(where_),
+  ) {
     Ok(held) => held,
     Err(_nothing_there) => return Ok(()),
   };
@@ -180,8 +183,12 @@ fn clear_directory(where_: &Path) -> Result<(), Unpublished> {
       .map_err(|fault| Unpublished::Read(path.clone(), fault))?;
 
     match ::core::primitive::bool::then_some(what.is_dir(), ()) {
-      ::core::option::Option::Some(()) => std::fs::remove_dir_all(&path),
-      ::core::option::Option::None => std::fs::remove_file(&path),
+      ::core::option::Option::Some(()) => LocalFiles::run(
+        console_core_atomic_writes::filesystem::remove_folder_tree(&path),
+      ),
+      ::core::option::Option::None => console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::remove_file(&path),
+      ),
     }
     .map_err(|fault| Unpublished::Uncleared(path.clone(), fault))?;
   }
@@ -192,8 +199,10 @@ fn clear_directory(where_: &Path) -> Result<(), Unpublished> {
 fn publish(repository: &Path, where_: &Path) -> Result<(), Unpublished> {
   clear_directory(where_)?;
 
-  std::fs::create_dir_all(where_)
-    .map_err(|fault| Unpublished::Holding(where_.to_path_buf(), fault))?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    where_,
+  ))
+  .map_err(|fault| Unpublished::Holding(where_.to_path_buf(), fault))?;
 
   let tracked = tracked_files(repository)?;
 
@@ -216,19 +225,29 @@ fn publish(repository: &Path, where_: &Path) -> Result<(), Unpublished> {
 
 fn carry(source: &Path, target: &Path) -> Result<(), Unpublished> {
   match target.parent() {
-    Some(holding) => std::fs::create_dir_all(holding)
-      .map_err(|fault| Unpublished::Holding(holding.to_path_buf(), fault))?,
+    Some(holding) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      holding,
+    ))
+    .map_err(|fault| Unpublished::Holding(holding.to_path_buf(), fault))?,
     None => {}
   }
 
-  let held =
-    std::fs::read(source).map_err(|fault| Unpublished::Read(source.to_path_buf(), fault))?;
+  let held = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read(source),
+  )
+  .map_err(|fault| Unpublished::Read(source.to_path_buf(), fault))?;
 
-  let about =
-    std::fs::metadata(source).map_err(|fault| Unpublished::Read(source.to_path_buf(), fault))?;
+  let about = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata(source),
+  )
+  .map_err(|fault| Unpublished::Read(source.to_path_buf(), fault))?;
 
-  console_core_atomic_writes::whole_with_permissions(target, &held, about.permissions())
-    .map_err(Unpublished::Unwritten)
+  LocalFiles::run(console_core_atomic_writes::whole_with_permissions(
+    target,
+    &held,
+    about.permissions(),
+  ))
+  .map_err(Unpublished::Unwritten)
 }
 
 fn check(
@@ -325,11 +344,13 @@ fn ran(
   let Ok(mut command) = program.command();
 
   Ok(
-    match command
-      .args(arguments)
-      .envs(told.iter().map(|(name, value)| (*name, value)))
-      .current_dir(where_)
-      .status()
+    match console_program_lifetime::Effect::run(
+      console_program_lifetime::wait_for_exit(),
+      command
+        .args(arguments)
+        .envs(told.iter().map(|(name, value)| (*name, value)))
+        .current_dir(where_),
+    )
     {
       Ok(status) => match ::core::primitive::bool::then_some(status.success(), ()) {
         ::core::option::Option::Some(()) => Passed::Yes,
@@ -349,17 +370,19 @@ fn files_naming(
   where_: &Path,
   names: &[Watched],
 ) -> Result<Vec<(PathBuf, &'static str)>, Unpublished> {
-  let Ok(listing) = console_core_directory_listing::recursive(where_, |holding| {
-    let kept = holding.parent() == Some(where_)
-      && holding
-        .file_name()
-        .is_some_and(|name| KEPT.iter().any(|keep| std::ffi::OsStr::new(keep) == name));
+  let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
+    console_core_directory_listing::recursive(where_, |holding| {
+      let kept = holding.parent() == Some(where_)
+        && holding
+          .file_name()
+          .is_some_and(|name| KEPT.iter().any(|keep| std::ffi::OsStr::new(keep) == name));
 
-    match ::core::primitive::bool::then_some(kept, ()) {
-      ::core::option::Option::Some(()) => Descend::Past,
-      ::core::option::Option::None => Descend::Into,
-    }
-  });
+      match ::core::primitive::bool::then_some(kept, ()) {
+        ::core::option::Option::Some(()) => Descend::Past,
+        ::core::option::Option::None => Descend::Into,
+      }
+    }),
+  );
   let mut said = Vec::new();
 
   for entry in listing {
@@ -377,14 +400,13 @@ fn files_naming(
       None => {}
     }
 
-    let bytes = match std::fs::read(&path) {
+    let bytes = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(&path),
+    ) {
       Ok(bytes) => bytes,
-      Err(fault) => match ::core::primitive::bool::then_some(
-        fault.kind() == std::io::ErrorKind::IsADirectory,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => continue,
-        ::core::option::Option::None => return Err(Unpublished::Read(path, fault)),
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::IsADirectory) {
+        ::core::cmp::Ordering::Equal => continue,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Unpublished::Read(path, fault)),
       },
     };
     let Ok(leaks) = names::leaks(&bytes, names);
@@ -400,7 +422,8 @@ fn files_naming(
 }
 
 fn tracked_files(repository: &Path) -> Result<Vec<String>, Unpublished> {
-  let names = tracked(repository).map_err(Unpublished::Untracked)?;
+  let names = console_repository::tracked::LocalPrograms::run(tracked(repository))
+    .map_err(Unpublished::Untracked)?;
 
   names
     .into_iter()
@@ -412,12 +435,18 @@ fn tracked_files(repository: &Path) -> Result<Vec<String>, Unpublished> {
 }
 
 fn read(path: &Path) -> Result<String, Unpublished> {
-  std::fs::read_to_string(path).map_err(|fault| Unpublished::Read(path.to_path_buf(), fault))
+  console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read_text(
+    path,
+  ))
+  .map_err(|fault| Unpublished::Read(path.to_path_buf(), fault))
 }
 
 fn write(path: &Path, body: &str) -> Result<(), Unpublished> {
-  console_core_atomic_writes::whole_with_folders(path, body.as_bytes())
-    .map_err(Unpublished::Unwritten)
+  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+    path,
+    body.as_bytes(),
+  ))
+  .map_err(Unpublished::Unwritten)
 }
 
 #[cfg(test)]
@@ -426,10 +455,12 @@ mod tests {
   use std::error::Error;
 
   fn somewhere(named: &str) -> Result<PathBuf, Box<dyn Error>> {
-    let fresh = console_core_temporary_directories::fresh(&format!("publish-{named}"))?;
+    let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(&format!("publish-{named}")),
+    )?;
     let at = fresh.join("ada").join("copy");
 
-    std::fs::create_dir_all(&at)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(&at))?;
 
     Ok(at)
   }
@@ -443,13 +474,21 @@ mod tests {
       what: "someone",
     }];
 
-    console_core_atomic_writes::whole(&copy.join("clean.txt"), b"nothing of anyone")?;
-    console_core_atomic_writes::whole(
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &copy.join("clean.txt"),
+      b"nothing of anyone",
+    ))?;
+    LocalFiles::run(console_core_atomic_writes::whole(
       &copy.join("picture.png"),
       &[0x89, b'P', 0xff, b'/', b'A', b'D', b'A', b'/', 0x00],
-    )?;
-    std::fs::create_dir_all(copy.join("Ada-things"))?;
-    console_core_atomic_writes::whole(&copy.join("Ada-things/empty"), b"")?;
+    ))?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      copy.join("Ada-things"),
+    ))?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &copy.join("Ada-things/empty"),
+      b"",
+    ))?;
 
     let found = files_naming(&copy, &names)?;
     let said: Vec<String> = found
@@ -466,7 +505,9 @@ mod tests {
       .parent()
       .and_then(Path::parent)
       .ok_or("above the copy")?;
-    std::fs::remove_dir_all(above)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      above,
+    ))?;
 
     Ok(())
   }

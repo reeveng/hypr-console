@@ -568,8 +568,8 @@ impl Rav1dInvTxfmDSPContext {
     let Ok(tx_size) = console_core_number_conversion::index(ordinal);
 
     let simd_handled =
-      match ::core::primitive::bool::then_some(available >= full_coefficients, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(available), &::core::convert::identity(full_coefficients)) {
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
           #[cfg(not(target_arch = "x86_64"))]
           let ::core::result::Result::Ok(tx_type) =
             ::console_core_number_conversion::index::<::core::primitive::u8>(kind);
@@ -608,7 +608,7 @@ impl Rav1dInvTxfmDSPContext {
             false
           }
         }
-        ::core::option::Option::None => false,
+        ::core::cmp::Ordering::Less => false,
       };
     let Ok(()) = crate::src::ablate::note_itx_shape(tx_size, BD::BITDEPTH, simd_handled);
 

@@ -27,6 +27,8 @@
 //! same reason the settings ask `pactl` about the volume: the panel is a thing
 //! that draws, and `mv` already knows what moving across two disks means.
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use std::path::{Path, PathBuf};
@@ -44,10 +46,12 @@ use crate::standing::{
 use crate::thumbnails;
 use crate::unzipping::Packed;
 use console_actor::Actor;
-use console_concurrency::Latest;
+use console_concurrency::{LatestValue, Unsubmitted};
 use console_content_types::Table;
 use console_core_internal_programs::InternalProgram;
 use console_core_places::Folder;
+use console_core_places::LocalPlaces;
+use console_core_places::session::LocalSessions;
 use console_default_applications::editors::{self, Application};
 use console_panel_user_interface::card::Card;
 use console_panel_user_interface::icons::Icon;
@@ -149,10 +153,10 @@ fn remember(view: &str) -> Result<(), Never> {
     std::cmp::Ordering::Less => {}
   }
 
-  match console_core_places::session::publish(
+  match LocalSessions::run(console_core_places::session::publish(
     crate::COMMAND.name,
     &[crate::session::RESUME.spelling, view],
-  ) {
+  )) {
     Ok(()) => {}
     Err(fault) => console_core_logging::warn!("files: saving the open folders: {fault}"),
   }
@@ -160,39 +164,16 @@ fn remember(view: &str) -> Result<(), Never> {
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the writer keeps the latest pending view in a single slot shared with its worker until the card joins it"
-  )
-)]
 struct PositionWriter {
-  latest: Arc<Mutex<Option<String>>>,
-  worker: Mutex<Option<Latest>>,
+  worker: Mutex<Option<LatestValue<String>>>,
 }
 
 impl PositionWriter {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the card and worker share only the pending view; shutdown joins the worker before releasing the card's owner"
-    )
-  )]
   fn start() -> Result<Self, Never> {
-    let latest = Arc::new(Mutex::new(None::<String>));
-    let queued = latest.clone();
-    let worker = match Latest::start("Files scroll position".to_owned(), move || {
-      let Ok(mut slot) = Self::locked(&queued);
-      let wanted = slot.take();
-      drop(slot);
-
-      match wanted {
-        Some(view) => remember(&view),
-        None => Ok(()),
-      }
-    }) {
+    let worker = match console_concurrency::HostWorkers::run(LatestValue::<String>::start(
+      "Files scroll position".to_owned(),
+      |view| remember(&view),
+    )) {
       Ok(worker) => Some(worker),
       Err(fault) => {
         console_core_logging::warn!("files: starting the scroll position writer: {fault}");
@@ -201,7 +182,6 @@ impl PositionWriter {
     };
 
     Ok(Self {
-      latest,
       worker: Mutex::new(worker),
     })
   }
@@ -210,11 +190,11 @@ impl PositionWriter {
     dylint_lib = "explicit057_no_unbounded_wait",
     expect(
       explicit057_no_unbounded_wait,
-      reason = "these guards protect only pending-view and worker-handle bookkeeping; storage and joining occur after release"
+      reason = "the guard protects submission and shutdown; storage and joining occur after release"
     )
   )]
-  fn locked<T>(slot: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>, Never> {
-    Ok(match slot.lock() {
+  fn locked(&self) -> Result<std::sync::MutexGuard<'_, Option<LatestValue<String>>>, Never> {
+    Ok(match self.worker.lock() {
       Ok(guard) => guard,
       Err(poisoned) => {
         console_core_logging::warn!("files: recovering the scroll position writer after a panic");
@@ -225,42 +205,32 @@ impl PositionWriter {
   }
 
   fn save(&self, view: String) -> Result<(), Never> {
-    let Ok(worker) = Self::locked(&self.worker);
-    let running = match worker.as_ref() {
-      Some(running) => running,
+    let Ok(mut slot) = self.locked();
+    let submitted = match slot.as_mut() {
+      Some(worker) => worker.try_submit(view),
       None => {
-        drop(worker);
-
+        drop(slot);
         return remember(&view);
       }
     };
-    let Ok(mut slot) = Self::locked(&self.latest);
-    *slot = Some(view);
     drop(slot);
 
-    match running.schedule() {
+    match submitted {
       Ok(()) => Ok(()),
-      Err(console_concurrency::WorkerStopped) => {
-        let Ok(mut pending_slot) = Self::locked(&self.latest);
-        let pending = pending_slot.take();
-        drop(pending_slot);
-        drop(worker);
+      Err(Unsubmitted(returned)) => {
         console_core_logging::warn!("files: the scroll position writer stopped");
-
-        match pending {
-          Some(latest) => remember(&latest),
-          None => Ok(()),
-        }
+        remember(&returned)
       }
     }
   }
 
   fn close(&self) -> Result<(), Never> {
-    let Ok(mut slot) = Self::locked(&self.worker);
-    let worker = slot.take();
-    drop(slot);
+    let worker = {
+      let Ok(mut slot) = self.locked();
+      slot.take()
+    };
 
-    match worker.map(Latest::close) {
+    match worker.map(LatestValue::close) {
       Some(Err(_panicked)) => {
         console_core_logging::warn!("files: the scroll position writer failed")
       }
@@ -298,7 +268,7 @@ fn look(
 }
 
 fn kinds() -> Result<Table, Never> {
-  Ok(match Table::here() {
+  Ok(match LocalFiles::run(Table::here()) {
     Ok(kinds) => kinds,
     Err(why) => {
       console_core_logging::warn!("nothing says what a file is: {why}");
@@ -309,7 +279,9 @@ fn kinds() -> Result<Table, Never> {
 }
 
 fn read(path: &Path) -> Result<Vec<Entry>, Never> {
-  let children = match std::fs::read_dir(path) {
+  let children = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(path),
+  ) {
     Ok(children) => children,
     Err(_nothing_to_walk) => return Ok(Vec::new()),
   };
@@ -364,7 +336,7 @@ fn home() -> Result<Vec<Place>, Never> {
     Folder::Videos,
   ];
 
-  let Ok(hers) = console_core_places::home();
+  let Ok(hers) = LocalPlaces::run(console_core_places::home());
 
   let home = match hers {
     Some(home) => home,
@@ -379,7 +351,7 @@ fn home() -> Result<Vec<Place>, Never> {
   let mut said: Vec<(&str, Option<PathBuf>)> = vec![(*home_title, Some(home.clone()))];
 
   said.extend(rest.iter().copied().zip(each.map(|folder| {
-    let Ok(at) = folder.under(&home);
+    let Ok(at) = LocalPlaces::run(folder.under(&home));
 
     Some(at)
   })));
@@ -393,7 +365,7 @@ fn home() -> Result<Vec<Place>, Never> {
 }
 
 fn cache_store() -> Result<PathBuf, Never> {
-  let Ok(cache) = console_core_places::Base::Cache.user();
+  let Ok(cache) = LocalPlaces::run(console_core_places::Base::Cache.user());
 
   match cache {
     Some(cache_2) => thumbnails::store(&cache_2),
@@ -402,7 +374,7 @@ fn cache_store() -> Result<PathBuf, Never> {
 }
 
 fn plugged_in() -> Result<Vec<Place>, Never> {
-  let Ok(held) = console_core_atomic_writes::read(Path::new(places::MOUNTS));
+  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(Path::new(places::MOUNTS)));
 
   let said = match held {
     console_core_atomic_writes::Stored::Text(said) => said,
@@ -479,9 +451,9 @@ fn lit_while(row: Row, running: Option<(Command, String)>) -> Result<Row, Never>
 fn folder_rows(held: &ActorAddress, tab: u32, here: &Path) -> Result<Vec<Row>, Never> {
   let word = typed_in(held, tab)?;
 
-  match ::core::primitive::bool::then_some(word.trim().is_empty(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return found_rows(held, tab, here, &word),
+  match word.trim().as_bytes() {
+    [] => {}
+    [_, ..] => return found_rows(held, tab, here, &word),
   }
 
   let mut rows = Vec::new();
@@ -579,15 +551,15 @@ fn found_rows(held: &ActorAddress, tab: u32, here: &Path, word: &str) -> Result<
 
   let found = looking::under(here, word, &read)?;
 
-  match ::core::primitive::bool::then_some(found.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match found.len() {
+    0 => {
       let Ok(row) = Row::placeholder("No Results");
 
       rows.push(row);
 
       return Ok(rows);
     }
-    ::core::option::Option::None => {}
+    1.. => {}
   }
 
   let Ok(store) = cache_store();
@@ -849,11 +821,12 @@ fn ask_for_a_folder(
     let made = match paths::text(&at) {
       Ok(made) => made,
       Err(fault) => {
-        let Ok(()) = console_notifications::notify(
-          console_notifications::Application("Files"),
-          "Could not create folder",
-          Some(&fault.to_string()),
-        );
+        let Ok(()) =
+          console_notifications::LocalNotifications::run(console_notifications::notify(
+            console_notifications::Application("Files"),
+            "Could not create folder",
+            Some(&fault.to_string()),
+          ));
         return;
       }
     };
@@ -937,11 +910,11 @@ fn one_format_row(held: &ActorAddress, tab: u32, here: &Path, from: Line) -> Res
     let Ok(then) = on_chosen(move |showing_2, _| {
       let Ok(()) = back_to_the_folder(&held_3, tab, showing_2, from);
 
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Files"),
         &format!("Converting {named}…"),
         None,
-      );
+      ));
 
       let Ok(task) = Task::of(changing_now);
       showing_2.run(task);
@@ -979,11 +952,13 @@ fn way_rows(
   let ways = doing::ways(thing)?;
   let editors = match ::core::primitive::bool::then_some(thing.folder, ()) {
     ::core::option::Option::Some(()) => Vec::new(),
-    ::core::option::Option::None => editors::choices(&thing.kind)?,
+    ::core::option::Option::None => {
+      console_default_applications::LocalDesktopPreferences::run(editors::choices(&thing.kind))?
+    }
   };
   let editor_kind = editors::Kind::of(&thing.kind)?;
   let preferred = match editor_kind {
-    Some(kind) => kind.preferred(&thing.kind, &editors)?,
+    Some(kind) => editors::LocalDefaults::run(kind.preferred(&thing.kind, &editors))?,
     None => None,
   };
 
@@ -1055,11 +1030,13 @@ fn program_rows(
 
   let found = match use_ {
     ProgramUse::Open => crate::open_with::programs(&thing.kind)?,
-    ProgramUse::Edit => editors::choices(&thing.kind)?,
+    ProgramUse::Edit => {
+      console_default_applications::LocalDesktopPreferences::run(editors::choices(&thing.kind))?
+    }
   };
 
-  match ::core::primitive::bool::then_some(found.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match found.len() {
+    0 => {
       let Ok(row) = Row::placeholder(match use_ {
         ProgramUse::Open => "No App Opens This",
         ProgramUse::Edit => "No editor installed for this file",
@@ -1069,7 +1046,7 @@ fn program_rows(
 
       return Ok(rows);
     }
-    ::core::option::Option::None => {}
+    1.. => {}
   }
 
   for app in found {
@@ -1119,7 +1096,7 @@ fn deed_row(
         Err(fault) => return Row::placeholder(&fault.to_string()),
       };
       let Ok(program) = Program::LocalSend.name();
-      let Ok(installed) = console_core_external_programs::installed(program);
+      let Ok(installed) = LocalPrograms::run(console_core_external_programs::installed(program));
       let Ok(arguments) = Program::LocalSend.arguments(&[target]);
 
       return match installed {
@@ -1183,11 +1160,11 @@ fn perform(
   let target = match paths::text(path) {
     Ok(target) => target,
     Err(unavailable) => {
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Files"),
         "Could not use that path",
         Some(&unavailable.to_string()),
-      );
+      ));
       return Ok(());
     }
   };
@@ -1215,7 +1192,7 @@ fn perform(
       let then = on_chosen(move |showing_2, _| {
         let Ok(()) = back_to_the_folder(&held_2, tab, showing_2, from);
 
-        let Ok(trashing) = console_gio::trash_command(&[at]);
+        let Ok(trashing) = console_operating_system_linux::gio::trash_command(&[at]);
         let Ok(task) = Task::of(trashing);
 
         showing_2.run(task);
@@ -1241,11 +1218,11 @@ fn perform(
     FileAction::Unzip => {
       back_to_the_folder(held, tab, showing, from)?;
 
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Files"),
         &format!("{UNZIPPING} {}…", thing.name),
         None,
-      );
+      ));
 
       let unpacking = unzipping(target)?;
       let task = Task::of(unpacking)?;
@@ -1255,11 +1232,11 @@ fn perform(
     FileAction::Wallpaper => {
       back_to_the_folder(held, tab, showing, from)?;
 
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Files"),
         &format!("{SETTING} {} {AS_WALLPAPER}…", thing.name),
         None,
-      );
+      ));
 
       let setting = made_the_wallpaper(target)?;
       let task = Task::of(setting)?;
@@ -1287,11 +1264,12 @@ fn perform(
         let now = match paths::text(&beside) {
           Ok(now) => now,
           Err(fault) => {
-            let Ok(()) = console_notifications::notify(
-              console_notifications::Application("Files"),
-              "Could not rename the item",
-              Some(&fault.to_string()),
-            );
+            let Ok(()) =
+              console_notifications::LocalNotifications::run(console_notifications::notify(
+                console_notifications::Application("Files"),
+                "Could not rename the item",
+                Some(&fault.to_string()),
+              ));
             return;
           }
         };
@@ -1573,7 +1551,9 @@ fn restore(
       }
     };
 
-    match std::fs::read_dir(&tab.folder) {
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_directory(&tab.folder),
+    ) {
       Ok(_contents) => {}
       Err(fault) => {
         console_core_logging::debug!("files: restoring {}: {fault}", tab.folder.display());
@@ -1720,7 +1700,8 @@ mod tests {
     let folder = Path::new("/media/fixture files");
     let Ok(place) = Place::new("Fixture", folder.to_path_buf());
     let Ok(standing) = Standing::of(vec![place]);
-    let console_actor::Booted { actor, scope, .. } = console_actor::boot::<Files>(standing)?;
+    let console_actor::Booted { actor, scope, .. } =
+      console_actor::HostWorkers::run(console_actor::boot::<Files, _>(standing))?;
     let Ok(row) = one_format_row(&actor, 0, folder, Line(LINE));
     let operation = row
       .while_running
@@ -1745,7 +1726,7 @@ mod tests {
     accepted(&jobs, 0);
     let queued = jobs.commands.try_borrow()?;
     assert_eq!(queued.as_slice(), [operation.command]);
-    let Ok(()) = scope.close();
+    let Ok(()) = console_actor::HostWorkers::run(scope.close());
 
     Ok(())
   }
@@ -1761,7 +1742,10 @@ mod tests {
       }
     };
     let Ok(mut process) = program.command();
-    let status = process.args(command.arguments).status()?;
+    let status = console_program_lifetime::Effect::run(
+      console_program_lifetime::wait_for_exit(),
+      process.args(command.arguments),
+    )?;
     assert!(
       status.success(),
       "the fixture file command returned {status}"
@@ -1772,14 +1756,23 @@ mod tests {
 
   #[test]
   fn paste_copies_and_moves_the_link_itself() -> Result<(), Box<dyn Error>> {
-    let folder = console_core_temporary_directories::private("files-paste")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("files-paste"),
+    )?;
     let copies = folder.join("copies and spaces");
     let moves = folder.join("moves");
-    std::fs::create_dir(&copies)?;
-    std::fs::create_dir(&moves)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(&copies),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(&moves),
+    )?;
     let target = folder.join("original.txt");
     let source = folder.join("source link");
-    console_core_atomic_writes::whole(&target, b"original fixture")?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &target,
+      b"original fixture",
+    ))?;
     symlink("original.txt", &source)?;
 
     let Ok(copy) = Holding::many(vec![source.clone()], Carrying::ToCopy);
@@ -1793,13 +1786,17 @@ mod tests {
     let moved_link = std::fs::read_link(moves.join("source link"))?;
     assert_eq!(moved_link, Path::new("original.txt"));
     assert!(
-      matches!(std::fs::symlink_metadata(copied), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
+      matches!(console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(copied)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
     );
-    let original = std::fs::read(&target)?;
+    let original = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(&target),
+    )?;
     let source_link = std::fs::read_link(source)?;
     assert_eq!(original, b"original fixture");
     assert_eq!(source_link, Path::new("original.txt"));
-    std::fs::remove_dir_all(folder)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      folder,
+    ))?;
 
     Ok(())
   }

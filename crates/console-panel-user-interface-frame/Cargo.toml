@@ -1,0 +1,16 @@
+[package]
+name = "console-panel-user-interface-frame"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.console]
+portable = true
+
+[dependencies]
+console-core-geometry.workspace = true
+console-core-never.workspace = true
+
+[lints]
+workspace = true

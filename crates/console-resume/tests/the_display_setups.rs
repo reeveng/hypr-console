@@ -235,7 +235,10 @@ impl Drop for Watching {
       }
     }
 
-    match self.0.wait() {
+    match console_program_lifetime::Children::wait(
+      &mut console_program_lifetime::LocalChildren,
+      &mut self.0,
+    ) {
       Ok(_status) => {}
       Err(fault) => {
         console_core_logging::warn!("reaping the display watcher: {fault}");
@@ -250,8 +253,10 @@ fn wait_for<T>(
 ) -> io::Result<T> {
   let Ok(patience) = Schedule::asking_every(Duration::from_secs(8), Duration::from_millis(20));
   let Ok(mut clock) = LiveClock::started();
-  let found =
-    console_waiting::until_some_handed_on_result(&mut clock, patience, &mut probe, |ask| ask())?;
+  let found = console_waiting::Effect::run(
+    console_waiting::until_some_handed_result(patience, &mut probe, |ask| ask()),
+    &mut clock,
+  )?;
 
   found.ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, missing))
 }
@@ -272,22 +277,31 @@ fn lock_desktop(desktop: &Mutex<Desktop>) -> io::Result<MutexGuard<'_, Desktop>>
   })
 }
 
+#[cfg(test)]
 fn checkpoint_displays_and_windows(at: &Path, desktop: &Mutex<Desktop>) -> io::Result<()> {
   let Ok(mut simulated) = resume(at);
-  let said = simulated
-    .args(["checkpoint", "--simulate", "ending"])
-    .output()?;
+  let said = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    simulated
+      .args(["checkpoint", "--simulate", "ending"]),
+  )?;
   assert!(said.status.success(), "{said:?}");
   let setups = at.join("sessions/ending/setups.json");
-  assert!(matches!(fs::read(&setups), Err(fault) if fault.kind() == io::ErrorKind::NotFound));
+  assert!(
+    matches!(console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(&setups)), Err(fault) if fault.kind() == io::ErrorKind::NotFound)
+  );
 
   let Ok(mut checkpoint) = resume(at);
-  let saved = checkpoint
-    .args(["checkpoint", "ending"])
-    .env_remove("DBUS_SESSION_BUS_ADDRESS")
-    .output()?;
+  let saved = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    checkpoint
+      .args(["checkpoint", "ending"])
+      .env_remove("DBUS_SESSION_BUS_ADDRESS"),
+  )?;
   assert!(saved.status.success(), "{saved:?}");
-  let profiles = fs::read(setups)?;
+  let profiles = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read(setups),
+  )?;
   let currents = lock_desktop(desktop)?;
   assert!(!profiles.is_empty());
   assert_eq!(currents.client_reads, 1);
@@ -295,9 +309,13 @@ fn checkpoint_displays_and_windows(at: &Path, desktop: &Mutex<Desktop>) -> io::R
   Ok(())
 }
 
+#[cfg(test)]
 fn recall_from_a_different_connector(at: &Path, desktop: &Mutex<Desktop>) -> io::Result<()> {
   let Ok(mut save) = resume(at);
-  let saved = save.arg("save").output()?;
+  let saved = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    save.arg("save"),
+  )?;
   assert!(saved.status.success(), "{saved:?}");
 
   {
@@ -312,7 +330,10 @@ fn recall_from_a_different_connector(at: &Path, desktop: &Mutex<Desktop>) -> io:
   }
 
   let Ok(mut recall) = resume(at);
-  let recalled = recall.arg("recall").output()?;
+  let recalled = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    recall.arg("recall"),
+  )?;
   assert!(recalled.status.success(), "{recalled:?}");
 
   {
@@ -347,7 +368,10 @@ fn start_watcher(at: &Path) -> io::Result<Watching> {
 
 fn watch_from_an_undocked_login(setups: &Path, desktop: &Mutex<Desktop>) -> io::Result<()> {
   eventually(|| {
-    fs::read(setups).is_ok_and(|bytes| {
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(
+      setups,
+    ))
+    .is_ok_and(|bytes| {
       serde_json::from_slice::<Vec<Value>>(&bytes).is_ok_and(|profiles| profiles.len() == 2)
     })
   })?;
@@ -400,6 +424,7 @@ fn wait_for_edit_lock(at: &Path) -> io::Result<fs::File> {
   Ok(editing)
 }
 
+#[cfg(test)]
 fn persist_an_edit_after_unlocking(
   instance: &Path,
   setups: &Path,
@@ -422,11 +447,18 @@ fn persist_an_edit_after_unlocking(
       .try_lock()
       .is_ok_and(|current| current.client_reads >= reads.saturating_add(2))
   })?;
-  let locked_setup = fs::read_to_string(setups)?;
+  let locked_setup = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(setups),
+  )?;
   assert!(!locked_setup.contains(r#""mirror":{"#));
   drop(editing);
 
-  eventually(|| fs::read_to_string(setups).is_ok_and(|text| text.contains(r#""mirror":{"#)))?;
+  eventually(|| {
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(setups),
+    )
+    .is_ok_and(|text| text.contains(r#""mirror":{"#))
+  })?;
 
   {
     let mut current = lock_desktop(desktop)?;
@@ -452,9 +484,13 @@ fn persist_an_edit_after_unlocking(
 #[test]
 fn saved_displays_and_workspaces_are_recalled_manually_and_after_an_undocked_login()
 -> Result<(), Box<dyn Error>> {
-  let at = console_core_temporary_directories::fresh("resume-dock")?;
+  let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh("resume-dock"),
+  )?;
   let instance = socket::instance_directory(&at, SIGNATURE)?;
-  fs::create_dir_all(&instance)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_folders(&instance),
+  )?;
   let listener = UnixListener::bind(instance.join(Socket::Requests))?;
   listener.set_nonblocking(true)?;
   let desktop = Mutex::new(Desktop {
@@ -502,7 +538,9 @@ fn saved_displays_and_workspaces_are_recalled_manually_and_after_an_undocked_log
     checked?;
     Ok(())
   })?;
-  fs::remove_dir_all(at)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_folder_tree(at),
+  )?;
 
   Ok(())
 }

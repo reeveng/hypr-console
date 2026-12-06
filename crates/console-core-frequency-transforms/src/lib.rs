@@ -28,9 +28,9 @@ enum TransformSize {
 
 impl From<bool> for TransformSize {
   fn from(supported: bool) -> Self {
-    match bool::then_some(supported, ()) {
-      Some(()) => Self::Supported,
-      None => Self::Unsupported,
+    match supported {
+      true => Self::Supported,
+      false => Self::Unsupported,
     }
   }
 }
@@ -42,9 +42,9 @@ enum BufferLength {
 
 impl From<bool> for BufferLength {
   fn from(exact: bool) -> Self {
-    match bool::then_some(exact, ()) {
-      Some(()) => Self::Exact,
-      None => Self::Mismatched,
+    match exact {
+      true => Self::Exact,
+      false => Self::Mismatched,
     }
   }
 }

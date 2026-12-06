@@ -703,10 +703,7 @@ debug = \"line-tables-only\"
   #[test]
   fn a_change_in_one_crate_reaches_what_depends_on_it_and_the_tests_of_what_only_tests_with_it() {
     let Ok(packages) = tree();
-    let Ok(scope) = scope_of(
-      &["crates/console-panel-user-interface/src/lib.rs"],
-      &packages,
-    );
+    let Ok(scope) = scope_of(&["crates/console-panel/src/lib.rs"], &packages);
 
     let Ok(wanted) = named(&["console-bar", "console-checks", "console-panel", REPOSITORY]);
 
@@ -999,10 +996,7 @@ debug = \"line-tables-only\"
     let Ok(some) = Scope::Packages(both).flags();
     let Ok(all) = Scope::Workspace.flags();
 
-    assert_eq!(
-      some,
-      vec!["-p", "console-bar", "-p", "console-panel-user-interface"]
-    );
+    assert_eq!(some, vec!["-p", "console-bar", "-p", "console-panel"]);
     assert_eq!(all, vec!["--workspace"]);
   }
 }

@@ -13,6 +13,9 @@
 //! lands from the picture. A nought at a chance of `p` in 256 costs the
 //! logarithm of `256 / p`, and a one costs the same of `256 / (256 - p)`.
 
+#[cfg(not(any(feature = "std", test)))]
+use alloc::vec::Vec;
+
 use console_core_never::Never;
 use console_core_number_conversion::{index, whole_u32};
 

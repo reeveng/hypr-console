@@ -9,11 +9,15 @@
 use std::io;
 use std::path::PathBuf;
 
-use console_applications::launch;
-use console_core_external_programs::{Program, Unprinted, capture_output};
+use console_applications::{DesktopFiles, launch};
+use console_core_atomic_writes::{Effect, filesystem::FileSystem};
+pub use console_core_external_programs::LocalPrograms;
+use console_core_external_programs::{Program, Programs, Unprinted, capture_output};
 use console_core_never::Never;
 
 pub use console_applications::launch::find_desktop_file;
+
+use crate::DesktopPreferences;
 
 const DEFAULT_BROWSER: &str = "default-web-browser";
 const PRIVATE_WINDOW_ACTIONS: &[&str] = &[
@@ -53,41 +57,64 @@ pub const EVERY: [Browser; 3] = [
   },
 ];
 
-pub fn here(among: &[PathBuf]) -> Result<Vec<&'static Browser>, Never> {
-  Ok(
-    EVERY
-      .iter()
-      .filter(|browser| {
-        let Ok(found) = find_desktop_file(browser.desktop, among);
+#[must_use]
+pub fn here<Dependency: FileSystem>(
+  among: &[PathBuf],
+) -> impl Effect<Vec<&'static Browser>, Never, Dependency> {
+  move |files: &mut Dependency| {
+    let mut browsers = Vec::new();
 
-        found.is_some()
-      })
-      .collect(),
-  )
+    for browser in &EVERY {
+      let Ok(found) = find_desktop_file(browser.desktop, among).run(files);
+
+      match found {
+        Some(_) => browsers.push(browser),
+        None => {}
+      }
+    }
+
+    Ok(browsers)
+  }
 }
 
-pub fn current() -> Result<String, Unprinted> {
-  let Ok(settings) = Program::XdgSettings.name();
+#[must_use]
+pub fn current<Dependency: Programs>() -> impl Effect<String, Unprinted, Dependency> {
+  |programs: &mut Dependency| {
+    let Ok(settings) = Program::XdgSettings.name();
 
-  capture_output(&[settings, "get", DEFAULT_BROWSER]).map(|said| said.trim().to_owned())
+    capture_output(&[settings, "get", DEFAULT_BROWSER])
+      .run(programs)
+      .map(|said| said.trim().to_owned())
+  }
 }
 
-pub fn private_window() -> io::Result<Vec<String>> {
-  let desktop = current().map_err(io::Error::other)?;
-  let Ok(roots) = console_core_places::applications();
+#[must_use]
+pub fn private_window<Services: DesktopPreferences>()
+-> impl Effect<Vec<String>, io::Error, Services> {
+  |services: &mut Services| {
+    let desktop = current()
+      .run(services.programs())
+      .map_err(io::Error::other)?;
+    let Ok(roots) = console_core_places::applications().run(services.places());
+    let (files, _directories) = services.desktop_files().files_and_directories();
 
-  private_window_for(&desktop, &roots)
+    private_window_for(&desktop, &roots, files)
+  }
 }
 
-fn private_window_for(desktop: &str, roots: &[PathBuf]) -> io::Result<Vec<String>> {
-  let Ok(found) = find_desktop_file(desktop, roots);
+fn private_window_for(
+  desktop: &str,
+  roots: &[PathBuf],
+  files: &mut impl FileSystem,
+) -> io::Result<Vec<String>> {
+  let Ok(found) = find_desktop_file(desktop, roots).run(files);
   let entry = found.ok_or_else(|| {
     io::Error::new(
       io::ErrorKind::NotFound,
       format!("configured browser desktop entry {desktop:?} was not found"),
     )
   })?;
-  let action = launch::action(&entry, PRIVATE_WINDOW_ACTIONS)?;
+  let action = launch::action(&entry, PRIVATE_WINDOW_ACTIONS).run(files)?;
 
   action.ok_or_else(|| {
     io::Error::new(
@@ -101,38 +128,51 @@ fn set_default_command(desktop: &str) -> Result<Vec<String>, Never> {
   Program::XdgSettings.arguments(&["set", DEFAULT_BROWSER, desktop])
 }
 
-pub fn set_default(desktop: &str) -> Result<(), Unprinted> {
-  let Ok(arguments) = set_default_command(desktop);
+#[must_use]
+pub fn set_default<Dependency: Programs>(
+  desktop: &str,
+) -> impl Effect<(), Unprinted, Dependency> {
+  move |programs: &mut Dependency| {
+    let Ok(arguments) = set_default_command(desktop);
 
-  capture_output(&arguments).map(|_| ())
+    capture_output(&arguments).run(programs).map(|_| ())
+  }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_atomic_writes::LocalFiles;
   use std::error::Error;
   use std::path::PathBuf;
 
   #[test]
   fn only_what_is_installed_is_offered() -> Result<(), Box<dyn Error>> {
-    let at = console_core_temporary_directories::fresh("defaults-browsers")?;
+    let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("defaults-browsers"),
+    )?;
 
-    console_core_atomic_writes::whole(&at.join("librewolf.desktop"), b"[Desktop Entry]")?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &at.join("librewolf.desktop"),
+      b"[Desktop Entry]",
+    ))?;
 
     let among = vec![at.clone(), PathBuf::from("/nowhere")];
-    let Ok(found) = here(&among);
+    let Ok(found) = LocalFiles::run(here(&among));
     let says: Vec<&str> = found.iter().map(|browser| browser.says).collect();
 
     assert_eq!(says, ["LibreWolf"]);
 
-    std::fs::remove_dir_all(&at)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&at),
+    )?;
 
     Ok(())
   }
 
   #[test]
   fn nothing_installed_is_offered_as_nothing() {
-    let Ok(found) = here(&[PathBuf::from("/nowhere")]);
+    let Ok(found) = LocalFiles::run(here(&[PathBuf::from("/nowhere")]));
 
     assert!(found.is_empty());
   }
@@ -141,11 +181,13 @@ mod tests {
   fn the_configured_browser_supplies_its_own_private_window_command() -> Result<(), Box<dyn Error>>
   {
     const DESKTOP: &str = "example-browser.desktop";
-    let at = console_core_temporary_directories::fresh("defaults-private-window")?;
+    let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("defaults-private-window"),
+    )?;
     let entry = at.join(DESKTOP);
     let roots = std::slice::from_ref(&at);
 
-    console_core_atomic_writes::whole(
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &entry,
       b"\
 [Desktop Entry]
@@ -156,16 +198,22 @@ Exec=example-browser --new-window %u
 [Desktop Action NewIncognitoWindow]
 Exec=\"/opt/Example Browser/browser\" --incognito %U
 ",
-    )?;
+    ))?;
 
-    let arguments = private_window_for(DESKTOP, roots)?;
+    let arguments = private_window_for(DESKTOP, roots, &mut LocalFiles)?;
     assert_eq!(arguments, ["/opt/Example Browser/browser", "--incognito"]);
 
-    console_core_atomic_writes::whole(&entry, b"[Desktop Entry]\nExec=example-browser %u\n")?;
-    let missing = private_window_for(DESKTOP, roots).expect_err("ordinary browser launch");
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &entry,
+      b"[Desktop Entry]\nExec=example-browser %u\n",
+    ))?;
+    let missing =
+      private_window_for(DESKTOP, roots, &mut LocalFiles).expect_err("ordinary browser launch");
     assert_eq!(missing.kind(), io::ErrorKind::Unsupported);
 
-    std::fs::remove_dir_all(&at)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&at),
+    )?;
 
     Ok(())
   }

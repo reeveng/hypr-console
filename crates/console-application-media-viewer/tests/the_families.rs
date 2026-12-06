@@ -54,7 +54,9 @@ fn read(fixture: Fixture) -> Result<String, Failure> {
     Fixture::Manifest => root.join("desktop.conf"),
   };
 
-  match std::fs::read_to_string(&at) {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(&at),
+  ) {
     Ok(held) => Ok(held),
     Err(fault) => Err(Failure::from(format!("{}: {fault}", at.display()))),
   }
@@ -183,9 +185,9 @@ fn this_desktop_takes_the_whole_family_or_none_of_it() -> Result<(), Failure> {
     .map(|(mime, _)| mime.trim().to_string())
     .collect();
 
-  match ::core::primitive::bool::then_some(ours.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => {
+  match ours.len() {
+    0 => Ok(()),
+    1.. => {
       let claimed = claimed()?;
       let unclaimed: Vec<&String> = ours.difference(&claimed).collect();
       let unset: Vec<&String> = claimed.difference(&ours).collect();

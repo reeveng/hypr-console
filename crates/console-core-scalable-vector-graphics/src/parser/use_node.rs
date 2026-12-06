@@ -409,13 +409,13 @@ fn clip_element(
     Ok(None) => console_core_logging::debug!("Could not construct an SVG viewport clip outline"),
   }
 
-  let id = match ::core::primitive::bool::then_some(state.parent_markers.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  let id = match state.parent_markers.len() {
+    0 => {
       let Ok(element_id) = node.element_id();
 
       element_id.to_string()
     }
-    ::core::option::Option::None => String::new(),
+    1.. => String::new(),
   };
 
   Ok(Group {

@@ -136,9 +136,9 @@ fn line(
   let Ok(says) = job.action.says();
 
   Ok(
-    match ::core::primitive::bool::then_some(pressed.is_empty(), ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(Line {
+    match pressed.len() {
+      0 => None,
+      1.. => Some(Line {
         button: pressed.join(" / "),
         does: says.to_string(),
       }),
@@ -159,9 +159,9 @@ fn chords(table: &Table, on: Input) -> Result<Vec<Vec<String>>, Never> {
         Played::ByAPress => {}
       }
 
-      match ::core::primitive::bool::then_some(one.held.is_empty(), ()) {
-        ::core::option::Option::Some(()) => continue 'over_binds,
-        ::core::option::Option::None => {
+      match one.held.len() {
+        0 => continue 'over_binds,
+        1.. => {
           let _ = held.insert(one.held.clone());
         }
       }
@@ -194,9 +194,9 @@ fn keyboard_lines(table: &Table) -> Result<Vec<Line>, Never> {
   for held in std::iter::once(Vec::new()).chain(chords) {
     let Ok(mut lines) = lines(table, Input::Keyboard, &held, |_| true);
 
-    match ::core::primitive::bool::then_some(held.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match held.len() {
+      0 => {}
+      1.. => {
         let Ok(said) = chord_title(&held);
 
         for line in &mut lines {

@@ -9,6 +9,9 @@
 //! framing -- its size, its name and the longer forms of both -- is
 //! `console-core-base-media-boxes`, which the audio reader reads it through too.
 
+#[cfg(not(any(feature = "std", test)))]
+use alloc::string::String;
+
 use console_core_base_media_boxes::{BoxView, Children, FullBoxHeader};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -203,7 +206,7 @@ mod tests {
 
   use console_core_base_media_boxes::{BoxError, BoxHeader};
 
-  type Outcome = Result<(), Box<dyn std::error::Error>>;
+  type Outcome = Result<(), Box<dyn core::error::Error>>;
 
   #[test]
   fn header_forms() -> Outcome {

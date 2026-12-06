@@ -23,19 +23,91 @@
 //! [`Program::command_from`] puts bare names under the specified directory and
 //! keeps registered absolute paths. Neither case searches PATH.
 
-use std::path::Path;
-use std::process::Command;
+#![cfg_attr(not(feature = "std"), no_std)]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+#[cfg(feature = "std")]
+use std::{path::Path, process::Command};
 
 use console_core_never::Never;
+pub use console_core_state_machine::portable::Effect;
 
 pub mod shell;
 
-#[cfg(unix)]
+#[cfg(all(unix, feature = "std"))]
 pub mod dependencies;
-#[cfg(unix)]
+#[cfg(all(unix, feature = "std"))]
 mod unix;
-#[cfg(unix)]
+#[cfg(all(unix, feature = "std"))]
 pub use unix::{Installed, installed, provide, provide_with};
+
+#[cfg(feature = "std")]
+pub struct LocalPrograms;
+
+#[cfg(feature = "std")]
+impl LocalPrograms {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+#[cfg(feature = "std")]
+pub trait Programs {
+  fn path_setting(&mut self) -> Result<Option<std::ffi::OsString>, Never>;
+
+  #[cfg(unix)]
+  fn metadata(&mut self, at: &Path) -> std::io::Result<std::fs::Metadata>;
+
+  #[cfg(unix)]
+  fn absolute(&mut self, at: &Path) -> std::io::Result<std::path::PathBuf>;
+
+  fn capture(&mut self, command: &mut Command) -> std::io::Result<std::process::Output>;
+}
+
+#[cfg(feature = "std")]
+impl Programs for LocalPrograms {
+  #[cfg_attr(
+    dylint_lib = "explicit026_env_read_once",
+    allow(
+      explicit026_env_read_once,
+      reason = "the program provider owns the PATH setting"
+    )
+  )]
+  fn path_setting(&mut self) -> Result<Option<std::ffi::OsString>, Never> {
+    Ok(std::env::var_os("PATH"))
+  }
+
+  #[cfg(unix)]
+  fn metadata(&mut self, at: &Path) -> std::io::Result<std::fs::Metadata> {
+    std::fs::metadata(at)
+  }
+
+  #[cfg(unix)]
+  fn absolute(&mut self, at: &Path) -> std::io::Result<std::path::PathBuf> {
+    std::path::absolute(at)
+  }
+
+  fn capture(&mut self, command: &mut Command) -> std::io::Result<std::process::Output> {
+    console_core_processes::Effect::run(
+      console_core_processes::capture_output(),
+      command,
+    )
+  }
+}
+
+#[cfg(all(unix, feature = "std"))]
+#[must_use]
+pub fn replace_process() -> impl Effect<Never, std::io::Error, Command> {
+  use std::os::unix::process::CommandExt;
+
+  |command: &mut Command| Err(command.exec())
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Origin {
@@ -82,7 +154,7 @@ programs! {
     Alacritty, "alacritty", Origin::Package("alacritty");
     Bootctl, "bootctl", Origin::Arch;
     Busctl, "busctl", Origin::Arch;
-    Cal, "cal", Origin::Arch;
+    Calendar, "cal", Origin::Arch;
     Cargo, "cargo", Origin::Package("rust");
     CargoNextest, "cargo-nextest", Origin::Developing;
     Cat, "cat", Origin::Arch;
@@ -120,7 +192,6 @@ programs! {
     LocaleGen, "locale-gen", Origin::Arch;
     Localectl, "localectl", Origin::Arch;
     LocalSend, "localsend", Origin::Package("localsend");
-    Loginctl, "loginctl", Origin::Arch;
     Logger, "logger", Origin::Arch;
     Ls, "ls", Origin::Arch;
     Mise, "mise", Origin::Developing;
@@ -177,7 +248,6 @@ programs! {
     Timeout, "timeout", Origin::Arch;
     True, "true", Origin::Arch;
     Udevadm, "udevadm", Origin::Arch;
-    Usermod, "usermod", Origin::Arch;
     WhisperCli, "whisper-cli", Origin::Package("whisper-cpp");
     Wpctl, "wpctl", Origin::Package("wireplumber");
     Wtype, "wtype", Origin::Package("wtype");
@@ -190,20 +260,27 @@ programs! {
 
 impl Program {
   #[doc = "Resolve a local executable before constructing its fallible launch command."]
-  #[cfg(unix)]
-  pub fn provide(self) -> std::io::Result<Command> {
-    let Ok(name) = self.name();
-    let executable = provide(name)?;
+  #[cfg(all(unix, feature = "std"))]
+  #[must_use]
+  pub fn provide<ProgramService: Programs>(
+    self,
+  ) -> impl Effect<Command, std::io::Error, ProgramService> {
+    move |programs: &mut ProgramService| {
+      let Ok(name) = self.name();
+      let executable = provide(name).run(programs)?;
 
-    Ok(Command::new(executable))
+      Ok(Command::new(executable))
+    }
   }
 
+  #[cfg(feature = "std")]
   pub fn command(self) -> Result<Command, Never> {
     let Ok(name) = self.name();
 
     Ok(Command::new(name))
   }
 
+  #[cfg(feature = "std")]
   #[cfg_attr(
     dylint_lib = "explicit086_no_climbing_join",
     expect(
@@ -225,7 +302,7 @@ impl Program {
     let Ok(name) = self.name();
 
     Ok(
-      std::iter::once(name.to_string())
+      core::iter::once(name.to_string())
         .chain(rest.iter().map(|word| (*word).to_string()))
         .collect(),
     )
@@ -234,10 +311,11 @@ impl Program {
   pub fn words(self, rest: Vec<String>) -> Result<Vec<String>, Never> {
     let Ok(name) = self.name();
 
-    Ok(std::iter::once(name.to_string()).chain(rest).collect())
+    Ok(core::iter::once(name.to_string()).chain(rest).collect())
   }
 }
 
+#[cfg(feature = "std")]
 #[derive(Debug)]
 pub enum Unprinted {
   Absent,
@@ -245,6 +323,7 @@ pub enum Unprinted {
   NotText(String, std::string::FromUtf8Error),
 }
 
+#[cfg(feature = "std")]
 impl std::fmt::Display for Unprinted {
   fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
@@ -257,9 +336,22 @@ impl std::fmt::Display for Unprinted {
   }
 }
 
+#[cfg(feature = "std")]
 impl std::error::Error for Unprinted {}
 
-pub fn capture_output<Word: AsRef<str>>(arguments: &[Word]) -> Result<String, Unprinted> {
+#[cfg(feature = "std")]
+#[must_use]
+pub fn capture_output<Word: AsRef<str>, ProgramService: Programs>(
+  arguments: &[Word],
+) -> impl Effect<String, Unprinted, ProgramService> {
+  move |programs: &mut ProgramService| capture(arguments, programs)
+}
+
+#[cfg(feature = "std")]
+fn capture<Word: AsRef<str>, P: Programs>(
+  arguments: &[Word],
+  programs: &mut P,
+) -> Result<String, Unprinted> {
   let (program, rest) = match arguments.split_first() {
     Some((program, rest)) => (program, rest),
     None => return Err(Unprinted::Absent),
@@ -267,14 +359,16 @@ pub fn capture_output<Word: AsRef<str>>(arguments: &[Word]) -> Result<String, Un
 
   let name = program.as_ref();
   #[cfg(unix)]
-  let executable = provide(name).map_err(|fault| Unprinted::Unran(name.to_string(), fault))?;
+  let executable = provide(name)
+    .run(programs)
+    .map_err(|fault| Unprinted::Unran(name.to_string(), fault))?;
   #[cfg(not(unix))]
   let executable = name;
 
-  match Command::new(executable)
-    .args(rest.iter().map(AsRef::as_ref))
-    .output()
-  {
+  let mut command = Command::new(executable);
+  command.args(rest.iter().map(AsRef::as_ref));
+
+  match programs.capture(&mut command) {
     Ok(done) => {
       String::from_utf8(done.stdout).map_err(|fault| Unprinted::NotText(name.to_string(), fault))
     }
@@ -282,29 +376,29 @@ pub fn capture_output<Word: AsRef<str>>(arguments: &[Word]) -> Result<String, Un
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "PATH is where the machine looks for a program, and a program this desktop did not write is what this crate is a list of. Four crates walked it to ask whether a program was installed and each said something different when it was unset, which is why `installed` is here beside it"
-  )
-)]
-fn path_setting() -> Result<Option<std::ffi::OsString>, Never> {
-  Ok(std::env::var_os("PATH"))
+#[cfg(feature = "std")]
+#[must_use]
+pub fn path<ProgramService: Programs>() -> impl Effect<Option<String>, Never, ProgramService> {
+  |programs: &mut ProgramService| {
+    let Ok(configured) = programs.path_setting();
+    let text = configured.as_deref().and_then(std::ffi::OsStr::to_str);
+
+    Ok(text.filter(|value| !value.is_empty()).map(str::to_owned))
+  }
 }
 
-pub fn path() -> Result<Option<String>, Never> {
-  let Ok(configured) = path_setting();
-  let text = configured.as_deref().and_then(std::ffi::OsStr::to_str);
-  Ok(text.filter(|value| !value.is_empty()).map(str::to_owned))
+#[cfg(feature = "std")]
+#[must_use]
+pub fn path_entries<ProgramService: Programs>()
+-> impl Effect<Option<Vec<std::path::PathBuf>>, Never, ProgramService> {
+  |programs: &mut ProgramService| {
+    let Ok(configured) = programs.path_setting();
+
+    Ok(configured.map(|path| std::env::split_paths(&path).collect()))
+  }
 }
 
-pub fn path_entries() -> Result<Option<Vec<std::path::PathBuf>>, Never> {
-  let Ok(configured) = path_setting();
-  Ok(configured.map(|path| std::env::split_paths(&path).collect()))
-}
-
-#[cfg(all(test, unix))]
+#[cfg(all(test, unix, feature = "std"))]
 mod tests {
   use super::*;
 
@@ -313,15 +407,17 @@ mod tests {
   #[test]
   fn what_a_program_printed_is_handed_back_and_one_that_cannot_run_says_so() -> Result<(), Failure>
   {
-    let said = capture_output(&["sh", "-c", "printf said"])?;
+    let said = LocalPrograms::run(capture_output(&["sh", "-c", "printf said"]))?;
 
     assert_eq!(said, "said");
     assert!(matches!(
-      capture_output::<&str>(&[]),
+      LocalPrograms::run(capture_output::<&str, _>(&[])),
       Err(Unprinted::Absent)
     ));
     assert!(matches!(
-      capture_output(&["definitely-not-a-program-anybody-installed"]),
+      LocalPrograms::run(capture_output(&[
+        "definitely-not-a-program-anybody-installed"
+      ])),
       Err(Unprinted::Unran(..))
     ));
 
@@ -331,7 +427,7 @@ mod tests {
   #[test]
   fn output_that_is_not_utf8_is_reported_without_replacing_its_bytes() {
     let Ok(arguments) = Program::Sh.arguments(&["-c", "printf '\\377'"]);
-    let printed = capture_output(&arguments);
+    let printed = LocalPrograms::run(capture_output(&arguments));
     let bytes = match &printed {
       Err(Unprinted::NotText(_, fault)) => Some(fault.as_bytes()),
       Ok(_) | Err(Unprinted::Absent | Unprinted::Unran(..)) => None,
@@ -342,40 +438,48 @@ mod tests {
 
   #[test]
   fn a_program_on_the_path_is_installed() {
-    assert_eq!(installed("sh"), Ok(Installed::Yes));
+    assert_eq!(LocalPrograms::run(installed("sh")), Ok(Installed::Yes));
     assert_eq!(
-      installed("definitely-not-a-program-anybody-installed"),
+      LocalPrograms::run(installed("definitely-not-a-program-anybody-installed")),
       Ok(Installed::No)
     );
-    assert_eq!(installed(""), Ok(Installed::No));
+    assert_eq!(LocalPrograms::run(installed("")), Ok(Installed::No));
   }
 
   #[test]
   fn a_program_named_by_where_it_is_is_looked_for_there() {
-    assert_eq!(installed("/bin/sh"), Ok(Installed::Yes));
-    assert_eq!(installed("/definitely/not/here"), Ok(Installed::No));
+    assert_eq!(LocalPrograms::run(installed("/bin/sh")), Ok(Installed::Yes));
+    assert_eq!(
+      LocalPrograms::run(installed("/definitely/not/here")),
+      Ok(Installed::No)
+    );
   }
 
   #[test]
   fn a_folder_on_the_path_is_not_a_program() {
-    assert_eq!(installed("/"), Ok(Installed::No));
-    assert_eq!(installed("/usr/bin/"), Ok(Installed::No));
+    assert_eq!(LocalPrograms::run(installed("/")), Ok(Installed::No));
+    assert_eq!(
+      LocalPrograms::run(installed("/usr/bin/")),
+      Ok(Installed::No)
+    );
   }
 
   #[test]
   fn a_file_nobody_can_run_is_not_a_program() -> Result<(), Failure> {
-    let folder = console_core_temporary_directories::fresh("installed")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("installed"),
+    )?;
     let at = folder.join("unrunnable");
 
-    console_core_atomic_writes::whole(&at, b"")?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(&at, b""))?;
 
     let spelled = at
       .to_str()
       .ok_or(std::io::Error::from(std::io::ErrorKind::InvalidData))?;
 
-    assert_eq!(installed(spelled), Ok(Installed::No));
+    assert_eq!(LocalPrograms::run(installed(spelled)), Ok(Installed::No));
     assert_eq!(
-      provide(&at).map_err(|fault| fault.kind()),
+      LocalPrograms::run(provide(&at)).map_err(|fault| fault.kind()),
       Err(std::io::ErrorKind::PermissionDenied)
     );
 
@@ -386,16 +490,18 @@ mod tests {
 
   #[test]
   fn providing_a_symlink_keeps_its_name_and_checks_platform_access() -> Result<(), Failure> {
-    let folder = console_core_temporary_directories::fresh("program-symlink")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("program-symlink"),
+    )?;
     let link = folder.join("shell");
     std::os::unix::fs::symlink("/bin/sh", &link)?;
 
-    let provided = provide(&link)?;
+    let provided = LocalPrograms::run(provide(&link))?;
     assert_eq!(provided, link);
-    let denied = provide_with(&link, |at| {
+    let denied = LocalPrograms::run(provide_with(&link, |at| {
       assert_eq!(at, link);
       Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
-    });
+    }));
     assert_eq!(
       denied.map_err(|fault| fault.kind()),
       Err(std::io::ErrorKind::PermissionDenied)

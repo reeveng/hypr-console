@@ -104,9 +104,9 @@ impl HintInstance {
 
   pub fn execution(&self) -> Result<crate::Execution, Never> {
     Ok(
-      match ::core::primitive::bool::then_some(self.graphics.instruct_control & 1 == 0, ()) {
-        ::core::option::Option::Some(()) => crate::Execution::Enabled,
-        ::core::option::Option::None => crate::Execution::Disabled,
+      match self.graphics.instruct_control & 1 {
+        0 => crate::Execution::Enabled,
+        _ => crate::Execution::Disabled,
       },
     )
   }

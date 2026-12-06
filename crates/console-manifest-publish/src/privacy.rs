@@ -116,7 +116,8 @@ struct Inputs<'a> {
 fn perform(inputs: &mut Inputs<'_>, effect: Effect) -> Result<Request, Never> {
   Ok(match effect {
     Effect::Collect => {
-      let Ok((mut identifiers, missing)) = names::forbidden_names(inputs.repository);
+      let Ok((mut identifiers, missing)) =
+        names::LocalIdentity::run(names::forbidden_names(inputs.repository));
 
       identifiers.append(&mut inputs.additional);
       Request::Collected {

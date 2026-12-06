@@ -10,23 +10,28 @@
 //! has since gone is a name nothing answers to, and that already opens the
 //! first tab rather than nothing at all.
 
-use crate::notes::{self, Note};
+use crate::notes::{self, Note, PanelStorage};
+use console_core_atomic_writes::Effect;
 use console_core_never::Never;
 
 const TAB: &str = "tab";
 
-pub fn last(program: &str) -> Result<Option<String>, Never> {
-  let Ok(said) = notes::read(Note {
-    program,
-    called: TAB,
-  });
+#[must_use]
+pub fn last<Dependency: PanelStorage>(
+  program: &str,
+) -> impl Effect<Option<String>, Never, Dependency> {
+  move |storage: &mut Dependency| {
+    let Ok(said) = notes::read(Note {
+      program,
+      called: TAB,
+    })
+    .run(storage);
 
-  let said_3 = match said {
-    Some(said_2) => said_2,
-    None => return Ok(None),
-  };
-
-  read(&said_3)
+    match said {
+      Some(said_2) => read(&said_2),
+      None => Ok(None),
+    }
+  }
 }
 
 fn read(said: &str) -> Result<Option<String>, Never> {
@@ -38,8 +43,20 @@ fn read(said: &str) -> Result<Option<String>, Never> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Title<'a>(pub &'a str);
 
-pub fn keep(program: &str, title: Title<'_>) -> Result<(), Never> {
-  let Ok(last) = last(program);
+#[must_use]
+pub fn keep<Dependency: PanelStorage>(
+  program: &str,
+  title: Title<'_>,
+) -> impl Effect<(), Never, Dependency> {
+  move |storage: &mut Dependency| keep_with(program, title, storage)
+}
+
+fn keep_with(
+  program: &str,
+  title: Title<'_>,
+  storage: &mut impl PanelStorage,
+) -> Result<(), Never> {
+  let Ok(last) = last(program).run(storage);
 
   match ::core::primitive::bool::then_some(
     title.0.is_empty() || last.as_deref() == Some(title.0),
@@ -55,7 +72,8 @@ pub fn keep(program: &str, title: Title<'_>) -> Result<(), Never> {
       called: TAB,
     },
     &format!("{}\n", title.0),
-  );
+  )
+  .run(storage);
 
   Ok(())
 }

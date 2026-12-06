@@ -47,7 +47,7 @@ use console_core_iteration::Step;
 use console_core_never::Never;
 pub use console_manifest_engine::manifest::Section;
 use console_manifest_engine::manifest::{BuildName, LiveFile};
-use console_repository::sources::{Spelled, Word, spells, under};
+use console_repository::sources::{LocalSources, Spelled, Word, spells, under};
 
 pub type Failure = Box<dyn std::error::Error>;
 
@@ -70,7 +70,10 @@ pub fn beneath(root: &Path, relative: &str) -> Result<PathBuf, Failure> {
 pub fn read(at: &str) -> Result<String, Failure> {
   let Ok(root) = root();
   let path = beneath(&root, at)?;
-  let held = std::fs::read_to_string(path).map_err(|fault| format!("{at}: {fault}"))?;
+  let held = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(path),
+  )
+  .map_err(|fault| format!("{at}: {fault}"))?;
 
   Ok(held)
 }
@@ -83,7 +86,10 @@ pub fn missing(excused: &[&'static str]) -> Result<Vec<&'static str>, Never> {
     excused
       .iter()
       .filter(|named| match BuildName::parse(named) {
-        Ok(name) => !std::fs::metadata(crates.join(name)).is_ok_and(|metadata| metadata.is_dir()),
+        Ok(name) => !console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::metadata(crates.join(name)),
+        )
+        .is_ok_and(|metadata| metadata.is_dir()),
         Err(_invalid_name) => true,
       })
       .copied()
@@ -152,7 +158,9 @@ fn sources(excused: &[&str]) -> Result<Vec<(PathBuf, String)>, Failure> {
   let excused_2: BTreeSet<&str> = excused.iter().copied().collect();
   let mut found = Vec::new();
 
-  let entries = std::fs::read_dir(root.join("crates"))?;
+  let entries = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(root.join("crates")),
+  )?;
 
   for entry in entries {
     let entry_2 = entry?;
@@ -167,7 +175,7 @@ fn sources(excused: &[&str]) -> Result<Vec<(PathBuf, String)>, Failure> {
       ::core::option::Option::None => {}
     }
 
-    let Ok(inside) = under(&crate_.join("src"));
+    let Ok(inside) = LocalSources::run(under(&crate_.join("src")));
 
     found.extend(inside);
   }
@@ -177,7 +185,9 @@ fn sources(excused: &[&str]) -> Result<Vec<(PathBuf, String)>, Failure> {
   let mut read = Vec::new();
 
   for at in found {
-    let said = std::fs::read_to_string(&at)?;
+    let said = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&at),
+    )?;
 
     read.push((at, said));
   }

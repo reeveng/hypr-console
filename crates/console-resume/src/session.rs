@@ -86,7 +86,6 @@
 //! out and read back into names on the way in, and no caller sees a bare boolean.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{create_dir_all, remove_dir_all};
 use std::path::{Path, PathBuf};
 
 use std::time::{Duration, Instant};
@@ -96,17 +95,20 @@ use console_compositor::{
   Coordinates, DispatchResult, Filling, Floating, FullscreenMode, Operation, Pinned, Window,
   WindowAction, WindowChange,
 };
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_state_machine::Machine;
-use console_events::subscription::Received;
+use console_core_time::MonotonicClock;
+use console_events::subscription::{LocalSubscriptions, Received, Subscriber};
 use console_program_contract::EventGroup;
-use console_response_times::{Wait, Waiting};
-use console_waiting::{Outcome, Ready, Schedule};
+use console_response_times::{LocalTiming, Wait, Waiting};
+use console_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
+use console_waiting::{Effect, Outcome, Ready, Schedule};
 
-use crate::ending::{Coordination, ShutdownStatus};
+use crate::ending::{Coordination, LocalCoordination, ShutdownStatus};
 use crate::starting::what_starts_it;
 use crate::{LocalName, Unresumed};
 
@@ -152,6 +154,71 @@ pub enum Duplicates {
 pub enum Restore {
   Windows,
   NothingSaved(PathBuf),
+}
+
+pub trait WatchServices: MonotonicClock<Instant = Instant> {
+  type Subscription;
+  type WaitingClock: Clock;
+
+  fn subscribe(&mut self) -> Result<Self::Subscription, Never>;
+
+  fn next(&mut self, subscription: &mut Self::Subscription) -> Result<Option<Received>, Never>;
+
+  fn waiting_clock(&mut self) -> Result<Self::WaitingClock, Never>;
+
+  fn checkpoint(&mut self, at: &Path, duplicates: Duplicates) -> Result<(), Unresumed>;
+}
+
+pub struct LocalWatch;
+
+impl LocalWatch {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
+}
+
+impl MonotonicClock for LocalWatch {
+  type Instant = Instant;
+
+  fn now(&self) -> Result<Instant, Never> {
+    SystemMonotonicClock.now()
+  }
+}
+
+impl WatchServices for LocalWatch {
+  type Subscription = Subscriber;
+  type WaitingClock = LiveClock;
+
+  fn subscribe(&mut self) -> Result<Self::Subscription, Never> {
+    LocalSubscriptions::run(console_events::subscription::connect(&[
+      EventGroup::Compositor,
+    ]))
+  }
+
+  fn next(&mut self, subscription: &mut Self::Subscription) -> Result<Option<Received>, Never> {
+    let Ok(received) = subscription.received();
+
+    Ok(match received.try_recv() {
+      Ok(event) => Some(event),
+      Err(std::sync::mpsc::TryRecvError::Empty | std::sync::mpsc::TryRecvError::Disconnected) => None,
+    })
+  }
+
+  fn waiting_clock(&mut self) -> Result<Self::WaitingClock, Never> {
+    LiveClock::started()
+  }
+
+  fn checkpoint(&mut self, at: &Path, duplicates: Duplicates) -> Result<(), Unresumed> {
+    let coordination = LocalCoordination::run(Coordination::lock())?;
+
+    match coordination
+      .as_ref()
+      .map(|guard| LocalCoordination::run(guard.status()))
+    {
+      Some(Ok(ShutdownStatus::Ending)) => Ok(()),
+      Some(Ok(ShutdownStatus::Available)) | None => Sessions::save_windows(at, duplicates),
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -239,7 +306,9 @@ struct Saved {
 }
 
 fn open_windows() -> Result<Vec<Window>, Unresumed> {
-  let open = console_compositor::ask(console_compositor::Clients)?;
+  let open = console_compositor::LocalCompositor::run(console_compositor::ask(
+    console_compositor::Clients,
+  ))?;
 
   Ok(open)
 }
@@ -316,27 +385,25 @@ impl Changes {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit039_no_reading_the_clock",
-    allow(
-      explicit039_no_reading_the_clock,
-      reason = "when a window went, which is what settles: `worth_saving` is handed the other instant and decides from it, and this is a mark made where the compositor said it happened"
-    )
-  )]
-  fn lose(&mut self) -> Result<(), Never> {
-    self.lost = Some(Instant::now());
+  fn lose(&mut self, when: Instant) -> Result<(), Never> {
+    self.lost = Some(when);
 
     Ok(())
   }
 
-  fn worth_saving(&self, saved: Instant, interval: Duration) -> Result<Worth, Never> {
+  fn worth_saving(
+    &self,
+    now: Instant,
+    saved: Instant,
+    interval: Duration,
+  ) -> Result<Worth, Never> {
     let settled = self
       .lost
-      .is_some_and(|at| at.elapsed() >= LOSS_SETTLES_AFTER);
+      .is_some_and(|at| now.saturating_duration_since(at) >= LOSS_SETTLES_AFTER);
 
     Ok(
       match ::core::primitive::bool::then_some(
-        self.gained || settled || saved.elapsed() >= interval,
+        self.gained || settled || now.saturating_duration_since(saved) >= interval,
         (),
       ) {
         ::core::option::Option::Some(()) => Worth::Saving,
@@ -346,31 +413,29 @@ impl Changes {
   }
 }
 
-fn note(changes: &mut Changes, stirred: &CompositorEvent) -> Result<(), Never> {
-  let change = match stirred {
+fn note(changes: &mut Changes, stirred: &CompositorEvent, when: Instant) -> Result<(), Never> {
+  match stirred {
     CompositorEvent::WindowOpened(_)
     | CompositorEvent::WindowRenamed(_)
     | CompositorEvent::WindowMoved
     | CompositorEvent::WindowFloated
     | CompositorEvent::WindowPinned
-    | CompositorEvent::WindowFilled => Changes::gain,
-    CompositorEvent::WindowClosed(_) => Changes::lose,
+    | CompositorEvent::WindowFilled => changes.gain(),
+    CompositorEvent::WindowClosed(_) => changes.lose(when),
     CompositorEvent::LayerOpened
     | CompositorEvent::LayerClosed
     | CompositorEvent::WorkspaceChanged
     | CompositorEvent::ScreenFocused
     | CompositorEvent::WindowFocused
     | CompositorEvent::ConfigurationReloaded
-    | CompositorEvent::Ignored => return Ok(()),
-  };
-
-  change(changes)
+    | CompositorEvent::Ignored => Ok(()),
+  }
 }
 
 pub(super) fn under(at: &Path, name: &str) -> Result<PathBuf, Unresumed> {
-  match ::core::primitive::bool::then_some(name.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Ok(at.to_path_buf()),
-    ::core::option::Option::None => {
+  match name.len() {
+    0 => Ok(at.to_path_buf()),
+    1.. => {
       let component = LocalName::read(name)?;
 
       Ok(at.join(component))
@@ -421,7 +486,7 @@ struct Dispatch<'a> {
 }
 
 fn asked_of_the_compositor(asking: Dispatch<'_>, window: &str) -> Result<(), Never> {
-  let Ok(done) = asking.operation.apply();
+  let Ok(done) = console_compositor::LocalCompositor::run(asking.operation.apply());
 
   match done {
     DispatchResult::Success => {}
@@ -647,8 +712,10 @@ fn restore_windows(
   let mut observation = (Some(initial.state), observing);
   let Ok(patience) = Schedule::asking_every(adjusting_for, WINDOW_POLL);
 
-  let Ok(_settled) =
-    console_waiting::until_handed(patience, &mut observation, |(state, observe)| {
+  let Ok(_settled) = console_waiting::clock::LiveClock::run(console_waiting::until_handed(
+    patience,
+    &mut observation,
+    |(state, observe)| {
       match { ::core::primitive::bool::then_some(!*observe, ()) } {
         ::core::option::Option::Some(()) => {
           return Ok(Ready::Yes);
@@ -656,7 +723,9 @@ fn restore_windows(
         ::core::option::Option::None => {}
       }
 
-      let clients = match console_compositor::ask(console_compositor::setup::SessionClients) {
+      let clients = match console_compositor::LocalCompositor::run(console_compositor::ask(
+        console_compositor::setup::SessionClients,
+      )) {
         Ok(clients) => clients,
         Err(fault) => {
           console_core_logging::debug!(
@@ -695,7 +764,8 @@ fn restore_windows(
         ::core::option::Option::Some(()) => Ready::NotYet,
         ::core::option::Option::None => Ready::Yes,
       })
-    });
+    },
+  ));
 
   let (state, _) = observation;
   Ok(state.map_or_else(BTreeMap::new, |state_2| state_2.placed))
@@ -704,7 +774,7 @@ fn restore_windows(
 fn saved_windows(at: &Path) -> Result<Vec<Saved>, Unresumed> {
   let at_2 = at.join(CLIENTS_NAME);
 
-  let Ok(held) = console_core_atomic_writes::read(&at_2);
+  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at_2));
 
   let said = match held {
     Stored::Text(said) => said,
@@ -718,7 +788,7 @@ fn saved_windows(at: &Path) -> Result<Vec<Saved>, Unresumed> {
 fn what_to_start(at: &Path) -> Result<Vec<String>, Unresumed> {
   let at_2 = at.join(EXEC_NAME);
 
-  let Ok(held) = console_core_atomic_writes::read(&at_2);
+  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at_2));
 
   let said = match held {
     Stored::Text(said) => said,
@@ -774,7 +844,7 @@ fn report_setup(result: Result<(), Unresumed>) -> Result<(), Never> {
 impl Sessions {
   pub fn save(&self, name: &str) -> Result<(), Unresumed> {
     let at = under(&self.at, name)?;
-    let _coordination = crate::ending::Coordination::lock()?;
+    let _coordination = LocalCoordination::run(Coordination::lock())?;
     Self::save_setup(&at)?;
     Self::save_windows(&at, self.duplicates)
   }
@@ -797,7 +867,10 @@ impl Sessions {
       }
     }
 
-    create_dir_all(at).map_err(|fault| Unresumed::Making(at.to_owned(), fault))?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(at),
+    )
+    .map_err(|fault| Unresumed::Making(at.to_owned(), fault))?;
 
     let mut lines = String::new();
 
@@ -805,7 +878,9 @@ impl Sessions {
     let mut written: Vec<Saved> = Vec::new();
 
     let Ok(known) = crate::starting::from_desktop_files();
-    let focused = match console_compositor::ask(console_compositor::ActiveWindow) {
+    let focused = match console_compositor::LocalCompositor::run(console_compositor::ask(
+      console_compositor::ActiveWindow,
+    )) {
       Ok(window) => window.map(|window_2| window_2.address),
       Err(fault) => {
         console_core_logging::debug!("console-resume: active window unavailable: {fault}");
@@ -853,13 +928,20 @@ impl Sessions {
       written.push(keeping);
     }
 
-    console_core_atomic_writes::whole(&at.join(EXEC_NAME), lines.as_bytes())
-      .map_err(Unresumed::Unwritten)?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &at.join(EXEC_NAME),
+      lines.as_bytes(),
+    ))
+    .map_err(Unresumed::Unwritten)?;
 
     let json =
       serde_json::to_vec(&written).map_err(|fault| Unresumed::Unparsed(at.to_owned(), fault))?;
 
-    console_core_atomic_writes::whole(&at.join(CLIENTS_NAME), &json).map_err(Unresumed::Unwritten)
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &at.join(CLIENTS_NAME),
+      &json,
+    ))
+    .map_err(Unresumed::Unwritten)
   }
 
   fn rules_for(window: &Window) -> Result<String, Never> {
@@ -928,15 +1010,16 @@ impl Sessions {
 
     let Ok(patience) = Schedule::asking_every(CLOSING_SETTLES, TICK);
 
-    let Ok(waited) = console_waiting::until(patience, || {
-      Ok(match open_windows() {
-        Ok(open_2) => match open_2.first() {
-          Some(_still_open) => Ready::NotYet,
-          None => Ready::Yes,
-        },
-        Err(_the_compositor_said_nothing) => Ready::Yes,
-      })
-    });
+    let Ok(waited) =
+      console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
+        Ok(match open_windows() {
+          Ok(open_2) => match open_2.first() {
+            Some(_still_open) => Ready::NotYet,
+            None => Ready::Yes,
+          },
+          Err(_the_compositor_said_nothing) => Ready::Yes,
+        })
+      }));
 
     match waited {
       Outcome::Happened => Ok(()),
@@ -993,10 +1076,10 @@ impl Sessions {
   }
 
   pub fn load(&self, name: &str) -> Result<Restore, Unresumed> {
-    let Ok(mut waiting) = Waiting::here(Wait {
+    let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
       who: "resume",
       what: "putting back",
-    });
+    }));
     let at = under(&self.at, name)?;
 
     let records = saved_windows(&at)?;
@@ -1079,7 +1162,7 @@ impl Sessions {
       None => {}
     };
 
-    let Ok(()) = waiting.mark("read");
+    let Ok(()) = LocalTiming::run(waiting.mark("read"));
 
     let tags = match self.restoring {
       Restoring::StartingItAgain => {
@@ -1092,7 +1175,7 @@ impl Sessions {
         }
 
         self.clear()?;
-        let Ok(()) = waiting.mark("cleared");
+        let Ok(()) = LocalTiming::run(waiting.mark("cleared"));
         let launched = match modern.then_some(()) {
           Some(()) => {
             let Ok(tags) = self.launch_tagged(&records, &saved, workspace_outputs.as_ref());
@@ -1103,8 +1186,8 @@ impl Sessions {
             BTreeMap::new()
           }
         };
-        let Ok(()) = waiting.mark("started");
-        let Ok(()) = waiting.finish();
+        let Ok(()) = LocalTiming::run(waiting.mark("started"));
+        let Ok(()) = LocalTiming::run(waiting.finish());
         launched
       }
       Restoring::MovingWhatIsOpen => BTreeMap::new(),
@@ -1156,77 +1239,79 @@ impl Sessions {
     profile.recall(&live, self.really)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit039_no_reading_the_clock",
-    allow(
-      explicit039_no_reading_the_clock,
-      reason = "the cadence this loop keeps for itself, which is what a watcher is: `worth_saving` is handed the instant and decides from it, and the marks around it are this loop measuring its own waiting"
-    )
-  )]
   fn watch_setups(
     &self,
     name: &str,
     interval: Duration,
     recall: setup::RecallMode,
+    services: &mut impl WatchServices,
   ) -> Result<(), Unresumed> {
     let at = under(&self.at, name)?;
-    let Ok(subscriber) = console_events::subscription::connect(&[EventGroup::Compositor]);
-    let Ok(received) = subscriber.received();
+    let Ok(subscriber) = services.subscribe();
     let Ok(patience) = Schedule::asking_every(interval, TICK);
     let Ok(batch) = console_core_number_conversion::index(EVENTS_PER_CHECK);
-    let initial = (Instant::now(), setup::Watcher::default());
-    let watched = console_core_iteration::iterate(initial, |(saved_when, watcher)| {
-      let mut observation = (Changes::default(), watcher);
-      let Ok(_either_way_it_is_time) =
-        console_waiting::until_handed(patience, &mut observation, |(changes, setup)| {
-          for event in received.try_iter().take(batch) {
-            match event {
-              Received::Connected => {}
-              Received::Event(change) => {
-                use console_compositor::events::OutputChange;
-                let Ok(outputs) = console_compositor::events::outputs_changed(&change.text);
+    let Ok(started) = services.now();
+    let initial = (started, setup::Watcher::default(), services, subscriber);
+    let watched =
+      console_core_iteration::iterate(initial, |(saved_when, watcher, services_2, subscriber_2)| {
+        let Ok(mut clock) = services_2.waiting_clock();
+        let mut observation = (Changes::default(), watcher, services_2, subscriber_2);
+        let Ok(_either_way_it_is_time) = Effect::run(
+          console_waiting::until_handed(
+            patience,
+            &mut observation,
+            |(changes, setup, services_3, subscriber_3)| {
+              for _ in 0..batch {
+                let Ok(event) = services_3.next(subscriber_3);
+                let event_3 = match event {
+                  Some(event_2) => event_2,
+                  None => break,
+                };
 
-                match outputs {
-                  OutputChange::Changed => {
-                    let Ok(()) = setup.changed();
+                match event_3 {
+                  Received::Connected => {}
+                  Received::Event(change) => {
+                    use console_compositor::events::OutputChange;
+                    let Ok(outputs) = console_compositor::events::outputs_changed(&change.text);
+
+                    match outputs {
+                      OutputChange::Changed => {
+                        let Ok(()) = setup.changed();
+                      }
+                      OutputChange::Unchanged => {}
+                    }
+
+                    let Ok(stirred) = console_compositor::events::read(&change.text);
+                    let Ok(observed) = services_3.now();
+                    let Ok(()) = note(changes, &stirred, observed);
                   }
-                  OutputChange::Unchanged => {}
                 }
-
-                let Ok(stirred) = console_compositor::events::read(&change.text);
-                let Ok(()) = note(changes, &stirred);
               }
-            }
+
+              let Ok(now) = services_3.now();
+              let Ok(()) = report_setup(setup.step(now, &at, self.really, recall));
+
+              let Ok(after_setup) = services_3.now();
+              let Ok(worth) = changes.worth_saving(after_setup, saved_when, interval);
+
+              Ok(match worth {
+                Worth::Saving => Ready::Yes,
+                Worth::Waiting => Ready::NotYet,
+              })
+            },
+          ),
+          &mut clock,
+        );
+
+        let (_, observed_setup, services_4, subscriber_4) = observation;
+        Ok(match services_4.checkpoint(&at, self.duplicates) {
+          Ok(()) => {
+            let Ok(now) = services_4.now();
+            Step::Again((now, observed_setup, services_4, subscriber_4))
           }
-
-          let Ok(()) = report_setup(setup.step(Instant::now(), &at, self.really, recall));
-
-          let Ok(worth) = changes.worth_saving(saved_when, interval);
-
-          Ok(match worth {
-            Worth::Saving => Ready::Yes,
-            Worth::Waiting => Ready::NotYet,
-          })
-        });
-
-      let (_, observed_setup) = observation;
-      let coordination = match crate::ending::Coordination::lock() {
-        Ok(coordination) => coordination,
-        Err(fault) => return Ok(Step::Halt(fault)),
-      };
-
-      match coordination.as_ref().map(Coordination::status) {
-        Some(Ok(ShutdownStatus::Ending)) => {
-          return Ok(Step::Again((Instant::now(), observed_setup)));
-        }
-        Some(Ok(ShutdownStatus::Available)) | None => {}
-      }
-
-      Ok(match Self::save_windows(&at, self.duplicates) {
-        Ok(()) => Step::Again((Instant::now(), observed_setup)),
-        Err(fault) => Step::Halt(fault),
-      })
-    });
+          Err(fault) => Step::Halt(fault),
+        })
+      });
 
     match watched {
       Ok(fault) => Err(fault),
@@ -1234,16 +1319,32 @@ impl Sessions {
     }
   }
 
-  pub fn watch(&self, name: &str, interval: Duration) -> Result<(), Unresumed> {
-    self.watch_setups(name, interval, setup::RecallMode::Remember)
+  #[must_use]
+  pub fn watch<'watch, Dependency: WatchServices>(
+    &'watch self,
+    name: &'watch str,
+    interval: Duration,
+  ) -> impl Effect<(), Unresumed, Dependency> {
+    move |services: &mut Dependency| {
+      self.watch_setups(name, interval, setup::RecallMode::Remember, services)
+    }
   }
 
-  pub fn watch_and_recall(&self, name: &str, interval: Duration) -> Result<(), Unresumed> {
-    self.watch_setups(name, interval, setup::RecallMode::Recall)
+  #[must_use]
+  pub fn watch_and_recall<'watch, Dependency: WatchServices>(
+    &'watch self,
+    name: &'watch str,
+    interval: Duration,
+  ) -> impl Effect<(), Unresumed, Dependency> {
+    move |services: &mut Dependency| {
+      self.watch_setups(name, interval, setup::RecallMode::Recall, services)
+    }
   }
 
   pub fn list(&self) -> Result<Vec<String>, Never> {
-    let read = match std::fs::read_dir(&self.at) {
+    let read = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_directory(&self.at),
+    ) {
       Ok(read) => read,
       Err(_there_are_none) => return Ok(Vec::new()),
     };
@@ -1251,7 +1352,12 @@ impl Sessions {
     Ok(
       read
         .flatten()
-        .filter(|entry| std::fs::metadata(entry.path()).is_ok_and(|metadata| metadata.is_dir()))
+        .filter(|entry| {
+          console_core_atomic_writes::LocalFiles::run(
+            console_core_atomic_writes::filesystem::metadata(entry.path()),
+          )
+          .is_ok_and(|metadata| metadata.is_dir())
+        })
         .filter_map(|entry| match entry.file_name().into_string() {
           Ok(name) => Some(name),
           Err(_name_is_not_utf8) => None,
@@ -1263,7 +1369,10 @@ impl Sessions {
   pub fn delete(&self, name: &str) -> Result<(), Unresumed> {
     let at = under(&self.at, name)?;
 
-    remove_dir_all(&at).map_err(|fault| Unresumed::Removing(at, fault))
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&at),
+    )
+    .map_err(|fault| Unresumed::Removing(at, fault))
   }
 }
 
@@ -1351,7 +1460,8 @@ mod tests {
   }
 
   fn worth(changes: &Changes) -> Result<Worth, Never> {
-    changes.worth_saving(Instant::now(), Duration::from_secs(600))
+    let Ok(now) = SystemMonotonicClock.now();
+    changes.worth_saving(now, now, Duration::from_secs(600))
   }
 
   fn on_special(named: &str, number: i64) -> Result<Window, Never> {
@@ -1551,11 +1661,12 @@ mod tests {
   #[test]
   fn a_change_to_a_window_is_worth_saving_and_the_screen_moving_is_not() {
     let mut changes = Changes::default();
-    let Ok(()) = note(&mut changes, &CompositorEvent::WorkspaceChanged);
+    let Ok(now) = SystemMonotonicClock.now();
+    let Ok(()) = note(&mut changes, &CompositorEvent::WorkspaceChanged, now);
 
     assert_eq!(worth(&changes), Ok(Worth::Waiting));
 
-    let Ok(()) = note(&mut changes, &CompositorEvent::WindowMoved);
+    let Ok(()) = note(&mut changes, &CompositorEvent::WindowMoved, now);
 
     assert_eq!(worth(&changes), Ok(Worth::Saving));
   }
@@ -1563,9 +1674,11 @@ mod tests {
   #[test]
   fn a_window_that_has_just_closed_is_not_written_down_yet() {
     let mut changes = Changes::default();
+    let Ok(now) = SystemMonotonicClock.now();
     let Ok(()) = note(
       &mut changes,
       &CompositorEvent::WindowClosed("0x1".to_string()),
+      now,
     );
 
     assert_eq!(

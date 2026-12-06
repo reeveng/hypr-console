@@ -1,53 +1,8 @@
-//! How many squares the home screen has, and how big one is drawn.
-//!
-//! None of it was ever a choice. Five across and three down were two constants,
-//! and a square's picture was ninety-six logical pixels wherever it was drawn
-//! -- which is a number that is only right on one screen at one density. Turn
-//! the desktop's size down and the same ninety-six is a third of what it was as
-//! a share of the screen; turn it up and fifteen squares no longer fit under
-//! the bar. The screen is the thing that changed and the grid did not hear
-//! about it.
-//!
-//! So a square is worked out from the room there is. The pane is divided into
-//! cells, a square's picture is a share of the smaller side of a cell, and
-//! everything else about the square -- the space round the picture, the plate's
-//! corners, the size of the name under it -- is a fraction of the picture. One
-//! number moves and the whole square moves with it, which is what makes it the
-//! same square at every density.
-//!
-//! Two things that follows from, both of them learnt the hard way. The room
-//! divided is the room the grid is given and not the surface it is drawn on:
-//! the stylesheet insets the pane and stands the pane dots under it, and a
-//! grid dividing room the stylesheet had already spent puts its bottom row
-//! under the edge of the screen. And what has to fit a cell is the square and
-//! not the picture: the picture is the largest part of it but the plate's
-//! margin and padding and the name's line are the rest, they grow with it, and
-//! a rung of the ladder that asks for more than the cell holds is given what
-//! the cell holds. `laid` is where both of those land: it answers where one
-//! square's plate, picture and name go, so the program that draws them places
-//! nothing itself and what it draws can be asserted with no screen.
-//!
-//! And it is decided once for each way the screen stands. Five across and
-//! three down on a panel held wide is three across and five down on the same
-//! panel stood on its end, and a person who turns the device and changes the
-//! grid is saying what this way up should be rather than correcting the other
-//! one -- the argument `console-application-settings`' `size` makes for the scale, and the
-//! same two shapes. The wide one keeps the file it always had, because that is
-//! the grid everybody chose before a screen could be turned.
-//!
-//! And then it is hers to argue with. How many across, how many down, and a
-//! ladder of sizes either side of what the room suggests: a person who wants
-//! twenty small applications on a pane and a person who wants six large ones
-//! are both right about their own screen, and neither of them should have to
-//! be told which one this desktop was written by.
-//!
-//! Nothing here draws or reads a disk. What it is handed is a room in logical
-//! pixels and what it answers is numbers, so how big a square comes out on a
-//! screen this laptop has not got is a question with an answer here.
+//! Size home-screen tiles from the space Wayland gives the grid and the chosen
+//! row and column counts. Each tile, including its label, fits inside its cell.
 
 use console_core_geometry::Point;
 use console_core_never::Never;
-use console_core_words::Words;
 
 use crate::Spot;
 
@@ -57,7 +12,6 @@ const NO_ROOM: i32 = 0;
 pub struct Shape {
   pub columns: u32,
   pub rows: u32,
-  pub size: Size,
 }
 
 impl Default for Shape {
@@ -73,13 +27,11 @@ impl Shape {
   pub const USUAL: Shape = Shape {
     columns: 5,
     rows: 3,
-    size: Size::Normal,
   };
 
   pub const USUAL_TALLER: Shape = Shape {
     columns: 3,
     rows: 5,
-    size: Size::Normal,
   };
 
   pub fn usual(standing: console_screen::Shape) -> Result<Shape, Never> {
@@ -142,21 +94,12 @@ impl Shape {
     })
   }
 
-  pub fn sized(self, size: Size) -> Result<Shape, Never> {
-    Ok(Shape { size, ..self })
-  }
-
   pub fn squares(self) -> Result<u32, Never> {
     Ok(self.columns.saturating_mul(self.rows))
   }
 
   pub fn serialize(self) -> Result<String, Never> {
-    let word = self.size.word()?;
-
-    Ok(format!(
-      "columns {}\nrows {}\nsize {word}\n",
-      self.columns, self.rows
-    ))
+    Ok(format!("columns {}\nrows {}\n", self.columns, self.rows))
   }
 
   fn with_field(self, word: &str, value: Value<'_>) -> Result<Shape, Never> {
@@ -171,14 +114,6 @@ impl Shape {
         Ok(rows) => self.with_rows(rows),
         Err(_not_a_number) => Ok(self),
       },
-      "size" => {
-        let read = Size::read(value_2)?;
-
-        match read {
-          Some(size) => self.sized(size),
-          None => Ok(self),
-        }
-      }
       _ => Ok(self),
     }
   }
@@ -217,170 +152,70 @@ pub fn at(
   })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
-pub enum Size {
-  #[words(word = "tiny", says = "Smallest")]
-  Tiny,
-  #[words(word = "smaller", says = "Smaller")]
-  Smaller,
-  #[words(word = "normal", says = "Default")]
-  Normal,
-  #[words(word = "bigger", says = "Larger")]
-  Bigger,
-  #[words(word = "huge", says = "Largest")]
-  Huge,
-}
-
-pub const EVERY: [Size; 5] = [
-  Size::Tiny,
-  Size::Smaller,
-  Size::Normal,
-  Size::Bigger,
-  Size::Huge,
-];
-
-impl Size {
-  pub fn read(word: &str) -> Result<Option<Size>, Never> {
-    for size in EVERY {
-      let said = size.word()?;
-
-      match ::core::primitive::bool::then_some(said == word.trim(), ()) {
-        ::core::option::Option::Some(()) => return Ok(Some(size)),
-        ::core::option::Option::None => {}
-      }
-    }
-
-    Ok(None)
-  }
-
-  pub fn part(self) -> Result<i32, Never> {
-    Ok(match self {
-      Size::Tiny => 26,
-      Size::Smaller => 32,
-      Size::Normal => 38,
-      Size::Bigger => 46,
-      Size::Huge => 55,
-    })
-  }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Square {
+  span: i32,
   pub icon: i32,
   pub named: i32,
   pub padding: i32,
   pub margin: i32,
   pub rounding: i32,
+  spacing: i32,
 }
-
-pub fn square(room: (i32, i32), shape: Shape) -> Result<Square, Never> {
-  let pane = grid(room)?;
-
-  let columns = i32_of(shape.columns)?;
-
-  let rows = i32_of(shape.rows)?;
-
-  let across = match pane.0.checked_div(columns) {
-    Some(across) => across,
-    None => NO_ROOM,
-  };
-
-  let down = match pane.1.checked_div(rows) {
-    Some(down) => down,
-    None => NO_ROOM,
-  };
-
-  let cell = across.min(down).max(0);
-
-  let part = shape.size.part()?;
-
-  let wanted = cell.saturating_mul(part).saturating_div(100);
-
-  let holds = holds(down)?;
-
-  Square::of(wanted.min(holds).max(LEAST))
-}
-
-pub fn grid(room: (i32, i32)) -> Result<(i32, i32), Never> {
-  let line = dots_line()?;
-
-  Ok((
-    room.0.saturating_sub(SIDES.saturating_mul(2)),
-    room
-      .1
-      .saturating_sub(INSET.saturating_mul(2))
-      .saturating_sub(DOTS)
-      .saturating_sub(line),
-  ))
-}
-
-fn holds(cell: i32) -> Result<i32, Never> {
-  const OVER: i32 = 2016;
-  const UNDER: i32 = 288 + 576 + 2016 + 420;
-
-  let start = cell
-    .saturating_sub(FIXED)
-    .saturating_mul(OVER)
-    .saturating_div(UNDER)
-    .max(0);
-
-  let fits = (LEAST..=start).rev().find(|icon| {
-    let Ok(square) = Square::of(*icon);
-    let Ok(tall) = square.height();
-
-    tall <= cell
-  });
-
-  Ok(match fits {
-    Some(icon) => icon,
-    None => start.min(LEAST),
-  })
-}
-
-const FIXED: i32 = BORDER * 2 + SPACING;
 
 pub const BORDER: i32 = 2;
 
-pub const SPACING: i32 = 6;
+const INSET: i32 = 16;
+const SIDES: i32 = 40;
+const DOTS: i32 = 28;
 
-pub const INSET: i32 = 16;
-pub const SIDES: i32 = 40;
+pub fn square(room: (i32, i32), shape: Shape) -> Result<Square, Never> {
+  let Ok((across, down)) = cell(room, shape);
+  let span = across.min(down);
+  let margin = span.saturating_div(8);
+  let plate = span.saturating_sub(margin.saturating_mul(2));
+  let padding = plate.saturating_div(8);
+  let named = plate.saturating_div(9).min(22);
+  let spacing = plate.saturating_div(20).min(8);
+  let line = named.saturating_mul(4).saturating_div(3);
+  let icon = plate
+    .saturating_sub(padding.saturating_mul(2))
+    .saturating_sub(spacing)
+    .saturating_sub(line);
 
-pub const DOTS: i32 = 28;
-
-fn dots_line() -> Result<i32, Never> {
-  Ok(MOST_WORD.saturating_mul(4).saturating_div(3))
+  Ok(Square {
+    span,
+    icon,
+    named,
+    padding,
+    margin,
+    rounding: plate.saturating_div(8),
+    spacing,
+  })
 }
 
-impl Square {
-  fn of(icon: i32) -> Result<Square, Never> {
-    Ok(Square {
-      icon,
-      named: icon
-        .saturating_mul(15)
-        .saturating_div(96)
-        .clamp(LEAST_WORD, MOST_WORD),
-      padding: icon.saturating_div(7).max(2),
-      margin: icon.saturating_div(14).max(1),
-      rounding: icon.saturating_div(5).max(4),
-    })
-  }
-
-  pub fn height(self) -> Result<i32, Never> {
-    Ok(
-      self
-        .margin
-        .saturating_mul(2)
-        .saturating_add(BORDER.saturating_mul(2))
-        .saturating_add(self.padding.saturating_mul(2))
-        .saturating_add(self.icon)
-        .saturating_add(SPACING)
-        .saturating_add(self.named.saturating_mul(4).saturating_div(3)),
-    )
-  }
+fn sides(width: i32) -> Result<i32, Never> {
+  Ok(width.max(0).saturating_div(8).min(SIDES))
 }
 
-pub const BETWEEN: i32 = 12;
+fn inset(height: i32) -> Result<i32, Never> {
+  Ok(height.max(0).saturating_div(8).min(INSET))
+}
+
+pub fn grid(room: (i32, i32)) -> Result<(i32, i32), Never> {
+  let Ok(side) = sides(room.0);
+  let Ok(inset) = inset(room.1);
+  let dots = room.1.max(0).saturating_div(4).min(DOTS);
+
+  Ok((
+    room.0.max(0).saturating_sub(side.saturating_mul(2)),
+    room
+      .1
+      .max(0)
+      .saturating_sub(inset.saturating_mul(2))
+      .saturating_sub(dots),
+  ))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plate {
@@ -397,40 +232,41 @@ pub struct Layout {
 }
 
 pub fn layout(room: (i32, i32), shape: Shape, spot: Spot) -> Result<Layout, Never> {
-  let drawn = square(room, shape)?;
-  let cell = cell(room, shape)?;
-  let Ok(column) = i32_of(spot.column.saturating_add(1));
-  let column_2 = column.saturating_sub(1);
-  let Ok(row) = i32_of(spot.row.saturating_add(1));
-  let row_2 = row.saturating_sub(1);
-  let tall = drawn.height()?;
-
-  let left = SIDES.saturating_add(cell.0.saturating_mul(column_2));
-  let top = INSET
-    .saturating_add(cell.1.saturating_mul(row_2))
-    .saturating_add(cell.1.saturating_sub(tall).saturating_div(2));
+  let Ok(drawn) = square(room, shape);
+  let Ok((across, down)) = cell(room, shape);
+  let Ok(column) = console_core_number_conversion::fitted::<_, i32>(spot.column);
+  let Ok(row) = console_core_number_conversion::fitted::<_, i32>(spot.row);
+  let Ok(side) = sides(room.0);
+  let Ok(inset) = inset(room.1);
 
   let at = Point {
-    x: left.saturating_add(drawn.margin),
-    y: top.saturating_add(drawn.margin),
+    x: side
+      .saturating_add(across.saturating_mul(column))
+      .saturating_add(across.saturating_sub(drawn.span).saturating_div(2))
+      .saturating_add(drawn.margin),
+    y: inset
+      .saturating_add(down.saturating_mul(row))
+      .saturating_add(down.saturating_sub(drawn.span).saturating_div(2))
+      .saturating_add(drawn.margin),
   };
-  let wide = up(cell.0.saturating_sub(drawn.margin.saturating_mul(2)))?;
-  let deep = up(tall.saturating_sub(drawn.margin.saturating_mul(2)))?;
-  let inside = drawn
-    .margin
-    .saturating_add(BORDER)
-    .saturating_add(drawn.padding);
-  let icon = up(drawn.icon)?;
-  let line = up(drawn.named.saturating_mul(4).saturating_div(3))?;
-  let icon_left = left.saturating_add(cell.0.saturating_sub(drawn.icon).saturating_div(2));
-  let icon_top = top.saturating_add(inside);
+  let Ok(plate) = up(drawn.span.saturating_sub(drawn.margin.saturating_mul(2)));
+  let Ok(icon) = up(drawn.icon);
+  let Ok(line) = up(drawn.named.saturating_mul(4).saturating_div(3));
+  let icon_left = at.x.saturating_add(
+    drawn
+      .span
+      .saturating_sub(drawn.margin.saturating_mul(2))
+      .saturating_sub(drawn.icon)
+      .saturating_div(2),
+  );
+  let icon_top = at.y.saturating_add(drawn.padding);
 
   Ok(Layout {
     plate: Plate {
       at,
       size: console_core_geometry::Size {
-        width: wide,
-        height: deep,
+        width: plate,
+        height: plate,
       },
     },
     icon: Plate {
@@ -445,7 +281,9 @@ pub fn layout(room: (i32, i32), shape: Shape, spot: Spot) -> Result<Layout, Neve
     },
     named: Point {
       x: at.x,
-      y: icon_top.saturating_add(drawn.icon).saturating_add(SPACING),
+      y: icon_top
+        .saturating_add(drawn.icon)
+        .saturating_add(drawn.spacing),
     },
     line,
   })
@@ -471,10 +309,12 @@ pub fn cell(room: (i32, i32), shape: Shape) -> Result<(i32, i32), Never> {
 
 pub fn over(room: (i32, i32), at: Point<i32>) -> Result<crate::On, Never> {
   let pane = grid(room)?;
-  let right = SIDES.saturating_add(pane.0);
-  let bottom = INSET.saturating_add(pane.1);
+  let Ok(side) = sides(room.0);
+  let Ok(inset) = inset(room.1);
+  let right = side.saturating_add(pane.0);
+  let bottom = inset.saturating_add(pane.1);
 
-  let inside = at.x >= SIDES && at.x < right && at.y >= INSET && at.y < bottom;
+  let inside = at.x >= side && at.x < right && at.y >= inset && at.y < bottom;
 
   Ok(match ::core::primitive::bool::then_some(inside, ()) {
     ::core::option::Option::Some(()) => crate::On::TheGrid,
@@ -485,20 +325,17 @@ pub fn over(room: (i32, i32), at: Point<i32>) -> Result<crate::On, Never> {
 pub fn dotted(room: (i32, i32)) -> Result<Point<i32>, Never> {
   let pane = grid(room)?;
 
+  let Ok(inset) = inset(room.1);
+
   Ok(Point {
     x: room.0.saturating_div(2),
-    y: INSET.saturating_add(pane.1).saturating_add(INSET),
+    y: pane.1.saturating_add(inset.saturating_mul(2)),
   })
 }
 
 fn up(many: i32) -> Result<u32, Never> {
   console_core_number_conversion::fitted(many.max(0))
 }
-
-const LEAST: i32 = 24;
-
-const LEAST_WORD: i32 = 10;
-const MOST_WORD: i32 = 22;
 
 fn i32_of(many: u32) -> Result<i32, Never> {
   console_core_number_conversion::fitted(many.max(1))
@@ -528,29 +365,13 @@ mod tests {
   }
 
   #[test]
-  fn a_square_is_a_share_of_the_room_and_not_a_number_of_pixels() {
-    let Ok(pane) = grid(ROOM);
+  fn increasing_the_available_room_makes_the_tiles_bigger() {
     let Ok(here) = square(ROOM, Shape::USUAL);
-    let Ok(denser) = square(
-      (ROOM.0.saturating_add(pane.0), ROOM.1.saturating_add(pane.1)),
-      Shape::USUAL,
-    );
+    let Ok(larger) = square((2048, 1200), Shape::USUAL);
+    let Ok(squeezed_by_the_bar) = square((1024, 540), Shape::USUAL);
 
-    assert!(
-      denser.icon.abs_diff(here.icon.saturating_mul(2)) <= 1,
-      "{denser:?} is not twice {here:?}"
-    );
-    assert!(
-      denser.padding.abs_diff(here.padding.saturating_mul(2)) <= 1,
-      "{denser:?} against {here:?}"
-    );
-  }
-
-  #[test]
-  fn the_usual_square_is_smaller_than_the_ninety_six_it_used_to_be() {
-    let Ok(usual) = square(ROOM, Shape::USUAL);
-
-    assert!(usual.icon < 96);
+    assert!(squeezed_by_the_bar.icon < here.icon);
+    assert!(here.icon < larger.icon);
   }
 
   #[test]
@@ -566,105 +387,29 @@ mod tests {
   }
 
   #[test]
-  fn every_rung_of_the_ladder_is_bigger_than_the_one_below_it() {
-    let mut sizes: Vec<i32> = Vec::new();
-
-    for size in EVERY {
-      let Ok(shape) = Shape::USUAL.sized(size);
-      let Ok(drawn) = square(ROOM, shape);
-
-      sizes.push(drawn.icon);
-    }
-
-    assert!(
-      sizes.is_sorted_by(|smaller, bigger| smaller < bigger),
-      "{sizes:?}"
-    );
-  }
-
-  #[test]
-  fn a_square_keeps_its_proportions_at_every_size() {
-    for size in EVERY {
-      for columns in Shape::COLUMNS {
-        let Ok(wide) = Shape::USUAL.with_columns(columns);
-        let Ok(shape) = wide.sized(size);
-        let Ok(drawn) = square(ROOM, shape);
-
-        assert!(drawn.icon >= LEAST, "{size:?} {columns}: {drawn:?}");
-        assert!(drawn.padding < drawn.icon, "{size:?} {columns}: {drawn:?}");
-        assert!(drawn.named >= LEAST_WORD, "{size:?} {columns}: {drawn:?}");
-        assert!(drawn.named <= MOST_WORD, "{size:?} {columns}: {drawn:?}");
-      }
-    }
-  }
-
-  #[test]
-  fn a_whole_square_fits_the_cell_it_is_drawn_in() {
-    let mut over = Vec::new();
-
-    for (room, standing) in ROOMS {
-      let Ok(pane) = grid(room);
+  fn tiles_fit_their_cells_even_on_a_small_display() {
+    for (room, standing) in ROOMS.into_iter().chain([
+      ((375, 210), console_screen::Shape::Wider),
+      ((210, 375), console_screen::Shape::Taller),
+      ((33, 22), console_screen::Shape::Wider),
+      ((0, 0), console_screen::Shape::Taller),
+    ]) {
       let Ok(across) = Shape::columns_for(standing);
       let Ok(down) = Shape::rows_for(standing);
 
-      for size in EVERY {
-        for columns in across.clone() {
-          for rows in down.clone() {
-            let Ok(wide) = Shape::USUAL.with_columns(columns);
-            let Ok(deep) = wide.with_rows(rows);
-            let Ok(shape) = deep.sized(size);
-            let Ok(overflow) = square_overflow(room, pane.1, shape);
-
-            over.extend(overflow.map(|(tall, cell)| {
-              format!("{standing:?} {size:?} {columns}x{rows}: {tall} tall in a cell of {cell}")
-            }));
-          }
-        }
-      }
-    }
-
-    assert!(
-      over.is_empty(),
-      "squares taller than their cell:\n  {}",
-      over.join("\n  ")
-    );
-  }
-
-  fn square_overflow(
-    room: (i32, i32),
-    pane_height: i32,
-    shape: Shape,
-  ) -> Result<Option<(i32, i32)>, Never> {
-    let Ok(drawn) = square(room, shape);
-    let Ok(rows) = i32_of(shape.rows);
-    let cell = pane_height.div_euclid(rows);
-    let Ok(tall) = drawn.height();
-
-    Ok((tall > cell).then_some((tall, cell)))
-  }
-
-  #[test]
-  fn every_square_is_drawn_inside_the_room_it_was_given() {
-    for (room, standing) in ROOMS {
-      let Ok(across) = Shape::columns_for(standing);
-      let Ok(down) = Shape::rows_for(standing);
-
-      for size in EVERY {
-        for columns in across.clone() {
-          for rows in down.clone() {
-            let Ok(wide) = Shape::USUAL.with_columns(columns);
-            let Ok(deep) = wide.with_rows(rows);
-            let Ok(shape) = deep.sized(size);
-
-            let Ok(()) = assert_squares_inside_room(room, shape);
-          }
+      for columns in across {
+        for rows in down.clone() {
+          let shape = Shape { columns, rows };
+          let Ok(()) = assert_squares_inside_room(room, shape);
         }
       }
     }
   }
 
   fn assert_squares_inside_room(room: (i32, i32), shape: Shape) -> Result<(), Never> {
-    let size = shape.size;
+    let Ok((across, down)) = cell(room, shape);
+    let Ok(side) = sides(room.0);
+    let Ok(inset) = inset(room.1);
 
     for row in 0..shape.rows {
       for column in 0..shape.columns {
@@ -674,19 +419,37 @@ mod tests {
           column,
         };
         let Ok(laid) = layout(room, shape, spot);
-        let Ok(width) = out(laid.plate.size.width);
-        let Ok(height) = out(laid.plate.size.height);
+        let Ok(wide) = out(laid.plate.size.width);
+        let Ok(tall) = out(laid.plate.size.height);
+        let Ok(column_2) = out(column);
+        let Ok(row_2) = out(row);
+        let left = side.saturating_add(across.saturating_mul(column_2));
+        let top = inset.saturating_add(down.saturating_mul(row_2));
+        let right = laid.plate.at.x.saturating_add(wide);
+        let bottom = laid.plate.at.y.saturating_add(tall);
 
-        assert!(laid.plate.at.x >= 0, "{size:?} {spot:?}: {laid:?}");
-        assert!(laid.plate.at.y >= 0, "{size:?} {spot:?}: {laid:?}");
+        assert_eq!(wide, tall);
         assert!(
-          laid.plate.at.x.saturating_add(width) <= room.0,
-          "{size:?} {spot:?}: {laid:?}"
+          laid.plate.at.x >= left && right <= left.saturating_add(across),
+          "{room:?} {spot:?}: {laid:?}"
         );
         assert!(
-          laid.plate.at.y.saturating_add(height) <= room.1,
-          "{size:?} {spot:?}: {laid:?}"
+          laid.plate.at.y >= top && bottom <= top.saturating_add(down),
+          "{room:?} {spot:?}: {laid:?}"
         );
+        assert!(
+          right <= room.0 && bottom <= room.1,
+          "{room:?} {spot:?}: {laid:?}"
+        );
+
+        let Ok(icon) = out(laid.icon.size.height);
+        let Ok(line) = out(laid.line);
+        assert!(
+          laid.icon.at.x >= laid.plate.at.x && laid.icon.at.x.saturating_add(icon) <= right
+        );
+        assert!(laid.icon.at.y >= laid.plate.at.y);
+        assert!(laid.named.y >= laid.icon.at.y.saturating_add(icon));
+        assert!(laid.named.y.saturating_add(line) <= bottom);
       }
     }
 
@@ -734,36 +497,6 @@ mod tests {
       here.plate.at.y.saturating_add(tall) < under.plate.at.y,
       "{here:?} {under:?}"
     );
-  }
-
-  #[test]
-  fn the_picture_and_the_name_are_inside_the_plate_they_are_drawn_on() {
-    for size in EVERY {
-      let Ok(shape) = Shape::USUAL.sized(size);
-      let Ok(laid) = layout(
-        ROOM,
-        shape,
-        Spot {
-          pane: 0,
-          row: 1,
-          column: 2,
-        },
-      );
-      let Ok(tall) = out(laid.plate.size.height);
-      let Ok(icon) = out(laid.icon.size.height);
-      let Ok(line) = out(laid.line);
-
-      assert!(laid.icon.at.y >= laid.plate.at.y, "{size:?}: {laid:?}");
-      assert!(laid.icon.at.x >= laid.plate.at.x, "{size:?}: {laid:?}");
-      assert!(
-        laid.named.y >= laid.icon.at.y.saturating_add(icon),
-        "{size:?}: {laid:?}"
-      );
-      assert!(
-        laid.named.y.saturating_add(line) <= laid.plate.at.y.saturating_add(tall),
-        "{size:?}: {laid:?}"
-      );
-    }
   }
 
   #[test]
@@ -833,18 +566,9 @@ mod tests {
   }
 
   #[test]
-  fn no_room_at_all_still_draws_something() {
-    let Ok(drawn) = square((0, 0), Shape::USUAL);
-
-    assert_eq!(drawn.icon, LEAST);
-    assert!(drawn.margin > 0);
-  }
-
-  #[test]
   fn a_shape_survives_being_written_down_and_read_back() {
     let Ok(wide) = Shape::USUAL.with_columns(7);
-    let Ok(deep) = wide.with_rows(4);
-    let Ok(shape) = deep.sized(Size::Bigger);
+    let Ok(shape) = wide.with_rows(4);
     let Ok(written) = shape.serialize();
 
     assert_eq!(
@@ -855,7 +579,7 @@ mod tests {
 
   #[test]
   fn what_the_file_does_not_say_is_the_usual_answer() {
-    let Ok(seven) = Shape::read("columns 7", console_screen::Shape::Wider);
+    let Ok(seven) = Shape::read("columns 7\nsize huge", console_screen::Shape::Wider);
 
     assert_eq!(
       Shape::read("", console_screen::Shape::Wider),
@@ -872,11 +596,6 @@ mod tests {
       Shape::read("wallpaper yes", console_screen::Shape::Wider),
       Ok(Shape::USUAL),
       "not ours"
-    );
-    assert_eq!(
-      Shape::read("size enormous", console_screen::Shape::Wider),
-      Ok(Shape::USUAL),
-      "not a rung"
     );
   }
 
@@ -904,15 +623,6 @@ mod tests {
       Shape::read("columns 200", console_screen::Shape::Wider).map(|shape| shape.columns),
       Ok(*wide.end())
     );
-  }
-
-  #[test]
-  fn every_rung_reads_back_as_the_word_that_wrote_it() {
-    for size in EVERY {
-      let Ok(word) = size.word();
-
-      assert_eq!(Size::read(word), Ok(Some(size)));
-    }
   }
 
   #[test]

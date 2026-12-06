@@ -15,9 +15,6 @@ use console_core_audio_decoding_free_lossless_audio_codec_and_vorbis_headers::fl
   read_application_block, read_comment_block, read_cuesheet_block, read_picture_block,
   read_seek_table_block,
 };
-use console_core_audio_decoding_interfaces::codecs::{
-  CODEC_TYPE_FLAC, CodecParameters, PacketIntegrity, VerificationCheck,
-};
 use console_core_audio_decoding_interfaces::errors::{
   Error, Result, SeekErrorKind, decode_error, seek_error, unsupported_error,
 };
@@ -30,7 +27,7 @@ use console_core_audio_decoding_interfaces::probe::{Descriptor, Instantiate, Que
 use console_core_audio_decoding_interfaces::support_format;
 use console_core_audio_decoding_interfaces::units::TimeBase;
 use console_core_byte_streams::{
-  BufReader, FiniteStream, MediaSource, MediaSourceStream, ReadBytes, ScopedStream, Seeking,
+  FiniteStream, MediaSource, MediaSourceStream, ReadBytes, ScopedStream, Seeking,
 };
 use console_core_iteration::Step;
 use console_core_never::Never;
@@ -457,37 +454,7 @@ fn read_stream_info_block<B: ReadBytes + FiniteStream>(
 
   let extra_data = reader.read_boxed_slice_exact(len)?;
 
-  let Ok(mut extra) = BufReader::new(&extra_data);
-  let info = StreamInfo::read(&mut extra)?;
-
-  let time_base = TimeBase::new(1, info.sample_rate)?;
-
-  let Ok(mut codec_params) = CodecParameters::new();
-
-  let Ok(_configured_for_codec) = codec_params.for_codec(CODEC_TYPE_FLAC);
-  let Ok(_configured_with_packet_data_integrity) =
-    codec_params.with_packet_data_integrity(PacketIntegrity::Guaranteed);
-  let Ok(_configured_with_extra_data) = codec_params.with_extra_data(extra_data);
-  let Ok(_configured_with_sample_rate) = codec_params.with_sample_rate(info.sample_rate);
-  let Ok(_configured_with_time_base) = codec_params.with_time_base(time_base);
-  let Ok(_configured_with_bits_per_sample) =
-    codec_params.with_bits_per_sample(info.bits_per_sample);
-  let Ok(_configured_with_channels) = codec_params.with_channels(info.channels);
-
-  match info.md5 {
-    Some(md5) => {
-      let Ok(_configured_with_verification_code) =
-        codec_params.with_verification_code(VerificationCheck::Md5(md5));
-    }
-    None => (),
-  }
-
-  match info.n_samples {
-    Some(n_frames) => {
-      let Ok(_configured_with_n_frames) = codec_params.with_n_frames(n_frames);
-    }
-    None => (),
-  }
+  let (info, codec_params) = StreamInfo::read_with_codec_parameters(extra_data)?;
 
   let Ok(new_parser) = PacketParser::new(info);
 

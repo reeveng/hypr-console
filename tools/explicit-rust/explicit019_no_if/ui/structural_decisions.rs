@@ -1,7 +1,9 @@
 // run-rustfix
+// rustfix-only-machine-applicable
 // edition:2024
 
 #![allow(dead_code, non_camel_case_types, unused_braces)]
+#![warn(explicit019_no_if)]
 
 use std::cell::Cell;
 

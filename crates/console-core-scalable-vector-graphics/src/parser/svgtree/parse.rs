@@ -24,9 +24,9 @@ impl<'input> Document<'input> {
   }
 
   pub(crate) fn append(&mut self, parent_id: NodeId, kind: NodeKind) -> Result<NodeId, Error> {
-    match ::core::primitive::bool::then_some(self.nodes.len() > 1_000_000, ()) {
-      ::core::option::Option::Some(()) => return Err(Error::NodesLimitReached),
-      ::core::option::Option::None => {}
+    match self.nodes.len().cmp(&1_000_000) {
+      ::core::cmp::Ordering::Greater => return Err(Error::NodesLimitReached),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
     }
 
     let Ok(count) = console_core_number_conversion::fixed_index(self.nodes.len());
@@ -260,9 +260,9 @@ fn parse_xml_nodes<'a, 'input: 'a>(
     };
     let Ok(expansion) = parse_tag_name(node);
 
-    match (frame.depth > MAX_XML_DEPTH).then_some(()) {
-      Some(()) => return Err(Error::NodesLimitReached),
-      None => {}
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(frame.depth), &::core::convert::identity(MAX_XML_DEPTH)) {
+      ::core::cmp::Ordering::Greater => return Err(Error::NodesLimitReached),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
     }
 
     let tag_name = match expansion {

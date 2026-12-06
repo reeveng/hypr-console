@@ -6,12 +6,51 @@ use core::ptr;
 use core::sync::atomic::{Ordering, compiler_fence};
 
 use console_core_never::Never;
+use console_core_state_machine::portable::Effect;
 
 use super::regs::*;
 
 pub(super) const RING_LENGTH: u32 = 64;
 const LAST_LINK: u32 = RING_LENGTH.saturating_sub(1);
 const TRB_BYTES: u64 = 16;
+
+pub(super) trait ControllerMemory {
+  fn read_word(&mut self, address: u64) -> Result<u32, Never>;
+
+  fn write_word(&mut self, address: u64, value: u32) -> Result<(), Never>;
+
+  fn copy_buffer(&mut self, address: u64, destination: &mut [u8]) -> Result<(), Never>;
+
+  fn cycles(&self) -> Result<u64, Never>;
+}
+
+pub(super) struct LocalControllerMemory;
+
+impl LocalControllerMemory {
+  pub(super) fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl ControllerMemory for LocalControllerMemory {
+  fn read_word(&mut self, address: u64) -> Result<u32, Never> {
+    read_word_locally(address)
+  }
+
+  fn write_word(&mut self, address: u64, value: u32) -> Result<(), Never> {
+    write_word_locally(address, value)
+  }
+
+  fn copy_buffer(&mut self, address: u64, destination: &mut [u8]) -> Result<(), Never> {
+    super::copy_buffer_locally(address, destination)
+  }
+
+  fn cycles(&self) -> Result<u64, Never> {
+    super::timestamp_locally()
+  }
+}
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -50,6 +89,14 @@ impl Ring {
       .at(u64::from(self.index).saturating_mul(TRB_BYTES))
   }
 
+  #[must_use]
+  pub(super) fn append<const COUNT: usize, Dependency: ControllerMemory>(
+    &mut self,
+    transfer: [Trb; COUNT],
+  ) -> impl Effect<[u64; COUNT], Never, Dependency> {
+    move |memory: &mut Dependency| self.append_with(transfer, memory)
+  }
+
   #[cfg_attr(
     dylint_lib = "explicit069_lock_discipline",
     expect(
@@ -57,21 +104,25 @@ impl Ring {
       reason = "the cycle bit hands this transfer to the controller after its DMA words are visible"
     )
   )]
-  pub(super) fn append<const N: usize>(&mut self, transfer: [Trb; N]) -> Result<[u64; N], Never> {
-    let mut addresses = [0; N];
+  fn append_with<const COUNT: usize>(
+    &mut self,
+    transfer: [Trb; COUNT],
+    memory: &mut impl ControllerMemory,
+  ) -> Result<[u64; COUNT], Never> {
+    let mut addresses = [0; COUNT];
     let mut first = None;
 
     for (trb, address) in transfer.into_iter().zip(&mut addresses) {
       let Ok(slot) = self.position();
       let register = slot.cpu;
       let control = trb.control | self.cycle;
-      let Ok(()) = Quadword(register).write(trb.parameter);
-      let Ok(()) = write32(register.saturating_add(8), trb.status);
+      let Ok(()) = Quadword(register).write(trb.parameter).run(memory);
+      let Ok(()) = write32(register.saturating_add(8), trb.status).run(memory);
 
       match first {
         None => first = Some((register, control)),
         Some(_) => {
-          let Ok(()) = write32(register.saturating_add(12), control);
+          let Ok(()) = write32(register.saturating_add(12), control).run(memory);
         }
       }
 
@@ -80,7 +131,7 @@ impl Ring {
 
       match ::core::primitive::bool::then_some(self.index == LAST_LINK, ()) {
         ::core::option::Option::Some(()) => {
-          let Ok(()) = self.link();
+          let Ok(()) = self.link(memory);
         }
         ::core::option::Option::None => {}
       }
@@ -89,7 +140,7 @@ impl Ring {
     match first {
       Some((address, control)) => {
         compiler_fence(Ordering::Release);
-        let Ok(()) = write32(address.saturating_add(12), control);
+        let Ok(()) = write32(address.saturating_add(12), control).run(memory);
       }
       None => {}
     }
@@ -97,18 +148,25 @@ impl Ring {
     Ok(addresses)
   }
 
-  fn link(&mut self) -> Result<(), Never> {
+  fn link(&mut self, memory: &mut impl ControllerMemory) -> Result<(), Never> {
     let Ok(slot) = self.position();
     let register = slot.cpu;
-    let Ok(()) = Quadword(register).write(self.mapping.bus);
-    let Ok(()) = write32(register.saturating_add(8), 0);
+    let Ok(()) = Quadword(register).write(self.mapping.bus).run(memory);
+    let Ok(()) = write32(register.saturating_add(8), 0).run(memory);
     let Ok(link_type) = trb_type_field(TRB_LINK);
     let control = link_type | TRB_TOGGLE_CYCLE | self.cycle;
-    let Ok(()) = write32(register.saturating_add(12), control);
+    let Ok(()) = write32(register.saturating_add(12), control).run(memory);
     self.index = 0;
     self.cycle ^= TRB_CYCLE;
 
     Ok(())
+  }
+
+  #[must_use]
+  pub(super) fn pop<Dependency: ControllerMemory>(
+    &mut self,
+  ) -> impl Effect<Option<Trb>, Never, Dependency> {
+    move |memory: &mut Dependency| self.pop_with(memory)
   }
 
   #[cfg_attr(
@@ -118,10 +176,10 @@ impl Ring {
       reason = "the controller changes the cycle bit after writing the DMA words, which the CPU reads after the fence"
     )
   )]
-  pub(super) fn pop(&mut self) -> Result<Option<Trb>, Never> {
+  fn pop_with(&mut self, memory: &mut impl ControllerMemory) -> Result<Option<Trb>, Never> {
     let Ok(slot) = self.position();
     let register = slot.cpu;
-    let Ok(control) = read32(register.saturating_add(12));
+    let Ok(control) = read32(register.saturating_add(12)).run(memory);
 
     match ::core::primitive::bool::then_some(control & TRB_CYCLE == self.cycle, ()) {
       ::core::option::Option::Some(()) => {}
@@ -129,8 +187,8 @@ impl Ring {
     }
 
     compiler_fence(Ordering::Acquire);
-    let Ok(parameter) = read64(register);
-    let Ok(status) = read32(register.saturating_add(8));
+    let Ok(parameter) = read64(register, memory);
+    let Ok(status) = read32(register.saturating_add(8)).run(memory);
     let event = Trb {
       parameter,
       status,
@@ -179,7 +237,7 @@ impl Mapping {
     reason = "this is the xHCI DWORD store for checked register and DMA offsets"
   )
 )]
-pub(super) fn write32(address: u64, value: u32) -> Result<(), Never> {
+fn write_word_locally(address: u64, value: u32) -> Result<(), Never> {
   let at = usize::from_le_bytes(address.to_le_bytes());
 
   // SAFETY: callers supply an aligned DWORD in the controller BAR or an owned
@@ -203,28 +261,75 @@ pub(super) fn write32(address: u64, value: u32) -> Result<(), Never> {
     reason = "this is the xHCI DWORD load for checked register and DMA offsets"
   )
 )]
-pub(super) fn read32(address: u64) -> Result<u32, Never> {
+fn read_word_locally(address: u64) -> Result<u32, Never> {
   let at = usize::from_le_bytes(address.to_le_bytes());
   // SAFETY: callers supply an aligned DWORD in the controller BAR or a DMA page.
   Ok(unsafe { ptr::with_exposed_provenance::<u32>(at).read_volatile() })
 }
 
+#[must_use]
+pub(super) fn write32<Dependency: ControllerMemory>(
+  address: u64,
+  value: u32,
+) -> impl Effect<(), Never, Dependency> {
+  move |memory: &mut Dependency| memory.write_word(address, value)
+}
+
+#[must_use]
+pub(super) fn read32<Dependency: ControllerMemory>(
+  address: u64,
+) -> impl Effect<u32, Never, Dependency> {
+  move |memory: &mut Dependency| memory.read_word(address)
+}
+
+#[must_use]
+pub(super) fn copy_buffer<Dependency: ControllerMemory>(
+  address: u64,
+  destination: &mut [u8],
+) -> impl Effect<(), Never, Dependency> {
+  move |memory: &mut Dependency| memory.copy_buffer(address, destination)
+}
+
+#[must_use]
+pub(super) fn cycle_count<Dependency: ControllerMemory>() -> impl Effect<u64, Never, Dependency> {
+  |memory: &mut Dependency| memory.cycles()
+}
+
 pub(super) struct Quadword(pub(super) u64);
 
 impl Quadword {
-  pub(super) fn write(self, value: u64) -> Result<(), Never> {
-    let [a, b, c, d, e, f, g, h] = value.to_le_bytes();
-    let Ok(()) = write32(self.0, u32::from_le_bytes([a, b, c, d]));
+  #[must_use]
+  pub(super) fn write<Dependency: ControllerMemory>(
+    self,
+    value: u64,
+  ) -> impl Effect<(), Never, Dependency> {
+    move |memory: &mut Dependency| {
+      let [
+        lowest,
+        second,
+        third,
+        fourth,
+        fifth,
+        sixth,
+        seventh,
+        highest,
+      ] = value.to_le_bytes();
+      let lower = u32::from_le_bytes([lowest, second, third, fourth]);
+      let upper = u32::from_le_bytes([fifth, sixth, seventh, highest]);
+      let Ok(()) = memory.write_word(self.0, lower);
 
-    write32(self.0.saturating_add(4), u32::from_le_bytes([e, f, g, h]))
+      memory.write_word(self.0.saturating_add(4), upper)
+    }
   }
 }
 
-pub(super) fn read64(address: u64) -> Result<u64, Never> {
-  let Ok(first) = read32(address);
-  let Ok(second) = read32(address.saturating_add(4));
-  let [a, b, c, d] = first.to_le_bytes();
-  let [e, f, g, h] = second.to_le_bytes();
+fn read64(address: u64, memory: &mut impl ControllerMemory) -> Result<u64, Never> {
+  let Ok(lower) = memory.read_word(address);
+  let Ok(upper) = memory.read_word(address.saturating_add(4));
+  let [lowest, second, third, fourth] = lower.to_le_bytes();
+  let [fifth, sixth, seventh, highest] = upper.to_le_bytes();
 
-  Ok(u64::from_le_bytes([a, b, c, d, e, f, g, h]))
+  Ok(u64::from_le_bytes([
+    lowest, second, third, fourth, fifth, sixth, seventh, highest,
+  ]))
 }

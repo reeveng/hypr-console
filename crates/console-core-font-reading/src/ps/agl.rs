@@ -7,7 +7,7 @@ use console_core_never::Never;
 use console_core_number_conversion::{index, indices_to};
 use core::ops::Range;
 
-include!("../../data/generated/generated_agl.rs");
+include!("../../../../generated/console-core-font-reading/generated_agl.rs");
 
 #[must_use]
 #[cfg_attr(
@@ -140,8 +140,8 @@ pub fn char_to_nth_name(ch: impl Into<u32>, n: u64, dst: &mut [u8]) -> Option<&'
     };
     let Ok(value) = child.value();
 
-    match ::core::primitive::bool::then_some(value.map(u32::from) == Some(character), ()) {
-      ::core::option::Option::Some(()) => match ::core::cmp::Ord::cmp(
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(value.map(u32::from)), &::core::convert::identity(Some(character))) {
+      ::core::cmp::Ordering::Equal => match ::core::cmp::Ord::cmp(
         &::core::convert::identity(found),
         &::core::convert::identity(n),
       ) {
@@ -154,7 +154,7 @@ pub fn char_to_nth_name(ch: impl Into<u32>, n: u64, dst: &mut [u8]) -> Option<&'
           found = found.wrapping_add(1)
         }
       },
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
     }
 
     depth = depth.wrapping_add(1);
@@ -443,11 +443,11 @@ impl Iterator for CharIter<'_> {
       Self::Uni(src, cur, count) => {
         let i = *cur;
 
-        match ::core::primitive::bool::then_some(i >= *count, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::Ord::cmp(&::core::convert::identity(i), &::core::convert::identity(*count)) {
+          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
             return None;
           }
-          ::core::option::Option::None => {}
+          ::core::cmp::Ordering::Less => {}
         }
 
         match (1, &mut *cur) {
@@ -519,11 +519,11 @@ impl<'a> Node<'a> {
     } {
       chars_end = ::core::primitive::u64::wrapping_add(chars_end, 1);
 
-      match ::core::primitive::bool::then_some(ch & 0x80 == 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match ch & 0x80 {
+        0 => {
           break;
         }
-        ::core::option::Option::None => {}
+        _ => {}
       }
     }
 
@@ -537,8 +537,8 @@ impl<'a> Node<'a> {
       None => return Ok(None),
     };
     let num_children = control & 0x7F;
-    let value = match ::core::primitive::bool::then_some(control & 0x80 != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    let value = match ::core::cmp::Ord::cmp(&::core::convert::identity(control & 0x80), &::core::convert::identity(0)) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         let ch_start = ::core::primitive::u64::wrapping_add(offset_2, 1);
         offset_2 = ::core::primitive::u64::wrapping_add(offset_2, 3);
         char::from_u32(::core::primitive::u32::wrapping_add(
@@ -573,7 +573,7 @@ impl<'a> Node<'a> {
           },
         ))
       }
-      ::core::option::Option::None => {
+      ::core::cmp::Ordering::Equal => {
         offset_2 = ::core::primitive::u64::wrapping_add(offset_2, 1);
         None
       }

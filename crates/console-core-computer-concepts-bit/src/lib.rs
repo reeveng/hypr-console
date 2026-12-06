@@ -21,9 +21,9 @@ pub enum Bit {
 impl From<bool> for Bit {
   #[inline]
   fn from(set: bool) -> Self {
-    match bool::then_some(set, ()) {
-      Some(()) => Self::One,
-      None => Self::Zero,
+    match set {
+      true => Self::One,
+      false => Self::Zero,
     }
   }
 }

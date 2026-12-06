@@ -36,9 +36,15 @@
 //! rather than that there was no file to read.
 
 use std::collections::BTreeMap;
+use std::io;
 use std::path::{Path, PathBuf};
 
+pub use console_core_atomic_writes::Effect;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{LocalFiles, Reader, Writer};
+use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_never::Never;
+use console_core_places::{Base, LocalPlaces};
 
 use crate::{Oklch, Rgba};
 
@@ -48,6 +54,40 @@ pub use theme::{ColorRole, Overrides, Theme, ThemeSettings};
 pub const SPENT: &str = "usr/local/lib/console/palette.sh";
 
 pub const BIN: &str = "usr/local/bin";
+
+pub trait PaletteSources {
+  type Files: FileSystem + Reader + Writer;
+
+  fn files(&mut self) -> &mut Self::Files;
+
+  fn configuration(&mut self) -> Result<Option<PathBuf>, Never>;
+
+  fn executable(&mut self) -> io::Result<PathBuf>;
+}
+
+pub struct LocalPalette(LocalFiles);
+
+impl LocalPalette {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self(LocalFiles))
+  }
+}
+
+impl PaletteSources for LocalPalette {
+  type Files = LocalFiles;
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.0
+  }
+
+  fn configuration(&mut self) -> Result<Option<PathBuf>, Never> {
+    LocalPlaces::run(Base::Configuration.ours())
+  }
+
+  fn executable(&mut self) -> io::Result<PathBuf> {
+    LocalInternalPrograms.current_executable()
+  }
+}
 
 pub fn beside(program: &Path) -> Result<PathBuf, Never> {
   let mut root = program.parent();
@@ -132,21 +172,32 @@ impl From<PaletteError> for WearingError {
   }
 }
 
-pub fn spent() -> Result<BTreeMap<String, String>, WearingError> {
-  let Ok(theme) = ThemeSettings::current();
+#[must_use]
+pub fn spent<Dependency: PaletteSources>()
+-> impl Effect<BTreeMap<String, String>, WearingError, Dependency> {
+  |sources: &mut Dependency| {
+    let Ok(theme) = ThemeSettings::current().run(sources);
 
-  spent_with(&theme)
+    spent_with(&theme).run(sources)
+  }
 }
 
-pub fn spent_with(theme: &ThemeSettings) -> Result<BTreeMap<String, String>, WearingError> {
-  let me = std::env::current_exe().map_err(WearingError::Lost)?;
-  let Ok(at) = beside(&me);
-  let held = std::fs::read_to_string(&at).map_err(|why| WearingError::Unread {
-    at: at.clone(),
-    why,
-  })?;
+#[must_use]
+pub fn spent_with<Dependency: PaletteSources>(
+  theme: &ThemeSettings,
+) -> impl Effect<BTreeMap<String, String>, WearingError, Dependency> {
+  move |sources: &mut Dependency| {
+    let me = sources.executable().map_err(WearingError::Lost)?;
+    let Ok(at) = beside(&me);
+    let held = filesystem::read_text(&at)
+      .run(sources.files())
+      .map_err(|why| WearingError::Unread {
+        at: at.clone(),
+        why,
+      })?;
 
-  spend(&held, theme)
+    spend(&held, theme)
+  }
 }
 
 fn spend(base: &str, theme: &ThemeSettings) -> Result<BTreeMap<String, String>, WearingError> {
@@ -196,17 +247,22 @@ impl Wearing {
     })
   }
 
-  pub fn worn() -> Result<Wearing, WearingError> {
-    let Ok(theme) = ThemeSettings::current();
-
-    Self::for_theme(&theme)
+  #[must_use]
+  pub fn worn<Dependency: PaletteSources>() -> impl Effect<Wearing, WearingError, Dependency> {
+    |sources: &mut Dependency| {
+      let held = spent().run(sources)?;
+      Self::out_of(&held).map_err(WearingError::Palette)
+    }
   }
 
-  pub fn for_theme(theme: &ThemeSettings) -> Result<Wearing, WearingError> {
-    let spent = spent_with(theme)?;
-    let wearing = Wearing::out_of(&spent)?;
-
-    Ok(wearing)
+  #[must_use]
+  pub fn for_theme<Dependency: PaletteSources>(
+    theme: &ThemeSettings,
+  ) -> impl Effect<Wearing, WearingError, Dependency> {
+    move |sources: &mut Dependency| {
+      let held = spent_with(theme).run(sources)?;
+      Self::out_of(&held).map_err(WearingError::Palette)
+    }
   }
 
   pub fn from_base(base: &str, theme: &ThemeSettings) -> Result<Wearing, WearingError> {

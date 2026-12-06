@@ -28,9 +28,9 @@ enum SymbolPath {
 
 impl From<bool> for SymbolPath {
   fn from(stable_mps: bool) -> Self {
-    match bool::then_some(stable_mps, ()) {
-      Some(()) => Self::KeepMostProbable,
-      None => Self::UpdateContext,
+    match stable_mps {
+      true => Self::KeepMostProbable,
+      false => Self::UpdateContext,
     }
   }
 }
@@ -42,9 +42,9 @@ enum Interval {
 
 impl From<bool> for Interval {
   fn from(normalized: bool) -> Self {
-    match bool::then_some(normalized, ()) {
-      Some(()) => Self::Normalized,
-      None => Self::NeedsShift,
+    match normalized {
+      true => Self::Normalized,
+      false => Self::NeedsShift,
     }
   }
 }

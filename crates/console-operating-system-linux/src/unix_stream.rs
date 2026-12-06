@@ -6,38 +6,144 @@
 
 use std::io::{self, BufReader, Read, Write};
 use std::os::fd::BorrowedFd;
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use console_core_bounded_reads::{Line, LinePart, ReadError};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
+pub use console_core_time::MonotonicClock;
+use console_core_time::monotonic_time;
+pub use console_waiting::clock::SystemMonotonicClock;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 use rustix::net::{
   AddressFamily, SendFlags, SocketAddrUnix, SocketFlags, SocketType, send, socket_with,
 };
 
-pub fn connect(at: &Path) -> io::Result<UnixStream> {
-  let stream = connect_nonblocking(at)?;
-  stream.set_nonblocking(false)?;
+use crate::Effect;
 
-  Ok(stream)
+pub enum Address<'a> {
+  Path(&'a Path),
+  Abstract(&'a [u8]),
+}
+
+pub enum Mode {
+  Blocking,
+  Nonblocking,
+}
+
+pub trait Connector {
+  fn connect(&mut self, address: Address<'_>, mode: Mode) -> io::Result<UnixStream>;
+}
+
+pub trait Listeners {
+  fn bind(&mut self, at: &Path) -> io::Result<UnixListener>;
+
+  fn bind_address(&mut self, at: &SocketAddr) -> io::Result<UnixListener>;
+
+  fn listener_mode(&mut self, listener: &UnixListener, mode: Mode) -> io::Result<()>;
+
+  fn accept(&mut self, listener: &UnixListener) -> io::Result<(UnixStream, SocketAddr)>;
+}
+
+pub struct LocalSocket;
+
+impl LocalSocket {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl Listeners for LocalSocket {
+  fn bind(&mut self, at: &Path) -> io::Result<UnixListener> {
+    UnixListener::bind(at)
+  }
+
+  fn bind_address(&mut self, at: &SocketAddr) -> io::Result<UnixListener> {
+    UnixListener::bind_addr(at)
+  }
+
+  fn listener_mode(&mut self, listener: &UnixListener, mode: Mode) -> io::Result<()> {
+    listener.set_nonblocking(matches!(mode, Mode::Nonblocking))
+  }
+
+  fn accept(&mut self, listener: &UnixListener) -> io::Result<(UnixStream, SocketAddr)> {
+    listener.accept()
+  }
+}
+
+#[must_use]
+pub fn bind<Dependency: Listeners>(
+  at: impl AsRef<Path>,
+) -> impl Effect<UnixListener, io::Error, Dependency> {
+  move |listeners: &mut Dependency| listeners.bind(at.as_ref())
+}
+
+#[must_use]
+pub fn bind_address<Dependency: Listeners>(
+  at: &SocketAddr,
+) -> impl Effect<UnixListener, io::Error, Dependency> {
+  move |listeners: &mut Dependency| listeners.bind_address(at)
+}
+
+#[must_use]
+pub fn listener_mode<Dependency: Listeners>(
+  listener: &UnixListener,
+  mode: Mode,
+) -> impl Effect<(), io::Error, Dependency> {
+  move |listeners: &mut Dependency| listeners.listener_mode(listener, mode)
+}
+
+#[must_use]
+pub fn accept<Dependency: Listeners>(
+  listener: &UnixListener,
+) -> impl Effect<(UnixStream, SocketAddr), io::Error, Dependency> {
+  move |listeners: &mut Dependency| listeners.accept(listener)
+}
+
+impl Connector for LocalSocket {
+  fn connect(&mut self, address: Address<'_>, mode: Mode) -> io::Result<UnixStream> {
+    let socket_address = match address {
+      Address::Path(path) => SocketAddrUnix::new(path),
+      Address::Abstract(name) => SocketAddrUnix::new_abstract_name(name),
+    }?;
+    let stream = connect_address(&socket_address)?;
+
+    match mode {
+      Mode::Blocking => stream.set_nonblocking(false)?,
+      Mode::Nonblocking => {}
+    }
+
+    Ok(stream)
+  }
+}
+
+#[must_use]
+pub fn connect<ConnectorService: Connector>(
+  at: &Path,
+) -> impl Effect<UnixStream, io::Error, ConnectorService> {
+  move |connector: &mut ConnectorService| connector.connect(Address::Path(at), Mode::Blocking)
 }
 
 #[doc = "Connect a local Unix socket without waiting for room in the listener backlog."]
-pub fn connect_nonblocking(at: &Path) -> io::Result<UnixStream> {
-  let address = SocketAddrUnix::new(at)?;
-  connect_address(&address)
+#[must_use]
+pub fn connect_nonblocking<ConnectorService: Connector>(
+  at: &Path,
+) -> impl Effect<UnixStream, io::Error, ConnectorService> {
+  move |connector: &mut ConnectorService| connector.connect(Address::Path(at), Mode::Nonblocking)
 }
 
-pub fn connect_abstract(name: &[u8]) -> io::Result<UnixStream> {
-  let address = SocketAddrUnix::new_abstract_name(name)?;
-  let stream = connect_address(&address)?;
-  stream.set_nonblocking(false)?;
-
-  Ok(stream)
+#[must_use]
+pub fn connect_abstract<ConnectorService: Connector>(
+  name: &[u8],
+) -> impl Effect<UnixStream, io::Error, ConnectorService> {
+  move |connector: &mut ConnectorService| {
+    connector.connect(Address::Abstract(name), Mode::Blocking)
+  }
 }
 
 fn connect_address(address: &SocketAddrUnix) -> io::Result<UnixStream> {
@@ -57,19 +163,20 @@ pub struct Within<'a> {
 }
 
 impl<'a> Within<'a> {
-  #[cfg_attr(
-    all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
-    expect(
-      explicit039_no_reading_the_clock,
-      reason = "the socket reader sets its request deadline at the I/O boundary"
-    )
-  )]
-  pub fn new(stream: &'a UnixStream, budget: Duration) -> io::Result<Self> {
-    let deadline = Instant::now()
-      .checked_add(budget)
-      .ok_or(io::ErrorKind::InvalidInput)?;
+  #[must_use]
+  pub fn new<'clock, TimeSource>(
+    stream: &'a UnixStream,
+    budget: Duration,
+  ) -> impl Effect<Self, io::Error, &'clock TimeSource>
+  where
+    TimeSource: MonotonicClock<Instant = Instant> + ?Sized + 'clock,
+  {
+    move |clock: &mut &'clock TimeSource| {
+      let Ok(now) = monotonic_time().run(clock);
+      let deadline = now.checked_add(budget).ok_or(io::ErrorKind::InvalidInput)?;
 
-    Ok(Self { stream, deadline })
+      Ok(Self { stream, deadline })
+    }
   }
 
   pub fn before(stream: &'a UnixStream, deadline: Instant) -> Result<Self, Never> {
@@ -134,6 +241,15 @@ pub enum Transfer<T> {
   Interrupted,
 }
 
+#[must_use]
+pub fn write_until<'dependency>(
+  bytes: &[u8],
+  deadline: Instant,
+  stopped: BorrowedFd<'_>,
+) -> impl Effect<Transfer<()>, io::Error, &'dependency UnixStream> {
+  move |stream: &mut &'dependency UnixStream| write_frame(stream, bytes, deadline, stopped)
+}
+
 #[cfg_attr(
   dylint_lib = "explicit054_no_loop",
   expect(
@@ -182,7 +298,7 @@ fn wait_for_io(
     reason = "a write spends bytes or returns to a poll bounded by the original deadline and stop descriptor"
   )
 )]
-pub fn write_until(
+fn write_frame(
   stream: &UnixStream,
   mut bytes: &[u8],
   deadline: Instant,
@@ -217,28 +333,23 @@ pub fn write_until(
 }
 
 pub fn receive_line(
-  input: &mut BufReader<UnixStream>,
   frame: &mut Line,
   deadline: Option<Instant>,
   frame_time: Duration,
-) -> Result<LinePart, ReadError> {
-  let received = receive_line_until(input, frame, deadline, frame_time, None)?;
+) -> impl Effect<LinePart, ReadError, BufReader<UnixStream>> {
+  move |input: &mut BufReader<UnixStream>| {
+    let received = receive_line_until(frame, deadline, frame_time, None).run(input)?;
 
-  match received {
-    Transfer::Complete(part) => Ok(part),
-    Transfer::Interrupted => Err(ReadError::Io(io::Error::from(io::ErrorKind::Interrupted))),
+    match received {
+      Transfer::Complete(part) => Ok(part),
+      Transfer::Interrupted => Err(ReadError::Io(io::Error::from(io::ErrorKind::Interrupted))),
+    }
   }
 }
 
-#[cfg_attr(
-  all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
-  expect(
-    explicit039_no_reading_the_clock,
-    reason = "the socket boundary measures the remaining time before sending the next bounded read to the kernel"
-  )
-)]
 fn time_left(deadline: Instant) -> io::Result<Duration> {
-  let remaining = deadline.saturating_duration_since(Instant::now());
+  let Ok(now) = console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock);
+  let remaining = deadline.saturating_duration_since(now);
 
   match remaining.is_zero().then_some(()) {
     Some(()) => Err(io::Error::from(io::ErrorKind::TimedOut)),
@@ -246,14 +357,16 @@ fn time_left(deadline: Instant) -> io::Result<Duration> {
   }
 }
 
-#[cfg_attr(
-  all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
-  expect(
-    explicit039_no_reading_the_clock,
-    reason = "a partial frame starts the deadline at the socket I/O boundary"
-  )
-)]
 pub fn receive_line_until(
+  frame: &mut Line,
+  deadline: Option<Instant>,
+  frame_time: Duration,
+  stopped: Option<BorrowedFd<'_>>,
+) -> impl Effect<Transfer<LinePart>, ReadError, BufReader<UnixStream>> {
+  move |input: &mut BufReader<UnixStream>| read_frame(input, frame, deadline, frame_time, stopped)
+}
+
+fn read_frame(
   input: &mut BufReader<UnixStream>,
   frame: &mut Line,
   mut deadline: Option<Instant>,
@@ -307,11 +420,15 @@ pub fn receive_line_until(
       None => {}
     }
 
-    let part = frame.read_part(input)?;
+    let part = console_core_bounded_reads::Effect::run(frame.read_part(), input)?;
 
     match part {
       LinePart::Partial => {
-        deadline = deadline.or_else(|| Instant::now().checked_add(frame_time));
+        deadline = deadline.or_else(|| {
+          let Ok(now) =
+            console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock);
+          now.checked_add(frame_time)
+        });
       }
       LinePart::Complete | LinePart::End => return Ok(Transfer::Complete(part)),
     }
@@ -333,29 +450,32 @@ mod tests {
   fn stopping_wakes_an_idle_socket_reader_and_closes_the_connection()
   -> Result<(), Box<dyn std::error::Error>> {
     let (stream, peer) = UnixStream::pair()?;
-    let stop = latch::pipe()?;
+    let stop = latch::LocalWakeups::run(latch::pipe())?;
     let (entered, ready) = sync_channel(1);
     let (finished, joined) = sync_channel(1);
-    let mut worker = Fiber::start(stop.saying, move || {
-      let mut input = BufReader::new(stream);
-      let Ok(mut line) = Line::new(1024, LineEnding::Required);
-      let _notified = entered.try_send(());
-      let read = receive_line_until(
-        &mut input,
-        &mut line,
-        None,
-        Duration::from_secs(1),
-        Some(stop.waiting.as_fd()),
-      );
-      drop(input);
-      let _notified = finished.try_send(());
+    let mut worker = console_program_lifetime::threads::LocalThreads::run(Fiber::start(
+      stop.saying,
+      move || {
+        let mut input = BufReader::new(stream);
+        let Ok(mut line) = Line::new(1024, LineEnding::Required);
+        let _notified = entered.try_send(());
+        let read = receive_line_until(
+          &mut line,
+          None,
+          Duration::from_secs(1),
+          Some(stop.waiting.as_fd()),
+        )
+        .run(&mut input);
+        drop(input);
+        let _notified = finished.try_send(());
 
-      match read {
-        Ok(Transfer::Interrupted) => Exit::Failure(Cause::Interrupt),
-        Ok(Transfer::Complete(part)) => Exit::Success(part),
-        Err(fault) => Exit::Failure(Cause::Fail(fault)),
-      }
-    })?;
+        match read {
+          Ok(Transfer::Interrupted) => Exit::Failure(Cause::Interrupt),
+          Ok(Transfer::Complete(part)) => Exit::Success(part),
+          Err(fault) => Exit::Failure(Cause::Fail(fault)),
+        }
+      },
+    ))?;
     let budget = Duration::from_secs(2);
     ready.recv_timeout(budget)?;
     let Ok(()) = worker.request_interrupt();

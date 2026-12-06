@@ -20,7 +20,7 @@ use std::collections::HashSet;
 
 use console_core_never::Never;
 use console_panel_user_interface::page::{Aside, Handler, NOW, Row};
-use console_wallpaper::rules::{Category, Rule};
+use console_wallpaper::rules::{Category, Rule, RuleMode};
 
 use console_application_settings_controls::rows::Chosen;
 
@@ -77,9 +77,14 @@ pub enum Choice<'a> {
   Scene(&'a str),
 }
 
+pub enum Rotation {
+  Follow,
+  Keep,
+}
+
 pub fn wallpaper_rows(
   found: &Found<'_>,
-  follow: impl Fn(bool) -> Handler,
+  follow: impl Fn(Rotation) -> Handler,
   show: impl Fn(Choice<'_>) -> Handler,
   sets: Handler,
   take: Handler,
@@ -93,8 +98,8 @@ pub fn wallpaper_rows(
     dropped,
   } = found;
   let (weather_status, enable_following) = match selection {
-    ActiveWallpaper::Following => (NOW, false),
-    ActiveWallpaper::Still | ActiveWallpaper::Live(_) => ("", true),
+    ActiveWallpaper::Following => (NOW, Rotation::Keep),
+    ActiveWallpaper::Still | ActiveWallpaper::Live(_) => ("", Rotation::Follow),
   };
   let Ok(weather) = Row::new(
     "Follow time and weather",
@@ -106,11 +111,12 @@ pub fn wallpaper_rows(
   let mut rows = vec![weather, sets_3];
 
   for offered in scenes {
-    let aside = match matches!(selection, ActiveWallpaper::Live(name) if name == offered.name)
-      .then_some(())
-    {
-      Some(()) => NOW,
-      None => "Live",
+    let aside = match selection {
+      ActiveWallpaper::Live(name) => match name.cmp(offered.name.as_str()) {
+        std::cmp::Ordering::Equal => NOW,
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => "Live",
+      },
+      ActiveWallpaper::Following | ActiveWallpaper::Still => "Live",
     };
     let Ok(row) = Row::new(
       &offered.says,
@@ -121,34 +127,33 @@ pub fn wallpaper_rows(
   }
 
   for picture in pictures {
+    let aside = match selection {
+      ActiveWallpaper::Live(_) => picture.by.as_str(),
+      ActiveWallpaper::Following | ActiveWallpaper::Still => match picture.name.as_str().cmp(up) {
+        std::cmp::Ordering::Equal => NOW,
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => picture.by.as_str(),
+      },
+    };
     let Ok(row) = Row::new(
       &picture.says,
-      Aside(
-        match ::core::primitive::bool::then_some(
-          !matches!(selection, ActiveWallpaper::Live(_)) && picture.name == up,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => NOW,
-          ::core::option::Option::None => picture.by.as_str(),
-        },
-      ),
+      Aside(aside),
       show(Choice::Picture(&picture.name)),
     );
 
     rows.push(row);
   }
 
-  match ::core::primitive::bool::then_some(pictures.is_empty() && scenes.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match (pictures, scenes) {
+    ([], []) => {
       let Ok(row) = Row::placeholder("There are no pictures on this machine");
 
       rows.push(row);
     }
-    ::core::option::Option::None => {}
+    ([_, ..], _) | (_, [_, ..]) => {}
   }
 
-  match ::core::primitive::bool::then_some(dropped > 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match dropped {
+    1.. => {
       let Ok(row) = match dropped {
         1 => Row::new("Add the picture in Pictures/Wallpapers", Aside(""), take),
         many => Row::new(
@@ -160,7 +165,7 @@ pub fn wallpaper_rows(
 
       rows.push(row);
     }
-    ::core::option::Option::None => {}
+    0 => {}
   }
 
   let Ok(finding) = Row::new("Find a picture in the files", Aside(""), find);
@@ -183,6 +188,20 @@ pub enum RuleSource {
   Customized,
 }
 
+enum ConditionStatus {
+  Selected,
+  NotSelected,
+}
+
+impl From<bool> for ConditionStatus {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Selected,
+      false => Self::NotSelected,
+    }
+  }
+}
+
 pub fn rule_rows(
   picture: &str,
   rule: &Rule,
@@ -192,12 +211,13 @@ pub fn rule_rows(
 ) -> Result<Vec<Row>, Never> {
   let Ok(back_2) = Row::back(SETS, back);
   let Ok(title) = Row::naming(picture, Aside(""));
+  let Ok(mode) = rule.mode();
   let Ok(automatic) = Row::new(
     "Use in automatic rotation",
     Aside(
-      match { ::core::primitive::bool::then_some(rule.automatic, ()) } {
-        ::core::option::Option::Some(()) => NOW,
-        ::core::option::Option::None => "",
+      match mode {
+        RuleMode::Automatic => NOW,
+        RuleMode::Manual => "",
       },
     ),
     edit(Edit::Automatic),
@@ -224,16 +244,16 @@ pub fn rule_rows(
 
     for tag in options {
       let Ok(label) = Offered::of(tag);
-      let name = match { ::core::primitive::bool::then_some(tag == "cloud", ()) } {
-        ::core::option::Option::Some(()) => "Cloudy",
-        ::core::option::Option::None => &label.says,
+      let name = match tag {
+        "cloud" => "Cloudy",
+        _tag => &label.says,
       };
-      let selected = selected_tags.contains(&tag.to_ascii_lowercase());
+      let selected = ConditionStatus::from(selected_tags.contains(&tag.to_ascii_lowercase()));
       let Ok(row) = Row::new(
         name,
-        Aside(match ::core::primitive::bool::then_some(selected, ()) {
-          ::core::option::Option::Some(()) => NOW,
-          ::core::option::Option::None => "",
+        Aside(match selected {
+          ConditionStatus::Selected => NOW,
+          ConditionStatus::NotSelected => "",
         }),
         edit(Edit::Condition(category, tag)),
       );

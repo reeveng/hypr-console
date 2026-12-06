@@ -1,9 +1,10 @@
 //! A WebExtension reports a hostname over the browser's native messaging API.
 //! The recorder accepts it only for the compositor window owned by that browser.
 
+use console_operating_system_linux::calendar::LinuxClock;
+use console_operating_system_linux::{Effect, run_shared, unix_datagram};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::env;
 use std::fs;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
@@ -11,6 +12,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{whole_with_folders, whole_with_folders_and_permissions};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
@@ -21,7 +24,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::activity::{Window, focused};
-use crate::{Paths, Result, now, private_directory, setup::shell_word, stored, xdg};
+use crate::{
+  Failure, LocalPrivateDirectories, Paths, Result, now, private_directory, setup::shell_word,
+  stored, xdg,
+};
 
 const HOST: &str = "org.console.habits";
 const GECKO_ID: &str = "habits@console.local";
@@ -72,64 +78,79 @@ pub struct Sites {
   signals: BTreeMap<u32, Site>,
 }
 
+pub trait InputWait {
+  fn readable(&mut self, input: BorrowedFd<'_>) -> rustix::io::Result<()>;
+}
+
+pub struct LocalInputWait;
+
+impl InputWait for LocalInputWait {
+  fn readable(&mut self, input: BorrowedFd<'_>) -> rustix::io::Result<()> {
+    let mut watched = [PollFd::new(&input, PollFlags::IN)];
+    poll(&mut watched, Some(&CHECK_INPUT)).map(|_events| ())
+  }
+}
+
 #[must_use]
 fn socket_path(paths: &Paths) -> core::result::Result<PathBuf, Never> {
   Ok(paths.runtime.join("sites.sock"))
 }
 
 impl Sites {
-  pub fn bind(paths: &Paths) -> Result<Self> {
-    let Ok(path) = socket_path(paths);
+  #[must_use]
+  pub fn bind<Files: FileSystem, Sockets: unix_datagram::Datagrams>(
+    paths: &Paths,
+  ) -> impl Effect<Self, Failure, (Files, Sockets)> {
+    move |(files, sockets): &mut (Files, Sockets)| {
+      let Ok(path) = socket_path(paths);
 
-    match fs::remove_file(&path) {
-      Ok(()) => {}
-      Err(fault) => {
-        match ::core::primitive::bool::then_some(fault.kind() == io::ErrorKind::NotFound, ()) {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => return Err(Box::new(fault)),
-        }
+      match filesystem::remove_file(&path).run(files) {
+        Ok(()) => {}
+        Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
+          Some(()) => {}
+          None => return Err(Failure::from(fault)),
+        },
       }
-    }
 
-    let socket = UnixDatagram::bind(path)?;
-    socket.set_nonblocking(true)?;
-    Ok(Self {
-      socket,
-      signals: BTreeMap::new(),
-    })
+      let socket = unix_datagram::bind(&path).run(sockets)?;
+      run_shared(unix_datagram::nonblocking(), &socket)?;
+      Ok(Self {
+        socket,
+        signals: BTreeMap::new(),
+      })
+    }
   }
 
-  pub fn wait_for_signal(&mut self) -> Result<()> {
-    let mut ready = [PollFd::new(&self.socket, PollFlags::IN)];
-
-    match poll(&mut ready, Some(&CHECK_INPUT)) {
-      Ok(_events) => self.receive(),
+  #[must_use]
+  pub fn wait_for_signal<Dependency: InputWait>(
+    &mut self,
+  ) -> impl Effect<(), Failure, Dependency> {
+    move |wait: &mut Dependency| match wait.readable(self.socket.as_fd()) {
+      Ok(()) => self.receive(),
       Err(rustix::io::Errno::INTR) => Ok(()),
-      Err(fault) => Err(Box::new(fault)),
+      Err(fault) => Err(Failure::from(fault)),
     }
   }
 
-  pub fn receive(&mut self) -> Result<()> {
-    let Ok(at) = now();
+  fn receive(&mut self) -> Result<()> {
+    let Ok(at) = run_shared(now(), &LinuxClock);
     self
       .signals
       .retain(|_, signal| signal.at.abs_diff(at) <= FRESH_SECONDS);
     let mut bytes = [0; 1024];
 
     for _ in 0..64 {
-      let ::core::result::Result::Ok(received) =
-        ::console_core_number_conversion::fixed_index(match self.socket.recv(&mut bytes) {
+      let ::core::result::Result::Ok(received) = ::console_core_number_conversion::fixed_index(
+        match run_shared(unix_datagram::receive(&mut bytes), &self.socket) {
           Ok(length) => length,
           Err(fault) => {
-            match ::core::primitive::bool::then_some(
-              fault.kind() == io::ErrorKind::WouldBlock,
-              (),
-            ) {
-              ::core::option::Option::Some(()) => break,
-              ::core::option::Option::None => return Err(Box::new(fault)),
+            match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+              ::core::cmp::Ordering::Equal => break,
+              ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Box::new(fault)),
             }
           }
-        });
+        },
+      );
 
       let datagram = match bytes.get(
         ..match ::console_core_number_conversion::index(received) {
@@ -169,7 +190,7 @@ impl Sites {
     match bool::then_some(
       signal.address != window.address
         || signal.at.abs_diff({
-          let Ok(explicit_value) = now();
+          let Ok(explicit_value) = run_shared(now(), &LinuxClock);
           explicit_value
         }) > FRESH_SECONDS,
       (),
@@ -245,7 +266,9 @@ fn owns_window(check: ProcessLineage) -> core::result::Result<Ownership, Never> 
       Ordering::Less | Ordering::Greater => {}
     }
 
-    let stat = match fs::read_to_string(format!("/proc/{parent}/stat")) {
+    let stat = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(format!("/proc/{parent}/stat")),
+    ) {
       Ok(stat) => stat,
       Err(_parent_unavailable) => break,
     };
@@ -273,12 +296,14 @@ fn owns_window(check: ProcessLineage) -> core::result::Result<Ownership, Never> 
 }
 
 fn relay(paths: &Paths, parent: u32, message: Message) -> Result<()> {
-  let socket = UnixDatagram::unbound()?;
-  socket.set_nonblocking(true)?;
+  let socket = console_operating_system_linux::unix_datagram::LocalDatagrams::run(
+    console_operating_system_linux::unix_datagram::unbound(),
+  )?;
+  run_shared(unix_datagram::nonblocking(), &socket)?;
 
   let Ok(path) = socket_path(paths);
 
-  match socket.connect(path) {
+  match run_shared(unix_datagram::connect(&path), &socket) {
     Ok(()) => {}
     Err(fault) => match matches!(
       fault.kind(),
@@ -292,7 +317,7 @@ fn relay(paths: &Paths, parent: u32, message: Message) -> Result<()> {
   }
 
   let window = {
-    let optional_window = focused()?;
+    let optional_window = console_compositor::LocalCompositor::run(focused())?;
 
     match optional_window {
       Some(matched_window) => matched_window,
@@ -321,7 +346,7 @@ fn relay(paths: &Paths, parent: u32, message: Message) -> Result<()> {
     }
     None => None,
   };
-  let Ok(at) = now();
+  let Ok(at) = run_shared(now(), &LinuxClock);
   let signal = Site {
     pid,
     address: window.address,
@@ -331,8 +356,8 @@ fn relay(paths: &Paths, parent: u32, message: Message) -> Result<()> {
 
   let vec = serde_json::to_vec(&signal)?;
 
-  match socket.send(&vec) {
-    Ok(_) => Ok(()),
+  match run_shared(unix_datagram::send(&vec), &socket) {
+    Ok(()) => Ok(()),
     Err(fault) => match matches!(
       fault.kind(),
       io::ErrorKind::WouldBlock | io::ErrorKind::ConnectionRefused
@@ -495,11 +520,11 @@ fn launcher_script(executable: &Path) -> Result<String> {
 
 fn write_launcher(launcher: &Path, executable: &Path) -> Result<()> {
   let wrapper = launcher_script(executable)?;
-  whole_with_folders_and_permissions(
+  LocalFiles::run(whole_with_folders_and_permissions(
     launcher,
     wrapper.as_bytes(),
     fs::Permissions::from_mode(0o700),
-  )?;
+  ))?;
   Ok(())
 }
 
@@ -509,12 +534,14 @@ pub(crate) fn update_installed_launcher(
   source: &Path,
 ) -> Result<()> {
   let launcher = paths.state.join("native-messaging");
-  let contents = match fs::read(&launcher) {
+  let contents = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read(&launcher),
+  ) {
     Ok(contents) => contents,
     Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => return Ok(()),
-        ::core::option::Option::None => return Err(Box::new(fault)),
+      match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => return Ok(()),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Box::new(fault)),
       }
     }
   };
@@ -550,9 +577,9 @@ pub fn setup(paths: &Paths, name: &str) -> Result<()> {
     BrowserFamily::Gecko => paths.state.join("firefox-extension"),
     BrowserFamily::Chromium => paths.state.join("chromium-extension"),
   };
-  private_directory(&extension)?;
+  private_directory(&extension).run(&mut LocalPrivateDirectories)?;
   let launcher = paths.state.join("native-messaging");
-  let current_exe = env::current_exe()?;
+  let current_exe = crate::setup::executable().run(&mut crate::setup::LocalLauncher)?;
   write_launcher(&launcher, &current_exe)?;
   let mut extension_manifest = json!({
     "manifest_version": 3,
@@ -601,15 +628,21 @@ pub fn setup(paths: &Paths, name: &str) -> Result<()> {
   }
 
   let extension_manifest_2 = serde_json::to_vec_pretty(&extension_manifest)?;
-  whole_with_folders(&extension.join("manifest.json"), &extension_manifest_2)?;
-  whole_with_folders(
+  LocalFiles::run(whole_with_folders(
+    &extension.join("manifest.json"),
+    &extension_manifest_2,
+  ))?;
+  LocalFiles::run(whole_with_folders(
     &extension.join("companion.js"),
     include_bytes!("../web/companion.js"),
-  )?;
+  ))?;
 
   for directory in manifest_directories {
     let host_manifest_2 = serde_json::to_vec_pretty(&host_manifest)?;
-    whole_with_folders(&directory.join("org.console.habits.json"), &host_manifest_2)?;
+    LocalFiles::run(whole_with_folders(
+      &directory.join("org.console.habits.json"),
+      &host_manifest_2,
+    ))?;
   }
 
   match family {

@@ -1,0 +1,58 @@
+error: this match only tests whether an option is present
+  --> $DIR/option_presence.rs:8:5
+   |
+LL | /     match ready.then_some(()) {
+LL | |         Some(()) => 1,
+LL | |         None => 0,
+LL | |     }
+   | |_____^
+   |
+   = help: match on an enum that names the outcomes
+   = note: `#[deny(explicit019_no_if)]` on by default
+
+error: this match only tests whether an option is present
+  --> $DIR/option_presence.rs:15:5
+   |
+LL | /     match value {
+LL | |         Absent => 0,
+LL | |         Present(_) => 1,
+LL | |     }
+   | |_____^
+   |
+   = help: match on an enum that names the outcomes
+
+error: this match only tests whether an option is present
+  --> $DIR/option_presence.rs:22:5
+   |
+LL | /     match value {
+LL | |         Option::Some(..) => 1,
+LL | |         _ => 0,
+LL | |     }
+   | |_____^
+   |
+   = help: match on an enum that names the outcomes
+
+error: this match only tests whether an option is present
+  --> $DIR/option_presence.rs:31:5
+   |
+LL | /     match value {
+LL | |         Some(unit) => unit,
+LL | |         None => (),
+LL | |     }
+   | |_____^
+   |
+   = help: match on an enum that names the outcomes
+
+error: this match only tests whether an option is present
+  --> $DIR/option_presence.rs:53:5
+   |
+LL | /     match value {
+LL | |         &Some { 0: (_, _) } => 1,
+LL | |         &None {} => 0,
+LL | |     }
+   | |_____^
+   |
+   = help: match on an enum that names the outcomes
+
+error: aborting due to 5 previous errors
+

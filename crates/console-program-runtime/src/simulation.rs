@@ -7,8 +7,9 @@
 //! unexpected effect, an unfinished script, or an exhausted execution limit
 //! is an error. Shutdown discards scheduled replies for jobs still in flight.
 
-use std::collections::{BTreeMap, VecDeque};
-use std::fmt;
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::vec::Vec;
+use core::fmt;
 
 use console_core_never::Never;
 use console_core_state_machine::EffectDependencies;
@@ -55,9 +56,9 @@ enum ScriptStatus {
 
 impl From<bool> for ScriptStatus {
   fn from(complete: bool) -> Self {
-    match bool::then_some(complete, ()) {
-      Some(()) => Self::Complete,
-      None => Self::Pending,
+    match complete {
+      true => Self::Complete,
+      false => Self::Pending,
     }
   }
 }
@@ -69,9 +70,9 @@ enum EffectMatch {
 
 impl From<bool> for EffectMatch {
   fn from(expected: bool) -> Self {
-    match bool::then_some(expected, ()) {
-      Some(()) => Self::Expected,
-      None => Self::Unexpected,
+    match expected {
+      true => Self::Expected,
+      false => Self::Unexpected,
     }
   }
 }
@@ -235,4 +236,4 @@ impl fmt::Display for SimulationError {
   }
 }
 
-impl std::error::Error for SimulationError {}
+impl core::error::Error for SimulationError {}

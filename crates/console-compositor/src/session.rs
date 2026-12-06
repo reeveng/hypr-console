@@ -5,7 +5,7 @@
 
 use rustix::fs::{Mode, OFlags, open, openat};
 use std::collections::BTreeSet;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
@@ -14,8 +14,10 @@ use std::process::Command;
 use console_core_external_programs::Program;
 use console_core_never::Never;
 
-use crate::DispatchResult;
+use console_core_external_programs::Programs;
+
 use crate::socket::{self, Socket};
+use crate::{DispatchResult, Effect, LocalCompositor};
 
 pub const SIGNATURE: &str = "HYPRLAND_INSTANCE_SIGNATURE";
 pub const DISPLAY: &str = "WAYLAND_DISPLAY";
@@ -53,20 +55,32 @@ pub fn start_command(config: &Path) -> Result<Command, Never> {
   Ok(command)
 }
 
-pub fn create_headless(mut command: Command) -> Result<DispatchResult, Never> {
-  crate::run_control(command.args(["output", "create", "headless"]))
+#[must_use]
+pub fn create_headless<ProgramService: Programs>(
+  mut command: Command,
+) -> impl Effect<DispatchResult, Never, ProgramService> {
+  move |programs: &mut ProgramService| {
+    crate::run_control(command.args(["output", "create", "headless"]), programs)
+  }
 }
 
-pub fn responds(signature: &str) -> Result<InstanceStatus, Never> {
-  let Ok(mut command) = control();
+#[must_use]
+pub fn responds<ProgramService: Programs>(
+  signature: &str,
+) -> impl Effect<InstanceStatus, Never, ProgramService> {
+  move |programs: &mut ProgramService| {
+    let Ok(mut command) = control();
 
-  Ok(match command.args(["-i", signature, "version"]).output() {
-    Ok(output) => match output.status.success().then_some(()) {
-      Some(()) => InstanceStatus::Responding,
-      None => InstanceStatus::Unreachable,
-    },
-    Err(_unavailable) => InstanceStatus::Unreachable,
-  })
+    Ok(
+      match programs.capture(command.args(["-i", signature, "version"])) {
+        Ok(output) => match output.status.success().then_some(()) {
+          Some(()) => InstanceStatus::Responding,
+          None => InstanceStatus::Unreachable,
+        },
+        Err(_unavailable) => InstanceStatus::Unreachable,
+      },
+    )
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,8 +96,43 @@ pub struct Session {
   pub display: String,
 }
 
+pub trait Sessions {
+  fn discover(&mut self, runtime: &Path) -> io::Result<Session>;
+
+  fn signatures(&mut self, runtime: &Path) -> io::Result<BTreeSet<String>>;
+
+  fn display(&mut self, directory: &Path) -> io::Result<Option<String>>;
+
+  fn connect(&mut self, at: &Path) -> rustix::io::Result<()>;
+}
+
+impl Sessions for LocalCompositor {
+  fn discover(&mut self, runtime: &Path) -> io::Result<Session> {
+    Session::discover_local(runtime)
+  }
+
+  fn signatures(&mut self, runtime: &Path) -> io::Result<BTreeSet<String>> {
+    local_signatures(runtime)
+  }
+
+  fn display(&mut self, directory: &Path) -> io::Result<Option<String>> {
+    local_display(directory)
+  }
+
+  fn connect(&mut self, at: &Path) -> rustix::io::Result<()> {
+    connect_locally(at)
+  }
+}
+
 impl Session {
-  pub fn discover(runtime: &Path) -> io::Result<Self> {
+  #[must_use]
+  pub fn discover<SessionService: Sessions>(
+    runtime: &Path,
+  ) -> impl Effect<Self, io::Error, SessionService> {
+    move |sessions: &mut SessionService| sessions.discover(runtime)
+  }
+
+  fn discover_local(runtime: &Path) -> io::Result<Self> {
     let flag = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::DIRECTORY | OFlags::NOFOLLOW;
     let root = open(runtime, flag, Mode::empty())
       .and_then(|runtime_fd| openat(&runtime_fd, socket::DIRECTORY, flag, Mode::empty()))
@@ -97,7 +146,10 @@ impl Session {
         )
       })?;
     let mut candidates = Vec::new();
-    let entries = fs::read_dir(runtime.join(socket::DIRECTORY)).map_err(|fault| {
+    let entries = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_directory(runtime.join(socket::DIRECTORY)),
+    )
+    .map_err(|fault| {
       io::Error::new(
         fault.kind(),
         format!(
@@ -167,7 +219,7 @@ impl Session {
         None => continue,
       }
 
-      match connects(&directory.join(Socket::Requests)) {
+      match connect_locally(&directory.join(Socket::Requests)) {
         Ok(()) => {
           return Ok(Self {
             runtime: runtime.to_owned(),
@@ -200,8 +252,17 @@ impl Session {
   }
 }
 
-pub fn signatures(runtime: &Path) -> io::Result<BTreeSet<String>> {
-  let entries = fs::read_dir(runtime.join(socket::DIRECTORY))?;
+#[must_use]
+pub fn signatures<SessionService: Sessions>(
+  runtime: &Path,
+) -> impl Effect<BTreeSet<String>, io::Error, SessionService> {
+  move |sessions: &mut SessionService| sessions.signatures(runtime)
+}
+
+fn local_signatures(runtime: &Path) -> io::Result<BTreeSet<String>> {
+  let entries = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(runtime.join(socket::DIRECTORY)),
+  )?;
 
   Ok(
     entries
@@ -215,7 +276,14 @@ pub fn signatures(runtime: &Path) -> io::Result<BTreeSet<String>> {
   )
 }
 
-pub fn display_in(directory: &Path) -> io::Result<Option<String>> {
+#[must_use]
+pub fn display_in<SessionService: Sessions>(
+  directory: &Path,
+) -> impl Effect<Option<String>, io::Error, SessionService> {
+  move |sessions: &mut SessionService| sessions.display(directory)
+}
+
+fn local_display(directory: &Path) -> io::Result<Option<String>> {
   let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::DIRECTORY | OFlags::NOFOLLOW;
   let directory_fd = open(directory, flags, Mode::empty())?;
 
@@ -230,7 +298,7 @@ fn display_at(directory: impl std::os::fd::AsFd) -> io::Result<Option<String>> {
 
   match metadata.is_file().then_some(()) {
     Some(()) => {
-      let said = console_core_bounded_reads::text(file, 4096)?;
+      let said = console_core_bounded_reads::run(file, console_core_bounded_reads::text(4096))?;
       let Ok(display) = display_from_lock(&said);
 
       Ok(display)
@@ -239,7 +307,14 @@ fn display_at(directory: impl std::os::fd::AsFd) -> io::Result<Option<String>> {
   }
 }
 
-pub fn connects(at: &Path) -> rustix::io::Result<()> {
+#[must_use]
+pub fn connects<SessionService: Sessions>(
+  at: &Path,
+) -> impl Effect<(), rustix::io::Errno, SessionService> {
+  move |sessions: &mut SessionService| sessions.connect(at)
+}
+
+fn connect_locally(at: &Path) -> rustix::io::Result<()> {
   use rustix::net::{
     AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with,
   };
@@ -297,6 +372,7 @@ pub fn display_from_lock(said: &str) -> Result<Option<String>, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::fs;
 
   #[test]
   fn installed_sessions_use_the_watchdog_and_keep_the_config_path_as_one_argument() {
@@ -316,18 +392,23 @@ mod tests {
   {
     use std::os::unix::net::UnixListener;
 
-    let directory = console_core_temporary_directories::private("hyprland-discovery")?;
+    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("hyprland-discovery"),
+    )?;
     let runtime = directory.as_path();
     let instance = runtime.join(socket::DIRECTORY).join("mine");
     fs::create_dir_all(&instance)?;
     fs::create_dir_all(runtime.join(socket::DIRECTORY).join("incomplete"))?;
     let record = instance.join(LOCK_FILE);
-    console_core_atomic_writes::whole(&record, b"42\nwayland-8\n")?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &record,
+      b"42\nwayland-8\n",
+    ))?;
     let control = UnixListener::bind(instance.join(Socket::Requests))?;
     let _display = UnixListener::bind(runtime.join("wayland-8"))?;
     let _other = UnixListener::bind(runtime.join("wayland-9"))?;
 
-    let discover = Session::discover(runtime)?;
+    let discover = LocalCompositor::run(Session::discover(runtime))?;
     assert_eq!(
       discover,
       Session {
@@ -339,7 +420,9 @@ mod tests {
 
     drop(control);
     assert_eq!(
-      Session::discover(runtime).unwrap_err().kind(),
+      LocalCompositor::run(Session::discover(runtime))
+        .unwrap_err()
+        .kind(),
       io::ErrorKind::NotFound,
       "a socket left on disk after the compositor dies cannot be selected",
     );

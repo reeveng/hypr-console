@@ -158,9 +158,9 @@ enum SandboxMatch {
 
 impl From<bool> for SandboxMatch {
   fn from(same: bool) -> Self {
-    match bool::then_some(same, ()) {
-      Some(()) => Self::Same,
-      None => Self::Different,
+    match same {
+      true => Self::Same,
+      false => Self::Different,
     }
   }
 }
@@ -172,9 +172,9 @@ enum SiteTabs {
 
 impl From<bool> for SiteTabs {
   fn from(empty: bool) -> Self {
-    match bool::then_some(empty, ()) {
-      Some(()) => Self::Empty,
-      None => Self::Open,
+    match empty {
+      true => Self::Empty,
+      false => Self::Open,
     }
   }
 }

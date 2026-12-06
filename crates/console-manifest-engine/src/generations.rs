@@ -36,6 +36,7 @@
 //! yet good, which is the same answer a machine that has not rebooted since
 //! gives.
 
+use console_core_atomic_writes::LocalFiles;
 use std::path::Path;
 
 use console_core_never::Never;
@@ -157,9 +158,9 @@ pub fn next(
     None => 0,
   };
 
-  let named = match ::core::primitive::bool::then_some(commit.0.trim().is_empty(), ()) {
-    ::core::option::Option::Some(()) => UNSAID,
-    ::core::option::Option::None => commit.0.trim(),
+  let named = match commit.0.trim().as_bytes() {
+    [] => UNSAID,
+    [_, ..] => commit.0.trim(),
   };
 
   Ok(Generation {
@@ -224,20 +225,15 @@ fn one(number: u32, held: &str) -> Result<Generation, Never> {
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit083_no_path_as_root",
-  expect(
-    explicit083_no_path_as_root,
-    reason = "the privileged callers read only the root-owned /var/lib/console/generations path"
-  )
-)]
 pub fn read(at: &Path) -> Result<Vec<Generation>, Unapplied> {
-  let entries = match std::fs::read_dir(at) {
+  let entries = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(at),
+  ) {
     Ok(entries) => entries,
     Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => return Ok(Vec::new()),
-        ::core::option::Option::None => return Err(Unapplied::Read(at.to_path_buf(), fault)),
+      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => return Ok(Vec::new()),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Unapplied::Read(at.to_path_buf(), fault)),
       }
     }
   };
@@ -254,7 +250,7 @@ pub fn read(at: &Path) -> Result<Vec<Generation>, Unapplied> {
       Ok(number) => number,
       Err(_not_a_generation) => continue,
     };
-    let Ok(held) = console_core_atomic_writes::read(&entry.path());
+    let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&entry.path()));
 
     let said = match held {
       console_core_atomic_writes::Stored::Text(said) => said,
@@ -275,13 +271,6 @@ pub fn read(at: &Path) -> Result<Vec<Generation>, Unapplied> {
 }
 
 #[cfg_attr(
-  dylint_lib = "explicit083_no_path_as_root",
-  expect(
-    explicit083_no_path_as_root,
-    reason = "the privileged callers create only /var/lib/console/generations under root-owned directories"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit086_no_climbing_join",
   expect(
     explicit086_no_climbing_join,
@@ -289,12 +278,16 @@ pub fn read(at: &Path) -> Result<Vec<Generation>, Unapplied> {
   )
 )]
 pub fn remember(at: &Path, generation: &Generation) -> Result<(), Unapplied> {
-  std::fs::create_dir_all(at).map_err(|fault| Unapplied::Making(at.to_path_buf(), fault))?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(at))
+    .map_err(|fault| Unapplied::Making(at.to_path_buf(), fault))?;
 
   let Ok(said) = generation.serialize();
 
-  console_core_atomic_writes::whole(&at.join(generation.number.to_string()), said.as_bytes())
-    .map_err(Unapplied::Wrote)
+  LocalFiles::run(console_core_atomic_writes::whole(
+    &at.join(generation.number.to_string()),
+    said.as_bytes(),
+  ))
+  .map_err(Unapplied::Wrote)
 }
 
 #[cfg(test)]

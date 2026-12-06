@@ -2,7 +2,7 @@
 
 use super::aat::{ExtendedStateTable, LookupU16, LookupU32, safe_read_array_to_end};
 
-include!("../../generated/generated_kerx.rs");
+include!("../../../../generated/console-core-font-reading/generated_kerx.rs");
 
 impl VarSize for Subtable<'_> {
   type Size = u32;
@@ -520,8 +520,9 @@ impl<'a> FontReadWithArgs<'a> for Subtable6<'a> {
     })
     .checked_sub(Subtable::HEADER_LEN)
     .ok_or(ReadError::OutOfBounds)?;
-    let kerning_vector = match ::core::primitive::bool::then_some(tuple_count != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    let kerning_vector = match tuple_count {
+      0 => None,
+      _ => {
         let kerning_vector_offset = ({
           let read = cursor.read::<u32>()?;
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(read);
@@ -534,7 +535,6 @@ impl<'a> FontReadWithArgs<'a> for Subtable6<'a> {
           kerning_vector
         })
       }
-      ::core::option::Option::None => None,
     };
     let Ok(value_6) = data.slice(row_index_table_offset..);
 
@@ -543,8 +543,8 @@ impl<'a> FontReadWithArgs<'a> for Subtable6<'a> {
 
     let column_data = value_7.ok_or(ReadError::OutOfBounds)?;
 
-    match ::core::primitive::bool::then_some(flags & 1 == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match flags & 1 {
+      0 => {
         let rows = LookupU16::read(row_data)?;
         let columns = LookupU16::read(column_data)?;
         let kerning_array = safe_read_array_to_end(&data, kerning_array_offset)?;
@@ -555,7 +555,7 @@ impl<'a> FontReadWithArgs<'a> for Subtable6<'a> {
           kerning_vector,
         ))
       }
-      ::core::option::Option::None => {
+      _ => {
         let rows = LookupU32::read(row_data)?;
         let columns = LookupU32::read(column_data)?;
         let kerning_array = safe_read_array_to_end(&data, kerning_array_offset)?;

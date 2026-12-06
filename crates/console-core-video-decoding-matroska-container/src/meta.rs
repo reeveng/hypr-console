@@ -8,7 +8,10 @@
 //! together from the deepest up. A level is strictly inside the one above it, so the levels end
 //! where the file's nesting does.
 
-use std::cmp::Reverse;
+#[cfg(not(any(feature = "std", test)))]
+use alloc::{string::String, vec::Vec};
+
+use core::cmp::Reverse;
 
 use console_core_matroska_blocks::elements::{
   audio_track_fields, cue_track_position, seek_entries,
@@ -241,9 +244,9 @@ fn nested<'a, T>(
 
     levels.push(level);
 
-    match ::core::primitive::bool::then_some(next.is_empty(), ()) {
-      ::core::option::Option::Some(()) => break,
-      ::core::option::Option::None => level = next,
+    match next.len() {
+      0 => break,
+      1.. => level = next,
     }
   }
 
@@ -431,9 +434,9 @@ fn parse_display(data: &[u8]) -> Result<ChapterDisplay, Never> {
     }
   }
 
-  match ::core::primitive::bool::then_some(display.languages.is_empty(), ()) {
-    ::core::option::Option::Some(()) => display.languages.push(String::from("eng")),
-    ::core::option::Option::None => {}
+  match display.languages.len() {
+    0 => display.languages.push(String::from("eng")),
+    1.. => {}
   }
 
   Ok(display)
@@ -906,9 +909,9 @@ fn restore_private(track: &mut Track) -> Result<(), Never> {
     .copied()
     .collect();
 
-  match ::core::primitive::bool::then_some(stripped.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match stripped.len() {
+    0 => {}
+    1.. => {
       let mut restored = stripped;
 
       restored.extend_from_slice(&track.codec_private);

@@ -371,7 +371,7 @@ impl Patch {
   }
 
   pub fn write_tile(&self, buffer: &Shared) -> io::Result<()> {
-    buffer.write_pixels(&self.pixels)
+    crate::memory::LocalSharedMemory::run(buffer.write_pixels(&self.pixels))
   }
 
   fn apply(&self, size: Size<u32>, pixels: &mut [u8]) -> io::Result<()> {
@@ -717,7 +717,7 @@ impl Retained {
 
     match commit.repair {
       Change::Clean => {}
-      Change::Full => buffer.write_pixels(&self.pixels)?,
+      Change::Full => crate::memory::LocalSharedMemory::run(buffer.write_pixels(&self.pixels))?,
       Change::Partial(area) => {
         let rows = area.rows(self.size)?;
         let Ok(stride) = index(rows.stride);
@@ -736,7 +736,7 @@ impl Retained {
           let offset = row_index
             .saturating_mul(rows.stride)
             .saturating_add(rows.left);
-          buffer.write_pixels_at(pixels, offset)?;
+          crate::memory::LocalSharedMemory::run(buffer.write_pixels_at(pixels, offset))?;
         }
       }
     }
@@ -774,7 +774,7 @@ mod tests {
     };
     let mut retained = Retained::default();
     let shown = retained.inherit(size, vec![7; 32])?;
-    let destination = Shared::of(32)?;
+    let destination = crate::memory::LocalSharedMemory::run(Shared::of(32))?;
     let mut reusable = BufferRevision::default();
     let cursor = Area {
       left: 1,
@@ -795,7 +795,7 @@ mod tests {
     })?;
     let damage = retained.prepare(&destination, &mut reusable, shown)?;
     let mut actual = [0; 32];
-    destination.read_pixels_at(&mut actual, 0)?;
+    crate::memory::LocalSharedMemory::run(destination.read_pixels_at(&mut actual, 0))?;
 
     assert_eq!(damage, Change::Partial(cursor));
     assert_eq!(
@@ -851,13 +851,13 @@ mod tests {
       width: 4,
       height: 2,
     };
-    let destination = Shared::of(32)?;
+    let destination = crate::memory::LocalSharedMemory::run(Shared::of(32))?;
     let mut retained = Retained::default();
     retained.replace(size, vec![0; 32])?;
     let mut older = BufferRevision::default();
     let mut shown = BufferRevision::default();
     retained.copy_to(&destination, &mut older)?;
-    let initial_frame = Shared::of(32)?;
+    let initial_frame = crate::memory::LocalSharedMemory::run(Shared::of(32))?;
     retained.copy_to(&initial_frame, &mut shown)?;
 
     let first = Area {
@@ -875,13 +875,13 @@ mod tests {
     let first_patch = Patch::extract(size, &[1; 32], first)?;
     let second_patch = Patch::extract(size, &[2; 32], second)?;
     retained.patch(&first_patch)?;
-    let another = Shared::of(32)?;
+    let another = crate::memory::LocalSharedMemory::run(Shared::of(32))?;
     retained.copy_to(&another, &mut shown)?;
     retained.patch(&second_patch)?;
 
     let damage = retained.prepare(&destination, &mut older, shown)?;
     let mut actual = [0; 32];
-    destination.read_pixels_at(&mut actual, 0)?;
+    crate::memory::LocalSharedMemory::run(destination.read_pixels_at(&mut actual, 0))?;
     let mut expected = [0; 32];
     first_patch.apply(size, &mut expected)?;
     second_patch.apply(size, &mut expected)?;

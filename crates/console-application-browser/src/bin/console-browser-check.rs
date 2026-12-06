@@ -2,20 +2,24 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_places::LocalPlaces;
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus};
 use std::time::{Duration, Instant};
 
+use console_applications::service::{self, Availability};
 use console_browser_downloads::Id;
-use console_core_external_programs::Installed;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
+use console_core_time::MonotonicClock;
+use console_operating_system_linux::gio::Gio;
 use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
 use console_repository::RelativePath;
+use console_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with};
@@ -123,17 +127,15 @@ fn timed_out(action: &str) -> Result<io::Error, Never> {
   ))
 }
 
-fn deadline(duration: Duration) -> io::Result<Instant> {
-  Instant::now()
+fn deadline(now: Instant, duration: Duration) -> io::Result<Instant> {
+  now
     .checked_add(duration)
     .ok_or_else(|| io::Error::other("browser fixture interval is too large"))
 }
 
-fn timeout(until: Instant, action: &str) -> io::Result<Timespec> {
+fn timeout(until: Instant, now: Instant, action: &str) -> io::Result<Timespec> {
   let Ok(expired) = timed_out(action);
-  let time = until
-    .checked_duration_since(Instant::now())
-    .ok_or(expired)?;
+  let time = until.checked_duration_since(now).ok_or(expired)?;
 
   Timespec::try_from(time).map_err(io::Error::other)
 }
@@ -145,14 +147,23 @@ enum Visit {
 }
 
 fn response(mut connection: TcpStream) -> io::Result<Option<Visit>> {
-  const REQUEST_LIMIT: u64 = 16 * 1024;
+  use console_core_bounded_reads::{Effect, Line, LineEnding};
+
+  const REQUEST_LIMIT: u32 = 16 * 1024;
+  const REQUEST_BYTES: u64 =
+    console_core_number_conversion::const_wrapped_integer!(unsigned u32 => u64, REQUEST_LIMIT);
 
   connection.set_read_timeout(Some(Duration::from_secs(2)))?;
   connection.set_write_timeout(Some(Duration::from_secs(2)))?;
-  let mut lines = BufReader::new((&mut connection).take(REQUEST_LIMIT)).lines();
-  let next_line = lines.next().transpose()?;
+  let mut incoming = BufReader::new((&mut connection).take(REQUEST_BYTES));
+  let Ok(mut request_line) = Line::new(REQUEST_LIMIT, LineEnding::OptionalAtEof);
+  let next_line = request_line.read().run(&mut incoming)?;
   let line = match next_line {
-    Some(line) => line,
+    Some(bytes) => {
+      let text = std::str::from_utf8(bytes).map_err(io::Error::other)?;
+
+      text.to_owned()
+    }
     None => return Ok(None),
   };
   let mut parts = line.split_ascii_whitespace();
@@ -162,17 +173,26 @@ fn response(mut connection: TcpStream) -> io::Result<Option<Visit>> {
   };
   let mut ended = None;
   let mut language = None;
+  let Ok(mut header) = Line::new(REQUEST_LIMIT, LineEnding::OptionalAtEof);
 
-  for header in lines {
-    let header_2 = header?;
+  for _ in 0..REQUEST_LIMIT {
+    let next = header.read().run(&mut incoming)?;
+    let header_text = match next {
+      Some(bytes) => {
+        let text = std::str::from_utf8(bytes).map_err(io::Error::other)?;
 
-    match header_2.as_str() {
-      "" => {
+        text
+      }
+      None => break,
+    };
+
+    match header_text {
+      "" | "\r" => {
         ended = Some(());
         break;
       }
       _ => {
-        let parsed = header_2
+        let parsed = header_text
           .split_once(':')
           .filter(|(name, _)| name.eq_ignore_ascii_case("Accept-Language"));
 
@@ -182,6 +202,8 @@ fn response(mut connection: TcpStream) -> io::Result<Option<Visit>> {
         }
       }
     }
+
+    let Ok(()) = header.clear();
   }
 
   match ended {
@@ -291,9 +313,11 @@ struct Check<'a> {
   seconds: u64,
 }
 
-fn check(check: Check<'_>) -> io::Result<()> {
-  let directory = console_core_temporary_directories::private("browser-check-cache")
-    .map_err(io::Error::other)?;
+fn check(check: Check<'_>, clock: &impl MonotonicClock<Instant = Instant>) -> io::Result<()> {
+  let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::private("browser-check-cache"),
+  )
+  .map_err(io::Error::other)?;
   let cache = Cache(directory);
   let home = cache.0.join("home");
   let data = home.join(".local/share");
@@ -319,10 +343,10 @@ fn check(check: Check<'_>) -> io::Result<()> {
       "CONSOLE_BROWSER_CHECK_TIMEOUT",
       check.seconds.saturating_sub(5).to_string(),
     );
-  let Ok(available) = console_gio::availability();
+  let Ok(available) = Gio::run(service::available());
   let trash = match available {
-    Installed::Yes => TrashCheck::Move,
-    Installed::No => TrashCheck::Keep,
+    Availability::Available => TrashCheck::Move,
+    Availability::Unavailable => TrashCheck::Keep,
   };
 
   match trash {
@@ -335,11 +359,12 @@ fn check(check: Check<'_>) -> io::Result<()> {
     TrashCheck::Keep => {}
   }
 
-  let mut child = alongside(&mut command)?;
+  let mut child = console_operating_system_linux::Effect::run(alongside(), &mut command)?;
   let process = process_descriptor(&child)?;
-  let until = deadline(Duration::from_secs(check.seconds))?;
+  let Ok(now) = clock.now();
+  let until = deadline(now, Duration::from_secs(check.seconds))?;
   let mut visits = Vec::new();
-  let status = wait_for_browser(&mut child, &process, &listener, &mut visits, until)?;
+  let status = wait_for_browser(&mut child, &process, &listener, &mut visits, until, clock)?;
 
   match status.success().then_some(()) {
     Some(()) => {}
@@ -421,7 +446,9 @@ fn verify_downloads(home: &Path, data: &Path, trash: TrashCheck) -> io::Result<(
       }
       Some(_) | None => {
         let _id = download_id(&name)?;
-        let bytes = fs::read(found.path().join("report.txt"))?;
+        let bytes = console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::read(found.path().join("report.txt")),
+        )?;
         contents.push(bytes);
       }
     }
@@ -480,7 +507,9 @@ fn trashed_report(data: &Path, root: &Path) -> io::Result<Vec<u8>> {
   let original = root.join(&id);
   let info_name = format!("{id_text}.trashinfo");
   let information = RelativePath::new(Path::new(&info_name)).map_err(io::Error::other)?;
-  let info = fs::read_to_string(trash.join("info").join(information))?;
+  let info = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(trash.join("info").join(information)),
+  )?;
   let Ok(path) = console_core_file_uniform_resource_locators::escaped(&original);
   let location = format!("Path={path}");
   let original_removed = match fs::metadata(&original) {
@@ -494,7 +523,9 @@ fn trashed_report(data: &Path, root: &Path) -> io::Result<Vec<u8>> {
   match (details.is_file() && original_removed && info.lines().any(|line| line == location))
     .then_some(())
   {
-    Some(()) => fs::read(record.join("report.txt")),
+    Some(()) => console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(record.join("report.txt")),
+    ),
     None => Err(io::Error::other(
       "Trash did not preserve the complete download and its restore location",
     )),
@@ -507,16 +538,19 @@ fn wait_for_browser(
   listener: &TcpListener,
   visits: &mut Vec<Visit>,
   until: Instant,
+  clock: &impl MonotonicClock<Instant = Instant>,
 ) -> io::Result<ExitStatus> {
   for _ in 0..WAIT_WAKEUPS {
-    let status = child.try_wait()?;
+    let status =
+      console_operating_system_linux::program_lifetime::LocalChildren::run(child.try_wait())?;
 
     match status {
       Some(status_2) => return Ok(status_2),
       None => {}
     }
 
-    let wait = timeout(until, "Console browser")?;
+    let Ok(now) = clock.now();
+    let wait = timeout(until, now, "Console browser")?;
     let mut watched = [
       PollFd::new(process, PollFlags::IN),
       PollFd::new(listener, PollFlags::IN),
@@ -569,7 +603,7 @@ enum GuestRenderer<'a> {
 }
 
 fn guest_display() -> io::Result<PathBuf> {
-  let Ok(display) = console_core_places::wayland_display();
+  let Ok(display) = LocalPlaces::run(console_core_places::wayland_display());
   let name = display.ok_or_else(|| io::Error::other("WAYLAND_DISPLAY is required"))?;
   let socket = PathBuf::from(name);
 
@@ -578,27 +612,26 @@ fn guest_display() -> io::Result<PathBuf> {
     None => {}
   }
 
-  let Ok(runtime) = console_core_places::runtime();
+  let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
   let root = runtime.ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR is required"))?;
   let child = RelativePath::new(&socket).map_err(io::Error::other)?;
 
   Ok(root.join(child))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit021_no_sleeping",
-  expect(
-    explicit021_no_sleeping,
-    reason = "the guest compositor has not created a descriptor to poll yet. This readiness probe retries nonblocking connections for at most 20 seconds"
-  )
-)]
-fn wait_for_display(path: &Path) -> io::Result<()> {
+fn wait_for_display(
+  path: &Path,
+  clock: &impl MonotonicClock<Instant = Instant>,
+  waiter: &mut impl Clock,
+) -> io::Result<()> {
   let address = SocketAddrUnix::new(path)?;
-  let until = deadline(Duration::from_secs(20))?;
+  let Ok(started) = clock.now();
+  let until = deadline(started, Duration::from_secs(20))?;
   let Ok(expired) = timed_out("Weston");
 
   for _ in 0..1000 {
-    let remaining = match until.checked_duration_since(Instant::now()) {
+    let Ok(now) = clock.now();
+    let remaining = match until.checked_duration_since(now) {
       Some(remaining) => remaining,
       None => return Err(expired),
     };
@@ -612,7 +645,7 @@ fn wait_for_display(path: &Path) -> io::Result<()> {
     match connect(&probe, &address) {
       Ok(()) => return Ok(()),
       Err(Errno::NOENT | Errno::CONNREFUSED | Errno::AGAIN | Errno::INPROGRESS) => {
-        std::thread::sleep(PAUSE.min(remaining));
+        let Ok(()) = waiter.pause(PAUSE.min(remaining));
       }
       Err(fault) => return Err(io::Error::from(fault)),
     }
@@ -625,27 +658,38 @@ fn guest(browser: &Path, renderer: GuestRenderer<'_>) -> io::Result<()> {
   let _ =
     fs::read_to_string("/etc/console-test-vm").map_err(|_| io::Error::other(VM_COMMANDS))?;
   let display = guest_display()?;
-  wait_for_display(&display)?;
+  let clock = SystemMonotonicClock;
+  let Ok(mut waiter) = LiveClock::started();
+  wait_for_display(&display, &clock, &mut waiter)?;
 
   match renderer {
-    GuestRenderer::WebKit => check(Check {
-      browser,
-      arguments: &["--webkit-test"],
-      pages: 4,
-      seconds: 175,
-    })?,
-    GuestRenderer::Chromium => check(Check {
-      browser,
-      arguments: &["--smoke-test"],
-      pages: 3,
-      seconds: 125,
-    })?,
-    GuestRenderer::Servo(worker) => check(Check {
-      browser,
-      arguments: &["--servo-test", "--servo-worker", worker],
-      pages: 4,
-      seconds: 175,
-    })?,
+    GuestRenderer::WebKit => check(
+      Check {
+        browser,
+        arguments: &["--webkit-test"],
+        pages: 4,
+        seconds: 175,
+      },
+      &clock,
+    )?,
+    GuestRenderer::Chromium => check(
+      Check {
+        browser,
+        arguments: &["--smoke-test"],
+        pages: 3,
+        seconds: 125,
+      },
+      &clock,
+    )?,
+    GuestRenderer::Servo(worker) => check(
+      Check {
+        browser,
+        arguments: &["--servo-test", "--servo-worker", worker],
+        pages: 4,
+        seconds: 175,
+      },
+      &clock,
+    )?,
   }
 
   println!("{PASSED}");

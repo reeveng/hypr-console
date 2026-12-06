@@ -17,6 +17,7 @@
 //! The folder command works on the selected directory. Music Library walks
 //! album subfolders as well and converts regular audio files.
 
+use console_core_atomic_writes::LocalFiles;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -25,13 +26,17 @@ use std::process::{Command, ExitCode, Output};
 use console_core_arguments::{Flag, Operands, Presence, Takes, read};
 use console_core_directory_listing::Descend;
 use console_core_internal_programs::InternalProgram;
+use console_core_internal_programs::LocalInternalPrograms;
 
 use console_application_downloads::getting;
 use console_application_downloads::same::{self, Threads, Wants};
 use console_application_downloads::store::{self, Kind};
+use console_applications::service;
 use console_core_never::Never;
 use console_music_service::selection::Selection;
 use console_notifications::saying::Content;
+use console_operating_system_linux::gio::Gio;
+use console_program_lifetime::{Effect, wait_for_exit};
 
 #[path = "downloads-format/music.rs"]
 mod music;
@@ -170,9 +175,9 @@ fn format(folder: Option<&Path>) -> Result<(), Never> {
 }
 
 fn refresh_music_catalog() -> Result<(), Never> {
-  let Ok(mut index) = InternalProgram::MusicIndex.command();
+  let Ok(mut index) = LocalInternalPrograms::run(InternalProgram::MusicIndex.command());
 
-  match index.status() {
+  match Effect::run(wait_for_exit(), &mut index) {
     Ok(status) => match status.success().then_some(()) {
       Some(()) => {}
       None => console_core_logging::warn!("refreshing the converted Music Library: {status}"),
@@ -202,7 +207,9 @@ fn music_candidate(path: &Path) -> std::io::Result<Option<Kind>> {
     (Descend::Past, _) | (Descend::Into, _) => return Ok(None),
   }
 
-  let metadata = std::fs::symlink_metadata(path)?;
+  let metadata = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::link_metadata(path),
+  )?;
 
   match metadata.is_file().then_some(()) {
     Some(()) => {}
@@ -215,7 +222,9 @@ fn music_candidate(path: &Path) -> std::io::Result<Option<Kind>> {
 }
 
 fn wanting(folder: &Path) -> Result<Vec<PathBuf>, Never> {
-  let reading = match std::fs::read_dir(folder) {
+  let reading = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(folder),
+  ) {
     Ok(reading) => reading,
     Err(_unreadable) => return Ok(Vec::new()),
   };
@@ -224,7 +233,9 @@ fn wanting(folder: &Path) -> Result<Vec<PathBuf>, Never> {
     .flatten()
     .filter_map(|entry| {
       let path = entry.path();
-      let metadata = match std::fs::metadata(&path) {
+      let metadata = match console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::metadata(&path),
+      ) {
         Ok(metadata) => metadata,
         Err(fault) => {
           eprintln!("examining {}: {fault}", path.display());
@@ -258,7 +269,9 @@ fn what(path: &Path, wanted: Wants) -> std::io::Result<Option<Kind>> {
 fn made_one(path: &Path, conversion: Kind, purpose: Purpose) -> Result<Made, Never> {
   let Ok(to) = same::beside(path, conversion);
 
-  match std::fs::symlink_metadata(&to) {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::link_metadata(&to),
+  ) {
     Ok(_existing) => return Ok(Made::None),
     Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
       Some(()) => {}
@@ -299,7 +312,9 @@ fn made_one(path: &Path, conversion: Kind, purpose: Purpose) -> Result<Made, Nev
     prepared: &part,
     destination: &to,
   };
-  let original = match std::fs::symlink_metadata(path) {
+  let original = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::link_metadata(path),
+  ) {
     Ok(original) => match (purpose, original.is_file().then_some(())) {
       (Purpose::MusicLibrary, None) => return Ok(Made::None),
       (Purpose::Folder, _) | (Purpose::MusicLibrary, Some(())) => {
@@ -373,7 +388,9 @@ fn put_in_place(
   revision: FileRevision,
   purpose: Purpose,
 ) -> Result<Made, Never> {
-  let editable = match std::fs::symlink_metadata(files.original) {
+  let editable = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::link_metadata(files.original),
+  ) {
     Ok(file) => {
       let Ok(current) = FileRevision::of(&file);
 
@@ -400,7 +417,10 @@ fn put_in_place(
 
   let to = files.destination;
 
-  match console_core_atomic_writes::rename_without_overwriting(files.prepared, to) {
+  match LocalFiles::run(console_core_atomic_writes::rename_without_overwriting(
+    files.prepared,
+    to,
+  )) {
     Ok(()) => {}
     Err(fault) => {
       eprintln!("putting {} in place: {fault}", to.display());
@@ -436,7 +456,7 @@ fn replace_original(files: &Conversion<'_>, purpose: Purpose) -> std::io::Result
     Purpose::Folder => {}
   }
 
-  console_gio::trash(files.original)
+  Gio::run(service::trash(files.original))
 }
 
 fn cover(files: &Conversion<'_>, threads: Threads) -> Result<Option<String>, Never> {
@@ -449,7 +469,7 @@ fn cover(files: &Conversion<'_>, threads: Threads) -> Result<Option<String>, Nev
     Ran::Fine => {}
   }
 
-  let held = match console_core_atomic_writes::read_bytes(&jpg) {
+  let held = match LocalFiles::run(console_core_atomic_writes::read_bytes(&jpg)) {
     Ok(held) => held,
     Err(fault) => {
       eprintln!("reading back the cover ffmpeg wrote: {fault}");
@@ -473,7 +493,10 @@ fn invoke(arguments: &[OsString]) -> std::io::Result<Output> {
     .split_first()
     .ok_or_else(|| std::io::Error::other("missing program"))?;
 
-  Command::new(program).args(rest).output()
+  console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    Command::new(program).args(rest),
+  )
 }
 
 fn ran(arguments: &[OsString]) -> Result<Ran, Never> {
@@ -547,7 +570,7 @@ fn notify(converted: Converted, where_: &[PathBuf]) -> Result<(), Never> {
     ..Default::default()
   };
   let Ok(mut notify) = options.command(&folders.join(" and "), Some(&said));
-  let started = notify.status();
+  let started = Effect::run(wait_for_exit(), &mut notify);
 
   match started {
     Ok(_) => {}
@@ -559,14 +582,15 @@ fn notify(converted: Converted, where_: &[PathBuf]) -> Result<(), Never> {
 
   match ::core::primitive::bool::then_some(left > 0 && made == 0, ()) {
     ::core::option::Option::Some(()) => {
-      let Ok(()) = console_notifications::saying::report(
-        console_notifications::Application("Downloads"),
-        KIND,
-        Content {
-          summary: &format!("Couldn't convert {}", folders.join(" and ")),
-          body: &said,
-        },
-      );
+      let Ok(()) =
+        console_notifications::LocalNotifications::run(console_notifications::saying::report(
+          console_notifications::Application("Downloads"),
+          KIND,
+          Content {
+            summary: &format!("Couldn't convert {}", folders.join(" and ")),
+            body: &said,
+          },
+        ));
     }
     ::core::option::Option::None => {}
   }

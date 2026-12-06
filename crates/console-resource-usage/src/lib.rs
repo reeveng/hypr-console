@@ -1,12 +1,20 @@
 //! Resource readings, their log format, and usage calculated from those readings.
 
-use std::collections::BTreeMap;
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 
 use console_core_never::Never;
 use console_core_number_conversion::{Float, index};
 
 mod record;
-pub use record::{MAX_RECORD_BYTES, of, read_moments};
+pub use record::{MAX_RECORD_BYTES, of};
 
 const FRACTION: u32 = 1;
 
@@ -406,9 +414,9 @@ fn stretch(Seconds(seconds): Seconds) -> Result<String, Never> {
 }
 
 fn counts(text: &mut String, heading: &str, counted: &[(String, f64)]) -> Result<(), Never> {
-  match ::core::primitive::bool::then_some(counted.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match counted.len() {
+    0 => {}
+    1.. => {
       text.push_str(&format!("\n{heading}\n"));
 
       for (named, times) in counted {
@@ -466,9 +474,9 @@ pub fn summarize(used: &Used) -> Result<String, Never> {
     text.push_str(&format!("  {named:<24}{share:>6.1} % of a core\n"));
   }
 
-  match ::core::primitive::bool::then_some(used.grew.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match used.grew.len() {
+    0 => {}
+    1.. => {
       text.push_str("\nwhat grew in memory from the first reading to the last\n");
 
       for (named, megabytes) in &used.grew {

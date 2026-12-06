@@ -336,11 +336,12 @@ fn pair_row(device: &Device) -> Result<Row, Never> {
             None => {
               let Ok(refused) = not_a_pin();
 
-              let Ok(()) = console_notifications::notify(
-                console_notifications::Application("Settings"),
-                &refused,
-                None,
-              );
+              let Ok(()) =
+                console_notifications::LocalNotifications::run(console_notifications::notify(
+                  console_notifications::Application("Settings"),
+                  &refused,
+                  None,
+                ));
             }
           }
         });

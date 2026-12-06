@@ -197,9 +197,9 @@ fn tokens(text: &str) -> Result<String, console_core_never::Never> {
     important,
   } in DeclarationTokenizer::from(text)
   {
-    match ::core::primitive::bool::then_some(out.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => out.push_str(" ; "),
+    match out.len() {
+      0 => {}
+      1.. => out.push_str(" ; "),
     }
 
     let importance = match ::core::primitive::bool::then_some(important, ()) {

@@ -2,7 +2,6 @@
 //! supplies the session manager, launch policy and source of job activity.
 
 use console_core_effect::Effect;
-use console_core_never::Never;
 use console_program_contract::background_job::{Action, Activity, Name};
 use core::future::ready;
 
@@ -14,20 +13,21 @@ pub trait Platform: Send + Sync + 'static {
   fn activity(&self, job: Name) -> Result<Activity, Self::Error>;
 }
 
-pub fn action<P: Platform>(request: Action) -> Result<Effect<(), P::Error, P>, Never> {
-  Ok(Effect::from_async(move |platform| {
-    ready(P::apply(&platform, &request))
-  }))
+pub fn action<JobPlatform: Platform>(
+  request: Action,
+) -> Effect<(), JobPlatform::Error, JobPlatform> {
+  Effect::from_async(move |platform| ready(JobPlatform::apply(&platform, &request)))
 }
 
-pub fn activity<P: Platform>(job: Name) -> Result<Effect<Activity, P::Error, P>, Never> {
-  Ok(Effect::from_async(move |platform| {
-    ready(P::activity(&platform, job))
-  }))
+pub fn activity<JobPlatform: Platform>(
+  job: Name,
+) -> Effect<Activity, JobPlatform::Error, JobPlatform> {
+  Effect::from_async(move |platform| ready(JobPlatform::activity(&platform, job)))
 }
 
 #[cfg(test)]
 mod tests {
+  use alloc::string::ToString;
   use std::io;
   use std::sync::Mutex;
 
@@ -69,13 +69,13 @@ mod tests {
   fn a_job_can_be_started_observed_and_stopped_with_the_same_effect_service() {
     let job = Name("fixture");
     let Ok(command) = Command::external(Program::True, &[]);
-    let Ok(start) = action::<Fixture>(Action::Start { job, command });
-    let Ok(observe) = activity(job);
-    let Ok(stop) = action(Action::Stop(job));
+    let start = action::<Fixture>(Action::Start { job, command });
+    let observe = activity(job);
+    let stop = action(Action::Stop(job));
     let work = start
       .and_then(move |()| observe.clone())
       .and_then(move |before| {
-        let Ok(after) = activity(job);
+        let after = activity(job);
 
         stop
           .clone()

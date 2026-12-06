@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use console_core_atomic_writes::Stored;
 use console_core_never::Never;
-use console_core_places::Base;
+
+use super::{Effect, PaletteSources};
 
 use crate::{
   Floor, Hue, Oklch, ParseError, Rgba, Short, darkest_clearing, hexcode, lightest_clearing,
@@ -243,21 +244,26 @@ impl ThemeSettings {
     Ok(())
   }
 
-  fn path() -> Result<Option<PathBuf>, Never> {
-    let Ok(at) = Base::Configuration.ours();
+  fn path(sources: &mut impl PaletteSources) -> Result<Option<PathBuf>, Never> {
+    let Ok(at) = sources.configuration();
 
     Ok(at.map(|at_2| at_2.join("color-theme")))
   }
 
-  pub fn current() -> Result<Self, Never> {
-    let Ok(configured) = Self::path();
+  #[must_use]
+  pub fn current<Dependency: PaletteSources>() -> impl Effect<Self, Never, Dependency> {
+    |sources: &mut Dependency| Self::read_with(sources)
+  }
+
+  fn read_with(sources: &mut impl PaletteSources) -> Result<Self, Never> {
+    let Ok(configured) = Self::path(sources);
 
     let at = match configured {
       Some(matched_at) => matched_at,
       ::core::option::Option::None => return Ok(Self::default()),
     };
 
-    let Ok(stored) = console_core_atomic_writes::read(&at);
+    let Ok(stored) = console_core_atomic_writes::read(&at).run(sources.files());
 
     match stored {
       Stored::Text(written) => Self::read(&written),
@@ -269,14 +275,18 @@ impl ThemeSettings {
     }
   }
 
-  pub fn save(&self) -> io::Result<()> {
-    let Ok(at) = Self::path();
-    let at_2 =
-      at.ok_or_else(|| io::Error::other("Console's configuration directory is unavailable"))?;
+  #[must_use]
+  pub fn save<Dependency: PaletteSources>(&self) -> impl Effect<(), io::Error, Dependency> {
+    move |sources: &mut Dependency| {
+      let Ok(at) = Self::path(sources);
+      let at_2 =
+        at.ok_or_else(|| io::Error::other("Console's configuration directory is unavailable"))?;
 
-    let Ok(written) = self.serialize();
-    console_core_atomic_writes::whole_with_folders(&at_2, written.as_bytes())
-      .map_err(io::Error::other)
+      let Ok(written) = self.serialize();
+      console_core_atomic_writes::whole_with_folders(&at_2, written.as_bytes())
+        .run(sources.files())
+        .map_err(io::Error::other)
+    }
   }
 
   fn read(written: &str) -> Result<Self, Never> {

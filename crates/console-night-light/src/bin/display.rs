@@ -24,7 +24,8 @@ use console_wayland::client::{
 };
 use console_wayland::{registry, waiting};
 
-use super::clock::Clock;
+use super::clock::{MinuteTimer, Timers};
+use console_core_time::Effect;
 
 pub enum Look {
   Scheduled,
@@ -178,7 +179,7 @@ fn matrix(temperature: Temperature, gamma: &GammaPercent) -> Result<[f64; 3], Ne
 }
 
 fn scheduled(fallback: &[Step], unix_seconds: i64) -> Result<Temperature, Never> {
-  let Ok(location) = timezone::known_location();
+  let Ok(location) = timezone::LocalTimezone::run(timezone::known_location());
 
   match location {
     Some(place) => {
@@ -190,8 +191,20 @@ fn scheduled(fallback: &[Step], unix_seconds: i64) -> Result<Temperature, Never>
   }
 }
 
-pub fn run(look: Look, gamma: GammaPercent) -> Result<(), Box<dyn std::error::Error>> {
-  let connection = console_wayland::connect()?;
+#[must_use]
+pub fn run<Dependency: Timers>(
+  look: Look,
+  gamma: GammaPercent,
+) -> impl Effect<(), Box<dyn std::error::Error>, Dependency> {
+  move |timers: &mut Dependency| run_with(look, gamma, timers)
+}
+
+fn run_with(
+  look: Look,
+  gamma: GammaPercent,
+  timers: &mut impl Timers,
+) -> Result<(), Box<dyn std::error::Error>> {
+  let connection = console_wayland::LocalWayland::run(console_wayland::connect())?;
   let (globals, mut queue) = registry::queue::<Outputs>(&connection)?;
   let hand = queue.handle();
   let manager = globals
@@ -206,8 +219,8 @@ pub fn run(look: Look, gamma: GammaPercent) -> Result<(), Box<dyn std::error::Er
   let (temperature, clock) = match look {
     Look::Fixed(temperature) => (temperature, None),
     Look::Scheduled => {
-      let clock = Clock::new()?;
-      let now = clock.arm()?;
+      let clock = MinuteTimer::new().run(timers)?;
+      let now = clock.arm().run(timers)?;
       let Ok(temperature) = scheduled(&fallback, now);
 
       (temperature, Some(clock))
@@ -230,12 +243,12 @@ pub fn run(look: Look, gamma: GammaPercent) -> Result<(), Box<dyn std::error::Er
     gamma,
     clock,
   };
-  display.refresh()?;
+  display.refresh(timers)?;
   let _applied = display.queue.roundtrip(&mut display.outputs)?;
-  console_readiness::ready()?;
-  let finished: io::Result<()> = iterate(display, |mut current| {
-    Ok(match current.next() {
-      Ok(()) => console_core_iteration::Step::Again(current),
+  console_readiness::LocalServiceManager::run(console_readiness::ready())?;
+  let finished: io::Result<()> = iterate((display, timers), |(mut current, timers_2)| {
+    Ok(match current.next(timers_2) {
+      Ok(()) => console_core_iteration::Step::Again((current, timers_2)),
       Err(fault) => console_core_iteration::Step::Halt(Err(fault)),
     })
   })?;
@@ -252,14 +265,21 @@ struct Display {
   fallback: Vec<Step>,
   temperature: Temperature,
   gamma: GammaPercent,
-  clock: Option<Clock>,
+  clock: Option<MinuteTimer>,
 }
 
 impl Display {
-  fn refresh(&mut self) -> io::Result<()> {
-    let tick = self.clock.as_ref().map(Clock::tick).transpose()?;
+  fn refresh(&mut self, timers: &mut impl Timers) -> io::Result<()> {
+    let tick = match self.clock.as_ref() {
+      Some(timer) => {
+        let tick = timer.tick().run(timers)?;
 
-    match tick.flatten() {
+        tick
+      }
+      None => None,
+    };
+
+    match tick {
       Some(now) => {
         let Ok(next) = scheduled(&self.fallback, now);
 
@@ -290,16 +310,17 @@ impl Display {
     Ok(())
   }
 
-  fn next(&mut self) -> io::Result<()> {
-    self.refresh()?;
+  fn next(&mut self, timers: &mut impl Timers) -> io::Result<()> {
+    self.refresh(timers)?;
     let timer = self.clock.as_ref().map(AsFd::as_fd);
 
-    waiting::wait(
-      &self.connection,
-      &mut self.queue,
-      &mut self.outputs,
-      timer.as_slice(),
-      None,
+    console_wayland::Effect::run(
+      waiting::wait(timer.as_slice(), None),
+      &mut waiting::EventDispatch {
+        connection: &self.connection,
+        queue: &mut self.queue,
+        state: &mut self.outputs,
+      },
     )
     .map_err(io::Error::from)
   }

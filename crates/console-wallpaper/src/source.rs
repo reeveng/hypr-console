@@ -12,12 +12,18 @@
 //! is worse than one that fails to arrive. A mismatch stops that one picture
 //! and says so, and every other picture is rendered as usual.
 
+use std::io;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, LocalFiles, Writer, beside};
 use console_core_bytes::hex::{self, Case};
 use console_core_checksums::sha256;
 use console_core_external_programs::Program;
 use console_core_never::Never;
+use console_core_places::Locations;
+use console_program_lifetime::capture_output;
 
 use crate::Unpainted;
 
@@ -28,19 +34,26 @@ pub enum NameRequestResult {
   Replaced { wanted: String, found: String },
 }
 
-pub fn cache_path() -> Result<Option<PathBuf>, Never> {
-  let ours = console_core_places::Base::Cache.ours()?;
+#[must_use]
+pub fn cache_path<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
+  |places: &mut Dependency| {
+    let ours = console_core_places::Base::Cache.ours().run(places)?;
 
-  Ok(ours.map(|at| at.join("sky")))
+    Ok(ours.map(|at| at.join("sky")))
+  }
 }
 
-pub fn checksum(at: &Path) -> Result<String, Unpainted> {
-  let held = std::fs::read(at).map_err(|fault| Unpainted::Read(at.to_path_buf(), fault))?;
-  let Ok(digest) = sha256::of(&held);
+#[must_use]
+pub fn checksum<Dependency: FileSystem>(at: &Path) -> impl Effect<String, Unpainted, Dependency> {
+  move |files: &mut Dependency| {
+    let held = filesystem::read(at)
+      .run(files)
+      .map_err(|fault| Unpainted::Read(at.to_path_buf(), fault))?;
+    let Ok(digest) = sha256::of(&held);
+    let Ok(encoded) = hex::encode(&digest, Case::Lower);
 
-  let Ok(encoded) = hex::encode(&digest, Case::Lower);
-
-  Ok(encoded)
+    Ok(encoded)
+  }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -50,11 +63,15 @@ pub enum ChecksumStatus {
   Differs { found: String },
 }
 
-pub fn verify_checksum(at: &Path, wanted: &str) -> Result<ChecksumStatus, Unpainted> {
-  match wanted {
+#[must_use]
+pub fn verify_checksum<'request, Dependency: FileSystem>(
+  at: &'request Path,
+  wanted: &'request str,
+) -> impl Effect<ChecksumStatus, Unpainted, Dependency> + 'request {
+  move |files: &mut Dependency| match wanted {
     "" => Ok(ChecksumStatus::Unspecified),
     _ => {
-      let found = checksum(at)?;
+      let found = checksum(at).run(files)?;
 
       Ok(match found.cmp(&wanted.trim().to_lowercase()) {
         std::cmp::Ordering::Equal => ChecksumStatus::Matches,
@@ -72,14 +89,54 @@ pub struct Source<'a> {
   pub wanted: &'a str,
 }
 
-pub fn get(source: Source<'_>, into: &Path) -> Result<NameRequestResult, Unpainted> {
+pub trait SourceServices {
+  type Files: FileSystem + Writer;
+
+  fn files(&mut self) -> &mut Self::Files;
+
+  fn download(&mut self, command: &mut Command) -> io::Result<Output>;
+}
+
+pub struct LocalSources(LocalFiles);
+
+impl LocalSources {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self(LocalFiles))
+  }
+}
+
+impl SourceServices for LocalSources {
+  type Files = LocalFiles;
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.0
+  }
+
+  fn download(&mut self, command: &mut Command) -> io::Result<Output> {
+    capture_output().run(command)
+  }
+}
+
+#[must_use]
+pub fn get<'request, Dependency: SourceServices>(
+  source: Source<'request>,
+  into: &'request Path,
+) -> impl Effect<NameRequestResult, Unpainted, Dependency> + 'request {
+  move |services: &mut Dependency| fetch(source, into, services)
+}
+
+fn fetch(
+  source: Source<'_>,
+  into: &Path,
+  services: &mut impl SourceServices,
+) -> Result<NameRequestResult, Unpainted> {
   let Source { from, wanted } = source;
 
-  let Ok(held) = crate::place::file_status(into);
+  let Ok(held) = crate::place::file_status(into).run(services.files());
 
   match held {
     crate::place::FileStatus::File => {
-      let status = verify_checksum(into, wanted)?;
+      let status = verify_checksum(into, wanted).run(services.files())?;
       return match status {
         ChecksumStatus::Unspecified | ChecksumStatus::Matches => Ok(NameRequestResult::Cached),
         ChecksumStatus::Differs { found } => Ok(NameRequestResult::Replaced {
@@ -92,15 +149,16 @@ pub fn get(source: Source<'_>, into: &Path) -> Result<NameRequestResult, Unpaint
   }
 
   match into.parent() {
-    Some(holding) => std::fs::create_dir_all(holding)
+    Some(holding) => filesystem::create_folders(holding)
+      .run(services.files())
       .map_err(|fault| Unpainted::Holding(holding.to_path_buf(), fault))?,
     None => {}
   }
 
-  let Ok(part) = console_core_atomic_writes::beside(into);
+  let Ok(part) = beside(into).run(services.files());
   let Ok(mut asking) = Program::Curl.command();
 
-  let done = asking
+  asking
     .args([
       "--silent",
       "--show-error",
@@ -111,23 +169,22 @@ pub fn get(source: Source<'_>, into: &Path) -> Result<NameRequestResult, Unpaint
     ])
     .arg("--output")
     .arg(&part)
-    .arg(from)
-    .output()
-    .map_err(Unpainted::NoCurl)?;
+    .arg(from);
+  let done = services.download(&mut asking).map_err(Unpainted::NoCurl)?;
 
   match done.status.code() {
     Some(0) => {}
     ::core::option::Option::None | ::core::option::Option::Some(_) => {
-      let Ok(()) = discard(&part);
+      let Ok(()) = discard(&part, services.files());
       let Ok(diagnostic) = crate::diagnostic(&done.stderr);
       return Err(Unpainted::Unfetched(from.to_string(), diagnostic));
     }
   }
 
-  let checked = match verify_checksum(&part, wanted) {
+  let checked = match verify_checksum(&part, wanted).run(services.files()) {
     Ok(checked) => checked,
     Err(fault) => {
-      let Ok(()) = discard(&part);
+      let Ok(()) = discard(&part, services.files());
       return Err(fault);
     }
   };
@@ -135,7 +192,7 @@ pub fn get(source: Source<'_>, into: &Path) -> Result<NameRequestResult, Unpaint
   match checked {
     ChecksumStatus::Unspecified | ChecksumStatus::Matches => {}
     ChecksumStatus::Differs { found } => {
-      let Ok(()) = discard(&part);
+      let Ok(()) = discard(&part, services.files());
       return Ok(NameRequestResult::Replaced {
         wanted: wanted.to_string(),
         found,
@@ -143,21 +200,23 @@ pub fn get(source: Source<'_>, into: &Path) -> Result<NameRequestResult, Unpaint
     }
   }
 
-  match std::fs::rename(&part, into) {
+  match filesystem::rename(&part, into).run(services.files()) {
     Ok(()) => Ok(NameRequestResult::Fetched),
     Err(fault) => {
-      let Ok(()) = discard(&part);
+      let Ok(()) = discard(&part, services.files());
       Err(Unpainted::Unplaced(into.to_path_buf(), fault))
     }
   }
 }
 
-fn discard(path: &Path) -> Result<(), Never> {
-  match std::fs::remove_file(path) {
+fn discard(path: &Path, files: &mut impl FileSystem) -> Result<(), Never> {
+  match filesystem::remove_file(path).run(files) {
     Ok(()) => {}
-    Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => {}
-      None => console_core_logging::warn!("{} could not be cleaned up: {fault}", path.display()),
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      std::cmp::Ordering::Equal => {}
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+        console_core_logging::warn!("{} could not be cleaned up: {fault}", path.display());
+      }
     },
   }
 
@@ -172,10 +231,12 @@ mod tests {
   const A_PICTURE: &str = "92b2fa58028958317e408bd84ecfa70f5ee35b121991dbc232c49d166353708b";
 
   fn scratch(name: &str, holding: &[u8]) -> Result<PathBuf, Box<dyn Error>> {
-    let folder = console_core_temporary_directories::fresh(&format!("wallpaper-{name}"))?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(&format!("wallpaper-{name}")),
+    )?;
     let at = folder.join("picture");
 
-    console_core_atomic_writes::whole(&at, holding)?;
+    LocalFiles::run(console_core_atomic_writes::whole(&at, holding))?;
 
     Ok(at)
   }
@@ -183,11 +244,13 @@ mod tests {
   #[test]
   fn a_checksum_is_what_sha256sum_would_say() -> Result<(), Box<dyn Error>> {
     let at = scratch("checksum", b"a picture")?;
-    let sum = checksum(&at)?;
+    let sum = LocalFiles::run(checksum(&at))?;
 
     assert_eq!(sum, A_PICTURE);
 
-    std::fs::remove_file(&at)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(&at),
+    )?;
 
     Ok(())
   }
@@ -195,11 +258,13 @@ mod tests {
   #[test]
   fn a_file_with_nothing_written_down_about_it_is_taken_on_trust() -> Result<(), Box<dyn Error>> {
     let at = scratch("trusted", b"hers")?;
-    let trusted = verify_checksum(&at, "")?;
+    let trusted = LocalFiles::run(verify_checksum(&at, ""))?;
 
     assert_eq!(trusted, ChecksumStatus::Unspecified);
 
-    std::fs::remove_file(&at)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(&at),
+    )?;
 
     Ok(())
   }
@@ -207,12 +272,14 @@ mod tests {
   #[test]
   fn a_file_that_is_not_what_was_written_down_is_not_the_one() -> Result<(), Box<dyn Error>> {
     let at = scratch("changed", b"a different picture")?;
-    let the_one = verify_checksum(&at, "0".repeat(64).as_str())?;
+    let the_one = LocalFiles::run(verify_checksum(&at, "0".repeat(64).as_str()))?;
 
-    let found = checksum(&at)?;
+    let found = LocalFiles::run(checksum(&at))?;
     assert_eq!(the_one, ChecksumStatus::Differs { found });
 
-    std::fs::remove_file(&at)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(&at),
+    )?;
 
     Ok(())
   }
@@ -220,17 +287,19 @@ mod tests {
   #[test]
   fn a_source_already_here_and_right_is_held_rather_than_fetched() -> Result<(), Box<dyn Error>> {
     let at = scratch("held", b"a picture")?;
-    let got = get(
+    let got = LocalSources::run(get(
       Source {
         from: "https://example.invalid/never-asked",
         wanted: A_PICTURE,
       },
       &at,
-    )?;
+    ))?;
 
     assert_eq!(got, NameRequestResult::Cached);
 
-    std::fs::remove_file(&at)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(&at),
+    )?;
 
     Ok(())
   }
@@ -244,14 +313,16 @@ mod tests {
       from: "https://example.invalid/never-asked",
       wanted: &wanted,
     };
-    let got = get(source, &at);
+    let got = LocalSources::run(get(source, &at));
 
     assert!(
       matches!(got, Ok(NameRequestResult::Replaced { .. })),
       "{got:?}"
     );
 
-    std::fs::remove_file(&at)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(&at),
+    )?;
 
     Ok(())
   }

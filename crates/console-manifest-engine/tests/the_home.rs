@@ -69,7 +69,9 @@ fn the_crate_that_answers_still_carries_the_absence() -> Result<(), Failure> {
   let said = read("crates/console-core-places/src/lib.rs")?;
 
   assert!(
-    said.contains("pub fn home() -> Result<Option<PathBuf>, Never>"),
+    said.contains("impl Effect<Option<PathBuf>, Never, LocationService>")
+      && said.contains("let Ok(configured) = locations.variable(HOME);")
+      && said.contains("Ok(configured.map(PathBuf::from))"),
     "an absent home is no longer absent, and /root is back within reach"
   );
 

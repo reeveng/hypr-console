@@ -1,5 +1,5 @@
 error: boolean parameter is forbidden
-  --> $DIR/methods.rs:13:40
+  --> $DIR/methods.rs:22:40
    |
 LL |     pub(crate) fn branch(&self, large: bool) -> u32 {
    |                                        ^^^^
@@ -18,12 +18,12 @@ LL ~     fn leaf(&self, large: crate::TreeSize) -> u32 {
 LL |         self.branch(large)
 ...
 LL |     let depending_on_args = std::env::args().len() > 1;
-LL ~     let _ = tree.leaf(match ::core::primitive::bool::then_some(depending_on_args, ()) { ::core::option::Option::Some(()) => crate::TreeSize::Large, ::core::option::Option::None => crate::TreeSize::Small });
+LL ~     let _ = tree.leaf(<crate::TreeSize as ::core::convert::From<::core::primitive::bool>>::from(depending_on_args));
 LL ~     assert_eq!(Tree::branch(&tree, crate::TreeSize::Small), 64);
    |
 
 error: boolean parameter is forbidden
-  --> $DIR/methods.rs:20:27
+  --> $DIR/methods.rs:29:27
    |
 LL |     fn leaf(&self, large: bool) -> u32 {
    |                           ^^^^

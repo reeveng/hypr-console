@@ -22,9 +22,18 @@
 //! wrong bytes as readily as to the right ones -- and a stored entry cannot
 //! fail to unpack at all. Without the check a damaged book is a page of
 //! garbage, and with it the page says the file is damaged.
+//! Extraction accepts up to 256 MiB of expanded bytes per entry.
 //!
 //! Nothing here opens a file. It is handed the bytes and answers about them,
 //! which is what lets a test hold a whole archive in a constant.
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::string::String;
+use alloc::vec::Vec;
 
 pub mod deflate;
 pub mod inflate;
@@ -46,6 +55,8 @@ const WIDE: u32 = 0xffff_ffff;
 
 const ENCRYPTED: u16 = 1;
 
+const MAX_ENTRY_BYTES: u32 = 256 * 1024 * 1024;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ZipError {
   NotAZip,
@@ -58,8 +69,8 @@ pub enum ZipError {
   Uncoded,
 }
 
-impl std::fmt::Display for ZipError {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for ZipError {
+  fn fmt(&self, to: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     match self {
       ZipError::NotAZip => write!(to, "this is not a zip file"),
       ZipError::Truncated => write!(to, "the file ends before what it says is in it"),
@@ -69,7 +80,7 @@ impl std::fmt::Display for ZipError {
         write!(to, "this is packed a way nothing here reads ({method})")
       }
       ZipError::Encrypted => write!(to, "this is locked with a password"),
-      ZipError::TooLarge => write!(to, "this is larger than four gigabytes"),
+      ZipError::TooLarge => write!(to, "the ZIP entry or archive exceeds its size limit"),
       ZipError::Uncoded => write!(
         to,
         "a symbol came up that the code being written has no code for"
@@ -78,7 +89,7 @@ impl std::fmt::Display for ZipError {
   }
 }
 
-impl std::error::Error for ZipError {}
+impl core::error::Error for ZipError {}
 
 impl From<console_core_deflate::DeflateError> for ZipError {
   fn from(error: console_core_deflate::DeflateError) -> Self {
@@ -267,14 +278,19 @@ enum Integrity {
 
 impl From<bool> for Integrity {
   fn from(verified: bool) -> Self {
-    match bool::then_some(verified, ()) {
-      Some(()) => Self::Verified,
-      None => Self::Damaged,
+    match verified {
+      true => Self::Verified,
+      false => Self::Damaged,
     }
   }
 }
 
 pub fn extract(bytes: &[u8], entry: &Entry) -> Result<Vec<u8>, ZipError> {
+  let budget = entry.size.min(MAX_ENTRY_BYTES);
+  (budget == entry.size)
+    .then_some(())
+    .ok_or(ZipError::TooLarge)?;
+
   let signature = read_u32(bytes, entry.header)?;
 
   match signature {
@@ -299,7 +315,7 @@ pub fn extract(bytes: &[u8], entry: &Entry) -> Result<Vec<u8>, ZipError> {
 
   let unpacked = match entry.method {
     Method::Stored => packed.to_vec(),
-    Method::Deflated => inflate::inflate(packed, entry.size)?,
+    Method::Deflated => inflate::inflate(packed, budget)?,
   };
 
   let long = length_of(&unpacked)?;
@@ -318,7 +334,9 @@ pub fn find<'a>(entries: &'a [Entry], name: &str) -> Result<Option<&'a Entry>, N
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::error::Error;
+  use alloc::boxed::Box;
+  use alloc::{string::ToString, vec};
+  use core::error::Error;
 
   const BOOK: &[u8] = include_bytes!("../tests/two-things.zip");
 
@@ -355,6 +373,19 @@ mod tests {
     let expected = "<p>It was a dark and stormy night.</p>\n".repeat(42);
 
     assert_eq!(deflated_bytes, Some(Ok(expected.into_bytes())));
+
+    Ok(())
+  }
+
+  #[test]
+  fn an_entry_above_the_expanded_size_limit_is_refused() -> Result<(), Box<dyn Error>> {
+    let found = entries(BOOK)?;
+
+    for mut entry in found {
+      entry.size = MAX_ENTRY_BYTES.saturating_add(1);
+
+      assert_eq!(extract(BOOK, &entry), Err(ZipError::TooLarge));
+    }
 
     Ok(())
   }

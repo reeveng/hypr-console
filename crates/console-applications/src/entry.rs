@@ -4,10 +4,12 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::{Effect, filesystem};
 use console_core_directory_listing::Descend;
 use console_core_initialization_files::{Under, fields};
 use console_core_never::Never;
 
+use crate::DesktopFiles;
 use crate::words::without_field_codes;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,7 +95,15 @@ impl<'a> DesktopEntry<'a> {
 
 pub fn read(
   said: &str,
-  here: impl Fn(&str) -> Result<Installed, Never>,
+  mut here: impl FnMut(&str) -> Result<Installed, Never>,
+) -> Result<Option<Application>, Never> {
+  read_with(said, &mut here, |probe, word| probe(word))
+}
+
+pub(crate) fn read_with<Environment>(
+  said: &str,
+  environment: &mut Environment,
+  here: impl FnOnce(&mut Environment, &str) -> Result<Installed, Never>,
 ) -> Result<Option<Application>, Never> {
   let entry = DesktopEntry::read(said)?;
 
@@ -106,7 +116,7 @@ pub fn read(
 
   match entry.try_exec {
     Some(wanted) => {
-      let installed = here(wanted)?;
+      let installed = here(environment, wanted)?;
 
       match installed {
         Installed::No => return Ok(None),
@@ -146,9 +156,9 @@ pub fn serialize(application: &Application) -> Result<String, Never> {
     ::core::option::Option::None => "false",
   };
 
-  let icon = match ::core::primitive::bool::then_some(application.icon.is_empty(), ()) {
-    ::core::option::Option::Some(()) => String::new(),
-    ::core::option::Option::None => format!("Icon={}\n", one_line(&application.icon)),
+  let icon = match application.icon.len() {
+    0 => String::new(),
+    1.. => format!("Icon={}\n", one_line(&application.icon)),
   };
 
   Ok(format!(
@@ -158,42 +168,57 @@ pub fn serialize(application: &Application) -> Result<String, Never> {
   ))
 }
 
-pub fn files(roots: &[PathBuf]) -> Result<Vec<PathBuf>, Never> {
-  let mut found: BTreeMap<OsString, PathBuf> = BTreeMap::new();
+#[must_use]
+pub fn files<Dependency: DesktopFiles>(
+  roots: &[PathBuf],
+) -> impl Effect<Vec<PathBuf>, Never, Dependency> {
+  move |desktop_files: &mut Dependency| {
+    let mut found: BTreeMap<OsString, PathBuf> = BTreeMap::new();
 
-  for root in roots {
-    let under = under(root)?;
+    for root in roots {
+      let under = under(root).run(desktop_files)?;
 
-    'over_files: for path in under {
-      let name = match path.file_name().map(OsString::from) {
-        Some(name) => name,
-        None => continue 'over_files,
-      };
+      'over_files: for path in under {
+        let name = match path.file_name().map(OsString::from) {
+          Some(name) => name,
+          None => continue 'over_files,
+        };
 
-      found.entry(name).or_insert(path);
+        found.entry(name).or_insert(path);
+      }
     }
-  }
 
-  Ok(found.into_values().collect())
+    Ok(found.into_values().collect())
+  }
 }
 
-pub(crate) fn under(root: &Path) -> Result<Vec<PathBuf>, Never> {
-  let Ok(listing) = console_core_directory_listing::recursive(root, |_| Descend::Into);
-  let mut found: Vec<PathBuf> = listing
-    .filter_map(|entry| match entry {
-      Ok(path) => match path.extension() {
-        Some(kind) => match bool::then_some(kind == "desktop", ()) {
-          Some(()) => match path.metadata() {
-            Ok(metadata) => metadata.is_file().then_some(path),
-            Err(_file_no_longer_available) => None,
-          },
-          None => None,
-        },
-        None => None,
+#[must_use]
+pub(crate) fn under<Dependency: DesktopFiles>(
+  root: &Path,
+) -> impl Effect<Vec<PathBuf>, Never, Dependency> {
+  move |desktop_files: &mut Dependency| list_under(root, desktop_files)
+}
+
+fn list_under(root: &Path, desktop_files: &mut impl DesktopFiles) -> Result<Vec<PathBuf>, Never> {
+  let (files, mut directories) = desktop_files.files_and_directories();
+  let Ok(listing) =
+    console_core_directory_listing::recursive(root, |_| Descend::Into).run(&mut directories);
+  let mut found = Vec::new();
+
+  for path in listing.filter_map(Result::ok) {
+    match (path.extension() == Some(std::ffi::OsStr::new("desktop"))).then_some(()) {
+      Some(()) => {}
+      None => continue,
+    }
+
+    match filesystem::metadata(&path).run(files) {
+      Ok(metadata) => match metadata.is_file().then_some(()) {
+        Some(()) => found.push(path),
+        None => {}
       },
-      Err(_unreadable) => None,
-    })
-    .collect();
+      Err(_file_no_longer_available) => continue,
+    }
+  }
 
   found.sort_by_key(|path| (path.components().count(), path.clone()));
 

@@ -84,21 +84,24 @@
 
 use crate::Seconds;
 use crate::decoding::{self, Block, Decoding, Format};
-use crate::loudness::{self, AlbumGain, Analysis};
+use crate::loudness::{self, AlbumGain, Analysis, LocalLoudness};
 use crate::stretching::Stretching;
 pub use console_audio_streams::PlaybackApp;
-use console_audio_streams::{Media, Pcm, PlaybackStream, Sample, play_stream};
-use console_awake::{InhibitReason, InhibitResult, Staying};
+use console_audio_streams::{
+  LocalAudio, Media, Pcm, PlaybackStream, Sample, play_stream, run_shared,
+};
+use console_awake::{Effect, InhibitReason, InhibitResult, Inhibitor, LocalInhibitor, Staying};
 use console_core_iteration::{Endless, Step};
 use console_core_never::Never;
 use console_core_number_conversion::{Float, index};
-use console_response_times::{Wait, Waiting};
-use std::io::ErrorKind;
+use console_response_times::{LocalTiming, Wait, Waiting};
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Weak;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::thread;
 use std::time::Duration;
+
+use console_concurrency::{HostWorkers, Worker, Workers};
 
 const LATENCY: Duration = Duration::from_millis(50);
 
@@ -227,7 +230,38 @@ struct Playback {
 pub struct Sounding {
   telling: Arc<Playback>,
   awake: Mutex<Option<Staying>>,
-  worker: Option<thread::JoinHandle<()>>,
+  worker: Option<Worker>,
+}
+
+pub struct LocalPlayback;
+
+impl LocalPlayback {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl Workers for LocalPlayback {
+  type StartError = io::Error;
+
+  fn parallelism(&self) -> Result<std::num::NonZeroU32, Never> {
+    HostWorkers.parallelism()
+  }
+
+  fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
+    HostWorkers.start(name, work)
+  }
+}
+
+impl Inhibitor for LocalPlayback {
+  fn start(
+    &mut self,
+    command: &mut std::process::Command,
+  ) -> io::Result<console_operating_system_linux::program_lifetime::BoundToParent> {
+    LocalInhibitor.start(command)
+  }
 }
 
 #[derive(Clone)]
@@ -262,11 +296,25 @@ impl PositionReader {
 }
 
 impl Sounding {
-  pub fn new<E>(telling_progress: E) -> Result<Sounding, Never>
+  #[must_use]
+  pub fn new<Dependency: Workers, TellProgress>(
+    telling_progress: TellProgress,
+  ) -> impl Effect<Sounding, Never, Dependency>
   where
-    E: Fn(Progress) -> Result<(), Never> + Send + 'static,
+    TellProgress: Fn(Progress) -> Result<(), Never> + Send + 'static,
   {
     Self::for_app(PlaybackApp::Music, telling_progress)
+  }
+
+  #[must_use]
+  pub fn for_app<Dependency: Workers, TellProgress>(
+    app: PlaybackApp,
+    telling_progress: TellProgress,
+  ) -> impl Effect<Sounding, Never, Dependency>
+  where
+    TellProgress: Fn(Progress) -> Result<(), Never> + Send + 'static,
+  {
+    move |workers: &mut Dependency| Self::start(app, telling_progress, workers)
   }
 
   #[cfg_attr(
@@ -276,9 +324,13 @@ impl Sounding {
       reason = "only the Sounding owner and its joined worker hold the two endpoints of this private rendezvous"
     )
   )]
-  pub fn for_app<E>(app: PlaybackApp, telling_progress: E) -> Result<Sounding, Never>
+  fn start<TellProgress>(
+    app: PlaybackApp,
+    telling_progress: TellProgress,
+    workers: &impl Workers,
+  ) -> Result<Sounding, Never>
   where
-    E: Fn(Progress) -> Result<(), Never> + Send + 'static,
+    TellProgress: Fn(Progress) -> Result<(), Never> + Send + 'static,
   {
     let telling = Arc::new(Playback {
       state: Mutex::new(State::default()),
@@ -286,18 +338,16 @@ impl Sounding {
     });
     let carrying = Arc::clone(&telling);
 
-    let worker = thread::Builder::new()
-      .name("music samples".to_string())
-      .spawn(move || {
-        let Ok(()) = pumping(&carrying, app, &telling_progress);
+    let worker = workers.start("music samples".to_string(), move || {
+      let Ok(()) = pumping(&carrying, app, &telling_progress);
 
-        drop(telling_progress);
+      drop(telling_progress);
 
-        let Ok(mut state) = lock(&carrying.state);
+      let Ok(mut state) = lock(&carrying.state);
 
-        state.lifetime = Lifetime::Closed;
-        carrying.woken.notify_all();
-      });
+      state.lifetime = Lifetime::Closed;
+      carrying.woken.notify_all();
+    });
     let worker_2 = match worker {
       Ok(worker_3) => Some(worker_3),
       Err(fault) => {
@@ -318,56 +368,88 @@ impl Sounding {
     })
   }
 
-  pub fn play<T>(&self, song: &Path, from: T) -> Result<(), Never>
+  #[must_use]
+  pub fn play<Dependency: Inhibitor, Position>(
+    &self,
+    song: &Path,
+    from: Position,
+  ) -> impl Effect<(), Never, Dependency>
   where
-    Seconds: From<T>,
+    Seconds: From<Position>,
   {
     self.play_at(song, from, Tempo::default())
   }
 
-  pub fn play_at<T>(&self, song: &Path, from: T, tempo: Tempo) -> Result<(), Never>
+  #[must_use]
+  pub fn play_at<Dependency: Inhibitor, Position>(
+    &self,
+    song: &Path,
+    from: Position,
+    tempo: Tempo,
+  ) -> impl Effect<(), Never, Dependency>
   where
-    Seconds: From<T>,
+    Seconds: From<Position>,
   {
-    let Ok(()) = self.taking(song, Seconds::from(from), tempo, Wanted::Playing, None);
+    move |inhibitor: &mut Dependency| {
+      let Ok(()) = self.taking(
+        song,
+        Seconds::from(from),
+        tempo,
+        Wanted::Playing,
+        None,
+        inhibitor,
+      );
 
-    self.telling.woken.notify_all();
+      self.telling.woken.notify_all();
 
-    Ok(())
+      Ok(())
+    }
   }
 
-  pub fn ready<T>(&self, song: &Path, from: T) -> Result<(), Never>
+  #[must_use]
+  pub fn ready<Dependency: Inhibitor, Position>(
+    &self,
+    song: &Path,
+    from: Position,
+  ) -> impl Effect<(), Never, Dependency>
   where
-    Seconds: From<T>,
+    Seconds: From<Position>,
   {
-    self.taking(
-      song,
-      Seconds::from(from),
-      Tempo::default(),
-      Wanted::Paused,
-      None,
-    )
+    self.ready_with_gain(song, Seconds::from(from), None)
   }
 
-  pub(crate) fn play_album_track(
+  #[must_use]
+  pub(crate) fn play_album_track<Dependency: Inhibitor>(
     &self,
     song: &Path,
     from: Seconds,
     gain: Option<AlbumGain>,
-  ) -> Result<(), Never> {
-    let Ok(()) = self.taking(song, from, Tempo::default(), Wanted::Playing, gain);
-    self.telling.woken.notify_all();
+  ) -> impl Effect<(), Never, Dependency> {
+    move |inhibitor: &mut Dependency| {
+      let Ok(()) = self.taking(
+        song,
+        from,
+        Tempo::default(),
+        Wanted::Playing,
+        gain,
+        inhibitor,
+      );
+      self.telling.woken.notify_all();
 
-    Ok(())
+      Ok(())
+    }
   }
 
-  pub(crate) fn ready_with_gain(
+  #[must_use]
+  pub(crate) fn ready_with_gain<Dependency: Inhibitor>(
     &self,
     song: &Path,
     at: Seconds,
     gain: Option<AlbumGain>,
-  ) -> Result<(), Never> {
-    self.taking(song, at, Tempo::default(), Wanted::Paused, gain)
+  ) -> impl Effect<(), Never, Dependency> {
+    move |inhibitor: &mut Dependency| {
+      self.taking(song, at, Tempo::default(), Wanted::Paused, gain, inhibitor)
+    }
   }
 
   fn taking(
@@ -377,6 +459,7 @@ impl Sounding {
     tempo: Tempo,
     wanted: Wanted,
     album_gain: Option<AlbumGain>,
+    inhibitor: &mut impl Inhibitor,
   ) -> Result<(), Never> {
     let Ok(mut state) = lock(&self.telling.state);
 
@@ -396,38 +479,52 @@ impl Sounding {
 
     drop(state);
 
-    self.minding()
+    self.minding(inhibitor)
   }
 
-  pub fn seek<T>(&self, to: T) -> Result<(), Never>
+  #[must_use]
+  pub fn seek<Dependency: Inhibitor, Position>(
+    &self,
+    to: Position,
+  ) -> impl Effect<(), Never, Dependency>
   where
-    Seconds: From<T>,
+    Seconds: From<Position>,
   {
-    let Seconds(destination) = Seconds::from(to);
-    let Ok(state) = lock(&self.telling.state);
-    let song = state.job.song.clone();
-    let tempo = state.job.tempo;
+    move |inhibitor: &mut Dependency| {
+      let Seconds(destination) = Seconds::from(to);
+      let Ok(state) = lock(&self.telling.state);
+      let song = state.job.song.clone();
+      let tempo = state.job.tempo;
 
-    drop(state);
+      drop(state);
 
-    match song {
-      Some(song_2) => self.play_at::<Seconds>(&song_2, Seconds(destination.max(0.0)), tempo),
-      None => Ok(()),
+      match song {
+        Some(song_2) => self
+          .play_at::<Dependency, Seconds>(&song_2, Seconds(destination.max(0.0)), tempo)
+          .run(inhibitor),
+        None => Ok(()),
+      }
     }
   }
 
-  pub fn wanting(&self, wanted: Wanted) -> Result<(), Never> {
-    let Ok(mut state) = lock(&self.telling.state);
+  #[must_use]
+  pub fn wanting<Dependency: Inhibitor>(
+    &self,
+    wanted: Wanted,
+  ) -> impl Effect<(), Never, Dependency> {
+    move |inhibitor: &mut Dependency| {
+      let Ok(mut state) = lock(&self.telling.state);
 
-    let Ok(()) = request(&mut state, wanted);
+      let Ok(()) = request(&mut state, wanted);
 
-    drop(state);
-    self.telling.woken.notify_all();
+      drop(state);
+      self.telling.woken.notify_all();
 
-    self.minding()
+      self.minding(inhibitor)
+    }
   }
 
-  fn minding(&self) -> Result<(), Never> {
+  fn minding(&self, inhibitor: &mut impl Inhibitor) -> Result<(), Never> {
     let Ok(state) = lock(&self.telling.state);
     let Ok(mut awake) = lock(&self.awake);
 
@@ -448,7 +545,7 @@ impl Sounding {
     drop(awake);
     drop(state);
 
-    let Ok(asked) = console_awake::inhibit(InhibitReason::FromSleeping);
+    let Ok(asked) = console_awake::inhibit(InhibitReason::FromSleeping).run(inhibitor);
 
     match asked {
       InhibitResult::Acquired(staying) => {
@@ -530,13 +627,6 @@ fn position_of(state: &State) -> Result<Seconds, Never> {
 }
 
 impl Drop for Sounding {
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the owned worker has acknowledged shutdown after its callbacks and pipe have closed before it is joined"
-    )
-  )]
   fn drop(&mut self) {
     let worker = match self.worker.take() {
       Some(worker) => worker,
@@ -566,7 +656,7 @@ impl Drop for Sounding {
     drop(state_2);
 
     match lifetime {
-      Lifetime::Closed => match worker.join() {
+      Lifetime::Closed => match HostWorkers.join(worker) {
         Ok(()) => {}
         Err(_panicked) => console_core_logging::warn!("the audio worker failed during shutdown"),
       },
@@ -727,35 +817,36 @@ fn one(
   app: PlaybackApp,
   progress: &dyn Fn(Progress) -> Result<(), Never>,
 ) -> Result<Reached, Never> {
-  let Ok(mut waiting) = Waiting::here(Wait {
+  let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
     who: "music-player",
     what: "sounding",
-  });
+  }));
 
-  let mut decoding = match decoding::opened(song, job.from) {
-    Ok(decoding) => decoding,
-    Err(fault) => {
-      console_core_logging::warn!("{}: {fault}", song.display());
+  let mut decoding =
+    match console_core_atomic_writes::LocalFiles::run(decoding::opened(song, job.from)) {
+      Ok(decoding) => decoding,
+      Err(fault) => {
+        console_core_logging::warn!("{}: {fault}", song.display());
 
-      return Ok(Reached::End);
-    }
-  };
+        return Ok(Reached::End);
+      }
+    };
 
-  let Ok(first) = decoding.decoded();
+  let Ok(first) = decoding::Decoding::decoded().run(&mut decoding);
 
   let first_3 = match first {
     Some(first_2) => first_2,
     None => return Ok(Reached::End),
   };
 
-  let Ok(()) = waiting.mark("decoder");
+  let Ok(()) = LocalTiming::run(waiting.mark("decoder"));
   let Ok(gain) = choose_gain(telling, job, song);
   let indexed_gain = match gain {
     TrackGain::Fixed(multiplier) => Some(multiplier),
     TrackGain::Live => None,
     TrackGain::Pending => return Ok(Reached::Requested),
   };
-  let Ok(()) = waiting.mark("loudness");
+  let Ok(()) = LocalTiming::run(waiting.mark("loudness"));
   let Ok(carrying) = began(telling, job.turn, first_3.format.rate);
 
   match carrying {
@@ -772,7 +863,7 @@ fn one(
     }
   };
 
-  let Ok(()) = waiting.mark("sink");
+  let Ok(()) = LocalTiming::run(waiting.mark("sink"));
   let Ok(stretching) = stretching(&first_3, job.tempo);
   let channels = first_3.format.channels.max(1);
   let pouring = Pouring {
@@ -800,14 +891,14 @@ fn choose_gain(telling: &Playback, job: &Task, song: &Path) -> Result<TrackGain,
     TrackGain::Pending => {}
   }
 
-  let Ok(analysis) = loudness::before_playback(song, || {
+  let Ok(analysis) = LocalLoudness::run(loudness::before_playback(song, || {
     let Ok(request) = carrying_on(telling, job.turn);
 
     match request {
       Payload::On => loudness::Request::Continue,
       Payload::Hold | Payload::Stop => loudness::Request::Cancel,
     }
-  });
+  }));
   let gain = match analysis {
     Analysis::Indexed(gain) => TrackGain::Fixed(gain),
     Analysis::Unavailable => TrackGain::Live,
@@ -862,7 +953,7 @@ impl Pouring {
     let next = match self.waiting.take() {
       Some(block) => Some(block),
       None => {
-        let Ok(next) = self.decoding.decoded();
+        let Ok(next) = decoding::Decoding::decoded().run(&mut self.decoding);
 
         next
       }
@@ -929,8 +1020,8 @@ fn poured(
 
   match pouring.sounded.take() {
     Some(mut waiting) => {
-      let Ok(()) = waiting.mark("first");
-      let Ok(()) = waiting.done_if_felt();
+      let Ok(()) = LocalTiming::run(waiting.mark("first"));
+      let Ok(()) = LocalTiming::run(waiting.done_if_felt());
     }
     None => {}
   }
@@ -959,31 +1050,33 @@ fn write_samples(
       (Payload::On, [_, ..]) => {}
     }
 
-    Ok(match into.write_some(pending, PIPE_WAIT) {
-      Ok(0) => Step::Halt(Delivered::Interrupted),
-      Ok(count) => {
-        let Ok(length) = index(count);
+    Ok(
+      match run_shared(PlaybackStream::write_some(pending, PIPE_WAIT), into) {
+        Ok(0) => Step::Halt(Delivered::Interrupted),
+        Ok(count) => {
+          let Ok(length) = index(count);
 
-        match pending.get(length..) {
-          Some(rest) => Step::Again(rest),
-          None => Step::Halt(Delivered::Interrupted),
+          match pending.get(length..) {
+            Some(rest) => Step::Again(rest),
+            None => Step::Halt(Delivered::Interrupted),
+          }
         }
-      }
-      Err(fault) => match bool::then_some(
-        matches!(
-          fault.kind(),
-          ErrorKind::Interrupted | ErrorKind::WouldBlock | ErrorKind::TimedOut
-        ),
-        (),
-      ) {
-        Some(()) => Step::Again(pending),
-        None => {
-          console_core_logging::warn!("could not write audio samples: {fault}");
+        Err(fault) => match bool::then_some(
+          matches!(
+            fault.kind(),
+            ErrorKind::Interrupted | ErrorKind::WouldBlock | ErrorKind::TimedOut
+          ),
+          (),
+        ) {
+          Some(()) => Step::Again(pending),
+          None => {
+            console_core_logging::warn!("could not write audio samples: {fault}");
 
-          Step::Halt(Delivered::Interrupted)
-        }
+            Step::Halt(Delivered::Interrupted)
+          }
+        },
       },
-    })
+    )
   });
 
   Ok(match written {
@@ -1043,7 +1136,7 @@ fn sink(
   app: PlaybackApp,
   indexed_gain: Option<f64>,
 ) -> std::io::Result<PlaybackStream> {
-  play_stream(
+  LocalAudio::run(play_stream(
     Pcm {
       rate_hz: format.rate,
       channels: format.channels,
@@ -1054,7 +1147,7 @@ fn sink(
       indexed_gain,
       latency: LATENCY,
     },
-  )
+  ))
 }
 
 #[cfg(test)]
@@ -1118,7 +1211,7 @@ mod tests {
 
   #[test]
   fn the_position_reader_ends_with_the_audio_owner() {
-    let Ok(sound) = Sounding::new(|_progress| Ok(()));
+    let Ok(sound) = LocalPlayback::run(Sounding::new(|_progress| Ok(())));
     let Ok(position) = sound.position_reader();
 
     assert_eq!(position.position(), Ok(Some(0.0)));
@@ -1197,11 +1290,11 @@ mod tests {
   #[test]
   fn dropping_an_idle_player_closes_its_worker_callback() {
     let (notify, closed) = std::sync::mpsc::sync_channel::<()>(1);
-    let Ok(sounding) = Sounding::new(move |_progress| {
+    let Ok(sounding) = LocalPlayback::run(Sounding::new(move |_progress| {
       let _held_until_the_worker_exits = &notify;
 
       Ok(())
-    });
+    }));
 
     assert!(sounding.worker.is_some());
     drop(sounding);

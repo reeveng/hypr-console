@@ -132,11 +132,11 @@ impl Transform {
 
     let Ok(mut metric_2) = Fixed::from_bits(value_4);
 
-    match ::core::primitive::bool::then_some(self.matrix.xx != Fixed::ONE, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(self.matrix.xx), &::core::convert::identity(Fixed::ONE)) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         metric_2 *= self.matrix.xx;
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Equal => {}
     }
 
     metric_2 += self.matrix.dx;
@@ -186,12 +186,12 @@ impl ScaledFontMatrix {
         None => return Ok(None),
       };
 
-      match ::core::primitive::bool::then_some(v != Fixed::ZERO, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(v), &::core::convert::identity(Fixed::ZERO)) {
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           max_scaling = max_scaling.max(s);
           min_scaling = min_scaling.min(s);
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Equal => {}
       }
 
       *value = v;
@@ -211,11 +211,11 @@ impl ScaledFontMatrix {
     }
 
     for (value, scaling) in values.iter_mut().zip(scalings) {
-      match ::core::primitive::bool::then_some(*value == Fixed::ZERO, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(*value), &::core::convert::identity(Fixed::ZERO)) {
+        ::core::cmp::Ordering::Equal => {
           continue;
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
       }
 
       let Ok(value_25) = console_core_number_conversion::index({
@@ -289,24 +289,21 @@ impl ScaledFontMatrix {
 
     let mut matrix = value_50;
     let mut scaled_upem = self.scale;
-    let Ok(factor) = match ::core::primitive::bool::then_some(
-      *match &matrix {
+    let Ok(factor) = match ::core::cmp::Ord::cmp(&::core::convert::identity(*match &matrix {
         [_, _, _, element_2, ..] => element_2,
-      } != Fixed::ZERO,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => (*match &matrix {
+      }), &::core::convert::identity(Fixed::ZERO)) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => (*match &matrix {
         [_, _, _, element_2, ..] => element_2,
       })
       .abs(),
-      ::core::option::Option::None => (*match &matrix {
+      ::core::cmp::Ordering::Equal => (*match &matrix {
         [_, element_2, ..] => element_2,
       })
       .abs(),
     };
 
-    match ::core::primitive::bool::then_some(factor != Fixed::ONE, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(factor), &::core::convert::identity(Fixed::ONE)) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         let Ok(value_23) = Fixed::from_bits(scaled_upem);
 
         let value_14 = value_23 / factor;
@@ -319,7 +316,7 @@ impl ScaledFontMatrix {
           *value /= factor;
         }
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Equal => {}
     }
 
     for offset in matrix.iter_mut().skip(4) {

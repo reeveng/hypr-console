@@ -71,6 +71,7 @@ pub(crate) struct Tables<'a, 'b, 'c> {
   pub(crate) diagnostics: &'a mut DiagnosticSink<'b, 'c>,
   pub(crate) map: &'a mut CodeMap,
   pub(crate) loader: &'a mut CodeLoader,
+  pub(crate) files: &'a mut dyn console_core_atomic_writes::filesystem::FileSystem,
   pub(crate) interner: &'a mut Interner,
   pub(crate) meaning_cache: &'a mut MeaningCache,
 }
@@ -103,7 +104,7 @@ impl AstCache {
     let value = match self.files.entry(key) {
       Entry::Occupied(known) => known.into_mut(),
       Entry::Vacant(first) => {
-        let Ok(loaded) = tables.loader.load(tables.interner, ty, file);
+        let Ok(loaded) = tables.loader.load(tables.interner, ty, file, tables.files);
         let Ok(lexers) = lexers_of(loaded, tables.diagnostics, tables.map, include_span);
         first.insert(Value {
           lexers,
@@ -334,12 +335,12 @@ fn next_map(
     }
   }
 
-  match ::core::primitive::bool::then_some(tokens.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match tokens.len() {
+    0 => {
       value.lexers.pop_front();
       return Ok(ControlFlow::Continue(()));
     }
-    ::core::option::Option::None => {}
+    1.. => {}
   }
 
   let snooped = match snoop_ty_and_name(&tokens, tables.interner, tables.meaning_cache) {

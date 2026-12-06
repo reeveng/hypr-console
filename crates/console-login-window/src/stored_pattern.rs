@@ -20,6 +20,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::{
   Ungone, Unwritten, gone, read_prefix, whole_with_folders_and_permissions,
 };
@@ -187,7 +188,7 @@ pub fn stored(home: &Path) -> Result<StoredPattern, PatternStoreError> {
 
   use rustix::io::Errno;
 
-  let bytes = match read_prefix(&path, MAX_HASH_FILE.saturating_add(1)) {
+  let bytes = match LocalFiles::run(read_prefix(&path, MAX_HASH_FILE.saturating_add(1))) {
     Ok(bytes) => bytes,
     Err(why) => match Errno::from_io_error(&why) {
       Some(Errno::NOENT) => return Ok(StoredPattern::Absent),
@@ -251,14 +252,19 @@ pub fn store(home: &Path, hash: &Hash) -> Result<(), PatternStoreError> {
 
   let line = format!("{}\n", hash.0);
 
-  whole_with_folders_and_permissions(&path, line.as_bytes(), Permissions::from_mode(THEIRS_ALONE))
-    .map_err(PatternStoreError::Writing)
+  LocalFiles::run(whole_with_folders_and_permissions(
+    &path,
+    line.as_bytes(),
+    Permissions::from_mode(THEIRS_ALONE),
+  ))
+  .map_err(PatternStoreError::Writing)
 }
 
 pub fn remove(home: &Path) -> Result<(), PatternStoreError> {
   let Ok(path) = at(home);
 
-  gone(&path).map_err(|Ungone(path_2, why)| PatternStoreError::Removing(path_2, why))
+  LocalFiles::run(gone(&path))
+    .map_err(|Ungone(path_2, why)| PatternStoreError::Removing(path_2, why))
 }
 
 pub fn matches(letters: &str, hash: &Hash) -> Result<Matched, Never> {
@@ -386,7 +392,9 @@ mod tests {
 
   #[test]
   fn a_home_with_no_pattern_in_it_asks_for_none() -> Result<(), Box<dyn Error>> {
-    let home = console_core_temporary_directories::fresh("login-stored-nobody")?;
+    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("login-stored-nobody"),
+    )?;
 
     assert!(matches!(stored(&home), Ok(StoredPattern::Absent)));
 
@@ -395,7 +403,9 @@ mod tests {
 
   #[test]
   fn an_empty_pattern_file_is_a_storage_error() -> Result<(), Box<dyn Error>> {
-    let home = console_core_temporary_directories::fresh("login-stored-empty")?;
+    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("login-stored-empty"),
+    )?;
     store(&home, &Hash(String::new()))?;
 
     assert!(matches!(
@@ -435,7 +445,9 @@ mod tests {
 
   #[test]
   fn a_kept_pattern_is_read_back_and_forgotten() -> Result<(), Box<dyn Error>> {
-    let home = console_core_temporary_directories::fresh("login-stored-round")?;
+    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("login-stored-round"),
+    )?;
     let kept_one = hashed("gbn")?;
 
     store(&home, &kept_one)?;
@@ -451,7 +463,9 @@ mod tests {
 
   #[test]
   fn a_link_where_the_pattern_goes_is_not_followed() -> Result<(), Box<dyn Error>> {
-    let home = console_core_temporary_directories::fresh("login-stored-linked")?;
+    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("login-stored-linked"),
+    )?;
     let Ok(path) = at(&home);
     let folder = path.parent().ok_or("the pattern's path has no folder")?;
     let parent = rustix::fs::open(

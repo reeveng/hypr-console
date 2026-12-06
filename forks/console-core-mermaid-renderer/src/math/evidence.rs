@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use console_core_bytes::hex;
 use console_core_checksums::sha256::Sha256;
 
 use crate::DiagramFamilyId;
@@ -32,11 +33,9 @@ impl PreparedMathOccurrenceId {
         update_len_prefixed(&mut hasher, role.as_bytes());
         update_len_prefixed(&mut hasher, key.as_bytes());
         let Ok(digest) = hasher.finalize();
-        Self(Arc::from(format!(
-            "{}/{role}/sha256:{}",
-            family_id.as_str(),
-            data_encoding::HEXLOWER.encode_display(&digest)
-        )))
+        let mut occurrence = format!("{}/{role}/sha256:", family_id.as_str());
+        let Ok(()) = hex::append(&mut occurrence, &digest, hex::Case::Lower);
+        Self(Arc::from(occurrence))
     }
 
     #[must_use]

@@ -1,5 +1,6 @@
 //! The workspace subscription and its socket lifetime.
 
+use console_operating_system_linux::unix_stream::LocalSocket;
 use std::fs::File;
 use std::io;
 use std::os::fd::OwnedFd;
@@ -17,8 +18,8 @@ use console_operating_system_linux::unix_stream::connect_nonblocking;
 use rustix::io::Errno;
 
 use super::{
-  Direction, Error, REPLY_BYTES, Reply, Request, Trace, Workspace, decode_reply, reply_for,
-  request_span, trace_clock, trace_line, workspace_reply,
+  ConnectionService, Direction, Error, LocalEvents, REPLY_BYTES, Reply, Request, Trace,
+  Workspace, decode_reply, reply_for, request_span, trace_clock, trace_line, workspace_reply,
 };
 use crate::socket_effect::{self, FrameError, Frames, Readiness};
 
@@ -36,22 +37,80 @@ pub struct Watch {
   scope: Fiber<File, (), Error>,
 }
 
+pub trait SubscriptionService: ConnectionService {
+  fn subscribe(
+    &mut self,
+    at: &Path,
+    waking: File,
+    trace: Trace,
+    runtime: Runtime,
+  ) -> Result<Watch, Error>;
+}
+
+impl SubscriptionService for LocalEvents {
+  fn subscribe(
+    &mut self,
+    at: &Path,
+    waking: File,
+    trace: Trace,
+    runtime: Runtime,
+  ) -> Result<Watch, Error> {
+    Watch::start_local(at, waking, trace, runtime)
+  }
+}
+
 impl Watch {
-  pub fn session(waking: File, trace: Trace) -> Result<Self, Error> {
-    let Ok(clock) = LiveClock::started();
-    Self::session_with_clock(waking, trace, clock)
+  #[must_use]
+  pub fn session<Service: SubscriptionService>(
+    waking: File,
+    trace: Trace,
+  ) -> impl super::Effect<Self, Error, Service> {
+    move |service: &mut Service| {
+      let Ok(clock) = LiveClock::started();
+      super::Effect::run(Self::session_with_clock(waking, trace, clock), service)
+    }
   }
 
-  pub fn session_with_clock(waking: File, trace: Trace, clock: LiveClock) -> Result<Self, Error> {
-    let at = crate::place::socket().map_err(|_| Error::Session)?;
-    Self::at(&at, waking, trace, clock)
+  #[must_use]
+  pub fn session_with_clock<Service: SubscriptionService>(
+    waking: File,
+    trace: Trace,
+    clock: LiveClock,
+  ) -> impl super::Effect<Self, Error, Service> {
+    move |service: &mut Service| {
+      let at = super::Effect::run(crate::place::socket(), service.locations())
+        .map_err(|_| Error::Session)?;
+
+      super::Effect::run(Self::at(&at, waking, trace, clock), service)
+    }
   }
 
-  pub fn at(at: &Path, waking: File, trace: Trace, clock: LiveClock) -> Result<Self, Error> {
-    Self::at_with_runtime(at, waking, trace, Runtime::with_live_clock(clock))
+  #[must_use]
+  pub fn at<Service: SubscriptionService>(
+    at: &Path,
+    waking: File,
+    trace: Trace,
+    clock: LiveClock,
+  ) -> impl super::Effect<Self, Error, Service> {
+    move |service: &mut Service| {
+      super::Effect::run(
+        Self::at_with_runtime(at, waking, trace, Runtime::with_live_clock(clock)),
+        service,
+      )
+    }
   }
 
   #[doc = "Start a workspace subscription using the supplied effect runtime."]
+  #[must_use]
+  pub fn at_with_runtime<Service: SubscriptionService>(
+    at: &Path,
+    waking: File,
+    trace: Trace,
+    runtime: Runtime,
+  ) -> impl super::Effect<Self, Error, Service> {
+    move |service: &mut Service| service.subscribe(at, waking, trace, runtime)
+  }
+
   #[cfg_attr(
     dylint_lib = "explicit081_no_shared_ownership",
     expect(
@@ -59,17 +118,13 @@ impl Watch {
       reason = "the readiness registration is shared by the scoped driver and the active feed"
     )
   )]
-  pub fn at_with_runtime(
-    at: &Path,
-    waking: File,
-    trace: Trace,
-    runtime: Runtime,
-  ) -> Result<Self, Error> {
+  fn start_local(at: &Path, waking: File, trace: Trace, runtime: Runtime) -> Result<Self, Error> {
     let path = at.to_path_buf();
     let driver = Readiness::new()?;
     let readiness = Arc::new(driver);
     Self::start(runtime, waking, trace, readiness, move || {
-      connect_nonblocking(&path).map_err(Error::from)
+      console_operating_system_linux::Effect::run(connect_nonblocking(&path), &mut LocalSocket)
+        .map_err(Error::from)
     })
   }
 
@@ -114,7 +169,7 @@ impl Watch {
       },
       Error::from,
     )?;
-    let scope = Fiber::start(stop, run)?;
+    let scope = console_program_lifetime::threads::LocalThreads::run(Fiber::start(stop, run))?;
     Ok(Self { current, scope })
   }
 

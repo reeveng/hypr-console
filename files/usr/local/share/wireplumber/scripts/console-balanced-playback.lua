@@ -10,8 +10,8 @@ local automatic_setting = "console.balanced-playback.automatic-leveling"
 local night_setting = "console.balanced-playback.night-mode"
 local output_leveling = "console.balanced-playback.output-leveling"
 local night_scale = 0.65
--- Allow a decibel of headroom above the single-source reference.
-local mix_headroom = 10 ^ (1 / 20)
+-- Give each normalized stream six decibels for dynamics before reducing the mix.
+local mix_headroom = 2
 local mix_ceiling = peak / math.sqrt(2)
 local bands = { "bass", "mid", "treble" }
 local function band_setting(band)
@@ -28,6 +28,7 @@ local bypassed_apps = app_state:load()
 local meter_plugin = "console-playback-gain"
 local runtime = os and os.getenv and os.getenv("XDG_RUNTIME_DIR")
 local meter_file = runtime and runtime .. "/" .. meter_plugin .. "/" .. meter_plugin .. ".so"
+local programme_file = runtime and runtime .. "/" .. meter_plugin .. "/console-playback-processor.so"
 -- Keep the exported proxy alive for the script's lifetime.
 app_metadata = ImplMetadata("console-balanced-playback")
 
@@ -51,10 +52,9 @@ local function output_controls()
   if Settings.get_boolean(night_setting) then
     target = target * night_scale
   end
-  -- At fixed gain a full-scale sine stays below the peak stage's bound.
   local values = {
     output_mult = enabled and 1 or 0,
-    output_add = enabled and 0 or 0.03,
+    output_add = enabled and 0 or 1,
     sustained_limit = mix_ceiling / target,
   }
   for _, band in ipairs(bands) do
@@ -75,21 +75,17 @@ local function graph(channels, profile, meter, indexed_gain)
   elseif profile == "output" then
     shape, values = "output", output_controls()
     values.ceiling = mix_ceiling
+  elseif profile == "call" then
+    shape, values = "call", { ceiling = peak, sustained_limit = peak / sustained }
   else
     local target = profile == "night" and sustained * night_scale or sustained
-    shape, values = "stream", { ceiling = peak, sustained_limit = peak / target }
-    if profile ~= "call" and max_gain > 1 then
-      shape = "boosted"
-      local floor = peak / max_gain
-      local slope = (peak - floor) / (full_gain_level - noise_floor)
-      local extra = floor * 0.20
-      local history_scale = extra / (2 * sustained)
-      values.gain_floor = floor
-      values.boost_scale = -slope / 100
-      values.boost_bias = peak + slope * noise_floor
-      values.history_scale = history_scale
-      values.history_bias = floor - history_scale * peak
-      values.history_max = floor + extra
+    if meter and programme_file and GLib.access(programme_file, "r") then
+      shape, values = "programme", {
+        ceiling = peak, target = target, max_gain = max_gain,
+        noise_floor = noise_floor, full_gain_level = full_gain_level,
+      }
+    else
+      shape, values = "call", { ceiling = peak, sustained_limit = peak / target }
     end
   end
   if meter then
@@ -98,7 +94,7 @@ local function graph(channels, profile, meter, indexed_gain)
     values.meter_high = meter // 65536
   end
   local templates = channel_templates[channels]
-      or State("console-playback-graphs-v2-" .. channels):load()
+      or State("console-playback-graphs-v4-" .. channels):load()
   local template = templates[shape]
   if not template then
     log:warning("missing generated playback graph for " .. shape .. "/" .. channels)

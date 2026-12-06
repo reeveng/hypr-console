@@ -11,12 +11,16 @@ repository = "https://github.com/storytold/filmcraft"
 name = "console_core_video_decoding_matroska_container"
 path = "src/lib.rs"
 
+[features]
+default = ["std"]
+std = ["console-core-byte-sources/std"]
+
 [dependencies]
 console-core-extensible-binary-meta-language.workspace = true
 console-core-matroska-blocks.workspace = true
 console-core-checksums.workspace = true
 console-core-iteration.workspace = true
-console-core-byte-sources = { path = "../console-core-byte-sources" }
+console-core-byte-sources = { path = "../console-core-byte-sources", default-features = false }
 
 [lints]
 workspace = true

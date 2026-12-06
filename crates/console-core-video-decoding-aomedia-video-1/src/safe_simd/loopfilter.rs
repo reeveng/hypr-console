@@ -2944,9 +2944,9 @@ fn prepare_loop_filter<'a>(
   let Ok(offset) = console_core_number_conversion::fixed_index(lvl.offset);
   let Ok(available) = console_core_number_conversion::fixed_index(lvl.data.len());
 
-  match ::core::primitive::bool::then_some(offset <= available, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(Rav1dError::EINVAL),
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(offset), &::core::convert::identity(available)) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
+    ::core::cmp::Ordering::Greater => return Err(Rav1dError::EINVAL),
   }
 
   let lookback_cells = match tile.direction {

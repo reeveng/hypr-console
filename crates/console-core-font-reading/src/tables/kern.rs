@@ -3,7 +3,7 @@
 use super::aat::StateTable;
 pub use super::kerx::Subtable0Pair;
 
-include!("../../generated/generated_kern.rs");
+include!("../../../../generated/console-core-font-reading/generated_kern.rs");
 
 #[derive(Clone)]
 pub enum Kern<'a> {
@@ -22,9 +22,9 @@ impl<'a> FontRead<'a> for Kern<'a> {
   fn read(data: FontData<'a>) -> Result<Self, ReadError> {
     let at = data.read_at::<u16>(0)?;
 
-    match ::core::primitive::bool::then_some(at == 0, ()) {
-      ::core::option::Option::Some(()) => OtKern::read(data).map(Self::Ot),
-      ::core::option::Option::None => AatKern::read(data).map(Self::Aat),
+    match at {
+      0 => OtKern::read(data).map(Self::Ot),
+      _ => AatKern::read(data).map(Self::Aat),
     }
   }
 }
@@ -101,13 +101,13 @@ impl<'a> Iterator for Subtables<'a> {
         migrated_value
       }
       ::core::option::Option::None => {
-        match ::core::primitive::bool::then_some(self.n_tables == 0, ()) {
-          ::core::option::Option::Some(()) => {
+        match self.n_tables {
+          0 => {
             let Ok(value_17) = self.data.len();
 
             value_17
           }
-          ::core::option::Option::None => {
+          _ => {
             let at = match self.data.read_at::<u16>(2) {
               ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
               ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
@@ -119,11 +119,11 @@ impl<'a> Iterator for Subtables<'a> {
       }
     };
 
-    match ::core::primitive::bool::then_some(len == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match len {
+      0 => {
         return None;
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let Ok(data) = self.data.take_up_to(len);

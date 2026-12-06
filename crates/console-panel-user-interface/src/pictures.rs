@@ -69,8 +69,10 @@ use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_places::Base;
+use console_core_places::LocalPlaces;
 use console_operating_system_linux::program_runtime::commands::{Linux, Timing};
 use console_program_contract::{Command, Executable};
+use console_program_runtime::Effect;
 use console_program_runtime::commands::{Launch, Streams};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -113,7 +115,7 @@ pub const SIDE: Flag = Flag {
 };
 
 pub fn store() -> Result<Option<PathBuf>, Never> {
-  let ours = Base::Cache.ours()?;
+  let ours = LocalPlaces::run(Base::Cache.ours())?;
 
   Ok(ours.map(|ours_2| ours_2.join("pictures")))
 }
@@ -349,24 +351,26 @@ fn with_cache<T>(
   let Ok(held) = held_store();
   let prior = match held {
     Some(guard) => match guard.as_ref() {
-      Some(record) => match (record.written == stamp).then_some(()) {
-        Some(()) => return read_cache(&record.contents).map(Some),
-        None => Some(record.written),
+      Some(record) => match ::core::cmp::Ord::cmp(&::core::convert::identity(record.written), &::core::convert::identity(stamp)) {
+        ::core::cmp::Ordering::Equal => return read_cache(&record.contents).map(Some),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Some(record.written),
       },
       None => None,
     },
     None => return Ok(None),
   };
-  let bytes = match std::fs::read(&path) {
+  let bytes = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read(&path),
+  ) {
     Ok(read) => read,
     Err(_the_store_was_replaced) => return Ok(None),
   };
   let checked = std::fs::metadata(&path).and_then(|metadata| metadata.modified());
 
   match checked {
-    Ok(written) => match (written == stamp).then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    Ok(written) => match ::core::cmp::Ord::cmp(&::core::convert::identity(written), &::core::convert::identity(stamp)) {
+      ::core::cmp::Ordering::Equal => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Ok(None),
     },
     Err(_the_store_was_removed) => return Ok(None),
   }
@@ -383,14 +387,14 @@ fn with_cache<T>(
   };
   let current = guard.as_ref().map(|record| record.written);
 
-  match (current == prior).then_some(()) {
-    Some(()) => {
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(current), &::core::convert::identity(prior)) {
+    ::core::cmp::Ordering::Equal => {
       *guard = Some(Stored {
         written: stamp,
         contents,
       })
     }
-    None => {}
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
   }
 
   match guard.as_ref() {
@@ -504,9 +508,9 @@ pub fn make_at(wanted: &[String], side: Side) -> Result<(), Never> {
 
   let missing = fresh.as_slice();
 
-  match ::core::primitive::bool::then_some(missing.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Ok(()),
-    ::core::option::Option::None => {}
+  match missing.len() {
+    0 => return Ok(()),
+    1.. => {}
   }
 
   let command = Command {
@@ -518,12 +522,9 @@ pub fn make_at(wanted: &[String], side: Side) -> Result<(), Never> {
   };
   let Ok(mut platform) = Linux::new(Timing::Background);
 
-  match console_program_runtime::commands::spawn(
-    &mut platform,
-    &command,
-    Streams::QUIET,
-    Launch::Background,
-  ) {
+  match console_program_runtime::commands::spawn(&command, Streams::QUIET, Launch::Background)
+    .run(&mut platform)
+  {
     Ok(()) => {}
     Err(fault) => console_core_logging::warn!("no pictures made: {fault}"),
   }

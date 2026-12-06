@@ -9,13 +9,71 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use console_core_external_programs::{Installed, Program, installed};
+use console_core_external_programs::{
+  Effect, Installed, LocalPrograms, Program, Programs, installed,
+};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_core_places::Base;
+use console_core_places::{Base, LocalPlaces, Locations};
 use rustix::fs::{FlockOperation, flock};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
+
+pub trait NixService {
+  type Programs: Programs;
+  type Places: Locations;
+
+  fn programs(&mut self) -> &mut Self::Programs;
+
+  fn locations(&mut self) -> &mut Self::Places;
+
+  fn inspect_profile(&mut self, at: &Path) -> io::Result<()>;
+
+  fn lock_profile(&mut self, profile: &Profile) -> io::Result<File>;
+}
+
+pub struct LocalNix {
+  programs: LocalPrograms,
+  places: LocalPlaces,
+}
+
+impl Default for LocalNix {
+  fn default() -> Self {
+    Self {
+      programs: LocalPrograms,
+      places: LocalPlaces,
+    }
+  }
+}
+
+impl LocalNix {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self::default())
+  }
+}
+
+impl NixService for LocalNix {
+  type Programs = LocalPrograms;
+  type Places = LocalPlaces;
+
+  fn programs(&mut self) -> &mut Self::Programs {
+    &mut self.programs
+  }
+
+  fn locations(&mut self) -> &mut Self::Places {
+    &mut self.places
+  }
+
+  fn inspect_profile(&mut self, at: &Path) -> io::Result<()> {
+    fs::symlink_metadata(at).map(drop)
+  }
+
+  fn lock_profile(&mut self, profile: &Profile) -> io::Result<File> {
+    profile.lock_locally()
+  }
+}
 
 #[derive(Clone, Debug)]
 pub struct Installable {
@@ -52,27 +110,31 @@ impl Installable {
     })
   }
 
-  pub fn estimate(&self) -> io::Result<Estimate> {
-    let Ok(mut command) = command();
-    let response = command
-      .args([
-        "--option",
-        "connect-timeout",
-        "5",
-        "--option",
-        "download-attempts",
-        "1",
-      ])
-      .args(["build", "--dry-run", "--no-link", "--", &self.reference])
-      .output()?;
+  #[must_use]
+  pub fn estimate<Service: NixService>(&self) -> impl Effect<Estimate, io::Error, Service> {
+    move |nix: &mut Service| {
+      let Ok(mut command) = command();
+      let response = nix.programs().capture(
+        command
+          .args([
+            "--option",
+            "connect-timeout",
+            "5",
+            "--option",
+            "download-attempts",
+            "1",
+          ])
+          .args(["build", "--dry-run", "--no-link", "--", &self.reference]),
+      )?;
 
-    match response.status.success().then_some(()) {
-      Some(()) => {
-        let diagnostic = std::str::from_utf8(&response.stderr).map_err(io::Error::other)?;
-        let Ok(estimate) = estimate_from(diagnostic);
-        Ok(estimate)
+      match response.status.success().then_some(()) {
+        Some(()) => {
+          let diagnostic = std::str::from_utf8(&response.stderr).map_err(io::Error::other)?;
+          let Ok(estimate) = estimate_from(diagnostic);
+          Ok(estimate)
+        }
+        None => checked(response).map(|_| Estimate::Unavailable),
       }
-      None => checked(response).map(|_| Estimate::Unavailable),
     }
   }
 }
@@ -128,20 +190,24 @@ pub struct ProfileEntry {
   pub activation: Activation,
 }
 
-pub fn installed_size(outputs: &[PathBuf]) -> io::Result<u64> {
-  match outputs {
-    [] => return Err(io::Error::other("Nix profile entry has no store outputs")),
-    [_, ..] => {}
-  }
+#[must_use]
+pub fn installed_size<Service: NixService>(
+  outputs: &[PathBuf],
+) -> impl Effect<u64, io::Error, Service> {
+  move |nix: &mut Service| {
+    match outputs {
+      [] => return Err(io::Error::other("Nix profile entry has no store outputs")),
+      [_, ..] => {}
+    }
 
-  let Ok(mut query) = command();
-  let output = query
-    .args(["path-info", "--size", "--"])
-    .args(outputs)
-    .output()?;
-  let bytes = checked(output)?;
-  let sizes = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-  sum_sizes(sizes)
+    let Ok(mut query) = command();
+    let output = nix
+      .programs()
+      .capture(query.args(["path-info", "--size", "--"]).args(outputs))?;
+    let bytes = checked(output)?;
+    let sizes = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+    sum_sizes(sizes)
+  }
 }
 
 fn sum_sizes(sizes: &str) -> io::Result<u64> {
@@ -184,23 +250,22 @@ impl Profile {
     Ok(command)
   }
 
-  pub fn list(&self) -> io::Result<Vec<ProfileEntry>> {
-    match fs::symlink_metadata(&self.path) {
-      Ok(_metadata) => {}
-      Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => return Ok(Vec::new()),
-        None => return Err(fault),
-      },
-    }
+  #[must_use]
+  pub fn list<Service: NixService>(&self) -> impl Effect<Vec<ProfileEntry>, io::Error, Service> {
+    move |nix: &mut Service| {
+      match nix.inspect_profile(&self.path) {
+        Ok(_metadata) => {}
+        Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
+          Some(()) => return Ok(Vec::new()),
+          None => return Err(fault),
+        },
+      }
 
-    let response = ({
-      let Ok(explicit_value) = self.command("list");
-      explicit_value
-    })
-    .arg("--json")
-    .output()?;
-    let bytes = checked(response)?;
-    profile_entries(&bytes)
+      let Ok(mut command) = self.command("list");
+      let response = nix.programs().capture(command.arg("--json"))?;
+      let bytes = checked(response)?;
+      profile_entries(&bytes)
+    }
   }
 
   #[cfg_attr(
@@ -210,7 +275,7 @@ impl Profile {
       reason = "this opens the shared flock inode without truncation and writes no file contents"
     )
   )]
-  fn lock(&self) -> io::Result<File> {
+  fn lock_locally(&self) -> io::Result<File> {
     let directory = self
       .path
       .parent()
@@ -237,35 +302,47 @@ impl Profile {
     Ok(lock)
   }
 
-  pub fn install(&self, package: &Installable) -> io::Result<()> {
-    let _lock = self.lock()?;
-    let installed = self.installed(package)?;
+  #[must_use]
+  pub fn install<Service: NixService>(
+    &self,
+    package: &Installable,
+  ) -> impl Effect<(), io::Error, Service> {
+    move |nix: &mut Service| {
+      let _lock = nix.lock_profile(self)?;
+      let installed = self.installed(package, nix)?;
 
-    match installed {
-      Some(()) => return Ok(()),
-      None => {}
-    }
+      match installed {
+        Some(()) => return Ok(()),
+        None => {}
+      }
 
-    let Ok(mut command) = self.command("install");
-    let response = command.arg("--").arg(&package.reference).output()?;
+      let Ok(mut command) = self.command("install");
+      let response = nix
+        .programs()
+        .capture(command.arg("--").arg(&package.reference))?;
 
-    match checked(response) {
-      Ok(_) => Ok(()),
-      Err(fault) => match self.installed(package) {
-        Ok(Some(())) => {
-          console_core_logging::warn!(
-            "Nix reported an error after installing {}: {fault}",
-            package.attribute
-          );
-          Ok(())
-        }
-        Ok(None) | Err(_) => Err(fault),
-      },
+      match checked(response) {
+        Ok(_) => Ok(()),
+        Err(fault) => match self.installed(package, nix) {
+          Ok(Some(())) => {
+            console_core_logging::warn!(
+              "Nix reported an error after installing {}: {fault}",
+              package.attribute
+            );
+            Ok(())
+          }
+          Ok(None) | Err(_) => Err(fault),
+        },
+      }
     }
   }
 
-  fn installed(&self, package: &Installable) -> io::Result<Option<()>> {
-    let rows = self.list()?;
+  fn installed(
+    &self,
+    package: &Installable,
+    nix: &mut impl NixService,
+  ) -> io::Result<Option<()>> {
+    let rows = self.list().run(nix)?;
     Ok(
       rows
         .iter()
@@ -274,54 +351,61 @@ impl Profile {
     )
   }
 
-  pub fn remove(&self, package: &ProfileEntry) -> io::Result<()> {
-    let _lock = self.lock()?;
-    let current = self.list()?;
-    let listed = current
-      .iter()
-      .find(|row| row.attribute == package.attribute);
+  #[must_use]
+  pub fn remove<Service: NixService>(
+    &self,
+    package: &ProfileEntry,
+  ) -> impl Effect<(), io::Error, Service> {
+    move |nix: &mut Service| {
+      let _lock = nix.lock_profile(self)?;
+      let current = self.list().run(nix)?;
+      let listed = current
+        .iter()
+        .find(|row| row.attribute == package.attribute);
 
-    match listed {
-      Some(row) => {
-        match row.outputs.cmp(&package.outputs) {
-          std::cmp::Ordering::Equal => {}
-          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-            return Err(io::Error::other(
-              "The package changed. Open its details and try again.",
-            ));
+      match listed {
+        Some(row) => {
+          match row.outputs.cmp(&package.outputs) {
+            std::cmp::Ordering::Equal => {}
+            std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+              return Err(io::Error::other(
+                "The package changed. Open its details and try again.",
+              ));
+            }
           }
-        }
 
-        let response = ({
-          let Ok(explicit_value) = self.command("remove");
-          explicit_value
-        })
-        .arg("--")
-        .arg(&row.name)
-        .output()?;
-        checked(response)?;
+          let Ok(mut command) = self.command("remove");
+          let response = nix.programs().capture(command.arg("--").arg(&row.name))?;
+          checked(response)?;
+        }
+        None => {}
       }
-      None => {}
+
+      Ok(())
     }
+  }
+}
+
+#[must_use]
+pub fn check_daemon_store<Service: NixService>() -> impl Effect<(), io::Error, Service> {
+  move |nix: &mut Service| {
+    let Ok(mut command) = Program::Nix.command();
+    let output = nix
+      .programs()
+      .capture(command.args(["--store", "daemon", "store", "info"]))?;
+    let _info = checked(output)?;
 
     Ok(())
   }
 }
 
-pub fn check_daemon_store() -> io::Result<()> {
-  let Ok(mut command) = Program::Nix.command();
-  let output = command
-    .args(["--store", "daemon", "store", "info"])
-    .output()?;
-  let _info = checked(output)?;
+#[must_use]
+pub fn availability<Service: NixService>() -> impl Effect<Installed, Never, Service> {
+  move |nix: &mut Service| {
+    let Ok(name) = Program::Nix.name();
 
-  Ok(())
-}
-
-pub fn availability() -> Result<Installed, Never> {
-  let Ok(name) = Program::Nix.name();
-
-  installed(name)
+    installed(name).run(nix.programs())
+  }
 }
 
 pub struct TestBuild<'a> {
@@ -400,24 +484,29 @@ fn checked(response: Output) -> io::Result<Vec<u8>> {
   }
 }
 
-pub fn search(query: &str) -> io::Result<Vec<SearchMatch>> {
-  let initial = search_command(query, None)?;
-  let Ok(access) = search_access(&initial);
-  let response = match access {
-    SearchAccess::Available => initial,
-    SearchAccess::SystemStoreUnavailable => {
-      let Ok(cache) = Base::Cache.ours();
+#[must_use]
+pub fn search<Service: NixService>(
+  query: &str,
+) -> impl Effect<Vec<SearchMatch>, io::Error, Service> {
+  move |nix: &mut Service| {
+    let initial = search_command(query, None, nix)?;
+    let Ok(access) = search_access(&initial);
+    let response = match access {
+      SearchAccess::Available => initial,
+      SearchAccess::SystemStoreUnavailable => {
+        let Ok(cache) = Base::Cache.ours().run(nix.locations());
 
-      match cache {
-        Some(directory) => {
-          let store = directory.join("nixpkgs-search");
-          search_command(query, Some(&store))?
+        match cache {
+          Some(directory) => {
+            let store = directory.join("nixpkgs-search");
+            search_command(query, Some(&store), nix)?
+          }
+          None => initial,
         }
-        None => initial,
       }
-    }
-  };
-  search_response(response)
+    };
+    search_response(response)
+  }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -460,7 +549,11 @@ fn system_store_access(diagnostic: &str) -> Result<SearchAccess, Never> {
   })
 }
 
-fn search_command(query: &str, store: Option<&Path>) -> io::Result<Output> {
+fn search_command(
+  query: &str,
+  store: Option<&Path>,
+  nix: &mut impl NixService,
+) -> io::Result<Output> {
   let Ok(mut search) = command();
 
   match store {
@@ -470,13 +563,14 @@ fn search_command(query: &str, store: Option<&Path>) -> io::Result<Output> {
     None => {}
   }
 
-  search
-    .args(["search", "--json", "nixpkgs", "--"])
-    .args(query.split_whitespace().map(|term| {
-      let Ok(escaped) = literal(term);
-      escaped
-    }))
-    .output()
+  nix
+    .programs()
+    .capture(search.args(["search", "--json", "nixpkgs", "--"]).args(
+      query.split_whitespace().map(|term| {
+        let Ok(escaped) = literal(term);
+        escaped
+      }),
+    ))
 }
 
 fn search_response(response: Output) -> io::Result<Vec<SearchMatch>> {
@@ -716,7 +810,7 @@ mod tests {
   #[test]
   #[ignore = "requires a Nixpkgs fixture and a denied system store"]
   fn searches_with_an_unavailable_system_store() -> io::Result<()> {
-    let results = search("obs")?;
+    let results = LocalNix::run(search("obs"))?;
     assert!(
       results
         .iter()

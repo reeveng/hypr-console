@@ -19,8 +19,8 @@ use console_notifications::saying::{Content, Notification, StatePath, raise_kept
 use std::io;
 
 fn show_volume(sink: &str) -> io::Result<()> {
-  let level = sound_server(&["get-sink-volume", sink])?;
-  let mute = sound_server(&["get-sink-mute", sink])?;
+  let level = rocker::LocalPrograms::run(sound_server(&["get-sink-volume", sink]))?;
+  let mute = rocker::LocalPrograms::run(sound_server(&["get-sink-mute", sink]))?;
   let Ok(muted) = rocker::muted(&mute);
   let Ok(level_2) = rocker::level(&level);
   let Ok(words) = rocker::volume_label(level_2, muted);
@@ -43,19 +43,19 @@ fn show_volume(sink: &str) -> io::Result<()> {
 
   match mute.trim() {
     "Mute: no" => {
-      let Ok(()) = rocker::preview(sink, muted, value);
+      let Ok(()) = rocker::LocalPreview::run(rocker::preview(sink, muted, value));
     }
     _silent_or_unknown => {}
   }
 
-  let Ok(kept) = StatePath::new("volume");
-  let Ok(()) = raise_kept(notification_2, &kept);
+  let Ok(kept) = console_core_places::LocalPlaces::run(StatePath::new("volume"));
+  let Ok(()) = console_notifications::LocalNotifications::run(raise_kept(notification_2, &kept));
 
   Ok(())
 }
 
 fn show_microphone(source: &str) -> io::Result<()> {
-  let mute = sound_server(&["get-source-mute", source])?;
+  let mute = rocker::LocalPrograms::run(sound_server(&["get-source-mute", source]))?;
   let Ok(muted) = rocker::muted(&mute);
   let summary = match muted {
     Muted::Yes => "Microphone muted",
@@ -63,8 +63,8 @@ fn show_microphone(source: &str) -> io::Result<()> {
   };
   let Ok(notification) = Notification::new(Content { summary, body: "" });
   let Ok(notification_2) = notification.lasting(1500);
-  let Ok(kept) = StatePath::new("microphone");
-  let Ok(()) = raise_kept(notification_2, &kept);
+  let Ok(kept) = console_core_places::LocalPlaces::run(StatePath::new("microphone"));
+  let Ok(()) = console_notifications::LocalNotifications::run(raise_kept(notification_2, &kept));
 
   Ok(())
 }
@@ -76,17 +76,17 @@ fn adjust(press: ButtonPress) -> io::Result<()> {
     }
     ButtonPress::MicMute => ("get-default-source", "pactl reported no default microphone"),
   };
-  let default = sound_server(&[query])?;
+  let default = rocker::LocalPrograms::run(sound_server(&[query]))?;
   let device = default.trim();
 
-  match ::core::primitive::bool::then_some(device.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Err(io::Error::other(missing)),
-    ::core::option::Option::None => {}
+  match device.len() {
+    0 => return Err(io::Error::other(missing)),
+    1.. => {}
   }
 
   let current = match press {
     ButtonPress::Up | ButtonPress::Down => {
-      let said = sound_server(&["get-sink-volume", device])?;
+      let said = rocker::LocalPrograms::run(sound_server(&["get-sink-volume", device]))?;
       let Ok(level) = rocker::level(&said);
       let Ok(value) = rocker::value(level);
       value
@@ -101,7 +101,7 @@ fn adjust(press: ButtonPress) -> io::Result<()> {
   let Ok(requests) = rocker::asks(press, device, current);
 
   for arguments in requests {
-    let _reply = sound_server(&arguments)?;
+    let _reply = rocker::LocalPrograms::run(sound_server(&arguments))?;
   }
 
   match press {

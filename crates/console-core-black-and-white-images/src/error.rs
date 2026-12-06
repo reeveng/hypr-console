@@ -1,4 +1,4 @@
-use std::fmt;
+use core::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecodeError {
@@ -69,4 +69,4 @@ impl fmt::Display for DecodeError {
   }
 }
 
-impl std::error::Error for DecodeError {}
+impl core::error::Error for DecodeError {}

@@ -1,74 +1,71 @@
 use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
+use std::time::Duration;
 
 use console_compositor::{DispatchResult, DisplayPower};
-use console_concurrency::Latest;
+use console_concurrency::{Latest, LatestValue, WorkerStopped};
 use console_core_external_programs::Program;
 use console_core_internal_programs::InternalProgram;
+use console_core_internal_programs::LocalInternalPrograms;
 use console_core_never::Never;
-use console_core_number_conversion::index;
 use console_lock_screen::idle::policy::Display;
 use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
+use console_operating_system_linux::program_runtime::commands::{CaptureBudget, capture_command};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
+const ACTION_BUDGET: CaptureBudget = CaptureBudget {
+  time: Duration::from_secs(30),
+  stdout_bytes: 64 * 1024,
+  stderr_bytes: 64 * 1024,
+};
+
 pub struct Actions {
-  display: Latest,
-  wanted: SyncSender<Display>,
+  display: LatestValue<Display>,
   lock: Latest,
   suspend: Latest,
 }
 
 impl Actions {
   pub fn start() -> io::Result<Self> {
-    const PENDING_DISPLAY_CHANGES: u32 = 8;
-    let Ok(capacity) = index(PENDING_DISPLAY_CHANGES);
-    let (wanted, pending) = sync_channel::<Display>(capacity);
-    let display = Latest::start("idle-display".to_owned(), move || {
-      match pending.try_iter().last() {
-        Some(next) => report("changing the idle display state", show(next)),
-        None => Ok(()),
-      }
-    })?;
-    let lock = Latest::start("idle-lock".to_owned(), || {
-      let Ok(mut command) = Program::Systemctl.command();
-      command.args([
-        "--user",
-        "--no-block",
-        "start",
-        console_lock_screen::LOCK_SERVICE,
-      ]);
-      report("starting the session lock", run(command))
-    })?;
-    let suspend = Latest::start("idle-suspend".to_owned(), || {
-      let Ok(mut command) = Program::Systemctl.command();
-      command.args([
-        "--check-inhibitors=yes",
-        "--no-ask-password",
-        "--no-block",
-        "suspend",
-      ]);
-      report("requesting automatic suspend", run(command))
-    })?;
+    let display = console_concurrency::HostWorkers::run(LatestValue::start(
+      "idle-display".to_owned(),
+      |next| report("changing the idle display state", show(next)),
+    ))?;
+    let lock =
+      console_concurrency::HostWorkers::run(Latest::start("idle-lock".to_owned(), || {
+        let Ok(mut command) = Program::Systemctl.command();
+        command.args([
+          "--user",
+          "--no-block",
+          "start",
+          console_lock_screen::LOCK_SERVICE,
+        ]);
+        report("starting the session lock", run(command))
+      }))?;
+    let suspend =
+      console_concurrency::HostWorkers::run(Latest::start("idle-suspend".to_owned(), || {
+        let Ok(mut command) = Program::Systemctl.command();
+        command.args([
+          "--check-inhibitors=yes",
+          "--no-ask-password",
+          "--no-block",
+          "suspend",
+        ]);
+        report("requesting automatic suspend", run(command))
+      }))?;
 
     Ok(Self {
       display,
-      wanted,
       lock,
       suspend,
     })
   }
 
-  pub fn display(&self, next: Display) -> io::Result<()> {
-    match self.wanted.try_send(next) {
-      Ok(()) => schedule(&self.display),
-      Err(TrySendError::Full(_waiting)) => {
-        Err(io::Error::other("the idle display queue is full"))
-      }
-      Err(TrySendError::Disconnected(_waiting)) => {
-        Err(io::Error::other("idle display worker stopped"))
-      }
-    }
+  pub fn display(&mut self, next: Display) -> io::Result<()> {
+    self
+      .display
+      .submit(next)
+      .map_err(|WorkerStopped| io::Error::other("idle display worker stopped"))
   }
 
   pub fn lock(&self) -> io::Result<()> {
@@ -80,8 +77,12 @@ impl Actions {
   }
 
   pub fn close(self) -> Result<(), Never> {
-    for job in [self.display, self.lock, self.suspend] {
-      match job.close() {
+    for result in [
+      self.display.close(),
+      self.lock.close(),
+      self.suspend.close(),
+    ] {
+      match result {
         Ok(()) => {}
         Err(_worker_panicked) => {
           console_core_logging::warn!("An idle action worker stopped unexpectedly")
@@ -121,7 +122,7 @@ fn show(next: Display) -> io::Result<()> {
       return Ok(());
     }
   };
-  let Ok(mut command) = InternalProgram::Brightness.command();
+  let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Brightness.command());
   command.arg(treatment);
   run(command)?;
   console_core_logging::info!("Idle display brightness action completed: {treatment}");
@@ -129,7 +130,7 @@ fn show(next: Display) -> io::Result<()> {
 }
 
 fn display_power(power: DisplayPower) -> io::Result<()> {
-  let Ok(outcome) = power.set();
+  let Ok(outcome) = console_compositor::LocalCompositor::run(power.set());
 
   match outcome {
     DispatchResult::Success => Ok(()),
@@ -138,7 +139,8 @@ fn display_power(power: DisplayPower) -> io::Result<()> {
 }
 
 fn run(mut command: Command) -> io::Result<()> {
-  let output = command.output()?;
+  command.stdin(Stdio::null());
+  let output = console_operating_system_linux::Effect::run(capture_command(ACTION_BUDGET), &mut command)?;
   let status = output.status;
 
   match status.success().then_some(()) {
@@ -178,7 +180,7 @@ impl SleepDelay {
       ])
       .stdin(Stdio::piped())
       .stdout(Stdio::piped());
-    let mut child = alongside(&mut command)?;
+    let mut child = console_operating_system_linux::Effect::run(alongside(), &mut command)?;
     let Ok(input_pipe) = child.take_stdin();
     let Ok(output_pipe) = child.take_stdout();
     let mut input =

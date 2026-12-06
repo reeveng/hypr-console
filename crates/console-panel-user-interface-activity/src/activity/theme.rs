@@ -22,7 +22,7 @@ pub struct Theme {
 
 impl Theme {
   pub fn current() -> Result<Self, PaletteError> {
-    let chrome = theme::current()?;
+    let chrome = theme::LocalPalette::run(theme::current())?;
     let Ok(ground) = Surface::Window.color(&chrome);
     let Ok(surface) = Surface::Content.color(&chrome);
     let Ok(lifted) = Surface::Recessed.color(&chrome);

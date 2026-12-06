@@ -7,7 +7,8 @@ type Failure = Box<dyn std::error::Error>;
 
 #[test]
 fn what_is_set_is_what_is_got_until_it_is_removed() -> Result<(), Failure> {
-  let directory = fresh("store-round")?;
+  let directory =
+    console_core_temporary_directories::LocalTemporaryDirectories::run(fresh("store-round"))?;
   let Ok(store) = KeyValueStore::file_system(directory.join("kept"));
 
   let unset = store.get("books")?;
@@ -31,7 +32,8 @@ fn what_is_set_is_what_is_got_until_it_is_removed() -> Result<(), Failure> {
 
 #[test]
 fn a_key_is_a_name_and_never_a_path() -> Result<(), Failure> {
-  let directory = fresh("store-names")?;
+  let directory =
+    console_core_temporary_directories::LocalTemporaryDirectories::run(fresh("store-names"))?;
   let Ok(store) = KeyValueStore::file_system(directory.join("kept"));
 
   for key in [
@@ -62,9 +64,13 @@ fn a_key_is_a_name_and_never_a_path() -> Result<(), Failure> {
 
 #[test]
 fn a_key_that_will_not_be_read_is_a_fault_and_not_an_empty_store() -> Result<(), Failure> {
-  let directory = fresh("store-unreadable")?;
+  let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(fresh(
+    "store-unreadable",
+  ))?;
 
-  std::fs::create_dir_all(directory.join("books"))?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_folders(directory.join("books")),
+  )?;
 
   let Ok(store) = KeyValueStore::file_system(directory);
 

@@ -32,9 +32,9 @@ enum PathByteEncoding {
 
 impl From<bool> for PathByteEncoding {
   fn from(can_write_verbatim: bool) -> Self {
-    match bool::then_some(can_write_verbatim, ()) {
-      Some(()) => Self::Verbatim,
-      None => Self::PercentEscaped,
+    match can_write_verbatim {
+      true => Self::Verbatim,
+      false => Self::PercentEscaped,
     }
   }
 }

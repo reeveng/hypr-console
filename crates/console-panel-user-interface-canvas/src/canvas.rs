@@ -233,14 +233,14 @@ impl<A: Copy + PartialEq> Frame<A> {
       (None, _) | (_, None) => None,
     };
 
-    surface.redraw(|pixels, device, _| {
+    surface.perform(Surface::redraw(|pixels, device, _| {
       let size = console_draw_painting::Frame {
         device,
         points: room,
       };
 
       paint_frame(pixels, size, &self.shapes, hover.as_ref())
-    })
+    }))
   }
 }
 

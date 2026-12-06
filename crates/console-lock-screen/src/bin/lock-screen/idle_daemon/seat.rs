@@ -24,7 +24,7 @@ pub struct Seat {
 
 impl Seat {
   pub fn connect() -> Result<Self> {
-    let connection = console_wayland::connect()?;
+    let connection = console_wayland::LocalWayland::run(console_wayland::connect())?;
     let (globals, mut queue) = registry::queue::<Events>(&connection)?;
     let handle = queue.handle();
     let seat = registry::seat(&globals, &handle, 1..=1)?;
@@ -69,18 +69,19 @@ impl Seat {
         },
       )
     }));
-    let _registered = waiting::flush(&self.connection)?;
+    let _registered = console_wayland::run_shared(waiting::flush(), &self.connection)?;
 
     Ok(())
   }
 
   pub fn wait(&mut self, other: &[BorrowedFd<'_>]) -> Result<()> {
-    let worked = waiting::wait(
-      &self.connection,
-      &mut self.queue,
-      &mut self.events,
-      other,
-      None,
+    let worked = console_wayland::Effect::run(
+      waiting::wait(other, None),
+      &mut waiting::EventDispatch {
+        connection: &self.connection,
+        queue: &mut self.queue,
+        state: &mut self.events,
+      },
     );
     worked.map_err(std::io::Error::from)?;
     Ok(())

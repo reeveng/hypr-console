@@ -75,20 +75,26 @@
 //! over a shared buffer is all there ever was behind the card, and it is what
 //! is written here.
 
+use console_core_atomic_writes::LocalFiles;
 use std::fs::File;
 use std::io::{self, Write};
+use std::net::Shutdown;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
-use std::os::unix::net::UnixDatagram;
+use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::process::ExitCode;
 use std::sync::mpsc::{self, SyncSender, TryRecvError};
 use std::time::{Duration, Instant};
 
-use console_bus::connection::{Bus, NameRequestResult, Receiver, Sender};
+use console_bus::connection::{Bus, ConnectionError, NameRequestResult, Receiver, Sender};
+use console_bus::connection::{Effect, LocalBus};
 use console_bus::messages::Message;
+use console_concurrency::{Failed, HostWorkers, Worker, Workers};
+use console_core_color::palette::LocalPalette;
 use console_core_color::palette::WearingError;
 use console_core_geometry::{Point, Size};
 use console_core_iteration::Step;
 use console_core_never::Never;
+use console_core_time::monotonic_time;
 use console_draw_painting::{Frame, Lines, Run, at_most, measure_text, onto};
 use console_draw_surface::layer_focus::Selection;
 use console_draw_surface::scale::Scale;
@@ -101,6 +107,8 @@ use console_notifications::serving::{
 };
 use console_notifications::showing::{self, CardContent, Measured, Stack, Wearing};
 use console_onscreen::focus;
+use console_operating_system_linux::latch::{self, LocalWakeups, Wakeups};
+use console_waiting::clock::SystemMonotonicClock;
 
 #[derive(Debug)]
 enum Cannot {
@@ -108,6 +116,7 @@ enum Cannot {
   NameTaken,
   Palette(WearingError),
   Pipe(std::io::Error),
+  Listener(std::io::Error),
   Compositor(SurfaceError),
 }
 
@@ -122,6 +131,7 @@ impl std::fmt::Display for Cannot {
       ),
       Cannot::Palette(why) => write!(to, "{why}"),
       Cannot::Pipe(why) => write!(to, "nothing to be woken down: {why}"),
+      Cannot::Listener(why) => write!(to, "could not start the notification listener: {why}"),
       Cannot::Compositor(why) => write!(to, "{why}"),
     }
   }
@@ -180,17 +190,17 @@ fn main() -> ExitCode {
 }
 
 fn answering() -> Result<(), Cannot> {
-  let mut bus = Bus::session()?;
-  bus.subscribe(serving::QUIET_OWNER_LOST)?;
-  let got = bus.request_name(serving::NOTIFICATIONS)?;
+  let mut bus = Bus::session().run(&mut LocalBus)?;
+  Bus::subscribe(serving::QUIET_OWNER_LOST).run(&mut bus)?;
+  let got = Bus::request_name(serving::NOTIFICATIONS).run(&mut bus)?;
 
   match got {
     NameRequestResult::PrimaryOwner | NameRequestResult::AlreadyOwner => {}
     NameRequestResult::InQueue | NameRequestResult::Exists => return Err(Cannot::NameTaken),
   }
 
-  let wearing = Wearing::worn()?;
-  let mut surface = Surface::connect()?;
+  let wearing = LocalPalette::run(Wearing::worn())?;
+  let mut surface = Surface::run(Surface::connect())?;
   let focus_requests = match focus::Layer::Popups.listen() {
     Ok(requests) => Some(requests),
     Err(fault) => {
@@ -200,7 +210,7 @@ fn answering() -> Result<(), Cannot> {
     }
   };
   let Ok((hearing, saying)) = bus.split();
-  let queue = spawn_listener(hearing)?;
+  let queue = spawn_listener(hearing).run(&mut (LocalWakeups, HostWorkers))?;
 
   run(
     &mut surface,
@@ -214,8 +224,26 @@ fn answering() -> Result<(), Cannot> {
 const QUEUE_CAPACITY: u32 = 256;
 
 struct Queue {
-  heard: mpsc::Receiver<Message>,
+  heard: Option<mpsc::Receiver<Message>>,
   woken: OwnedFd,
+  stop: UnixStream,
+  worker: Option<Worker>,
+}
+
+impl Drop for Queue {
+  fn drop(&mut self) {
+    drop(self.heard.take());
+
+    match self.stop.shutdown(Shutdown::Both) {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::debug!("Stopping the notification listener: {fault}"),
+    }
+
+    match self.worker.take().map(|worker| HostWorkers.join(worker)) {
+      Some(Ok(())) | None => {}
+      Some(Err(Failed)) => console_core_logging::warn!("The notification listener panicked"),
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,21 +252,33 @@ enum Ended {
   No,
 }
 
-fn spawn_listener(hearing: Receiver) -> Result<Queue, Cannot> {
-  let woken = console_operating_system_linux::latch::pipe().map_err(Cannot::Pipe)?;
-  let (reading, writing) = (woken.waiting, woken.saying);
-  let Ok(capacity) = console_core_number_conversion::index(QUEUE_CAPACITY);
-  let (carrying, heard) = mpsc::sync_channel(capacity);
+#[must_use]
+fn spawn_listener<Pipes: Wakeups, Executor: Workers<StartError = io::Error>>(
+  hearing: Receiver,
+) -> impl Effect<Queue, Cannot, (Pipes, Executor)> {
+  move |(pipes, workers): &mut (Pipes, Executor)| {
+    let control = hearing
+      .as_fd()
+      .try_clone_to_owned()
+      .map_err(Cannot::Listener)?;
+    let stop = UnixStream::from(control);
+    let woken = latch::pipe().run(pipes).map_err(Cannot::Pipe)?;
+    let (reading, writing) = (woken.waiting, woken.saying);
+    let Ok(capacity) = console_core_number_conversion::index(QUEUE_CAPACITY);
+    let (carrying, heard) = mpsc::sync_channel(capacity);
+    let worker = workers
+      .start("console notification listener".to_owned(), move || {
+        let Ok(()) = relay_bus(hearing, writing, carrying);
+      })
+      .map_err(Cannot::Listener)?;
 
-  let reading_the_bus = std::thread::spawn(move || {
-    let Ok(()) = relay_bus(hearing, writing, carrying);
-  });
-  let Ok(()) = console_program_lifetime::threads::let_go(reading_the_bus);
-
-  Ok(Queue {
-    heard,
-    woken: reading,
-  })
+    Ok(Queue {
+      heard: Some(heard),
+      woken: reading,
+      stop,
+      worker: Some(worker),
+    })
+  }
 }
 
 fn relay_bus(
@@ -247,8 +287,9 @@ fn relay_bus(
   carrying: SyncSender<Message>,
 ) -> Result<(), Never> {
   let stopped = console_core_iteration::iterate((hearing, writing), |(mut bus, mut latch)| {
-    let message = match bus.receive() {
+    let message = match Receiver::receive().run(&mut bus) {
       Ok(message) => message,
+      Err(ConnectionError::Ended) => return Ok(Step::Halt(latch)),
       Err(fault) => {
         console_core_logging::warn!("console-notify: {fault}");
 
@@ -289,9 +330,9 @@ fn wake(latch: &mut File) -> io::Result<()> {
   match latch.write_all(&[1]) {
     Ok(()) => Ok(()),
     Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == io::ErrorKind::WouldBlock, ()) {
-        ::core::option::Option::Some(()) => Ok(()),
-        ::core::option::Option::None => Err(fault),
+      match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+        ::core::cmp::Ordering::Equal => Ok(()),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(fault),
       }
     }
   }
@@ -404,8 +445,15 @@ fn turned<'a>(
     Ended::No => {}
   }
 
-  let Ok(()) = pause_hovered(&mut running, Instant::now());
-  let Ok(()) = ran_out(&mut running.holding, asked.saying, &mut running.waiting);
+  let Ok(hover_time) = SystemMonotonicClock::run(monotonic_time());
+  let Ok(()) = pause_hovered(&mut running, hover_time);
+  let Ok(expiry_time) = SystemMonotonicClock::run(monotonic_time());
+  let Ok(()) = ran_out(
+    &mut running.holding,
+    asked.saying,
+    &mut running.waiting,
+    expiry_time,
+  );
 
   let Ok(mut stack) = shown(&running.holding, asked.wearing, running.hover.as_ref());
   let actions: Vec<_> = stack.touching.iter().map(|region| region.target).collect();
@@ -418,7 +466,7 @@ fn turned<'a>(
 
   match (running.focus_layer, focus_layer) {
     (FocusLayer::Passive, FocusLayer::Popups) | (FocusLayer::Popups, FocusLayer::Passive) => {
-      let Ok(()) = running.surface.hide();
+      let Ok(()) = running.surface.perform(Surface::hide());
       running.drew = None;
       running.focus_layer = focus_layer;
     }
@@ -465,13 +513,15 @@ fn turned<'a>(
     Closed::No => {}
   }
 
-  let Ok(until) = soonest(&running.waiting);
+  let Ok(wait_started) = SystemMonotonicClock::run(monotonic_time());
+  let Ok(until) = soonest(&running.waiting, wait_started);
   let mut listening = vec![asked.woken];
   listening.extend(asked.focus_requests.map(AsFd::as_fd));
-  let Ok(focus_timeout) = running.selection.timeout(Instant::now());
+  let Ok(focus_time) = SystemMonotonicClock::run(monotonic_time());
+  let Ok(focus_timeout) = running.selection.timeout(focus_time);
   let until_2 = until.into_iter().chain(focus_timeout).min();
 
-  match running.surface.wait(&listening, until_2) {
+  match running.surface.perform(Surface::wait(&listening, until_2)) {
     Ok(()) => {}
     Err(fault) => return Ok(Step::Halt(Err(Cannot::Compositor(fault)))),
   }
@@ -487,7 +537,8 @@ fn turned<'a>(
       }
     });
   let Ok(owns_keyboard) = running.surface.keyboard_focus();
-  let Ok(()) = running.selection.observe(owns_keyboard, Instant::now());
+  let Ok(observed_at) = SystemMonotonicClock::run(monotonic_time());
+  let Ok(()) = running.selection.observe(owns_keyboard, observed_at);
 
   match ::core::primitive::bool::then_some(focus_request == Some(focus::Request::Release), ()) {
     ::core::option::Option::Some(()) => {
@@ -513,7 +564,8 @@ fn turned<'a>(
 
   match ::core::primitive::bool::then_some(focus_request == Some(focus::Request::Take), ()) {
     ::core::option::Option::Some(()) => {
-      let Ok(()) = running.selection.enter(&actions, Instant::now());
+      let Ok(entered_at) = SystemMonotonicClock::run(monotonic_time());
+      let Ok(()) = running.selection.enter(&actions, entered_at);
       let Ok(focused_target) = running.selection.target();
 
       match focused_target {
@@ -535,10 +587,16 @@ fn drain_queue(
   saying: &Sender,
   waiting: &mut Vec<Waiting>,
 ) -> Result<Ended, Never> {
-  let Ok(()) = console_operating_system_linux::latch::drain(&queue.woken);
+  let Ok(()) = console_operating_system_linux::latch::LocalWakeups::run(
+    console_operating_system_linux::latch::drain(&queue.woken),
+  );
+  let heard = match queue.heard.as_ref() {
+    Some(heard) => heard,
+    None => return Ok(Ended::Yes),
+  };
 
   for _slot in 0..QUEUE_CAPACITY {
-    let message = match queue.heard.try_recv() {
+    let message = match heard.try_recv() {
       Ok(message) => message,
       Err(TryRecvError::Empty) => return Ok(Ended::No),
       Err(TryRecvError::Disconnected) => return Ok(Ended::Yes),
@@ -581,7 +639,7 @@ fn apply_turn(turn: &Turn, saying: &Sender, waiting: &mut Vec<Waiting>) -> Resul
 }
 
 fn reply(saying: &Sender, message: &Message) -> Result<(), Never> {
-  match saying.say(message) {
+  match Sender::say(message).run(&mut { saying }) {
     Ok(_serial) => {}
     Err(fault) => {
       console_core_logging::warn!("console-notify: could not send a bus reply: {fault}")
@@ -603,7 +661,8 @@ fn arming(armed: Armed, waiting: &mut Vec<Waiting>) -> Result<(), Never> {
     Expiry::Stays => return Ok(()),
     Expiry::Milliseconds(many) => many,
   };
-  let until = Instant::now().checked_add(Duration::from_millis(u64::from(many)));
+  let Ok(armed_at) = SystemMonotonicClock::run(monotonic_time());
+  let until = armed_at.checked_add(Duration::from_millis(u64::from(many)));
 
   match until {
     Some(until_2) => waiting.push(Waiting {
@@ -616,8 +675,7 @@ fn arming(armed: Armed, waiting: &mut Vec<Waiting>) -> Result<(), Never> {
   Ok(())
 }
 
-fn soonest(waiting: &[Waiting]) -> Result<Option<Duration>, Never> {
-  let now = Instant::now();
+fn soonest(waiting: &[Waiting], now: Instant) -> Result<Option<Duration>, Never> {
   let soonest = waiting
     .iter()
     .filter_map(|one| match one.deadline {
@@ -637,8 +695,8 @@ fn ran_out(
   holding: &mut Holding,
   saying: &Sender,
   waiting: &mut Vec<Waiting>,
+  now: Instant,
 ) -> Result<(), Never> {
-  let now = Instant::now();
   let mut over = Vec::new();
   let mut still = Vec::new();
 
@@ -832,9 +890,9 @@ fn sized(words: &Clipped) -> Result<Measured, Never> {
     &summary_font,
   );
 
-  let body = match ::core::primitive::bool::then_some(words.body.is_empty(), ()) {
-    ::core::option::Option::Some(()) => None,
-    ::core::option::Option::None => {
+  let body = match words.body.len() {
+    0 => None,
+    1.. => {
       let Ok(body) = measure_text(
         Run {
           said: &words.body,
@@ -854,7 +912,7 @@ fn sized(words: &Clipped) -> Result<Measured, Never> {
 fn draw(surface: &mut Surface, stack: &Stack, layer: FocusLayer) -> Result<(), Cannot> {
   match stack.touching.as_slice() {
     [] => {
-      let Ok(()) = surface.hide();
+      let Ok(()) = surface.perform(Surface::hide());
 
       return Ok(());
     }
@@ -862,20 +920,20 @@ fn draw(surface: &mut Surface, stack: &Stack, layer: FocusLayer) -> Result<(), C
   }
 
   let Ok(wanted) = wanted(stack.room, layer);
-  surface.show(&wanted)?;
+  surface.perform(Surface::show(&wanted))?;
   let Ok(()) = surface.resize(stack.room);
 
   let shapes = stack.shapes.clone();
   let points = stack.room;
 
-  surface.redraw(move |pixels, device, _scale| {
+  surface.perform(Surface::redraw(move |pixels, device, _scale| {
     match onto(pixels, Frame { device, points }, &shapes) {
       Ok(()) => {}
       Err(why) => eprintln!("console-notify: {why}"),
     }
 
     Ok(())
-  })?;
+  }))?;
 
   Ok(())
 }
@@ -1054,7 +1112,7 @@ fn activated(target: Target, holding: &mut Holding, saying: &Sender) -> Result<(
 }
 
 fn save_inbox(holding: &Holding) -> Result<(), Never> {
-  let Ok(at) = serving::inbox_path();
+  let Ok(at) = console_core_places::LocalPlaces::run(serving::inbox_path());
   let Ok(whole) = serving::to_inbox(holding);
   let Ok(said) = serialize(&whole);
 
@@ -1063,7 +1121,9 @@ fn save_inbox(holding: &Holding) -> Result<(), Never> {
     None => return Ok(()),
   };
 
-  match std::fs::create_dir_all(where_it_goes) {
+  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    where_it_goes,
+  )) {
     Ok(()) => {}
     Err(fault) => {
       eprintln!("console-notify: {}: {fault}", where_it_goes.display());
@@ -1072,7 +1132,7 @@ fn save_inbox(holding: &Holding) -> Result<(), Never> {
     }
   }
 
-  match console_core_atomic_writes::whole(&at, said.as_bytes()) {
+  match LocalFiles::run(console_core_atomic_writes::whole(&at, said.as_bytes())) {
     Ok(()) => Ok(()),
     Err(why) => {
       eprintln!("console-notify: {why}");

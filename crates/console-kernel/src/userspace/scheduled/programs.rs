@@ -1,0 +1,167 @@
+//! Built-in ring-3 programs for the native task scheduling and interprocess communication experiment.
+
+use core::arch::global_asm;
+use core::ops::Range;
+
+use console_core_number_conversion::{fixed_index, index};
+use console_kernel::document_store::REVISION;
+use console_kernel::interrupts::USER_SYSCALL;
+use console_kernel::memory::PAGE;
+
+use console_kernel::interprocess_communication::system_call::{
+  CALL, CANCEL, COMMIT, EXIT, HEARTBEAT, RECEIVE, REPLY, REPLY_AND_RECEIVE, REQUEST_LIVE, SUBMIT,
+  TAKE,
+};
+
+pub(super) const OK: u64 = 0;
+pub(super) const CANCELLED: u64 = 1;
+pub(super) const PEER_EXITED: u64 = 2;
+pub(super) const REJECTED: u64 = 3;
+pub(super) const STOP: u64 = 4;
+
+pub(super) const SAVE_OPERATION: u64 = 9001;
+pub(super) const DOCUMENT_BYTES: [u8; 8] = *b"Console\n";
+
+pub(super) enum Program {
+  Client,
+  Server,
+  Worker,
+  #[cfg(feature = "native-ipc-benchmark")]
+  Benchmark,
+  #[cfg(feature = "native-ipc-benchmark")]
+  BenchmarkExit,
+}
+
+unsafe extern "C" {
+  static scheduled_client_start: u8;
+  static scheduled_client_end: u8;
+  static scheduled_server_start: u8;
+  static scheduled_server_end: u8;
+  static scheduled_server_stall_start: u8;
+  static scheduled_server_stall_end: u8;
+  static scheduled_worker_start: u8;
+  static scheduled_worker_end: u8;
+}
+
+#[cfg(feature = "native-ipc-benchmark")]
+unsafe extern "C" {
+  static ipc_benchmark_start: u8;
+  static ipc_benchmark_end: u8;
+  static ipc_benchmark_exit_start: u8;
+  static ipc_benchmark_exit_end: u8;
+}
+
+pub(super) fn stall_instructions() -> Result<Range<u64>, super::Error> {
+  let Ok(base) = fixed_index((&raw const scheduled_server_start).addr());
+  let first = instruction_address(&raw const scheduled_server_stall_start, base)?;
+  let past_last = instruction_address(&raw const scheduled_server_stall_end, base)?;
+
+  Ok(first..past_last)
+}
+
+fn instruction_address(label: *const u8, base: u64) -> Result<u64, super::Error> {
+  let Ok(address) = fixed_index(label.addr());
+  let offset = address.checked_sub(base).ok_or(super::Error::Program)?;
+
+  super::super::paging::CODE_ADDRESS
+    .checked_add(offset)
+    .ok_or(super::Error::Program)
+}
+
+impl Program {
+  #[cfg_attr(
+    dylint_lib = "explicit058_contain_unsafe",
+    expect(
+      explicit058_contain_unsafe,
+      reason = "the resident assembly supplies both labels for the bounded user program"
+    )
+  )]
+  #[cfg_attr(
+    dylint_lib = "explicit096_no_unchecked_memory",
+    expect(
+      explicit096_no_unchecked_memory,
+      reason = "the linker labels enclose one initialized program and the driver checks its page bound before borrowing it"
+    )
+  )]
+  pub(super) fn bytes(self) -> Result<&'static [u8], super::Error> {
+    let (start, end) = match self {
+      Self::Client => (
+        &raw const scheduled_client_start,
+        &raw const scheduled_client_end,
+      ),
+      Self::Server => (
+        &raw const scheduled_server_start,
+        &raw const scheduled_server_end,
+      ),
+      Self::Worker => (
+        &raw const scheduled_worker_start,
+        &raw const scheduled_worker_end,
+      ),
+      #[cfg(feature = "native-ipc-benchmark")]
+      Self::Benchmark => (&raw const ipc_benchmark_start, &raw const ipc_benchmark_end),
+      #[cfg(feature = "native-ipc-benchmark")]
+      Self::BenchmarkExit => (
+        &raw const ipc_benchmark_exit_start,
+        &raw const ipc_benchmark_exit_end,
+      ),
+    };
+    let Ok(first) = fixed_index(start.addr());
+    let Ok(past_last) = fixed_index(end.addr());
+    let length = past_last.checked_sub(first).ok_or(super::Error::Program)?;
+
+    match (1..=PAGE).contains(&length).then_some(()) {
+      Some(()) => {}
+      None => return Err(super::Error::Program),
+    }
+
+    let Ok(length_index) = index(length);
+
+    // SAFETY: the two assembly labels delimit initialized bytes in one resident code section.
+    Ok(unsafe { core::slice::from_raw_parts(start, length_index) })
+  }
+}
+
+global_asm!(
+  include_str!("programs.S"),
+  syscall = const USER_SYSCALL.0,
+  exit = const EXIT,
+  call = const CALL,
+  submit = const SUBMIT,
+  take = const TAKE,
+  cancel = const CANCEL,
+  receive = const RECEIVE,
+  reply = const REPLY,
+  reply_and_receive = const REPLY_AND_RECEIVE,
+  commit = const COMMIT,
+  heartbeat = const HEARTBEAT,
+  request_live = const REQUEST_LIVE,
+  ok = const OK,
+  cancelled = const CANCELLED,
+  peer_exited = const PEER_EXITED,
+  rejected = const REJECTED,
+  stop = const STOP,
+  operation = const SAVE_OPERATION,
+  contents = const u64::from_le_bytes(DOCUMENT_BYTES),
+  revision = const REVISION,
+);
+
+#[cfg(feature = "native-ipc-benchmark")]
+global_asm!(
+  include_str!("benchmark.S"),
+  syscall = const USER_SYSCALL.0,
+  exit = const EXIT,
+  call = const CALL,
+  receive = const RECEIVE,
+  reply_and_receive = const REPLY_AND_RECEIVE,
+  ok = const OK,
+  peer_exited = const PEER_EXITED,
+  begin = const super::benchmark::BEGIN,
+  end = const super::benchmark::END,
+  ready = const super::benchmark::READY,
+  handoff = const super::benchmark::HANDOFF,
+  warmup = const super::benchmark::WARMUP,
+  exchanges = const super::benchmark::EXCHANGES,
+  ring = const crate::userspace::paging::BENCHMARK_RING,
+  ring_mask = const super::benchmark::RING_CAPACITY - 1,
+  completion_offset = const super::benchmark::RING_CAPACITY * 8,
+);

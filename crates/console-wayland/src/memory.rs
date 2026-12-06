@@ -11,46 +11,93 @@ use console_core_never::Never;
 use console_core_number_conversion::{checked_offset, index};
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, ftruncate, memfd_create};
 
+use crate::Effect;
+
+pub trait SharedMemory {
+  fn allocate(&mut self, length: u64) -> io::Result<File>;
+
+  fn duplicate(&mut self, frame: &File) -> io::Result<File>;
+
+  fn read(&mut self, frame: &File, pixels: &mut [u8], offset: u64) -> io::Result<()>;
+
+  fn write(&mut self, frame: &File, pixels: &[u8], offset: u64) -> io::Result<()>;
+}
+
+pub struct LocalSharedMemory;
+
+impl LocalSharedMemory {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl SharedMemory for LocalSharedMemory {
+  fn allocate(&mut self, length: u64) -> io::Result<File> {
+    let flags = MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING;
+    let held = memfd_create("console-draw-surface", flags)?;
+    ftruncate(&held, length)?;
+    fcntl_add_seals(&held, SealFlags::SHRINK | SealFlags::GROW)?;
+    Ok(File::from(held))
+  }
+
+  fn duplicate(&mut self, frame: &File) -> io::Result<File> {
+    frame.try_clone()
+  }
+
+  fn read(&mut self, frame: &File, pixels: &mut [u8], offset: u64) -> io::Result<()> {
+    frame.read_exact_at(pixels, offset)
+  }
+
+  fn write(&mut self, frame: &File, pixels: &[u8], offset: u64) -> io::Result<()> {
+    frame.write_all_at(pixels, offset)
+  }
+}
+
 pub struct Shared {
   held: File,
   length: u64,
 }
 
 impl Shared {
-  pub fn of(long: u64) -> io::Result<Self> {
-    match long {
-      0 => {
-        return Err(io::Error::new(
-          io::ErrorKind::InvalidInput,
-          "a shared frame is empty",
-        ));
+  #[must_use]
+  pub fn of<Dependency: SharedMemory>(length: u64) -> impl Effect<Self, io::Error, Dependency> {
+    move |memory: &mut Dependency| {
+      match length {
+        0 => {
+          return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a shared frame is empty",
+          ));
+        }
+        1.. => {}
       }
-      1.. => {}
+
+      checked_offset(length)
+        .map_err(|fault| io::Error::new(io::ErrorKind::InvalidInput, fault))?;
+      let held = memory.allocate(length)?;
+
+      Ok(Self { held, length })
     }
-
-    checked_offset(long).map_err(|fault| io::Error::new(io::ErrorKind::InvalidInput, fault))?;
-
-    let flags = MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING;
-    let held = memfd_create("console-draw-surface", flags)?;
-    ftruncate(&held, long)?;
-    fcntl_add_seals(&held, SealFlags::SHRINK | SealFlags::GROW)?;
-    Ok(Self {
-      held: File::from(held),
-      length: long,
-    })
   }
 
   pub fn descriptor(&self) -> Result<BorrowedFd<'_>, Never> {
     Ok(self.held.as_fd())
   }
 
-  pub(crate) fn duplicate(&self) -> io::Result<Self> {
-    let held = self.held.try_clone()?;
+  #[must_use]
+  pub(crate) fn duplicate<Dependency: SharedMemory>(
+    &self,
+  ) -> impl Effect<Self, io::Error, Dependency> {
+    move |memory: &mut Dependency| {
+      let held = memory.duplicate(&self.held)?;
 
-    Ok(Self {
-      held,
-      length: self.length,
-    })
+      Ok(Self {
+        held,
+        length: self.length,
+      })
+    }
   }
 
   pub(crate) fn allocate_pixels(&self) -> io::Result<Vec<u8>> {
@@ -88,23 +135,39 @@ impl Shared {
     Ok(())
   }
 
-  pub fn read_pixels_at(&self, pixels: &mut [u8], offset: u64) -> io::Result<()> {
-    self.held.read_exact_at(pixels, offset)
+  #[must_use]
+  pub fn read_pixels_at<Dependency: SharedMemory>(
+    &self,
+    pixels: &mut [u8],
+    offset: u64,
+  ) -> impl Effect<(), io::Error, Dependency> {
+    move |memory: &mut Dependency| memory.read(&self.held, pixels, offset)
   }
 
-  pub(crate) fn write_pixels_at(&self, pixels: &[u8], offset: u64) -> io::Result<()> {
-    self.held.write_all_at(pixels, offset)
+  #[must_use]
+  pub(crate) fn write_pixels_at<Dependency: SharedMemory>(
+    &self,
+    pixels: &[u8],
+    offset: u64,
+  ) -> impl Effect<(), io::Error, Dependency> {
+    move |memory: &mut Dependency| memory.write(&self.held, pixels, offset)
   }
 
-  pub(crate) fn write_pixels(&self, pixels: &[u8]) -> io::Result<()> {
-    let Ok(length) = index(self.length);
+  #[must_use]
+  pub(crate) fn write_pixels<Dependency: SharedMemory>(
+    &self,
+    pixels: &[u8],
+  ) -> impl Effect<(), io::Error, Dependency> {
+    move |memory: &mut Dependency| {
+      let Ok(length) = index(self.length);
 
-    match (pixels.len() == length).then_some(()) {
-      Some(()) => self.held.write_all_at(pixels, 0),
-      None => Err(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        "the pixels must fill the shared frame",
-      )),
+      match (pixels.len() == length).then_some(()) {
+        Some(()) => self.write_pixels_at(pixels, 0).run(memory),
+        None => Err(io::Error::new(
+          io::ErrorKind::InvalidInput,
+          "the pixels must fill the shared frame",
+        )),
+      }
     }
   }
 }
@@ -115,15 +178,15 @@ mod tests {
 
   #[test]
   fn what_is_written_is_what_is_read_back() -> io::Result<()> {
-    let shared = Shared::of(64)?;
+    let shared = LocalSharedMemory::run(Shared::of(64))?;
     let mut pixels = [0; 64];
-    shared.write_pixels(&[0xab; 64])?;
-    shared.read_pixels_at(&mut pixels, 0)?;
+    LocalSharedMemory::run(shared.write_pixels(&[0xab; 64]))?;
+    LocalSharedMemory::run(shared.read_pixels_at(&mut pixels, 0))?;
 
     assert_eq!(pixels, [0xab; 64]);
 
-    shared.write_pixels(&[0xcd; 64])?;
-    shared.read_pixels_at(&mut pixels, 0)?;
+    LocalSharedMemory::run(shared.write_pixels(&[0xcd; 64]))?;
+    LocalSharedMemory::run(shared.read_pixels_at(&mut pixels, 0))?;
 
     assert_eq!(pixels, [0xcd; 64]);
 
@@ -132,7 +195,7 @@ mod tests {
 
   #[test]
   fn the_buffer_is_as_long_as_it_was_asked_for() -> io::Result<()> {
-    let shared = Shared::of(4096)?;
+    let shared = LocalSharedMemory::run(Shared::of(4096))?;
     let Ok(held) = shared.descriptor();
 
     let fstat = rustix::fs::fstat(held)?;
@@ -145,7 +208,7 @@ mod tests {
   fn a_buffer_must_fit_in_a_nonempty_rust_slice() {
     for length in [0, u64::MAX] {
       assert!(
-        matches!(Shared::of(length), Err(fault) if fault.kind() == io::ErrorKind::InvalidInput)
+        matches!(LocalSharedMemory::run(Shared::of(length)), Err(fault) if fault.kind() == io::ErrorKind::InvalidInput)
       );
     }
   }

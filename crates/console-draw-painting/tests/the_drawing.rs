@@ -735,6 +735,7 @@ fn checkerboard(size: Size<u32>, edge_alpha: u8) -> Result<Pixels, Box<dyn Error
   })
 }
 
+#[cfg(test)]
 fn compare_scaled_frame(from: Size<u32>, frame: Frame, alpha: u8) -> Result<(), Box<dyn Error>> {
   use console_core_shapes::Cropped;
 

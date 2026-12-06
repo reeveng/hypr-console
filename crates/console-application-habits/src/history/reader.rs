@@ -1,16 +1,20 @@
 //! Read SQLite using the desktop's existing system tool. A private snapshot
 //! lets a browser keep its exclusive SQLite lock while still recording visits.
 
-use std::ffi::{OsStr, OsString};
+use std::cmp::Ordering;
+use std::ffi::OsStr;
 use std::fmt;
-use std::fs::{self, Metadata};
+use std::fs::Metadata;
 use std::io;
-use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
-use console_core_external_programs::Program;
+use console_core_atomic_writes::filesystem::FileSystem;
+use console_core_atomic_writes::{Effect, LocalFiles, filesystem};
+use console_core_external_programs::{LocalPrograms, Program, Programs};
 use console_core_never::Never;
+use console_core_temporary_directories::{LocalTemporaryDirectories, configured_root, private_under};
 
 use super::profiles::{Family, Profile};
 use super::{Bounds, Count};
@@ -49,19 +53,85 @@ impl fmt::Display for Failure {
   }
 }
 
-pub(super) fn counts(
+pub(super) trait HistoryServices {
+  type Files: FileSystem;
+
+  fn files(&mut self) -> &mut Self::Files;
+
+  fn capture(&mut self, command: &mut Command) -> io::Result<Output>;
+
+  fn snapshot_directory(&mut self) -> io::Result<PathBuf>;
+}
+
+pub(super) struct LocalHistory {
+  files: LocalFiles,
+  programs: LocalPrograms,
+}
+
+impl LocalHistory {
+  pub(super) fn run<Value, Error>(
+    effect: impl Effect<Value, Error, Self>,
+  ) -> Result<Value, Error> {
+    effect.run(&mut Self {
+      files: LocalFiles,
+      programs: LocalPrograms,
+    })
+  }
+}
+
+impl HistoryServices for LocalHistory {
+  type Files = LocalFiles;
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.files
+  }
+
+  fn capture(&mut self, command: &mut Command) -> io::Result<Output> {
+    self.programs.capture(command)
+  }
+
+  fn snapshot_directory(&mut self) -> io::Result<PathBuf> {
+    let Ok(configured) = LocalTemporaryDirectories::run(configured_root());
+
+    #[cfg_attr(
+      dylint_lib = "explicit085_no_shared_temporary",
+      expect(explicit085_no_shared_temporary, reason = "these names select the parent of an exclusively created owner-only snapshot directory")
+    )]
+    let root = match configured.as_deref() {
+      Some(at) => match at.cmp(Path::new("/tmp")) {
+        Ordering::Equal => Path::new("/var/tmp"),
+        Ordering::Less | Ordering::Greater => at,
+      },
+      None => Path::new("/var/tmp"),
+    };
+
+    LocalTemporaryDirectories::run(private_under(root, "habits-history")).map_err(io::Error::other)
+  }
+}
+
+#[must_use]
+pub(super) fn counts<'history, Dependency: HistoryServices>(
+  sqlite: &'history OsStr,
+  profile: &'history Profile,
+  bounds: Bounds,
+) -> impl Effect<Vec<Count>, Failure, Dependency> + 'history {
+  move |services: &mut Dependency| read_counts(sqlite, profile, bounds, services)
+}
+
+fn read_counts(
   sqlite: &OsStr,
   profile: &Profile,
   bounds: Bounds,
+  services: &mut impl HistoryServices,
 ) -> Result<Vec<Count>, Failure> {
   let Ok(sql) = query(profile.family, bounds);
 
-  match run(sqlite, &profile.database, &sql, &["-readonly"]) {
+  match run(sqlite, &profile.database, &sql, &["-readonly"], services) {
     Err(Failure::Locked) => {
-      let snapshot = Snapshot::new(&profile.database)?;
+      let snapshot = Snapshot::new(&profile.database, services)?;
       let Ok(database) = snapshot.database();
 
-      run(sqlite, &database, &sql, &[])
+      run(sqlite, &database, &sql, &[], services)
     }
     Ok(rows) => Ok(rows),
     Err(fault @ (Failure::Io(_) | Failure::Query | Failure::RowTooLarge | Failure::Data(_))) => {
@@ -105,9 +175,15 @@ fn query(family: Family, bounds: Bounds) -> Result<String, Never> {
   ))
 }
 
-fn run(sqlite: &OsStr, database: &Path, sql: &str, mode: &[&str]) -> Result<Vec<Count>, Failure> {
+fn run(
+  sqlite: &OsStr,
+  database: &Path,
+  sql: &str,
+  mode: &[&str],
+  services: &mut impl HistoryServices,
+) -> Result<Vec<Count>, Failure> {
   let Ok(mut command) = Program::Timeout.command();
-  let output = command
+  command
     .args(["--kill-after=1s", "5s"])
     .arg(sqlite)
     .args([
@@ -122,8 +198,8 @@ fn run(sqlite: &OsStr, database: &Path, sql: &str, mode: &[&str]) -> Result<Vec<
     .args(mode)
     .args(["-cmd", ".timeout 150"])
     .arg(database)
-    .arg(sql)
-    .output()?;
+    .arg(sql);
+  let output = services.capture(&mut command)?;
 
   match output.status.success().then_some(()) {
     Some(()) => output
@@ -145,60 +221,23 @@ fn run(sqlite: &OsStr, database: &Path, sql: &str, mode: &[&str]) -> Result<Vec<
 }
 
 fn decode(row: &[u8]) -> Result<Count, Failure> {
-  let length = u32::try_from(row.len()).map_err(|_| Failure::RowTooLarge)?;
+  let length = u32::try_from(row.len()).map_err(|_too_large| Failure::RowTooLarge)?;
 
-  match (length <= MAX_ROW_BYTES).then_some(()) {
-    Some(()) => serde_json::from_slice(row).map_err(Failure::Data),
-    None => Err(Failure::RowTooLarge),
+  match length.cmp(&MAX_ROW_BYTES) {
+    Ordering::Less | Ordering::Equal => serde_json::from_slice(row).map_err(Failure::Data),
+    Ordering::Greater => Err(Failure::RowTooLarge),
   }
 }
 
 struct Snapshot(PathBuf);
 
 impl Snapshot {
-  #[cfg_attr(
-    dylint_lib = "explicit085_no_shared_temporary",
-    expect(
-      explicit085_no_shared_temporary,
-      reason = "mktemp creates an exclusive directory with an unpredictable name and owner-only permissions"
-    )
-  )]
-  fn empty() -> io::Result<Self> {
-    #[cfg_attr(
-      dylint_lib = "explicit044_no_ambient_value",
-      expect(
-        explicit044_no_ambient_value,
-        reason = "the configured temporary directory supplies only the parent of the private directory created by mktemp"
-      )
-    )]
-    let configured = std::env::temp_dir();
-    let root = match (configured == Path::new("/tmp")).then_some(()) {
-      Some(()) => PathBuf::from("/var/tmp"),
-      None => configured,
-    };
-    let Ok(mut mktemp) = Program::Mktemp.command();
-    let output = mktemp
-      .args(["-d", "--"])
-      .arg(root.join("console-habits-history.XXXXXXXXXX"))
-      .output()?;
-
-    match (
-      output.status.success().then_some(()),
-      output.stdout.strip_suffix(b"\n"),
-    ) {
-      (Some(()), Some([_, ..])) => {
-        let mut path = output.stdout;
-        let _newline = path.pop();
-        Ok(Self(PathBuf::from(OsString::from_vec(path))))
-      }
-      (None, _) | (Some(()), Some([]) | None) => Err(io::Error::other(
-        "could not create a private history snapshot",
-      )),
-    }
+  fn empty(services: &mut impl HistoryServices) -> io::Result<Self> {
+    services.snapshot_directory().map(Self)
   }
 
-  fn new(source: &Path) -> io::Result<Self> {
-    let snapshot = Self::empty()?;
+  fn new(source: &Path, services: &mut impl HistoryServices) -> io::Result<Self> {
+    let snapshot = Self::empty(services)?;
     let Ok(database) = snapshot.database();
     let files = ["", "-wal", "-journal"].map(|suffix| {
       let Ok(from) = sidecar(source, suffix);
@@ -207,22 +246,23 @@ impl Snapshot {
       (from, to)
     });
     let [main, wal, journal] = &files;
-    let before_main = stamp(&main.0)?;
-    let before_wal = stamp(&wal.0)?;
-    let before_journal = stamp(&journal.0)?;
+    let filesystem = services.files();
+    let before_main = stamp(&main.0, filesystem)?;
+    let before_wal = stamp(&wal.0, filesystem)?;
+    let before_journal = stamp(&journal.0, filesystem)?;
     let stamps = [before_main, before_wal, before_journal];
 
     for ((from, to), before) in files.iter().zip(&stamps) {
       match before {
         Some(_) => {
-          let _copied = fs::copy(from, to)?;
+          let _copied = filesystem::copy(from, to).run(filesystem)?;
         }
         None => {}
       }
     }
 
     for ((original, _), before) in files.iter().zip(stamps) {
-      let after = stamp(original)?;
+      let after = stamp(original, filesystem)?;
 
       match (before != after).then_some(()) {
         Some(()) => return Err(io::Error::other("browser history changed while being read")),
@@ -240,7 +280,7 @@ impl Snapshot {
 
 impl Drop for Snapshot {
   fn drop(&mut self) {
-    match fs::remove_dir_all(&self.0) {
+    match LocalFiles::run(filesystem::remove_folder_tree(&self.0)) {
       Ok(()) => {}
       Err(fault) => {
         console_core_logging::warn!("Habits could not remove a private history snapshot: {fault}")
@@ -276,8 +316,8 @@ impl From<Metadata> for Stamp {
   }
 }
 
-fn stamp(path: &Path) -> io::Result<Option<Stamp>> {
-  match fs::metadata(path) {
+fn stamp(path: &Path, files: &mut impl FileSystem) -> io::Result<Option<Stamp>> {
+  match filesystem::metadata(path).run(files) {
     Ok(file) => Ok(Some(Stamp::from(file))),
     Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
       Some(()) => Ok(None),
@@ -290,7 +330,8 @@ fn stamp(path: &Path) -> io::Result<Option<Stamp>> {
 mod tests {
   use super::*;
   use console_panel_user_interface::activity::{BrowserHistory, Coverage, Scope};
-  use std::io::{BufRead, BufReader, Write};
+  use std::fs;
+  use std::io::{BufReader, Write};
   use std::process::Stdio;
 
   const BOUNDS: Bounds = Bounds {
@@ -326,11 +367,12 @@ mod tests {
   #[test]
   fn reads_registered_librewolf_and_chromium_profiles_and_ranks_by_local_date() -> io::Result<()>
   {
-    let _sqlite = match Program::Sqlite3.provide() {
-      Ok(command) => command,
-      Err(_unavailable) => return Ok(()),
-    };
-    let fixture = Snapshot::empty()?;
+    let _sqlite =
+      match console_core_external_programs::LocalPrograms::run(Program::Sqlite3.provide()) {
+        Ok(command) => command,
+        Err(_unavailable) => return Ok(()),
+      };
+    let fixture = LocalHistory::run(Snapshot::empty)?;
     let wolf = fixture.0.join(".librewolf");
     let nested = wolf.join("nested/profile");
     let config = fixture.0.join("configured");
@@ -339,21 +381,27 @@ mod tests {
     fs::create_dir_all(&nested)?;
     fs::create_dir_all(&chromium)?;
     fs::create_dir_all(&broken)?;
-    console_core_atomic_writes::whole(
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &wolf.join("profiles.ini"),
       b"[InstallSomething]\nPath=bad\n[Profile0]\nIsRelative=1\nPath=nested/profile\n",
-    )
+    ))
     .map_err(io::Error::other)?;
     std::os::unix::fs::symlink(&chromium, config.join("chromium/Duplicate"))?;
-    console_core_atomic_writes::whole(&broken.join("History"), b"unreadable database")
-      .map_err(io::Error::other)?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &broken.join("History"),
+      b"unreadable database",
+    ))
+    .map_err(io::Error::other)?;
     let wolf_db = nested.join("places.sqlite");
     let chrome_db = chromium.join("History");
     let original = [(wolf_db, GECKO_SETUP), (chrome_db, CHROMIUM_SETUP)];
 
     for (db, sql) in &original {
       let Ok(mut sqlite) = Program::Sqlite3.command();
-      let status = sqlite.args(["-batch", "-bail"]).arg(db).arg(sql).status()?;
+      let status = console_program_lifetime::Effect::run(
+        console_program_lifetime::wait_for_exit(),
+        sqlite.args(["-batch", "-bail"]).arg(db).arg(sql),
+      )?;
       assert!(status.success());
     }
 
@@ -399,11 +447,12 @@ mod tests {
 
   #[test]
   fn reads_committed_wal_visits_under_an_exclusive_browser_lock() -> io::Result<()> {
-    let sqlite = match Program::Sqlite3.provide() {
-      Ok(command) => command,
-      Err(_unavailable) => return Ok(()),
-    };
-    let fixture = Snapshot::empty()?;
+    let sqlite =
+      match console_core_external_programs::LocalPrograms::run(Program::Sqlite3.provide()) {
+        Ok(command) => command,
+        Err(_unavailable) => return Ok(()),
+      };
+    let fixture = LocalHistory::run(Snapshot::empty)?;
     let profile = Profile {
       database: fixture.0.join("History"),
       family: Family::Chromium,
@@ -429,30 +478,37 @@ mod tests {
       input,
       "PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=WAL; {CHROMIUM_SETUP}"
     )?;
-    let mut output = BufReader::new(pipe);
-    let mut line = String::new();
-    let _read_mode = output.read_line(&mut line)?;
-    assert_eq!(line.trim(), "exclusive");
-    line.clear();
-    let _read_journal = output.read_line(&mut line)?;
-    assert_eq!(line.trim(), "wal");
+    let output = console_operating_system_linux::program_lifetime::TimedReader::new(
+      std::os::fd::OwnedFd::from(pipe),
+      std::time::Duration::from_secs(10),
+    )?;
+    let Ok(mut lines) = console_core_bounded_reads::text_lines(BufReader::new(output), 128);
+    let mode = lines.next().transpose()?;
+    assert_eq!(mode.as_deref(), Some("exclusive"));
+    let journal = lines.next().transpose()?;
+    assert_eq!(journal.as_deref(), Some("wal"));
     writeln!(input, "SELECT 'ready';")?;
-    line.clear();
-    let _ready = output.read_line(&mut line)?;
-    assert_eq!(line.trim(), "ready");
+    let ready = lines.next().transpose()?;
+    assert_eq!(ready.as_deref(), Some("ready"));
     let Ok(sql) = query(profile.family, BOUNDS);
-    let direct = run(
-      sqlite.get_program(),
-      &profile.database,
-      &sql,
-      &["-readonly"],
-    );
+    let direct = LocalHistory::run(|services: &mut LocalHistory| {
+      run(
+        sqlite.get_program(),
+        &profile.database,
+        &sql,
+        &["-readonly"],
+        services,
+      )
+    });
     assert!(matches!(direct, Err(Failure::Locked)));
 
-    let result = counts(sqlite.get_program(), &profile, BOUNDS)
+    let result = LocalHistory::run(counts(sqlite.get_program(), &profile, BOUNDS))
       .map_err(|fault| io::Error::other(fault.to_string()));
     drop(input);
-    let status = holding.wait()?;
+    let status = console_program_lifetime::Children::wait(
+      &mut console_program_lifetime::LocalChildren,
+      &mut holding,
+    )?;
     assert!(status.success());
     let found = result?;
     assert!(matches!(found.as_slice(), [row] if row.visits == 2));

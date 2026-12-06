@@ -2,6 +2,8 @@
 //!
 //! Decoding rejects bytes between the raw stream and its checksum, and trailing bytes.
 
+use alloc::vec::Vec;
+
 use console_core_checksums::adler32;
 
 use crate::{DeflateError, deflate};
@@ -64,6 +66,7 @@ pub fn decode(bytes: &[u8], limit: u32) -> Result<Vec<u8>, DeflateError> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use alloc::boxed::Box;
 
   const HELLO: &[u8] = &[
     0x78, 0x9c, 0xf3, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0, 0x05, 0x8c, 0x01, 0xf5,
@@ -76,19 +79,25 @@ mod tests {
 
   #[test]
   fn encoding_and_decoding_preserve_empty_and_nonempty_data()
-  -> Result<(), Box<dyn std::error::Error>> {
+  -> Result<(), Box<dyn core::error::Error>> {
+    const MAX_FIXTURE_BYTES: u32 = 32_768;
+
     for bytes in [b"".as_slice(), b"hello hello hello", &[0xff; 32_768]] {
       let packed = encode(bytes)?;
       let limit = u32::try_from(bytes.len())?;
 
-      assert_eq!(decode(&packed, limit), Ok(bytes.to_vec()));
+      assert_eq!(
+        decode(&packed, limit.min(MAX_FIXTURE_BYTES)),
+        Ok(bytes.to_vec())
+      );
     }
 
     Ok(())
   }
 
   #[test]
-  fn rejects_corrupt_checksums_and_truncated_streams() -> Result<(), Box<dyn std::error::Error>> {
+  fn rejects_corrupt_checksums_and_truncated_streams() -> Result<(), Box<dyn core::error::Error>>
+  {
     let mut damaged = HELLO.to_vec();
     let last = damaged
       .last_mut()
@@ -124,7 +133,7 @@ mod tests {
 
   #[test]
   fn the_checksum_must_immediately_follow_the_final_deflate_block()
-  -> Result<(), Box<dyn std::error::Error>> {
+  -> Result<(), Box<dyn core::error::Error>> {
     let (payload, checksum) = HELLO
       .split_last_chunk::<4>()
       .ok_or("the fixture must have a checksum")?;

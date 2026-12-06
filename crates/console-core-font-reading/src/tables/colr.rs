@@ -5,7 +5,7 @@ mod closure;
 
 use super::variations::{DeltaSetIndexMap, ItemVariationStore};
 
-include!("../../generated/generated_colr.rs");
+include!("../../../../generated/console-core-font-reading/generated_colr.rs");
 
 pub type PaintId = u64;
 
@@ -135,14 +135,14 @@ impl<'a> Colr<'a> {
     let clip = match clips.binary_search_by(|clip| {
       let Ok(start_glyph_id) = clip.start_glyph_id();
 
-      match ::core::primitive::bool::then_some(glyph_id_2 < start_glyph_id, ()) {
-        ::core::option::Option::Some(()) => Ordering::Greater,
-        ::core::option::Option::None => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(glyph_id_2), &::core::convert::identity(start_glyph_id)) {
+        ::core::cmp::Ordering::Less => Ordering::Greater,
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
           let Ok(end_glyph_id) = clip.end_glyph_id();
 
-          match ::core::primitive::bool::then_some(glyph_id_2 > end_glyph_id, ()) {
-            ::core::option::Option::Some(()) => Ordering::Less,
-            ::core::option::Option::None => Ordering::Equal,
+          match ::core::cmp::Ord::cmp(&::core::convert::identity(glyph_id_2), &::core::convert::identity(end_glyph_id)) {
+            ::core::cmp::Ordering::Greater => Ordering::Less,
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ordering::Equal,
           }
         }
       }

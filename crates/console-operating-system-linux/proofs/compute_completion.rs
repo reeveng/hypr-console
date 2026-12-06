@@ -1,5 +1,6 @@
 //! Prove the publication gate and retry bounds used by compute routing.
 
+use super::super::{Backoff, NonZeroU64};
 use super::*;
 
 fn backend(kind: u8) -> Backend {
@@ -20,44 +21,76 @@ fn only_the_pending_effect_and_backend_can_publish() {
   };
   let pending = backend(kani::any());
   let reply = backend(kani::any());
-  let Ok(mut completion) = Completion::new(id, pending);
-  let Ok(accepted) = completion.accept(reply_id, reply);
-  let accepted = accepted == Admission::Accepted;
-  assert_eq!(accepted, id == reply_id && pending == reply);
-  if accepted {
-    assert_eq!(completion.accept(reply_id, reply), Ok(Admission::Stale));
-    let Ok(()) = completion.fallback(Backend::Cpu);
-    assert_eq!(completion.accept(id, Backend::Cpu), Ok(Admission::Stale));
-  } else {
-    assert_eq!(completion.accept(id, pending), Ok(Admission::Accepted));
+  let expected = Attempt {
+    id,
+    backend: pending,
+  };
+  let received = Attempt {
+    id: reply_id,
+    backend: reply,
+  };
+  let Ok(running) = Profile::default().attempt(Active {
+    attempt: expected,
+    policy: RoutingPolicy::default(),
+    mode: Mode::Automatic {
+      preferred: pending,
+      device: Device::Vulkan,
+    },
+  });
+  let Ok(mut turn) = measured(running.state, received);
+  assert_eq!(
+    turn.effect,
+    (received == expected).then_some(Effect::Publish(expected))
+  );
+  if received != expected {
+    let Ok(accepted) = measured(turn.state, expected);
+    assert_eq!(accepted.effect, Some(Effect::Publish(expected)));
+    turn = accepted;
   }
+  let Ok(duplicate) = measured(turn.state, expected);
+  assert_eq!(duplicate.effect, None);
 }
 
 #[kani::proof]
 fn fallback_retires_the_vulkan_reply_and_cancellation_retires_both() {
   let id = ComputeId(kani::any());
-  let cpu = if kani::any() {
-    Backend::Cpu
-  } else {
-    Backend::SerialCpu
+  let gpu = Attempt {
+    id,
+    backend: Backend::Vulkan,
   };
-  let Ok(mut completion) = Completion::new(id, Backend::Vulkan);
-  let Ok(()) = completion.fallback(cpu);
-  assert_eq!(completion.accept(id, Backend::Vulkan), Ok(Admission::Stale));
+  let Ok(running) = Profile::default().attempt(Active {
+    attempt: gpu,
+    policy: RoutingPolicy::default(),
+    mode: Mode::Automatic {
+      preferred: Backend::Vulkan,
+      device: Device::Vulkan,
+    },
+  });
+  let Ok(fallback) = Route::handle(running.state, Request::Replied(gpu, AttemptResult::Failed));
+  let Some(Effect::Attempt(cpu)) = fallback.effect else {
+    panic!("a Vulkan failure must request CPU fallback");
+  };
+  assert_eq!(cpu.id, id);
+  assert_ne!(cpu.backend, Backend::Vulkan);
+  let Ok(mut stale) = measured(fallback.state, gpu);
+  assert_eq!(stale.effect, None);
   if kani::any() {
-    let Ok(()) = completion.cancel();
-    let Ok(()) = completion.fallback(cpu);
-    assert_eq!(
-      completion.accept(id, backend(kani::any())),
-      Ok(Admission::Stale)
-    );
-  } else {
-    assert_eq!(completion.accept(id, cpu), Ok(Admission::Accepted));
-    assert_eq!(
-      completion.accept(id, backend(kani::any())),
-      Ok(Admission::Stale)
-    );
+    let Ok(()) = stale.state.abort();
+    let Ok(cancelled) = measured(stale.state, cpu);
+    assert_eq!(cancelled.effect, None);
+    return;
   }
+  let Ok(completed) = measured(stale.state, cpu);
+  assert_eq!(completed.effect, Some(Effect::Publish(cpu)));
+  let Ok(duplicate) = measured(completed.state, cpu);
+  assert_eq!(duplicate.effect, None);
+}
+
+fn measured(profile: Profile, attempt: Attempt) -> Result<Turn, Never> {
+  Route::handle(
+    profile,
+    Request::Replied(attempt, AttemptResult::Measured(Duration::ZERO)),
+  )
 }
 
 #[kani::proof]

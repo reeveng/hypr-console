@@ -12,19 +12,30 @@ path = "src/lib.rs"
 [[bin]]
 name = "console-application-calculator"
 path = "src/bin/calculator.rs"
+required-features = ["desktop"]
+
+[features]
+default = ["desktop"]
+desktop = [
+    "dep:console-core-arguments",
+    "dep:console-core-logging",
+    "dep:console-operating-system-linux",
+    "dep:console-panel-user-interface",
+]
 
 [dependencies]
 console-application-calculator-configuration.workspace = true
-console-core-arguments.workspace = true
+console-core-arguments = { workspace = true, optional = true }
 console-core-finite-numbers.workspace = true
+console-core-logging = { workspace = true, features = ["std"], optional = true }
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-core-state-machine.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false, features = ["alloc"] }
 console-core-words.workspace = true
-console-panel-user-interface.workspace = true
+console-panel-user-interface = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-console-operating-system-linux.workspace = true
+console-operating-system-linux = { workspace = true, optional = true }
 
 [dev-dependencies]
 criterion.workspace = true
@@ -32,6 +43,7 @@ criterion.workspace = true
 [[bench]]
 name = "calculator_keypad"
 harness = false
+required-features = ["desktop"]
 
 [lints]
 workspace = true

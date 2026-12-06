@@ -31,21 +31,7 @@ pub enum Selection {
 }
 
 impl Gesture {
-  #[cfg_attr(
-    all(
-      all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
-      not(test)
-    ),
-    expect(
-      explicit039_no_reading_the_clock,
-      reason = "the pointer event boundary observes the time of the click"
-    )
-  )]
-  pub fn press_now(&mut self, at: Point<i32>) -> Result<Selection, Never> {
-    self.pressed(at, Instant::now())
-  }
-
-  fn pressed(&mut self, at: Point<i32>, when: Instant) -> Result<Selection, Never> {
+  pub fn pressed(&mut self, at: Point<i32>, when: Instant) -> Result<Selection, Never> {
     let repeated = self.previous.take().is_some_and(|previous| {
       when.saturating_duration_since(previous.when) <= Duration::from_millis(500)
         && at.x.abs_diff(previous.at.x) <= 4
@@ -81,23 +67,13 @@ impl Gesture {
     Ok(Some(Selection::Extend))
   }
 
-  #[cfg_attr(
-    all(
-      all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
-      not(test)
-    ),
-    expect(
-      explicit039_no_reading_the_clock,
-      reason = "the pointer event boundary observes when the hold ended"
-    )
-  )]
-  pub fn release_now(&mut self) -> Result<Option<Point<i32>>, Never> {
+  pub fn released(&mut self, when: Instant) -> Result<Option<Point<i32>>, Never> {
     let phase = std::mem::take(&mut self.phase);
     let long = match (&self.previous, phase) {
-      (Some(press), Phase::Pressed) => (Instant::now().saturating_duration_since(press.when)
+      (Some(press), Phase::Pressed) => (when.saturating_duration_since(press.when)
         >= Duration::from_millis(650))
       .then_some(press.at),
-      _ => None,
+      (None, _) | (Some(_), Phase::Released) => None,
     };
 
     match long {

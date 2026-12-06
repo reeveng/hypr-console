@@ -20,13 +20,13 @@ use console_input_controller::returning::{Return, ReturningEvent};
 use console_input_controller::turning::HUNT_SECONDS;
 use console_input_event_devices::InputEvent;
 use console_operating_system_linux::input::Device;
+use console_operating_system_linux::input::{LocalInput, run_shared};
 use console_operating_system_linux::program_runtime::{Clock, Interpreter};
 use console_program_contract::{Elapsed, Event, Timer};
 
 fn main() -> ExitCode {
-  let Ok(code) = console_operating_system_linux::program_runtime::run::<Return, Pad>(
-    "controller-game",
-    &(),
+  let Ok(code) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::program_runtime::run::<Return, Pad>("controller-game", &()),
     &mut Pad::default(),
   );
 
@@ -128,12 +128,12 @@ impl Pad {
 struct Closed;
 
 fn find_pad() -> Result<Option<(String, Device)>, Never> {
-  let Ok(told) = From::Pad.path_from_environment();
+  let Ok(told) = console_core_places::LocalPlaces::run(From::Pad.path_from_environment());
 
   let path = match told {
     Some(told_2) => told_2,
     None => {
-      let Ok(devices) = Device::every();
+      let Ok(devices) = LocalInput::run(Device::every());
       let every: Vec<DeviceInfo> = devices
         .iter()
         .map(|device| {
@@ -152,8 +152,8 @@ fn find_pad() -> Result<Option<(String, Device)>, Never> {
       found.path.clone()
     }
   };
-  let opened = Device::open(std::path::Path::new(&path)).and_then(|device| {
-    device.nonblocking()?;
+  let opened = LocalInput::run(Device::open(std::path::Path::new(&path))).and_then(|device| {
+    run_shared(Device::nonblocking(), &device)?;
     Ok(device)
   });
 
@@ -171,13 +171,13 @@ fn describe(path: &str, device: &Device) -> Result<DeviceInfo, Never> {
 }
 
 fn drain(device: &mut Device) -> Result<Vec<InputEvent>, Closed> {
-  match device.read_events() {
+  match console_operating_system_linux::Effect::run(Device::read_events(), device) {
     Ok(arrived) => Ok(arrived),
     Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::WouldBlock, ())
+      match fault.kind().cmp(&std::io::ErrorKind::WouldBlock)
       {
-        ::core::option::Option::Some(()) => Ok(Vec::new()),
-        ::core::option::Option::None => Err(Closed),
+        ::core::cmp::Ordering::Equal => Ok(Vec::new()),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Closed),
       }
     }
   }

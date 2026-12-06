@@ -16,6 +16,8 @@
 //!
 //! A book that leaves the folder leaves the catalog, with its cover.
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_places::LocalPlaces;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -28,7 +30,7 @@ use console_core_never::Never;
 const COVER_TALL: u32 = 900;
 
 fn main() -> ExitCode {
-  let Ok(home) = console_core_places::home();
+  let Ok(home) = LocalPlaces::run(console_core_places::home());
 
   let home_3 = match home {
     Some(home_2) => home_2,
@@ -72,10 +74,12 @@ fn update_catalog(home: &Path) -> Result<(), CatalogError> {
   let covers = cache.join("covers");
   let at = cache.join(library::CATALOG);
 
-  std::fs::create_dir_all(&covers)
-    .map_err(|fault| CatalogError::Folder(covers.clone(), fault))?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    &covers,
+  ))
+  .map_err(|fault| CatalogError::Folder(covers.clone(), fault))?;
 
-  let Ok(contents) = console_core_atomic_writes::read(&at);
+  let Ok(contents) = LocalFiles::run(console_core_atomic_writes::read(&at));
   let contents_3 = match contents.text() {
     Ok(Some(contents_2)) => contents_2,
     Ok(None) | Err(_) => String::new(),
@@ -92,7 +96,8 @@ fn update_catalog(home: &Path) -> Result<(), CatalogError> {
   let Ok(()) = add_missing(&books, &covers, &mut catalog);
   let Ok(text) = library::written_catalog(&catalog);
 
-  console_core_atomic_writes::whole(&at, text.as_bytes()).map_err(CatalogError::Written)
+  LocalFiles::run(console_core_atomic_writes::whole(&at, text.as_bytes()))
+    .map_err(CatalogError::Written)
 }
 
 #[cfg_attr(
@@ -152,14 +157,16 @@ fn write_cover(
     Err(InvalidFileName) => return Ok(None),
   };
 
-  Ok(match console_core_atomic_writes::whole(&at, cover.bytes) {
-    Ok(()) => Some(at),
-    Err(fault) => {
-      eprintln!("books-catalog: {fault}");
+  Ok(
+    match LocalFiles::run(console_core_atomic_writes::whole(&at, cover.bytes)) {
+      Ok(()) => Some(at),
+      Err(fault) => {
+        eprintln!("books-catalog: {fault}");
 
-      None
-    }
-  })
+        None
+      }
+    },
+  )
 }
 
 fn cover_path(
@@ -249,21 +256,23 @@ fn from_portable_document(
       });
     }
   };
-  let document = portable_document::opened(&book.path)
-    .map_err(|fault| open::BookError::Document(book.path.clone(), fault))?;
+  let document =
+    console_core_atomic_writes::LocalFiles::run(portable_document::opened(&book.path))
+      .map_err(|fault| open::BookError::Document(book.path.clone(), fault))?;
   let drawn = document
     .png(0, Scale::Tall(COVER_TALL))
     .map_err(|fault| open::BookError::Document(book.path.clone(), fault))?;
 
-  let cover = match drawn.map(|bytes| console_core_atomic_writes::whole(&png, &bytes)) {
-    Some(Ok(())) => Some(png),
-    Some(Err(fault)) => {
-      eprintln!("books-catalog: {fault}");
+  let cover =
+    match drawn.map(|bytes| LocalFiles::run(console_core_atomic_writes::whole(&png, &bytes))) {
+      Some(Ok(())) => Some(png),
+      Some(Err(fault)) => {
+        eprintln!("books-catalog: {fault}");
 
-      None
-    }
-    None => None,
-  };
+        None
+      }
+      None => None,
+    };
 
   Ok(CatalogEntry {
     title: book.title.clone(),

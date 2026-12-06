@@ -43,6 +43,17 @@ where
     dylint_lib = "explicit002_infallible_result",
     expect(
       explicit002_infallible_result,
+      reason = "the batch driver polls each fiber's typed exit"
+    )
+  )]
+  pub(super) fn poll_join(&self, cx: &Context<'_>) -> Poll<Exit<A, E>> {
+    poll_exit(&self.state, cx)
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit002_infallible_result",
+    expect(
+      explicit002_infallible_result,
       reason = "interrupt only signals the child. Join observes its typed exit and cleanup"
     )
   )]
@@ -51,13 +62,6 @@ where
   }
 
   #[doc = "Wait for this child's exit, including its finalizers, and propagate it."]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the lazy join reports the child Exit when driven"
-    )
-  )]
   #[cfg_attr(
     dylint_lib = "explicit081_no_shared_ownership",
     expect(
@@ -80,13 +84,6 @@ where
   }
 
   #[doc = "Observe this child's exit as a value so the parent can continue after an interruption."]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the lazy observation returns the child Exit when driven"
-    )
-  )]
   #[cfg_attr(
     dylint_lib = "explicit081_no_shared_ownership",
     expect(
@@ -162,13 +159,13 @@ fn publish<A, E>(state: &Mutex<FiberState<A, E>>, exit: Exit<A, E>) -> Result<()
     reason = "the child scope and callers share an interrupt signal. The scope owns the child future and its cleanup"
   )
 )]
-struct Child<E> {
+struct ChildTask<E> {
   cancel: Arc<Cancel>,
   task: Option<Task<(), E>>,
   unjoined: Box<dyn FnOnce() -> Exit<(), E> + Send>,
 }
 
-impl<E> Child<E> {
+impl<E> ChildTask<E> {
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
     expect(
@@ -193,7 +190,7 @@ impl<E> Child<E> {
 pub(super) struct Scope<E>(Mutex<OpenScope<E>>);
 
 struct OpenScope<E> {
-  children: Vec<Child<E>>,
+  children: Vec<ChildTask<E>>,
   finalizers: Vec<Task<(), E>>,
 }
 
@@ -213,7 +210,7 @@ impl<E> Scope<E> {
     Ok(())
   }
 
-  fn collect_children(&self, children: &mut Vec<Child<E>>) -> Result<(), Never> {
+  fn collect_children(&self, children: &mut Vec<ChildTask<E>>) -> Result<(), Never> {
     children.append(&mut self.0.lock().children);
 
     Ok(())
@@ -258,7 +255,7 @@ where
           ..context.clone()
         },
       );
-      let child = Child {
+      let child = ChildTask {
         cancel: Arc::clone(&cancel),
         task: Some(Box::pin(async move {
           let exit = work.await;
@@ -360,7 +357,7 @@ where
     reason = "the scheduler uses the standard future protocol to poll children until they drain"
   )
 )]
-fn poll_children<E>(children: &mut [Child<E>], cx: &mut Context<'_>) -> Poll<()> {
+fn poll_children<E>(children: &mut [ChildTask<E>], cx: &mut Context<'_>) -> Poll<()> {
   let mut drained = Poll::Ready(());
 
   for child in children {

@@ -16,21 +16,24 @@ fn main() -> io::Result<()> {
     None => OsString::from("cc"),
   };
   let path = PathBuf::from(out).join("console-playback-gain.so");
-  let status = Command::new(compiler)
-    .args([
-      "-std=c11",
-      "-O2",
-      "-Wall",
-      "-Wextra",
-      "-Werror",
-      "-fPIC",
-      "-fvisibility=hidden",
-      "-shared",
-      "-o",
-    ])
-    .arg(path)
-    .arg("meter/gain.c")
-    .status()?;
+  let status = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    Command::new(compiler)
+      .args([
+        "-std=c11",
+        "-O2",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-fPIC",
+        "-fvisibility=hidden",
+        "-shared",
+        "-o",
+      ])
+      .arg(path)
+      .arg("meter/gain.c")
+      .arg("-lm"),
+  )?;
 
   match status.success().then_some(()) {
     Some(()) => Ok(()),

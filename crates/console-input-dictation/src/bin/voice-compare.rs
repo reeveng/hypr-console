@@ -14,13 +14,15 @@
 //! has to be timed rather than only answered, and a recording that one press
 //! begins and the next one ends.
 
+use console_core_external_programs::LocalPrograms;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 use std::time::Instant;
 
-use console_audio_streams::Recording;
+use console_audio_streams::{Effect, LocalAudio, Recording};
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::{Stored, read};
 use console_core_never::Never;
 use console_input_dictation::comparing::{
@@ -30,6 +32,7 @@ use console_input_dictation::comparing::{
 use console_input_dictation::{RECORDING_FORMAT, RECORDING_STOP_TIMEOUT};
 
 use console_operating_system_linux::program_runtime::{Clock, Interpreter};
+use console_operating_system_linux::program_runtime::commands::{COMMAND_BUDGET, capture_stdout};
 use console_program_contract::Event;
 
 const NOTHING_TIMED: u128 = 0;
@@ -87,7 +90,7 @@ impl std::error::Error for RecordingError {
 
 impl Clip {
   fn start(path: &Path) -> Result<Self, RecordingError> {
-    let child = Recording::start(RECORDING_FORMAT, path)
+    let child = LocalAudio::run(Recording::start(RECORDING_FORMAT, path))
       .map_err(|error| RecordingError::Start(path.to_path_buf(), error))?;
 
     Ok(Self {
@@ -98,8 +101,7 @@ impl Clip {
 
   fn stop(self) -> Result<(), RecordingError> {
     let Self { mut child, path } = self;
-    let already_exited = child
-      .try_wait()
+    let already_exited = Effect::run(Recording::try_wait(), &mut child)
       .map_err(|error| RecordingError::Stop(path.clone(), error))?;
 
     match already_exited {
@@ -107,8 +109,7 @@ impl Clip {
       None => {}
     }
 
-    let status = child
-      .finish(RECORDING_STOP_TIMEOUT)
+    let status = LocalAudio::run(child.finish(RECORDING_STOP_TIMEOUT))
       .map_err(|error| RecordingError::Stop(path.clone(), error))?;
 
     match ::core::primitive::bool::then_some(status.success(), ()) {
@@ -191,13 +192,17 @@ impl Interpreter for Machine {
 fn probe(at: &std::path::Path) -> Result<Found, Never> {
   use std::os::unix::fs::PermissionsExt;
 
-  Ok(match std::fs::metadata(at) {
-    Err(_not_there) => Found::Absent,
-    Ok(what) => match (what.is_file(), what.permissions().mode() & 0o111) {
-      (true, 0) | (false, _) => Found::There,
-      (true, _) => Found::Runnable,
+  Ok(
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(at),
+    ) {
+      Err(_not_there) => Found::Absent,
+      Ok(what) => match (what.is_file(), what.permissions().mode() & 0o111) {
+        (true, 0) | (false, _) => Found::There,
+        (true, _) => Found::Runnable,
+      },
     },
-  })
+  )
 }
 
 fn starting(arguments: &[String]) -> Result<Option<Command>, Never> {
@@ -218,7 +223,7 @@ fn run_stderr(arguments: &[String]) -> Result<String, Never> {
 
   Ok(match starting {
     None => String::new(),
-    Some(mut starting_2) => match starting_2.stderr(Stdio::piped()).output() {
+    Some(mut starting_2) => match Effect::run(console_program_lifetime::capture_output(), &mut starting_2) {
       Err(_would_not_start) => String::new(),
       Ok(done) => {
         let Ok(stdout) = output_text(done.stdout, "stdout");
@@ -242,7 +247,10 @@ fn timed(arguments: &[String]) -> Result<Timing, Never> {
 
     heard = match starting {
       None => String::new(),
-      Some(mut starting_2) => match starting_2.stderr(Stdio::null()).output() {
+      Some(mut starting_2) => match Effect::run(
+        capture_stdout(COMMAND_BUDGET),
+        starting_2.stdin(Stdio::null()),
+      ) {
         Err(_would_not_start) => String::new(),
         Ok(done) => {
           let Ok(stdout) = output_text(done.stdout, "stdout");
@@ -287,7 +295,7 @@ fn output_text(bytes: Vec<u8>, stream: &str) -> Result<String, Never> {
 }
 
 fn here() -> Result<String, Never> {
-  let Ok(held) = read(std::path::Path::new(NAMED));
+  let Ok(held) = LocalFiles::run(read(std::path::Path::new(NAMED)));
 
   Ok(match held {
     Stored::Text(said) => said.trim().to_string(),
@@ -304,7 +312,7 @@ fn stamped() -> Result<String, Never> {
   let Ok(asking) = console_core_external_programs::Program::Date.arguments(&["+%Y-%m-%d-%H%M"]);
 
   Ok(
-    match console_core_external_programs::capture_output(&asking) {
+    match LocalPrograms::run(console_core_external_programs::capture_output(&asking)) {
       Ok(said) => said.trim().to_string(),
       Err(_unprinted) => String::new(),
     },
@@ -353,9 +361,11 @@ fn main() -> ExitCode {
     job,
   };
   let mut machine = Machine { recording: None };
-  let Ok(code) = console_operating_system_linux::program_runtime::run::<Compare, Machine>(
-    COMMAND.name,
-    &comparison,
+  let Ok(code) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::program_runtime::run::<Compare, Machine>(
+      COMMAND.name,
+      &comparison,
+    ),
     &mut machine,
   );
 

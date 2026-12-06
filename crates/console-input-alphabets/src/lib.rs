@@ -46,6 +46,8 @@
 //! machine deciding they are the same hand.
 
 use console_core_never::Never;
+use console_core_atomic_writes::Effect;
+use console_defaults::Store;
 
 pub mod keyboard_socket;
 pub mod wearing;
@@ -161,26 +163,32 @@ pub fn read(said: &str) -> Result<Vec<&'static Alphabet>, Never> {
   Ok(kept)
 }
 
-pub fn current() -> Result<Vec<&'static Alphabet>, Never> {
-  let told = console_defaults::setting(SETTING)?;
+#[must_use]
+pub fn current<Dependency: Store>() -> impl Effect<Vec<&'static Alphabet>, Never, Dependency> {
+  |settings: &mut Dependency| {
+    let told = console_defaults::setting(SETTING).run(settings)?;
 
-  let said = match told {
-    Some(said) => said,
-    None => UNLESS_TOLD.to_string(),
-  };
+    let said = match told {
+      Some(said) => said,
+      None => UNLESS_TOLD.to_string(),
+    };
 
-  read(&said)
+    read(&said)
+  }
 }
 
-pub fn choose(keys: &[&str]) -> Result<(), Never> {
-  let Ok(kept) = read(&keys.join(","));
+#[must_use]
+pub fn choose<Dependency: Store>(keys: &[&str]) -> impl Effect<(), Never, Dependency> {
+  move |settings: &mut Dependency| {
+    let Ok(kept) = read(&keys.join(","));
+    let said: Vec<&str> = kept.iter().map(|alphabet| alphabet.key).collect();
 
-  let said: Vec<&str> = kept.iter().map(|alphabet| alphabet.key).collect();
-
-  console_defaults::set(console_defaults::Setting {
-    key: SETTING,
-    value: &said.join(","),
-  })
+    console_defaults::set(console_defaults::Setting {
+      key: SETTING,
+      value: &said.join(","),
+    })
+    .run(settings)
+  }
 }
 
 pub fn toggle(now: &[&'static Alphabet], key: &str) -> Result<Vec<&'static str>, Never> {

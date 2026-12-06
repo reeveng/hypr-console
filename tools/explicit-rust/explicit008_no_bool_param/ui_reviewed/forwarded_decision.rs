@@ -9,6 +9,15 @@ enum Order {
     Reversed,
 }
 
+impl From<bool> for Order {
+    fn from(flip: bool) -> Self {
+        match flip {
+            true => Self::Reversed,
+            false => Self::Normal,
+        }
+    }
+}
+
 fn direction(flip: bool) -> i32 {
     match flip {
         true => -1,

@@ -1,5 +1,8 @@
 //! Browser chrome exchanges text with the session's clipboard owner.
 
+use console_core_places::LocalPlaces;
+use console_operating_system_linux::Effect;
+use console_operating_system_linux::unix_stream::LocalSocket;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::net::Shutdown;
@@ -7,6 +10,8 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use console_core_internal_programs::InternalProgram;
+use console_core_internal_programs::LocalInternalPrograms;
+use console_operating_system_linux::program_runtime::commands::{CaptureBudget, capture_stdout};
 use console_operating_system_linux::unix_stream::{Within, connect};
 use serde_json::{Value, json};
 
@@ -49,15 +54,18 @@ fn decode_reply(bytes: &[u8]) -> io::Result<ClipboardReply> {
 }
 
 fn exchange(request: Value) -> io::Result<ClipboardReply> {
-  let Ok(runtime) = console_core_places::runtime();
+  let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
   let directory = runtime.ok_or_else(|| io::Error::other("no clipboard runtime directory"))?;
   let path = directory.join("console-clipboard/history.sock");
   let encoded = serde_json::to_vec(&request)?;
-  let connection = connect(&path)?;
-  let mut timed = Within::new(&connection, DEADLINE)?;
+  let connection = connect(&path).run(&mut LocalSocket)?;
+  let mut timed = console_operating_system_linux::unix_stream::SystemMonotonicClock::run(
+    Within::new(&connection, DEADLINE),
+  )?;
   timed.write_all(&encoded)?;
   connection.shutdown(Shutdown::Write)?;
-  let reply = console_core_bounded_reads::bytes(timed, MAX_REPLY_BYTES)?;
+  let reply =
+    console_core_bounded_reads::run(timed, console_core_bounded_reads::bytes(MAX_REPLY_BYTES))?;
   decode_reply(&reply)
 }
 
@@ -82,12 +90,14 @@ pub(crate) fn paste() -> io::Result<Option<String>> {
     ),
   }
 
-  let Ok(mut command) = InternalProgram::Clipboard.command();
-  let output = command
-    .arg("--read-text")
-    .stdin(Stdio::null())
-    .stderr(Stdio::null())
-    .output()?;
+  let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Clipboard.command());
+  command.arg("--read-text").stdin(Stdio::null());
+  let output = capture_stdout(CaptureBudget {
+    time: Duration::from_secs(2),
+    stdout_bytes: u64::from(MAX_REPLY_BYTES),
+    stderr_bytes: 0,
+  })
+  .run(&mut command)?;
 
   match { ::core::primitive::bool::then_some(output.status.success(), ()) } {
     ::core::option::Option::Some(()) => {

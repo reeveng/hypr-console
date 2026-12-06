@@ -223,11 +223,11 @@ pub(crate) fn get(
 
   let byte_length = ::core::primitive::u16::wrapping_div(length, 8);
 
-  match ::core::primitive::bool::then_some(byte_length == 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match byte_length {
+    0 => {
       return Err(InvalidEncryption);
     }
-    ::core::option::Option::None => {}
+    _ => {}
   }
 
   let owner_string = ({
@@ -844,11 +844,11 @@ fn decryption_key_rev56(
   let Ok(dictionary_value) = dict.get::<object::String<'_>>(encrypted_key_name);
   let encrypted_key = dictionary_value.ok_or(InvalidEncryption)?;
 
-  match ::core::primitive::bool::then_some(encrypted_key.len() != 32, ()) {
-    ::core::option::Option::Some(()) => {
+  match encrypted_key.len().cmp(&32) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
       return Err(InvalidEncryption);
     }
-    ::core::option::Option::None => {}
+    ::core::cmp::Ordering::Equal => {}
   }
 
   let Ok(cipher) = AES256Cipher::new(&encryption_key);

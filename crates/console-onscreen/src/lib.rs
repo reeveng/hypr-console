@@ -17,10 +17,12 @@
 //! file, and both were written by whichever program happened to be running.
 //! The compositor is not a second opinion about what is on its own screen.
 
+use console_core_places::LocalPlaces;
 use std::fmt;
 use std::path::PathBuf;
 
 use console_compositor::events::CompositorEvent;
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
 use console_core_never::Never;
 
@@ -73,7 +75,7 @@ impl From<console_compositor::HyprctlError> for Error {
 }
 
 fn runtime() -> Result<PathBuf, Error> {
-  let Ok(runtime) = console_core_places::runtime();
+  let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
 
   match runtime {
     Some(runtime_2) => Ok(runtime_2),
@@ -82,7 +84,8 @@ fn runtime() -> Result<PathBuf, Error> {
 }
 
 pub fn screens() -> Result<Vec<console_compositor::Layer>, Error> {
-  console_compositor::ask(console_compositor::Layers).map_err(Error::Query)
+  console_compositor::LocalCompositor::run(console_compositor::ask(console_compositor::Layers))
+    .map_err(Error::Query)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,7 +221,9 @@ pub fn focused(window: Option<&console_compositor::Window>) -> Result<Focused, N
 }
 
 pub fn in_front() -> Result<Focused, Error> {
-  let window = console_compositor::ask(console_compositor::ActiveWindow)?;
+  let window = console_compositor::LocalCompositor::run(console_compositor::ask(
+    console_compositor::ActiveWindow,
+  ))?;
 
   let Ok(focused) = focused(window.as_ref());
 
@@ -255,7 +260,7 @@ pub fn worth_asking_after(line: &str) -> Result<Worth, Never> {
 pub fn events() -> Result<PathBuf, Error> {
   use console_compositor::socket::{Socket, Unplaced, socket};
 
-  socket(Socket::Events).map_err(|why| match why {
+  console_compositor::LocalCompositor::run(socket(Socket::Events)).map_err(|why| match why {
     Unplaced::Sessionless => Error::Sessionless,
     Unplaced::Compositorless => Error::Compositorless,
   })
@@ -271,13 +276,15 @@ pub fn write_tab(tab: &str) -> Result<(), Error> {
   let note = note()?;
 
   match note.parent() {
-    Some(above) => {
-      std::fs::create_dir_all(above).map_err(|fault| Error::Making(above.to_path_buf(), fault))?
-    }
+    Some(above) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      above,
+    ))
+    .map_err(|fault| Error::Making(above.to_path_buf(), fault))?,
     None => {}
   }
 
-  console_core_atomic_writes::publish(&note, tab.as_bytes()).map_err(Error::Writing)
+  LocalFiles::run(console_core_atomic_writes::publish(&note, tab.as_bytes()))
+    .map_err(Error::Writing)
 }
 
 pub fn forget_if_still(said: &str) -> Result<(), Error> {
@@ -292,12 +299,14 @@ pub fn forget_if_still(said: &str) -> Result<(), Error> {
 pub fn forget() -> Result<(), Error> {
   let note = note()?;
 
-  match std::fs::remove_file(&note) {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(&note),
+  ) {
     Ok(()) => Ok(()),
     Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => Ok(()),
-        ::core::option::Option::None => Err(Error::Removing(note, fault)),
+      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => Ok(()),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Error::Removing(note, fault)),
       }
     }
   }
@@ -306,7 +315,7 @@ pub fn forget() -> Result<(), Error> {
 pub fn tab() -> Result<Option<String>, Error> {
   let note = note()?;
 
-  let Ok(held) = console_core_atomic_writes::read(&note);
+  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&note));
 
   match held {
     Stored::Text(said) => Ok(Some(said.trim().to_string())),

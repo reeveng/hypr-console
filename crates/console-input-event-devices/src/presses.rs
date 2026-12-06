@@ -8,6 +8,8 @@
 //! who has one arrives as arrows; all three are the same four directions. A
 //! is Enter and B is Backspace, for the same reason.
 
+use alloc::vec::Vec;
+
 use console_core_never::Never;
 
 use crate::codes::{AbsoluteAxisCode, EventType};
@@ -72,8 +74,11 @@ fn to_button_press(event: &InputEvent) -> Result<Option<ButtonPress>, Never> {
 
 #[cfg(test)]
 mod tests {
+  use alloc::boxed::Box;
+  use alloc::vec;
+
   use super::*;
-  use std::error::Error;
+  use core::error::Error;
 
   fn events(every: &[(EventType, u16, i32)]) -> Result<Vec<u8>, Never> {
     let mut read = Vec::new();

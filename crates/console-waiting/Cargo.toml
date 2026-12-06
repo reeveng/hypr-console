@@ -9,11 +9,16 @@ license.workspace = true
 name = "console_waiting"
 path = "src/lib.rs"
 
+[features]
+default = ["std"]
+std = ["dep:console-core-time"]
+
 [dependencies]
-console-core-state-machine.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-core-iteration = { path = "../console-core-iteration" }
 console-core-never = { path = "../console-core-never" }
 console-core-schedules.workspace = true
+console-core-time = { workspace = true, optional = true }
 
 [lints]
 workspace = true

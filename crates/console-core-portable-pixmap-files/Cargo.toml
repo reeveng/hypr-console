@@ -1,0 +1,19 @@
+[package]
+name = "console-core-portable-pixmap-files"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+stream = ["dep:console-core-bounded-reads"]
+
+[dependencies]
+console-core-bounded-reads = { workspace = true, optional = true }
+console-core-geometry.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-pixel-buffers.workspace = true
+
+[lints]
+workspace = true

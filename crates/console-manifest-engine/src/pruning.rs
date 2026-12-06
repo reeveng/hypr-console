@@ -39,7 +39,7 @@ use console_core_never::Never;
 use console_core_words::Words;
 use console_manifest_migrations::history::EVERY;
 use console_manifest_migrations::{holds, sweeping, whoevers};
-use console_package_manager::system::{Ownership, owner};
+use console_package_manager::system::{LocalPacman, Ownership, owner};
 
 use crate::generations;
 use crate::install::{self, User};
@@ -181,12 +181,14 @@ pub fn status(
   owned: Ownership,
   user: User<'_>,
 ) -> Result<Standing, Never> {
-  let there = match std::fs::symlink_metadata(on) {
+  let there = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::link_metadata(on),
+  ) {
     Ok(_there) => Standing::Left,
     Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => Standing::Gone,
-        ::core::option::Option::None => Standing::Invalid,
+      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => Standing::Gone,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Standing::Invalid,
       }
     }
   };
@@ -215,7 +217,9 @@ pub fn status(
     Known::Versions(versions) => versions,
   };
 
-  let held = match std::fs::read(on) {
+  let held = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read(on),
+  ) {
     Ok(held) => held,
     Err(_unreadable) => return Ok(Standing::Invalid),
   };
@@ -269,22 +273,26 @@ pub fn take(on: &Path, attic: &Path) -> Result<PathBuf, Unapplied> {
   let under = attic.join(inside);
 
   match under.parent() {
-    Some(holding) => std::fs::create_dir_all(holding)
-      .map_err(|fault| Unapplied::Making(holding.to_path_buf(), fault))?,
+    Some(holding) => console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(holding),
+    )
+    .map_err(|fault| Unapplied::Making(holding.to_path_buf(), fault))?,
     None => {}
   }
 
   let Ok(mut moving) = Program::Mv.command();
-  let moved = moving
-    .args(["--no-target-directory", "--"])
-    .arg(on)
-    .arg(&under)
-    .output()
+  let moved = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    moving
+      .args(["--no-target-directory", "--"])
+      .arg(on)
+      .arg(&under),
+  )
     .map_err(|fault| Unapplied::Pruning(on.to_path_buf(), fault.to_string()))?;
 
-  match ::core::primitive::bool::then_some(moved.status.success(), ()) {
-    ::core::option::Option::Some(()) => Ok(under),
-    ::core::option::Option::None => {
+  match moved.status.code() {
+    Some(0) => Ok(under),
+    Some(_) | None => {
       let said = match std::str::from_utf8(&moved.stderr) {
         Ok(diagnostic) => diagnostic.trim().to_owned(),
         Err(fault) => format!("mv returned a diagnostic in invalid UTF-8: {fault}"),
@@ -305,16 +313,18 @@ pub fn pending(root: &Path, now: &Manifest, user: User<'_>) -> Result<Pending, U
   let Ok(under) = sweeping::beside(root);
   let Ok(mut answered) = sweeping::all_claimed(EVERY);
 
-  match std::fs::read_to_string(under.join(sweeping::ON_PURPOSE)) {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(under.join(sweeping::ON_PURPOSE)),
+  ) {
     Ok(said) => {
       let Ok(on_purpose) = sweeping::on_purpose(&said);
 
       answered.extend(on_purpose);
     }
     Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => {
+      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           return Err(Unapplied::Read(under.join(sweeping::ON_PURPOSE), fault));
         }
       }
@@ -344,7 +354,7 @@ fn status_of(
 ) -> Result<Standing, Never> {
   Ok(match placed {
     Left::Program(live) => {
-      let Ok(owned) = owner(Path::new(live));
+      let Ok(owned) = LocalPacman::run(owner(Path::new(live)));
       let Ok(stands) = status(
         Path::new(live),
         Known::Compiled,
@@ -357,7 +367,7 @@ fn status_of(
     }
     Left::File { declared, written } => {
       let Ok(on) = install::on_machine(declared, user);
-      let Ok(owned) = owner(Path::new(&on));
+      let Ok(owned) = LocalPacman::run(owner(Path::new(&on)));
       let Ok(versions) = versions(root, recorded, declared);
       let Ok(stands) = status(
         Path::new(&on),
@@ -495,16 +505,18 @@ fn shown(
       reason = "each generation is its own commit and each file its own blob; the handful a machine has recorded is the whole of the loop, and a batch reader would be a second git protocol to hold for it"
     )
   )]
-  let said = Command::new(git)
-    .arg("-C")
-    .arg(root)
-    .args(["show", &format!("{}:{path}", commit.0)])
-    .output();
+  let said = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    Command::new(git)
+      .arg("-C")
+      .arg(root)
+      .args(["show", &format!("{}:{path}", commit.0)]),
+  );
 
   Ok(match said {
-    Ok(answer) => match ::core::primitive::bool::then_some(answer.status.success(), ()) {
-      ::core::option::Option::Some(()) => Some(answer.stdout),
-      ::core::option::Option::None => None,
+    Ok(answer) => match answer.status.code() {
+      Some(0) => Some(answer.stdout),
+      Some(_) | None => None,
     },
     Err(_would_not_start) => None,
   })
@@ -532,13 +544,17 @@ pub(crate) mod tests {
   }
 
   pub(crate) fn a_machine(named: &str) -> Result<PathBuf, Failure> {
-    let at = console_core_temporary_directories::fresh(&format!("pruning-{named}"))?;
+    let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(&format!("pruning-{named}")),
+    )?;
 
     Ok(at)
   }
 
   pub(crate) fn place_file(at: &Path, held: &[u8]) -> Result<(), Failure> {
-    console_core_atomic_writes::whole_with_folders(at, held)?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+      at, held,
+    ))?;
 
     Ok(())
   }
@@ -676,15 +692,19 @@ pub(crate) mod tests {
     let under = take(&on, &attic)?;
 
     assert!(
-      matches!(std::fs::symlink_metadata(&on), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound),
+      matches!(console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(&on)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound),
       "{} is still where the manifest stopped naming it",
       on.display()
     );
-    let held = std::fs::read(&under)?;
+    let held = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(&under),
+    )?;
 
     assert_eq!(held, b"hello ada\n".to_vec());
 
-    std::fs::remove_dir_all(&machine)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&machine),
+    )?;
 
     Ok(())
   }
@@ -701,14 +721,18 @@ pub(crate) mod tests {
     let taken = take(&invalid, &attic);
 
     assert!(matches!(taken, Err(Unapplied::Pruning(at, _)) if at == invalid));
-    let live_metadata = std::fs::metadata(&live)?;
+    let live_metadata = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&live),
+    )?;
 
     assert!(live_metadata.is_file());
     assert!(
-      matches!(std::fs::symlink_metadata(&attic), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
+      matches!(console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(&attic)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
     );
 
-    std::fs::remove_dir_all(machine)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(machine),
+    )?;
 
     Ok(())
   }
@@ -721,18 +745,24 @@ pub(crate) mod tests {
     place_file(&live, b"still here")?;
     let archived = AtticEntry::from_live(&live)?;
     let destination = attic.join(archived);
-    std::fs::create_dir_all(&destination)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(&destination),
+    )?;
     let taken = take(&live, &attic);
 
     assert!(matches!(taken, Err(Unapplied::Pruning(at, _)) if at == live));
-    let live_metadata = std::fs::metadata(&live)?;
+    let live_metadata = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&live),
+    )?;
 
     assert!(live_metadata.is_file());
     assert!(
-      matches!(std::fs::symlink_metadata(destination.join("old.conf")), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
+      matches!(console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(destination.join("old.conf"))), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
     );
 
-    std::fs::remove_dir_all(machine)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(machine),
+    )?;
 
     Ok(())
   }
@@ -753,7 +783,9 @@ pub(crate) mod tests {
 
     assert_eq!(stands, Standing::Edited);
 
-    std::fs::remove_dir_all(&machine)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&machine),
+    )?;
 
     Ok(())
   }
@@ -770,7 +802,9 @@ pub(crate) mod tests {
       Ok(Standing::Edited)
     );
 
-    std::fs::remove_dir_all(&machine)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&machine),
+    )?;
 
     Ok(())
   }
@@ -792,7 +826,9 @@ pub(crate) mod tests {
       Ok(Standing::WrittenOnce)
     );
 
-    std::fs::remove_dir_all(&machine)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&machine),
+    )?;
 
     Ok(())
   }
@@ -820,7 +856,9 @@ pub(crate) mod tests {
 
     assert_eq!(program, Standing::OwnerUnknown);
 
-    std::fs::remove_dir_all(&machine)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&machine),
+    )?;
 
     Ok(())
   }
@@ -839,7 +877,9 @@ pub(crate) mod tests {
       Ok(Standing::Gone)
     );
 
-    std::fs::remove_dir_all(&machine)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&machine),
+    )?;
 
     Ok(())
   }
@@ -861,7 +901,9 @@ pub(crate) mod tests {
 
     assert_eq!(stands, Standing::Left);
 
-    std::fs::remove_dir_all(&machine)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&machine),
+    )?;
 
     Ok(())
   }

@@ -19,14 +19,16 @@
 
 use std::collections::VecDeque;
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::process::ExitCode;
 
 use console_core_arguments::{
   Command, CommandLine, Flag, NoSubcommand, Operands, Presence, Reason, Takes, ValidationError,
 };
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use console_core_places::LocalPlaces;
 use console_response_times::{line, summary, where_};
 
 const LAST: Flag = Flag {
@@ -89,7 +91,7 @@ fn main() -> ExitCode {
   };
   let Ok(raw) = line.presence(RAW);
   let Ok(file) = line.value(FILE);
-  let Ok(store) = where_();
+  let Ok(store) = LocalPlaces::run(where_());
   let at = match file {
     Some(file_2) => Some(std::path::PathBuf::from(file_2)),
     None => store,
@@ -104,7 +106,7 @@ fn main() -> ExitCode {
     }
   };
 
-  let store_3 = match File::open(&at_3) {
+  let store_3 = match LocalFiles::run(filesystem::open_read_only(&at_3)) {
     Ok(store_2) => store_2,
     Err(_unreadable) => {
       println!("nothing waited for yet: {}", at_3.display());
@@ -183,7 +185,9 @@ fn read_lines(store: File, window: Option<u32>) -> Result<(VecDeque<String>, u64
   let mut kept: VecDeque<String> = VecDeque::new();
   let mut whole: u64 = 0;
 
-  for said in BufReader::new(store).lines() {
+  let Ok(lines) = console_core_bounded_reads::text_lines(BufReader::new(store), 65_536);
+
+  for said in lines {
     let said_3 = match said {
       Ok(said_2) => said_2,
       Err(_the_read_failed) => continue,

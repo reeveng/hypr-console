@@ -338,13 +338,13 @@ pub(crate) fn layout_text(
     let ::core::result::Result::Ok(mut clusters) =
       process_chunk(chunk, &fonts_cache, resolver, console_core_font_database);
 
-    match ::core::primitive::bool::then_some(clusters.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match clusters.len() {
+      0 => {
         let Ok(count) = console_core_number_conversion::fixed_index(chunk.text.chars().count());
         char_offset = char_offset.wrapping_add(count);
         continue;
       }
-      ::core::option::Option::None => {}
+      1.. => {}
     }
 
     let Ok(()) = apply_writing_mode(text_node.writing_mode, &mut clusters);
@@ -608,11 +608,11 @@ fn convert_span(
 
     let mut advance = cluster.advance.0;
 
-    match ::core::primitive::bool::then_some(advance <= 0.0, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(advance), &::core::convert::identity(0.0)) {
+      ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) => {
         advance = 1.0;
       }
-      ::core::option::Option::None => {}
+      ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => {}
     }
 
     let Ok(height) = cluster.height();
@@ -1128,11 +1128,11 @@ fn collect_normals(
 
       let offset_2 = advance + half_width;
 
-      match ::core::primitive::bool::then_some(offset_2 < 0.0, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(offset_2), &::core::convert::identity(0.0)) {
+        ::core::option::Option::Some(::core::cmp::Ordering::Less) => {
           normals.push(None);
         }
-        ::core::option::Option::None => {}
+        ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => {}
       }
 
       offsets.push(<f64 as ::core::convert::From<::core::primitive::f32>>::from(offset_2));
@@ -1362,12 +1362,12 @@ fn process_chunk(
       console_core_font_database,
     );
 
-    match ::core::primitive::bool::then_some(glyphs.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match glyphs.len() {
+      0 => {
         glyphs = tmp_glyphs;
         continue;
       }
-      ::core::option::Option::None => {}
+      1.. => {}
     }
 
     let Ok(()) = merge_span_glyphs(&mut glyphs, span, tmp_glyphs);
@@ -1412,9 +1412,9 @@ fn apply_length_adjust(chunk: &TextChunk, clusters: &mut [GlyphCluster]) -> Resu
       .collect();
     ordered.sort_unstable();
 
-    match ::core::primitive::bool::then_some(ordered.is_empty(), ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+    match ordered.len() {
+      0 => continue,
+      1.. => {}
     }
 
     let Ok(()) = adjust_clusters(
@@ -1471,9 +1471,9 @@ fn adjust_clusters(
     LengthAdjust::SpacingAndGlyphs => {
       let ratio = target.0 / width;
 
-      match ::core::primitive::bool::then_some(ratio < 0.001, ()) {
-        ::core::option::Option::Some(()) => return Ok(()),
-        ::core::option::Option::None => (UserLength(0.0), Some(ratio)),
+      match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(ratio), &::core::convert::identity(0.001)) {
+        ::core::option::Option::Some(::core::cmp::Ordering::Less) => return Ok(()),
+        ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => (UserLength(0.0), Some(ratio)),
       }
     }
   };
@@ -1701,11 +1701,11 @@ fn form_glyph_cluster(
     }) * sx;
     advance += glyph_width;
 
-    match ::core::primitive::bool::then_some(glyph_width > width, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(glyph_width), &::core::convert::identity(width)) {
+      ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
         width = glyph_width;
       }
-      ::core::option::Option::None => {}
+      ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::None => {}
     }
   }
 
@@ -2256,9 +2256,9 @@ enum LetterSpacing {
 
 impl From<bool> for LetterSpacing {
   fn from(allowed: bool) -> Self {
-    match allowed.then_some(()) {
-      Some(()) => Self::Allowed,
-      None => Self::Disallowed,
+    match allowed {
+      true => Self::Allowed,
+      false => Self::Disallowed,
     }
   }
 }

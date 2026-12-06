@@ -25,7 +25,9 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use console_core_directory_listing::Descend;
+use console_core_atomic_writes::Effect;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_directory_listing::{Descend, Directories};
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted};
 
@@ -93,20 +95,33 @@ const UNDER: char = '_';
 
 const SHORTEST: u32 = 3;
 
-pub fn count(root: &Path) -> Result<Counted, Unread> {
-  let code = under(&root.join(CRATES))?;
+#[must_use]
+pub fn count<Files: FileSystem, DirectoryService: Directories>(
+  root: &Path,
+) -> impl Effect<Counted, Unread, (Files, DirectoryService)> {
+  move |(files, directories): &mut (Files, DirectoryService)| {
+    count_sources(root, files, directories)
+  }
+}
+
+fn count_sources(
+  root: &Path,
+  files: &mut impl FileSystem,
+  directories: &impl Directories,
+) -> Result<Counted, Unread> {
+  let code = source_paths(&root.join(CRATES), files, directories)?;
   let readme = root.join(README);
   let mut held = Counted::default();
 
   for at in code {
-    let said = read(&at)?;
+    let said = read(&at, files)?;
     let Ok(words) = words_of_code(&said);
     let Ok(named) = relative_name(Top(root), &at);
 
     let Ok(()) = add_words(&mut held, &words, &named);
   }
 
-  let said = read(&readme)?;
+  let said = read(&readme, files)?;
   let Ok(words) = words_of_prose(&said);
   let Ok(named) = relative_name(Top(root), &readme);
 
@@ -125,8 +140,10 @@ fn relative_name(top: Top<'_>, at: &Path) -> Result<String, Never> {
   })
 }
 
-fn read(at: &Path) -> Result<String, Unread> {
-  std::fs::read_to_string(at).map_err(|fault| Unread::Reading(at.to_path_buf(), fault))
+fn read(at: &Path, files: &mut impl FileSystem) -> Result<String, Unread> {
+  filesystem::read_text(at)
+    .run(files)
+    .map_err(|fault| Unread::Reading(at.to_path_buf(), fault))
 }
 
 fn add_words(into: &mut Counted, words: &[String], at: &str) -> Result<(), Never> {
@@ -161,7 +178,20 @@ fn walk_decision(at: &Path) -> Result<Walk, Never> {
   })
 }
 
-pub fn under(root: &Path) -> Result<Vec<PathBuf>, Unread> {
+#[must_use]
+pub fn under<Files: FileSystem, DirectoryService: Directories>(
+  root: &Path,
+) -> impl Effect<Vec<PathBuf>, Unread, (Files, DirectoryService)> {
+  move |(files, directories): &mut (Files, DirectoryService)| {
+    source_paths(root, files, directories)
+  }
+}
+
+fn source_paths(
+  root: &Path,
+  files: &mut impl FileSystem,
+  mut directories: &impl Directories,
+) -> Result<Vec<PathBuf>, Unread> {
   let Ok(listing) = console_core_directory_listing::recursive(root, |at| {
     let Ok(walk) = walk_decision(at);
 
@@ -169,7 +199,8 @@ pub fn under(root: &Path) -> Result<Vec<PathBuf>, Unread> {
       Walk::Into => Descend::Into,
       Walk::Past => Descend::Past,
     }
-  });
+  })
+  .run(&mut directories);
   let mut found = Vec::new();
 
   for entry in listing {
@@ -183,7 +214,9 @@ pub fn under(root: &Path) -> Result<Vec<PathBuf>, Unread> {
       ::core::option::Option::Some(()) => {}
     }
 
-    let metadata = std::fs::metadata(&at).map_err(|fault| Unread::Listing(at.clone(), fault))?;
+    let metadata = filesystem::metadata(&at)
+      .run(files)
+      .map_err(|fault| Unread::Listing(at.clone(), fault))?;
 
     match ::core::primitive::bool::then_some(metadata.is_dir(), ()) {
       ::core::option::Option::Some(()) => {}

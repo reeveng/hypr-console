@@ -9,6 +9,15 @@ enum Order {
     Reversed,
 }
 
+impl From<bool> for Order {
+    fn from(flip: bool) -> Self {
+        match flip {
+            true => Self::Reversed,
+            false => Self::Normal,
+        }
+    }
+}
+
 fn direction(flip: crate::Order) -> i32 {
     match flip {
         crate::Order::Reversed => -1,
@@ -23,7 +32,7 @@ macro_rules! by_literal {
 }
 
 fn with_specialized_order<const FLIPPED: bool>() -> i32 {
-    direction(match ::core::primitive::bool::then_some(FLIPPED, ()) { ::core::option::Option::Some(()) => crate::Order::Reversed, ::core::option::Option::None => crate::Order::Normal })
+    direction(<crate::Order as ::core::convert::From<::core::primitive::bool>>::from(FLIPPED))
 }
 
 fn main() {

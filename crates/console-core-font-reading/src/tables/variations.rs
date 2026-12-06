@@ -1,6 +1,6 @@
 //! OpenType font variations common tables.
 
-include!("../../generated/generated_variations.rs");
+include!("../../../../generated/console-core-font-reading/generated_variations.rs");
 
 use super::{
   glyf::{PointCoord, PointFlags, PointMarker},
@@ -41,14 +41,14 @@ impl TupleIndex {
     axis_count: u16,
     flag: u64,
   ) -> core::result::Result<u64, console_core_never::Never> {
-    Ok(match ::core::primitive::bool::then_some(flag == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    Ok(match flag {
+      0 => {
         ::core::primitive::u64::wrapping_mul(u64::from(self.embedded_peak_tuple()), {
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(axis_count);
           migrated_value
         })
       }
-      ::core::option::Option::None => {
+      _ => {
         ::core::primitive::u64::wrapping_mul(u64::from(self.intermediate_region()), {
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(axis_count);
           migrated_value
@@ -506,9 +506,9 @@ impl<'a> PackedPointNumbers<'a> {
             Err(_truncated_variation_data) => Default::default(),
           }) & 0x7FFF;
 
-          match ::core::primitive::bool::then_some(count == 0, ()) {
-            ::core::option::Option::Some(()) => (0, 2),
-            ::core::option::Option::None => (count & 0x7FFF, 2),
+          match count {
+            0 => (0, 2),
+            _ => (count & 0x7FFF, 2),
           }
         }
       },
@@ -646,14 +646,14 @@ impl Iterator for PackedPointNumbersIter<'_> {
   type Item = u16;
 
   fn next(&mut self) -> Option<Self::Item> {
-    match ::core::primitive::bool::then_some(self.count == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match self.count {
+      0 => {
         let result = self.last_val;
         let checked_value = self.last_val.checked_add(1)?;
         self.last_val = checked_value;
         return Some(result);
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     match ::core::primitive::bool::then_some(self.count == self.seen, ()) {
@@ -1037,11 +1037,11 @@ impl<'a> PackedDeltaFetcher<'a> {
 
         let Ok(value_90) = console_core_number_conversion::fitted::<_, u64>(value_56);
 
-        match ::core::primitive::bool::then_some(remaining > value_90, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::Ord::cmp(&::core::convert::identity(remaining), &::core::convert::identity(value_90)) {
+          ::core::cmp::Ordering::Greater => {
             return Err(ReadError::OutOfBounds);
           }
-          ::core::option::Option::None => {}
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
         }
 
         self.remaining_total = Some(::core::primitive::u64::wrapping_sub(
@@ -1357,8 +1357,8 @@ impl<'a> DeltaRunIter<'a> {
     for _ in 0..=remaining_bytes {
       let Ok(width) = value_type.byte_width();
 
-      match ::core::primitive::bool::then_some(wanted > remaining, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(wanted), &::core::convert::identity(remaining)) {
+        ::core::cmp::Ordering::Greater => {
           let ::core::result::Result::Ok(()) = self
             .cursor
             .advance_by(::core::primitive::u64::wrapping_mul(remaining, width));
@@ -1390,7 +1390,7 @@ impl<'a> DeltaRunIter<'a> {
           value_type = self.value_type;
           continue;
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
       }
 
       let consumed = wanted;
@@ -1452,11 +1452,11 @@ impl Iterator for DeltaRunIter<'_> {
   fn next(&mut self) -> Option<Self::Item> {
     match self.limit {
       Some(limit) => {
-        match ::core::primitive::bool::then_some(limit == 0, ()) {
-          ::core::option::Option::Some(()) => {
+        match limit {
+          0 => {
             return None;
           }
-          ::core::option::Option::None => {}
+          _ => {}
         }
 
         self.limit = Some(::core::primitive::u64::wrapping_sub(limit, 1));
@@ -1464,12 +1464,12 @@ impl Iterator for DeltaRunIter<'_> {
       None => {}
     }
 
-    match ::core::primitive::bool::then_some(self.remaining_in_run == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match self.remaining_in_run {
+      0 => {
         let Ok(next_control) = self.read_next_control();
         next_control?;
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     match (1, &mut self.remaining_in_run) {
@@ -2014,11 +2014,11 @@ where
         ::core::option::Option::None => {}
       }
 
-      match ::core::primitive::bool::then_some(coord == 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match coord {
+        0 => {
           return None;
         }
-        ::core::option::Option::None => {}
+        _ => {}
       }
 
       match (&inter_start, &inter_end) {
@@ -2125,9 +2125,9 @@ where
         console_core_number_conversion::wrapped::<_, u64>(point_numbers.count());
       migrated_value
     };
-    let packed_deltas_2 = match ::core::primitive::bool::then_some(count == 0, ()) {
-      ::core::option::Option::Some(()) => PackedDeltas::consume_all(packed_deltas),
-      ::core::option::Option::None => {
+    let packed_deltas_2 = match count {
+      0 => PackedDeltas::consume_all(packed_deltas),
+      _ => {
         let Ok(explicit_value) = PackedDeltas::new(
           packed_deltas,
           match ::core::primitive::bool::then_some(T::is_point(), ()) {
@@ -2501,20 +2501,20 @@ fn compute_scalar<'a>(
       None => F2Dot14::ZERO,
     };
 
-    match ::core::primitive::bool::then_some(coord == F2Dot14::ZERO, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(coord), &::core::convert::identity(F2Dot14::ZERO)) {
+      ::core::cmp::Ordering::Equal => {
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
     }
 
     let Ok(peak_4) = peak_3.get();
 
-    match ::core::primitive::bool::then_some(peak_4 == coord, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(peak_4), &::core::convert::identity(coord)) {
+      ::core::cmp::Ordering::Equal => {
         continue;
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
     }
 
     match &intermediate {
@@ -2542,14 +2542,14 @@ fn compute_scalar<'a>(
         let Ok(coord_2) = coord.to_fixed();
         let Ok(peak_5) = peak_4.to_fixed();
 
-        match ::core::primitive::bool::then_some(coord_2 < peak_5, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::Ord::cmp(&::core::convert::identity(coord_2), &::core::convert::identity(peak_5)) {
+          ::core::cmp::Ordering::Less => {
             let Ok(start_2) = start.to_fixed();
             let Ok(value_22) = scalar.mul_div(coord_2 - start_2, peak_5 - start_2);
 
             scalar = value_22;
           }
-          ::core::option::Option::None => {
+          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
             let Ok(end_2) = end.to_fixed();
             let value_23 = end_2 - peak_5;
 
@@ -2785,8 +2785,8 @@ impl DeltaSetIndexMap<'_> {
       }
     };
 
-    match ::core::primitive::bool::then_some(map_count == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match map_count {
+      0 => {
         return Ok(DeltaSetIndex {
           outer: ({
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(
@@ -2800,7 +2800,7 @@ impl DeltaSetIndexMap<'_> {
           }),
         });
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let entry_size = entry_format.entry_size();
@@ -2946,11 +2946,11 @@ impl ItemVariationStore<'_> {
     index: DeltaSetIndex,
     coords: &[F2Dot14],
   ) -> Result<FloatItemDelta, ReadError> {
-    match ::core::primitive::bool::then_some(coords.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match coords.len() {
+      0 => {
         return Ok(FloatItemDelta::ZERO);
       }
-      ::core::option::Option::None => {}
+      1.. => {}
     }
 
     let Ok(item_variation_data) = self.item_variation_data();
@@ -3226,12 +3226,12 @@ impl<'a> VariationRegion<'a> {
         .filter_map(|(i, axis_coords)| {
           let Ok(peak) = axis_coords.peak_coord();
 
-          match ::core::primitive::bool::then_some(peak != F2Dot14::ZERO, ()) {
-            ::core::option::Option::Some(()) => {
+          match ::core::cmp::Ord::cmp(&::core::convert::identity(peak), &::core::convert::identity(F2Dot14::ZERO)) {
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
               let Ok(axis_index) = console_core_number_conversion::fitted::<_, u64>(i);
               Some((axis_index, peak, axis_coords))
             }
-            ::core::option::Option::None => None,
+            ::core::cmp::Ordering::Equal => None,
           }
         }),
     )
@@ -3418,11 +3418,11 @@ pub(crate) fn advance_delta(
   glyph_id: GlyphId,
   coords: &[F2Dot14],
 ) -> Result<Fixed, ReadError> {
-  match ::core::primitive::bool::then_some(coords.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match coords.len() {
+    0 => {
       return Ok(Fixed::ZERO);
     }
-    ::core::option::Option::None => {}
+    1.. => {}
   }
 
   let Ok(gid) = glyph_id.to_u32();
@@ -3460,11 +3460,11 @@ pub(crate) fn item_delta(
   glyph_id: GlyphId,
   coords: &[F2Dot14],
 ) -> Result<Fixed, ReadError> {
-  match ::core::primitive::bool::then_some(coords.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match coords.len() {
+    0 => {
       return Ok(Fixed::ZERO);
     }
-    ::core::option::Option::None => {}
+    1.. => {}
   }
 
   let Ok(value_45) = glyph_id.to_u32();
@@ -3554,9 +3554,9 @@ mod tests {
       let packed = PackedPointNumbers { data };
 
       Ok(
-        match ::core::primitive::bool::then_some(packed.count() == 0, ()) {
-          ::core::option::Option::Some(()) => None,
-          ::core::option::Option::None => Some(packed.iter().collect()),
+        match packed.count() {
+          0 => None,
+          _ => Some(packed.iter().collect()),
         },
       )
     }
@@ -4005,12 +4005,9 @@ mod tests {
       let skip = u64::from(seed).wrapping_mul(7).wrapping_rem(cycle);
       crate::test_support::fixture_value(fetcher.skip(skip), "fixture value")?;
 
-      let scale = match ::core::primitive::bool::then_some(
-        ::core::primitive::u32::wrapping_rem(seed, 2) == 0,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => 0.25,
-        ::core::option::Option::None => -0.5,
+      let scale = match ::core::primitive::u32::wrapping_rem(seed, 2) {
+        0 => 0.25,
+        _ => -0.5,
       };
       let Ok(skipped) = console_core_number_conversion::index(skip);
       let expected_suffix = crate::test_support::fixture_value(

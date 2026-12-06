@@ -667,10 +667,18 @@ impl Clone for Buffer {
 impl Buffer {
   pub fn new_empty(metrics: Metrics) -> Result<Self, console_core_never::Never> {
     {
-      assert_ne!(metrics.line_height, 0.0, "line height cannot be 0");
+      use core::num::FpCategory;
+
+      let metrics_2 = match metrics.line_height.classify() {
+        FpCategory::Zero => {
+          console_core_logging::warn!("using a one-pixel line height for zero-height text metrics");
+          Metrics { line_height: 1.0, ..metrics }
+        }
+        FpCategory::Normal | FpCategory::Subnormal | FpCategory::Infinite | FpCategory::Nan => metrics,
+      };
       Ok(Self {
         lines: Vec::new(),
-        metrics,
+        metrics: metrics_2,
         width_opt: None,
         height_opt: None,
         scroll: Scroll::default(),
@@ -1224,10 +1232,18 @@ impl Buffer {
 
   pub fn set_metrics(&mut self, metrics: Metrics) -> Result<(), console_core_never::Never> {
     {
+      use core::num::FpCategory;
+
+      match (metrics.font_size.classify(), metrics.line_height.classify()) {
+        (FpCategory::Zero, _) | (_, FpCategory::Zero) => {
+          console_core_logging::warn!("keeping text metrics after a zero font size or line height");
+          return Ok(());
+        }
+        _usable => {}
+      }
+
       match ::core::primitive::bool::then_some(metrics != self.metrics, ()) {
         ::core::option::Option::Some(()) => {
-          assert_ne!(metrics.font_size, 0.0, "font size cannot be 0");
-          assert_ne!(metrics.line_height, 0.0, "line height cannot be 0");
           self.metrics = metrics;
           self.dirty |= DirtyFlags::RELAYOUT;
           self.redraw = crate::Redraw::Needed;
@@ -1324,11 +1340,11 @@ impl Buffer {
 
   pub fn set_tab_width(&mut self, tab_width: u16) -> Result<(), console_core_never::Never> {
     {
-      match ::core::primitive::bool::then_some(tab_width == 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match tab_width {
+        0 => {
           return Ok(());
         }
-        ::core::option::Option::None => {}
+        _ => {}
       }
 
       match ::core::primitive::bool::then_some(tab_width != self.tab_width, ()) {

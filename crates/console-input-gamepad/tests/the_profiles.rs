@@ -11,8 +11,8 @@ use console_input_gamepad::profile::{Kind, Profile, Source};
 use console_input_gamepad::router::every_profile;
 
 fn profiles() -> Result<BTreeMap<String, Profile>, Box<dyn Error>> {
-  let root = console_repository::root()?;
-  let profiles = every_profile(&root)?;
+  let root = console_repository::LocalFiles::run(console_repository::root())?;
+  let profiles = console_input_gamepad::profile::LocalFiles::run(every_profile(&root))?;
 
   Ok(profiles)
 }

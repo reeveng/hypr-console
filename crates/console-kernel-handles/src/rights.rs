@@ -3,7 +3,7 @@
 //! Zircon's list, cut to what a process born empty needs before anything
 //! else: to read and write through a handle, to run what it names, to make a
 //! second handle to the same thing, to give a handle away, to start a process
-//! or a job inside a job, and to end one. A right is only
+//! or a job inside a job, to end one, or to grant a process a handle. A right is only
 //! ever taken off on the way to another process, never put on, and the one
 //! exception is `Execute`, which only `Kernel::replace_as_executable` adds and only to a
 //! handle that gives up `Write` in the same step.
@@ -21,6 +21,7 @@ pub enum Right {
   Transfer,
   ManageJob,
   Destroy,
+  Grant,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +43,7 @@ impl Right {
       Right::Transfer => 0b1_0000,
       Right::ManageJob => 0b10_0000,
       Right::Destroy => 0b100_0000,
+      Right::Grant => 0b1000_0000,
     })
   }
 }
@@ -100,6 +102,7 @@ impl fmt::Display for Right {
       Right::Transfer => "transfer",
       Right::ManageJob => "manage the job",
       Right::Destroy => "destroy",
+      Right::Grant => "grant handles to the process",
     })
   }
 }

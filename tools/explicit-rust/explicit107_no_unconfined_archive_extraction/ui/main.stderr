@@ -1,0 +1,59 @@
+warning: archive extraction crosses the filesystem boundary here
+  --> $DIR/main.rs:19:5
+   |
+LL |     tar.args(["--zstd", "-xf"]);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use an extraction backend that confines writes to an opened destination and enforces expanded byte and entry limits. At that backend's extraction site, document the confinement and budgets in a local lint expectation
+   = note: `#[warn(explicit107_no_unconfined_archive_extraction)]` on by default
+
+warning: archive extraction crosses the filesystem boundary here
+  --> $DIR/main.rs:23:5
+   |
+LL |     seven.args(["-bso0", "x", "--", "archive.zip"]);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use an extraction backend that confines writes to an opened destination and enforces expanded byte and entry limits. At that backend's extraction site, document the confinement and budgets in a local lint expectation
+
+warning: archive extraction crosses the filesystem boundary here
+  --> $DIR/main.rs:25:5
+   |
+LL |     Command::new("/usr/bin/tar").current_dir("target").arg("--extract");
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use an extraction backend that confines writes to an opened destination and enforces expanded byte and entry limits. At that backend's extraction site, document the confinement and budgets in a local lint expectation
+
+warning: archive extraction crosses the filesystem boundary here
+  --> $DIR/main.rs:27:5
+   |
+LL |     Command::arg(&mut Command::new("7z"), "e");
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use an extraction backend that confines writes to an opened destination and enforces expanded byte and entry limits. At that backend's extraction site, document the confinement and budgets in a local lint expectation
+
+warning: archive extraction crosses the filesystem boundary here
+  --> $DIR/main.rs:34:5
+   |
+LL |     archive.unpack("target");
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use an extraction backend that confines writes to an opened destination and enforces expanded byte and entry limits. At that backend's extraction site, document the confinement and budgets in a local lint expectation
+
+warning: archive extraction crosses the filesystem boundary here
+  --> $DIR/main.rs:36:5
+   |
+LL |     tar::Entry.unpack_in("target");
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use an extraction backend that confines writes to an opened destination and enforces expanded byte and entry limits. At that backend's extraction site, document the confinement and budgets in a local lint expectation
+
+warning: archive extraction crosses the filesystem boundary here
+  --> $DIR/main.rs:38:5
+   |
+LL |     zip::read::ZipArchive.extract("target");
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use an extraction backend that confines writes to an opened destination and enforces expanded byte and entry limits. At that backend's extraction site, document the confinement and budgets in a local lint expectation
+
+warning: 7 warnings emitted
+

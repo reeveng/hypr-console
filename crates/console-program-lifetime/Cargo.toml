@@ -11,11 +11,14 @@ path = "src/lib.rs"
 
 [features]
 default = ["host"]
-host = ["dep:console-core-logging"]
+host = ["dep:console-core-logging", "dep:console-core-processes", "dep:console-waiting"]
 
 [dependencies]
 console-core-logging = { workspace = true, optional = true }
 console-core-never.workspace = true
+console-core-processes = { workspace = true, optional = true }
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-waiting = { workspace = true, optional = true }
 
 [lints]
 workspace = true

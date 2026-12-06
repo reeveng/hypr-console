@@ -20,7 +20,7 @@
 //! the frame, and a panel that stops drawing while a program runs is a panel
 //! nobody can put away.
 //!
-//! What has been started is waited for on a thread of its own, and reaped
+//! Detached children are watched by the process reaper and are reaped
 //! the moment it ends. It used to be held in a list and swept the next time
 //! something was started, which was bounded while every panel was a process
 //! that exited when it closed. The panels are held by one resident program
@@ -28,31 +28,58 @@
 //! host for as long as nobody presses anything -- which is exactly the state
 //! a closed panel is meant to cost nothing in.
 
-use std::time::Duration;
+use console_core_internal_programs::LocalInternalPrograms;
+use std::{io, path::PathBuf, time::Duration};
 
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_operating_system_linux::program_runtime::commands::{Linux, Timing};
 use console_program_contract::{Command, Executable};
-use console_program_runtime::commands::{Launch, Platform, Streams};
+pub use console_program_runtime::Effect;
+use console_program_runtime::commands::{self, Launch, Platform, Streams};
 
 pub use console_operating_system_linux::program_runtime::commands::reap_in_background;
 
-pub fn run_output(program: Program, rest: &[&str]) -> Result<String, Never> {
-  let Ok(command) = Command::external(program, rest);
-
-  run_command_output(&command)
-}
-
-pub fn run_command_output(command: &Command) -> Result<String, Never> {
+pub fn background<Value, Failure>(
+  effect: impl Effect<Value, Failure, Linux>,
+) -> Result<Value, Failure> {
   let Ok(mut platform) = Linux::new(Timing::Background);
 
-  Ok(
-    match console_program_runtime::commands::run(&mut platform, command, Streams::COLLECT) {
-      Ok(answer) => answer.output.trim().to_string(),
-      Err(_would_not_start) => String::new(),
-    },
-  )
+  effect.run(&mut platform)
+}
+
+pub fn pressed<Value, Failure>(
+  effect: impl Effect<Value, Failure, Linux>,
+) -> Result<Value, Failure> {
+  let Ok(mut platform) = Linux::new(Timing::Pressed);
+
+  effect.run(&mut platform)
+}
+
+#[must_use]
+pub fn run_output<CommandPlatform: Platform>(
+  program: Program,
+  rest: &[&str],
+) -> impl Effect<String, Never, CommandPlatform> {
+  move |platform: &mut CommandPlatform| {
+    let Ok(command) = Command::external(program, rest);
+
+    run_command_output(&command).run(platform)
+  }
+}
+
+#[must_use]
+pub fn run_command_output<CommandPlatform: Platform>(
+  command: &Command,
+) -> impl Effect<String, Never, CommandPlatform> {
+  move |platform: &mut CommandPlatform| {
+    Ok(
+      match commands::run(command, Streams::COLLECT).run(platform) {
+        Ok(answer) => answer.output.trim().to_string(),
+        Err(_would_not_start) => String::new(),
+      },
+    )
+  }
 }
 
 pub fn words_of(command: &Command) -> Result<Vec<String>, Never> {
@@ -63,7 +90,7 @@ pub fn words_of(command: &Command) -> Result<Vec<String>, Never> {
       name.to_owned()
     }
     Executable::Internal(internal) => {
-      let Ok(path) = internal.at();
+      let Ok(path) = LocalInternalPrograms::run(internal.at());
 
       match path.into_os_string().into_string() {
         Ok(text) => text,
@@ -85,7 +112,10 @@ pub fn words_of(command: &Command) -> Result<Vec<String>, Never> {
   )
 }
 
-pub fn and_waited(arguments: Vec<String>) -> Result<(), Never> {
+#[must_use]
+pub fn and_waited<ThreadService: Threads>(
+  arguments: Vec<String>,
+) -> impl Effect<(), io::Error, ThreadService> {
   on_exit(arguments, |_exit| {})
 }
 
@@ -95,66 +125,104 @@ pub enum Exit {
   Failure { said: String },
 }
 
-pub fn on_exit(
+pub trait Threads {
+  type Commands: Platform<Executable = PathBuf, Error: std::fmt::Display>;
+
+  fn launch(&mut self, work: impl FnOnce(&mut Self::Commands) + Send + 'static)
+  -> io::Result<()>;
+}
+
+pub struct LocalThreads;
+
+impl LocalThreads {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl Threads for LocalThreads {
+  type Commands = Linux;
+
+  fn launch(
+    &mut self,
+    work: impl FnOnce(&mut Self::Commands) + Send + 'static,
+  ) -> io::Result<()> {
+    crate::background_work::PROCESS_JOBS.commands.submit(move || {
+      let Ok(mut platform) = Linux::new(Timing::Background);
+      work(&mut platform);
+    })
+  }
+}
+
+#[must_use]
+pub fn on_exit<ThreadService: Threads>(
   arguments: Vec<String>,
   then: impl FnOnce(Exit) + Send + 'static,
-) -> Result<(), Never> {
-  let doing = std::thread::spawn(move || {
-    let Ok(invocation) =
-      console_operating_system_linux::program_runtime::commands::invocation(&arguments);
-    let invocation_3 = match invocation {
-      Some(invocation_2) => invocation_2,
-      None => return,
-    };
-    let Ok(mut platform) = Linux::new(Timing::Background);
-    let exit = match platform.run(&invocation_3, Streams::COLLECT, None) {
-      Ok(completion) => match completion.status {
-        console_program_contract::ExitStatus::Success => Exit::Success,
-        console_program_contract::ExitStatus::Failure(_)
-        | console_program_contract::ExitStatus::Interrupt => Exit::Failure {
-          said: completion.error_output.trim().to_string(),
-        },
-      },
-      Err(fault) => Exit::Failure {
-        said: format!(
-          "{} would not start: {fault}",
-          invocation_3.program.display()
-        ),
-      },
-    };
+) -> impl Effect<(), io::Error, ThreadService> {
+  move |threads: &mut ThreadService| {
+    threads.launch(move |platform| {
+      let Ok(invocation) =
+        console_operating_system_linux::program_runtime::commands::invocation(&arguments);
+      let invocation_3 = match invocation {
+        Some(invocation_2) => invocation_2,
+        None => return,
+      };
+      let exit =
+        match commands::run_invocation(&invocation_3, Streams::COLLECT, None).run(platform) {
+          Ok(completion) => match completion.status {
+            console_program_contract::ExitStatus::Success => Exit::Success,
+            console_program_contract::ExitStatus::Failure(_)
+            | console_program_contract::ExitStatus::Interrupt => Exit::Failure {
+              said: completion.error_output.trim().to_string(),
+            },
+          },
+          Err(fault) => Exit::Failure {
+            said: format!(
+              "{} would not start: {fault}",
+              invocation_3.program.display()
+            ),
+          },
+        };
 
-    then(exit);
-  });
-
-  console_program_lifetime::threads::let_go(doing)
-}
-
-pub fn left_running(arguments: &[String]) -> Result<(), Never> {
-  let Ok(invocation) =
-    console_operating_system_linux::program_runtime::commands::invocation(arguments);
-  let invocation_3 = match invocation {
-    Some(invocation_2) => invocation_2,
-    None => return Ok(()),
-  };
-  let Ok(mut platform) = Linux::new(Timing::Pressed);
-
-  match platform.spawn(&invocation_3, Streams::QUIET, Launch::Application) {
-    Ok(()) => {}
-    Err(fault) => console_core_logging::warn!("left_running: nothing started: {fault}"),
+      then(exit);
+    })
   }
-
-  Ok(())
 }
 
-pub fn start_in_background(command: &Command) -> std::io::Result<()> {
-  let Ok(mut platform) = Linux::new(Timing::Pressed);
+#[must_use]
+pub fn left_running<CommandPlatform>(
+  arguments: &[String],
+) -> impl Effect<(), Never, CommandPlatform>
+where
+  CommandPlatform: Platform<Executable = PathBuf>,
+  CommandPlatform::Error: std::fmt::Display,
+{
+  move |platform: &mut CommandPlatform| {
+    let Ok(resolved) =
+      console_operating_system_linux::program_runtime::commands::invocation(arguments);
+    let invocation = match resolved {
+      Some(command) => command,
+      None => return Ok(()),
+    };
 
-  console_program_runtime::commands::spawn(
-    &mut platform,
-    command,
-    Streams::QUIET,
-    Launch::Background,
-  )
+    match commands::spawn_invocation(&invocation, Streams::QUIET, Launch::Application)
+      .run(platform)
+    {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::warn!("left_running: nothing started: {fault}"),
+    }
+
+    Ok(())
+  }
+}
+
+#[must_use]
+pub fn start_in_background<CommandPlatform: Platform>(
+  command: &Command,
+) -> impl Effect<(), CommandPlatform::Error, CommandPlatform> {
+  commands::spawn(command, Streams::QUIET, Launch::Background)
 }
 
 pub const PATIENCE: Duration = Duration::from_secs(45);
@@ -175,25 +243,22 @@ mod tests {
   fn a_program_let_go_is_reaped_when_it_ends_rather_than_at_the_next_press() -> Result<(), Failure>
   {
     let mut ending = Program::True.command()?;
-    let started = let_go(&mut ending)?;
+    let started = console_program_lifetime::Effect::run(let_go(), &mut ending)?;
     let id = started.id()?;
     let at = std::path::PathBuf::from(format!("/proc/{id}"));
 
     reap_in_background(started)?;
 
     let patience = Schedule::of(Duration::from_secs(5))?;
-    let gone = until(patience, || {
+    let gone = console_waiting::clock::LiveClock::run(until(patience, || {
       Ok(match std::fs::metadata(&at) {
         Ok(_still_in_proc) => Ready::NotYet,
-        Err(fault) => match ::core::primitive::bool::then_some(
-          fault.kind() == std::io::ErrorKind::NotFound,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => Ready::Yes,
-          ::core::option::Option::None => Ready::NotYet,
+        Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+          ::core::cmp::Ordering::Equal => Ready::Yes,
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Ready::NotYet,
         },
       })
-    });
+    }));
 
     assert_eq!(
       gone,
@@ -210,7 +275,7 @@ mod tests {
   fn a_program_of_ours_is_run_from_beside_this_one_and_not_from_whatever_path_says()
   -> Result<(), Failure> {
     let runs = console_program_contract::Command::internal(InternalProgram::Files, &["/music"])?;
-    let at = InternalProgram::Files.at()?;
+    let at = LocalInternalPrograms::run(InternalProgram::Files.at())?;
     let program = at.to_str().ok_or("the fixture program path is not UTF-8")?;
 
     assert_eq!(

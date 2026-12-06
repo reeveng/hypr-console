@@ -44,9 +44,9 @@ pub(crate) enum Follows {
 
 impl From<bool> for Follows {
   fn from(continues: bool) -> Self {
-    match bool::then_some(continues, ()) {
-      Some(()) => Self::More,
-      None => Self::Boundary,
+    match continues {
+      true => Self::More,
+      false => Self::Boundary,
     }
   }
 }

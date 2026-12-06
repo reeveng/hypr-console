@@ -13,9 +13,9 @@ impl<'a, T> CursorMut<'a, T> {
   pub(crate) fn new(storage: &'a mut [T], position: u64) -> Rav1dResult<Self> {
     let Ok(length) = fixed_index(storage.len());
 
-    match (position <= length).then_some(()) {
-      Some(()) => Ok(Self { storage, position }),
-      None => Err(Rav1dError::EINVAL),
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(position), &::core::convert::identity(length)) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ok(Self { storage, position }),
+      ::core::cmp::Ordering::Greater => Err(Rav1dError::EINVAL),
     }
   }
 
@@ -38,12 +38,12 @@ impl<'a, T> CursorMut<'a, T> {
       .ok_or(Rav1dError::ERANGE)?;
     let Ok(length) = fixed_index(self.storage.len());
 
-    match (position <= length).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(position), &::core::convert::identity(length)) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
         self.position = position;
         Ok(())
       }
-      None => Err(Rav1dError::EINVAL),
+      ::core::cmp::Ordering::Greater => Err(Rav1dError::EINVAL),
     }
   }
 
@@ -51,9 +51,9 @@ impl<'a, T> CursorMut<'a, T> {
     let position = self.relative_position(displacement)?;
     let Ok(length) = fixed_index(self.storage.len());
 
-    match (position < length).then_some(()) {
-      Some(()) => Ok(position),
-      None => Err(Rav1dError::EINVAL),
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(position), &::core::convert::identity(length)) {
+      ::core::cmp::Ordering::Less => Ok(position),
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => Err(Rav1dError::EINVAL),
     }
   }
 

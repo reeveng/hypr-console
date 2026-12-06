@@ -9,13 +9,24 @@ license.workspace = true
 name = "console_program_contract"
 path = "src/lib.rs"
 
+[features]
+default = ["std"]
+std = [
+    "console-core-external-programs/std",
+    "console-core-internal-programs/std",
+    "console-events-wire/std",
+]
+
 [dependencies]
 console-core-bytes = { workspace = true, features = ["alloc"] }
-console-core-external-programs.workspace = true
-console-core-internal-programs.workspace = true
+console-core-external-programs = { path = "../console-core-external-programs", default-features = false }
+console-core-internal-programs = { path = "../console-core-internal-programs", default-features = false }
 console-core-never.workspace = true
-console-events-wire.workspace = true
-console-core-state-machine.workspace = true
+console-events-wire = { path = "../console-events-wire", default-features = false }
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+
+[dev-dependencies]
+console-core-state-machine = { path = "../console-core-state-machine", features = ["alloc"], default-features = false }
 
 [lints]
 workspace = true

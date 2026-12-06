@@ -4,11 +4,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use console_compositor::DispatchResult;
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
 use console_core_controls::Switch;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_places::Base;
+use console_core_places::LocalPlaces;
 use console_panel_user_interface::page::{Aside, Handler, Row};
 use console_panel_user_interface::tasks::Task;
 use console_program_contract::{Command, ExitStatus, Notification};
@@ -50,7 +52,7 @@ impl Placement {
 }
 
 fn path() -> Result<Option<PathBuf>, Never> {
-  let Ok(configuration) = Base::Configuration.ours();
+  let Ok(configuration) = LocalPlaces::run(Base::Configuration.ours());
 
   Ok(configuration.map(|folder| folder.join(PREFERENCE)))
 }
@@ -61,7 +63,7 @@ pub fn row() -> Result<Option<Row>, Never> {
     Some(at) => at,
     None => return Ok(None),
   };
-  let Ok(stored) = console_core_atomic_writes::read(&at);
+  let Ok(stored) = LocalFiles::run(console_core_atomic_writes::read(&at));
   let placement = match Placement::read(stored) {
     Ok(current) => current,
     Err(fault) => {
@@ -81,12 +83,15 @@ pub fn row() -> Result<Option<Row>, Never> {
 }
 
 fn save_toggled(at: &Path) -> std::io::Result<()> {
-  let Ok(stored) = console_core_atomic_writes::read(at);
+  let Ok(stored) = LocalFiles::run(console_core_atomic_writes::read(at));
   let current = Placement::read(stored)?;
   let Ok(next) = current.toggled_value();
 
-  console_core_atomic_writes::whole_with_folders(at, next.as_bytes())
-    .map_err(std::io::Error::other)
+  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+    at,
+    next.as_bytes(),
+  ))
+  .map_err(std::io::Error::other)
 }
 
 pub fn toggle_window_placement() -> Result<ExitCode, Never> {
@@ -109,7 +114,8 @@ pub fn toggle_window_placement() -> Result<ExitCode, Never> {
     }
   }
 
-  let Ok(outcome) = console_compositor::reload_configuration();
+  let Ok(outcome) =
+    console_compositor::LocalCompositor::run(console_compositor::reload_configuration());
 
   Ok(match outcome {
     DispatchResult::Success => ExitCode::SUCCESS,
@@ -143,19 +149,21 @@ mod tests {
   #[test]
   fn window_placement_defaults_to_current_and_toggles_existing_preferences()
   -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::fresh("settings-window-placement")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("settings-window-placement"),
+    )?;
     let at = folder.join(PREFERENCE);
-    let Ok(stored) = console_core_atomic_writes::read(&at);
+    let Ok(stored) = LocalFiles::run(console_core_atomic_writes::read(&at));
     let placement = Placement::read(stored)?;
     let Ok(default) = placement.switched();
     assert_eq!(default, Switch::Off);
 
     save_toggled(&at)?;
-    let first = console_core_atomic_writes::read_text(&at)?;
+    let first = LocalFiles::run(console_core_atomic_writes::read_text(&at))?;
     assert_eq!(first, "new");
 
     save_toggled(&at)?;
-    let second = console_core_atomic_writes::read_text(&at)?;
+    let second = LocalFiles::run(console_core_atomic_writes::read_text(&at))?;
     assert_eq!(second, "current");
 
     Ok(())

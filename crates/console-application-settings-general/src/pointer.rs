@@ -3,9 +3,11 @@
 use std::path::Path;
 
 use console_compositor::{DispatchResult, Request};
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
 use console_core_never::Never;
 use console_core_places::Base;
+use console_core_places::LocalPlaces;
 use console_panel_user_interface::page::{Aside, Handler, Initial, Row, Showing};
 
 use console_application_settings_controls::rows::{answer, choices};
@@ -58,7 +60,7 @@ impl Profile {
 }
 
 pub fn rows() -> Result<Vec<Row>, Never> {
-  let Ok(configuration) = Base::Configuration.ours();
+  let Ok(configuration) = LocalPlaces::run(Base::Configuration.ours());
   let folder = match configuration {
     Some(folder) => folder,
     None => return Ok(Vec::new()),
@@ -71,7 +73,7 @@ pub fn rows() -> Result<Vec<Row>, Never> {
 }
 
 fn preference(at: &Path) -> Result<String, Never> {
-  let Ok(stored) = console_core_atomic_writes::read(at);
+  let Ok(stored) = LocalFiles::run(console_core_atomic_writes::read(at));
 
   Ok(match stored {
     Stored::Text(value) => value.trim().to_owned(),
@@ -107,11 +109,12 @@ fn speed_row(at: &Path) -> Result<Row, Never> {
         );
       }
       Err(InvalidSpeed) => {
-        let Ok(()) = console_notifications::notify(
-          console_notifications::Application("Settings"),
-          "Enter a whole number from -100 to +100",
-          None,
-        );
+        let Ok(()) =
+          console_notifications::LocalNotifications::run(console_notifications::notify(
+            console_notifications::Application("Settings"),
+            "Enter a whole number from -100 to +100",
+            None,
+          ));
       }
     });
     showing.ask_aloud("Pointer speed (%)", Initial(&initial), respond);
@@ -170,36 +173,44 @@ fn save(
   at: &Path,
   Preference { value, apply }: Preference<'_>,
 ) -> Result<(), Never> {
-  match console_core_atomic_writes::whole_with_folders(at, value.as_bytes()) {
+  match LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+    at,
+    value.as_bytes(),
+  )) {
     Ok(()) => {
       let Ok(result) = match apply {
-        Apply::Input(option) => console_compositor::request(
-          Request::Script,
-          &format!("hl.config({{ input = {{ {option} }} }})"),
-        ),
-        Apply::Reload => console_compositor::reload_configuration(),
+        Apply::Input(option) => {
+          console_compositor::LocalCompositor::run(console_compositor::request(
+            Request::Script,
+            &format!("hl.config({{ input = {{ {option} }} }})"),
+          ))
+        }
+        Apply::Reload => {
+          console_compositor::LocalCompositor::run(console_compositor::reload_configuration())
+        }
       };
 
       match result {
         DispatchResult::Success => {}
         DispatchResult::Failure(fault) => {
           console_core_logging::warn!("settings-panel: applying pointer setting: {fault}");
-          let Ok(()) = console_notifications::notify(
-            console_notifications::Application("Settings"),
-            "Pointer setting saved",
-            Some("It will apply when Console reloads."),
-          );
+          let Ok(()) =
+            console_notifications::LocalNotifications::run(console_notifications::notify(
+              console_notifications::Application("Settings"),
+              "Pointer setting saved",
+              Some("It will apply when Console reloads."),
+            ));
         }
       }
 
       showing.refresh();
     }
     Err(fault) => {
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Settings"),
         "Could not save pointer setting",
         Some(&fault.to_string()),
-      );
+      ));
     }
   }
 

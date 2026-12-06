@@ -4,7 +4,7 @@ use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
 
-use super::{Admission, Backend, Completion, ComputeId, Device, History, RoutingPolicy};
+use super::{Backend, ComputeId, Device, History, RoutingPolicy};
 
 pub(super) struct Route;
 
@@ -27,30 +27,16 @@ pub(super) struct Start {
 }
 
 struct Active {
-  id: ComputeId,
+  attempt: Attempt,
   policy: RoutingPolicy,
-  completion: Completion,
   mode: Mode,
-}
-
-impl Active {
-  fn advance_verification(mut self, next: Backend) -> Result<Self, Never> {
-    self.mode = Mode::Verify(next);
-    Ok(self)
-  }
-
-  fn fallback(mut self, cpu: Backend) -> Result<Self, Never> {
-    let Ok(()) = self.completion.fallback(cpu);
-    self.mode = Mode::Fallback;
-    Ok(self)
-  }
 }
 
 #[derive(Clone, Copy)]
 enum Mode {
   Automatic { preferred: Backend, device: Device },
   Fallback,
-  Verify(Backend),
+  Verify,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,7 +116,7 @@ impl Profile {
 
     self.history.turns = self.history.turns.saturating_add(1);
     let (backend, mode) = match start.intent {
-      Intent::Verify => (Backend::SerialCpu, Mode::Verify(Backend::SerialCpu)),
+      Intent::Verify => (Backend::SerialCpu, Mode::Verify),
       Intent::Automatic(device) => {
         let Ok(available) = self.history.available(start.policy, device);
         let Ok(preferred) = self.history.preferred(available);
@@ -138,22 +124,20 @@ impl Profile {
         (selected, Mode::Automatic { preferred, device })
       }
     };
-    let Ok(completion) = Completion::new(start.id, backend);
-    self.attempt(
-      Active {
+    self.attempt(Active {
+      attempt: Attempt {
         id: start.id,
-        policy: start.policy,
-        completion,
-        mode,
+        backend,
       },
-      backend,
-    )
+      policy: start.policy,
+      mode,
+    })
   }
 
-  fn attempt(mut self, active: Active, backend: Backend) -> Result<Turn, Never> {
-    let id = active.id;
+  fn attempt(mut self, active: Active) -> Result<Turn, Never> {
+    let attempt = active.attempt;
     self.active = Some(active);
-    self.emit(Some(Effect::Attempt(Attempt { id, backend })))
+    self.emit(Some(Effect::Attempt(attempt)))
   }
 
   fn replied(mut self, attempt: Attempt, result: AttemptResult) -> Result<Turn, Never> {
@@ -161,13 +145,8 @@ impl Profile {
       Some(active) => active,
       None => return self.emit(None),
     };
-    let expected = match active.mode {
-      Mode::Verify(backend) => Some(backend),
-      Mode::Automatic { .. } | Mode::Fallback => active.completion.pending,
-    };
-    let current = attempt.id == active.id && Some(attempt.backend) == expected;
 
-    match bool::then_some(current, ()) {
+    match (attempt == active.attempt).then_some(()) {
       Some(()) => {}
       None => {
         self.active = Some(active);
@@ -176,18 +155,14 @@ impl Profile {
     }
 
     match result {
-      AttemptResult::Measured(elapsed) => self.measured(active, attempt.backend, elapsed),
-      AttemptResult::Failed => self.failed(active, attempt.backend),
-      AttemptResult::Disagreed => self.disagreed(active, attempt.backend),
+      AttemptResult::Measured(elapsed) => self.measured(active, elapsed),
+      AttemptResult::Failed => self.failed(active),
+      AttemptResult::Disagreed => self.disagreed(attempt.backend),
     }
   }
 
-  fn measured(
-    mut self,
-    active: Active,
-    backend: Backend,
-    elapsed: Duration,
-  ) -> Result<Turn, Never> {
+  fn measured(mut self, active: Active, elapsed: Duration) -> Result<Turn, Never> {
+    let Attempt { id, backend } = active.attempt;
     let Ok(()) = self.history.record(backend, elapsed);
     let policy = active.policy;
 
@@ -210,31 +185,37 @@ impl Profile {
           (Some(()), Some(())) => {}
         }
 
-        self.publish(active, backend)
+        self.emit(Some(Effect::Publish(active.attempt)))
       }
-      Mode::Fallback => self.publish(active, backend),
-      Mode::Verify(checked) => {
-        let Ok(samples) = self.history.samples.get_mut(checked);
+      Mode::Fallback => self.emit(Some(Effect::Publish(active.attempt))),
+      Mode::Verify => {
+        let Ok(samples) = self.history.samples.get_mut(backend);
         samples.mismatch = false;
-        let next = match checked {
+        let next = match backend {
           Backend::SerialCpu => Backend::Cpu,
           Backend::Cpu => Backend::Vulkan,
           Backend::Vulkan => {
             let Ok(()) = self.history.reset_probes(policy);
-            return self.publish(active, Backend::SerialCpu);
+            return self.emit(Some(Effect::Publish(Attempt {
+              id,
+              backend: Backend::SerialCpu,
+            })));
           }
         };
-        let Ok(verification) = active.advance_verification(next);
-        self.attempt(verification, next)
+        self.attempt(Active {
+          attempt: Attempt { id, backend: next },
+          ..active
+        })
       }
     }
   }
 
-  fn failed(mut self, mut active: Active, backend: Backend) -> Result<Turn, Never> {
+  fn failed(mut self, active: Active) -> Result<Turn, Never> {
+    let backend = active.attempt.backend;
     let policy = active.policy;
 
     match (backend, active.mode) {
-      (Backend::Vulkan, _) | (_, Mode::Verify(_)) => {
+      (Backend::Vulkan, _) | (_, Mode::Verify) => {
         let Ok(samples) = self.history.samples.get_mut(backend);
         let Ok(()) = samples.retry.advance(self.history.turns, policy);
       }
@@ -245,35 +226,31 @@ impl Profile {
       (Backend::Vulkan, Mode::Automatic { .. }) => {
         let Ok(available) = self.history.available(policy, Device::CpuOnly);
         let Ok(cpu) = self.history.preferred(available);
-        let Ok(fallback) = active.fallback(cpu);
-        self.attempt(fallback, cpu)
+        self.attempt(Active {
+          attempt: Attempt {
+            backend: cpu,
+            ..active.attempt
+          },
+          mode: Mode::Fallback,
+          ..active
+        })
       }
       (Backend::SerialCpu | Backend::Cpu, _)
-      | (Backend::Vulkan, Mode::Fallback | Mode::Verify(_)) => {
-        let Ok(()) = active.completion.cancel();
-        self.emit(None)
-      }
+      | (Backend::Vulkan, Mode::Fallback | Mode::Verify) => self.emit(None),
     }
   }
 
-  fn disagreed(mut self, mut active: Active, backend: Backend) -> Result<Turn, Never> {
-    let Ok(()) = active.completion.cancel();
+  fn disagreed(mut self, backend: Backend) -> Result<Turn, Never> {
     let Ok(samples) = self.history.samples.get_mut(backend);
     samples.mismatch = true;
     samples.elapsed.clear();
     self.emit(None)
   }
-
-  fn publish(self, mut active: Active, backend: Backend) -> Result<Turn, Never> {
-    let id = active.id;
-    let Ok(admission) = active.completion.accept(id, backend);
-    let effect = match admission {
-      Admission::Accepted => Some(Effect::Publish(Attempt { id, backend })),
-      Admission::Stale => None,
-    };
-    self.emit(effect)
-  }
 }
+
+#[cfg(kani)]
+#[path = "../../../../proofs/compute_completion.rs"]
+mod proofs;
 
 #[cfg(test)]
 mod tests {

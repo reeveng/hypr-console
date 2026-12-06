@@ -240,11 +240,11 @@ fn there(stage: &mut Device) -> CheckResult {
   let Ok(listed) = stage.user("timedatectl list-timezones");
   let Ok(zones) = hours::zones(&listed);
 
-  match ::core::primitive::bool::then_some(zones.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match zones.len() {
+    0 => {
       return cannot("this machine will not say what zones it has");
     }
-    ::core::option::Option::None => {}
+    1.. => {}
   }
 
   let going = OFFERED

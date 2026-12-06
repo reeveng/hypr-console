@@ -8,6 +8,8 @@ mod scope;
 mod supervision;
 
 use core::future::{Future, poll_fn};
+use core::num::NonZeroU32;
+use core::ops::ControlFlow;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
 use core::time::Duration;
@@ -17,9 +19,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::task::Wake;
 use std::thread;
+use std::vec::Vec;
 
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
+use console_core_number_conversion::{fixed_index, index};
 use console_core_schedules::{Decision, Elapsed};
 use console_core_synchronization::nonpoison::Mutex;
 
@@ -35,6 +39,113 @@ use scope::{Scope, race, registered, scoped};
 type FutureBox<A> = Pin<Box<dyn Future<Output = A> + Send>>;
 type Task<A, E> = FutureBox<Exit<A, E>>;
 type Recipe<A, E, R> = dyn Fn(ContextOf<E, R>) -> Task<A, E> + Send + Sync;
+
+#[doc = "Access to the effect runtime inside a structured, interruptible scope."]
+pub struct ScopedDriver<E, R>(ContextOf<E, R>);
+
+pub enum JoinMode {
+  Ready,
+  Wait,
+}
+
+enum JoinUntil {
+  Available(JoinMode),
+  All,
+}
+
+impl<E, R> ScopedDriver<E, R>
+where
+  E: Send + 'static,
+  R: Send + Sync + 'static,
+{
+  #[cfg_attr(
+    dylint_lib = "explicit002_infallible_result",
+    expect(
+      explicit002_infallible_result,
+      reason = "an effect's typed Exit carries success and failure"
+    )
+  )]
+  pub async fn run<A: Send + 'static>(&self, effect: Effect<A, E, R>) -> Exit<A, E> {
+    effect.run(self.0.clone()).await
+  }
+
+  #[doc = "Collect all replies currently available, retaining pending fibers."]
+  #[cfg_attr(
+    dylint_lib = "explicit002_infallible_result",
+    expect(
+      explicit002_infallible_result,
+      reason = "the typed Exit carries replies or the cause of the failed join"
+    )
+  )]
+  pub async fn join_ready<A: Send + 'static>(
+    &self,
+    fibers: &mut Vec<Fiber<A, E>>,
+    mode: JoinMode,
+  ) -> Exit<Vec<A>, E> {
+    self.join(fibers, JoinUntil::Available(mode)).await
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit002_infallible_result",
+    expect(
+      explicit002_infallible_result,
+      reason = "the join delivers values or a typed cause through Exit"
+    )
+  )]
+  #[cfg_attr(
+    dylint_lib = "explicit047_no_captured_permission",
+    expect(
+      explicit047_no_captured_permission,
+      reason = "retain compacts the caller's pending fibers in place and writes their exits directly into this poll's reply state"
+    )
+  )]
+  async fn join<A: Send + 'static>(
+    &self,
+    fibers: &mut Vec<Fiber<A, E>>,
+    until: JoinUntil,
+  ) -> Exit<Vec<A>, E> {
+    let mut joining = (fibers, Vec::new());
+    let Ok(batch) = poll_with(&mut joining, |(pending, answers), cx| {
+      let mut failure = None;
+
+      pending.retain(|fiber| {
+        match failure.as_ref() {
+          Some(_) => return true,
+          None => {}
+        }
+
+        match self.0.cancel.watch(cx.waker()) {
+          Poll::Ready(()) => {
+            failure = Some(Cause::Interrupt);
+            return true;
+          }
+          Poll::Pending => {}
+        }
+
+        match fiber.poll_join(cx) {
+          Poll::Ready(Exit::Success(value)) => {
+            answers.push(value);
+            false
+          }
+          Poll::Ready(Exit::Failure(fault)) => {
+            failure = Some(fault);
+            true
+          }
+          Poll::Pending => true,
+        }
+      });
+
+      match (failure, &until, answers.as_slice(), pending.as_slice()) {
+        (Some(fault), _, _, _) => Poll::Ready(Exit::Failure(fault)),
+        (None, JoinUntil::Available(JoinMode::Wait), [], [_, ..])
+        | (None, JoinUntil::All, _, [_, ..]) => Poll::Pending,
+        (None, _, _, _) => Poll::Ready(Exit::Success(core::mem::take(answers))),
+      }
+    });
+
+    batch.await
+  }
+}
 
 #[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
@@ -294,7 +405,7 @@ fn from_result<A, E>(result: Result<A, E>) -> Exit<A, E> {
     reason = "recipes are immutable and may be reused concurrently. Execution owns the mutable state and cleanup"
   )
 )]
-pub struct Effect<A, E, R = ()>(Arc<Recipe<A, E, R>>);
+pub struct Effect<Value, Error, Dependency = ()>(Arc<Recipe<Value, Error, Dependency>>);
 
 #[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
@@ -541,6 +652,106 @@ where
     })
   }
 
+  #[doc = "Drive a custom scheduler whose children are drained on exit."]
+  pub fn with_scoped_driver(
+    make: impl for<'scope> Fn(
+      &'scope ScopedDriver<E, R>,
+    ) -> Pin<Box<dyn Future<Output = Exit<A, E>> + Send + 'scope>>
+    + Send
+    + Sync
+    + 'static,
+  ) -> Self {
+    let recipe = Arc::new(make);
+    let scoped_driver = Effect::recipe(move |context| {
+      let start = Arc::clone(&recipe);
+      async move {
+        let driver = ScopedDriver(context);
+        start(&driver).await
+      }
+    });
+    Self::recipe(move |context| scoped(scoped_driver.clone(), context))
+  }
+
+  #[doc = "Run effects in bounded waves and return results in submission order."]
+  #[doc = "A limit of one runs effects serially. Failure interrupts and drains sibling effects."]
+  pub fn collect_bounded(effects: Vec<Self>, limit: NonZeroU32) -> Effect<Vec<A>, E, R> {
+    let planned = Arc::new(effects);
+    let Ok(width) = index(limit.get());
+    Effect::recipe(move |context| {
+      let batch = Arc::clone(&planned);
+      async move {
+        let mut values = Vec::new();
+
+        for wave in batch.chunks(width) {
+          match Self::collect_wave(wave.to_vec()).run(context.clone()).await {
+            Exit::Success(answers) => values.extend(answers),
+            Exit::Failure(fault) => return Exit::Failure(fault),
+          }
+        }
+
+        Exit::Success(values)
+      }
+    })
+  }
+
+  fn collect_wave(effects: Vec<Self>) -> Effect<Vec<A>, E, R> {
+    Effect::with_scoped_driver(move |driver| {
+      let wave = effects.clone();
+      Box::pin(async move {
+        let mut children = Vec::new();
+
+        for (at, effect) in wave.into_iter().enumerate() {
+          let Ok(position) = fixed_index(at);
+          let child = effect.map(move |value| (position, value)).fork_scoped();
+
+          match driver.run(child).await {
+            Exit::Success(fiber) => children.push(fiber),
+            Exit::Failure(fault) => return Exit::Failure(fault),
+          }
+        }
+
+        match driver.join(&mut children, JoinUntil::All).await {
+          Exit::Success(mut answers) => {
+            answers.sort_unstable_by_key(|(position, _)| *position);
+            Exit::Success(answers.into_iter().map(|(_, value)| value).collect())
+          }
+          Exit::Failure(fault) => Exit::Failure(fault),
+        }
+      })
+    })
+  }
+
+  #[doc = "Drive a bounded sequence of effectful steps with one live continuation."]
+  #[doc = "Each step receives the number of turns available after it."]
+  pub fn unfold_bounded<S>(
+    initial: S,
+    budget: NonZeroU32,
+    step: impl Fn(S, u32) -> Effect<ControlFlow<A, S>, E, R> + Send + Sync + 'static,
+    exhausted: impl Fn() -> E + Send + Sync + 'static,
+  ) -> Self
+  where
+    S: Clone + Send + Sync + 'static,
+  {
+    let step_recipe = Arc::new(step);
+    let exhausted_recipe = Arc::new(exhausted);
+    Self::recipe(move |context| {
+      let mut state = initial.clone();
+      let advance = Arc::clone(&step_recipe);
+      let budget_fault = Arc::clone(&exhausted_recipe);
+      async move {
+        for remaining in (0..budget.get()).rev() {
+          match advance(state, remaining).run(context.clone()).await {
+            Exit::Success(ControlFlow::Break(value)) => return Exit::Success(value),
+            Exit::Success(ControlFlow::Continue(next)) => state = next,
+            Exit::Failure(fault) => return Exit::Failure(fault),
+          }
+        }
+
+        Exit::Failure(Cause::Fail(budget_fault()))
+      }
+    })
+  }
+
   #[doc = "Use the first exit and wait for the other fiber's cleanup."]
   #[doc = "Simultaneous completions are resolved left first."]
   pub fn race(self, other: Self) -> Self {
@@ -561,13 +772,6 @@ where
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the timer constructs a lazy recipe that reports cancellation through Exit"
-  )
-)]
 impl<E, R> Effect<(), E, R>
 where
   E: Send + 'static,
@@ -591,17 +795,10 @@ where
 }
 
 #[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "acquisition and release report their typed results at execution time"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
   expect(
     explicit081_no_shared_ownership,
-    reason = "the owning scope registers and runs release once. Child tasks may hold an acquired service until they drain"
+    reason = "the owning scope registers and runs release once. Spawned tasks may hold an acquired service until they drain"
   )
 )]
 impl<A, E, R> Effect<Arc<A>, E, R>

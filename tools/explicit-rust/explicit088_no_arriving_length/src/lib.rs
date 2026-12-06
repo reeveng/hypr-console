@@ -8,7 +8,10 @@
 //! is somebody else's number, and four bytes are enough to ask for four
 //! gigabytes. The process either dies of it or, on a machine that overcommits,
 //! is killed later by something that cannot say why. EXPLICIT087 is the same
-//! fault met a byte at a time; this is the one that needs no patience.
+//! fault met a byte at a time. `Read::take` and `Take::set_limit` must get
+//! their byte budget from the same bounded sources as an allocation. A
+//! decoder's expanded-output budget must also be set independently of the
+//! size declared in the file.
 //!
 //! What the rule can read is where the number came from, as far as the
 //! function it is in. A literal and a `const` were written. A standard container's
@@ -31,15 +34,14 @@
 extern crate rustc_hir;
 extern crate rustc_middle;
 
-use clippy_utils::diagnostics::span_lint_and_help;
+use clippy_utils::{diagnostics::span_lint_and_help, expr_or_init, sym};
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::{Expr, ExprKind, Mutability, Node, PatKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
-use clippy_utils::sym;
 
 dylint_linting::declare_late_lint! {
-    /// EXPLICIT088: allocation, reservation and resizing calls
+    /// EXPLICIT088: allocation, reservation, resizing, read, and decoder limits
     /// take a length that was written, measured off something already held,
     /// or passed under a ceiling. Not one that arrived.
     pub EXPLICIT088_NO_ARRIVING_LENGTH,
@@ -163,8 +165,30 @@ fn the_length<'tcx>(
         ),
         _ => return None,
     };
+    let path = cx.tcx.def_path_str(id);
+    let owner = cx.tcx.crate_name(id.krate);
+    let decoder = match (owner.as_str(), path.as_str()) {
+        (
+            "console_core_deflate",
+            "inflate::inflate" | "inflate" | "console_core_deflate::inflate"
+            | "console_core_deflate::inflate::inflate",
+        ) => {
+            Some("DEFLATE output limit")
+        }
+        ("console_core_deflate", "zlib::decode" | "console_core_deflate::zlib::decode") => {
+            Some("zlib output limit")
+        }
+        ("console_core_zip_files", "inflate::inflate" | "console_core_zip_files::inflate::inflate") => {
+            Some("ZIP output limit")
+        }
+        _ => None,
+    };
+    if let Some(decoder) = decoder {
+        return Some((decoder, arguments.get(1)?));
+    }
+
     if !matches!(
-        cx.tcx.crate_name(id.krate).as_str(),
+        owner.as_str(),
         "core" | "alloc" | "std"
     ) {
         return None;
@@ -178,13 +202,73 @@ fn the_length<'tcx>(
         "try_reserve_exact" => ("try_reserve_exact", receiver_slots),
         "resize" => ("resize", receiver_slots),
         "resize_with" => ("resize_with", receiver_slots),
+        "take" if path == "std::io::Read::take" => ("Read::take", receiver_slots),
+        "set_limit" if path.starts_with("std::io::Take::<") => {
+            ("Take::set_limit", receiver_slots)
+        }
         _ => return None,
     };
     Some((name, arguments.get(index)?))
 }
 
+fn is_lzw_parameters(cx: &LateContext<'_>, value: &Expr<'_>) -> bool {
+    matches!(cx.typeck_results().expr_ty(value).peel_refs().kind(), ty::Adt(adt, _) if
+        cx.tcx.crate_name(adt.did().krate).as_str() == "console_core_lempel_ziv_welch"
+        && matches!(cx.tcx.def_path_str(adt.did()).as_str(),
+            "Parameters" | "console_core_lempel_ziv_welch::Parameters"))
+}
+
+fn lzw_output_limit<'tcx>(
+    cx: &LateContext<'tcx>,
+    expr: &'tcx Expr<'tcx>,
+) -> Option<&'tcx Expr<'tcx>> {
+    match expr.kind {
+        ExprKind::Struct(_, fields, _) if is_lzw_parameters(cx, expr) => fields
+            .iter()
+            .find(|field| field.ident.name.as_str() == "output_limit")
+            .map(|field| field.expr),
+        ExprKind::Assign(field, value, _) => match field.kind {
+            ExprKind::Field(owner, name)
+                if name.name.as_str() == "output_limit" && is_lzw_parameters(cx, owner) =>
+            {
+                Some(value)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn bounded_option(cx: &LateContext<'_>, value: &Expr<'_>) -> bool {
+    let ExprKind::Call(callee, [limit]) = expr_or_init(cx, value).kind else {
+        return false;
+    };
+    let ExprKind::Path(ref qpath) = callee.kind else {
+        return false;
+    };
+    let Res::Def(DefKind::Ctor(..), constructor) = cx.qpath_res(qpath, callee.hir_id) else {
+        return false;
+    };
+    cx.tcx.item_name(cx.tcx.parent(constructor)).as_str() == "Some"
+        && is_bounded(cx, limit, AS_FAR_AS_A_READER_FOLLOWS)
+}
+
 impl<'tcx> LateLintPass<'tcx> for Explicit088NoArrivingLength {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
+        if let Some(value) = lzw_output_limit(cx, expr) {
+            if !bounded_option(cx, value) {
+                span_lint_and_help(
+                    cx,
+                    EXPLICIT088_NO_ARRIVING_LENGTH,
+                    value.span,
+                    "LZW decoding needs an independently bounded output limit",
+                    None,
+                    "specify `Some(limit)` and cap that limit using a byte budget chosen by the caller",
+                );
+            }
+            return;
+        }
+
         let Some((named, length)) = the_length(cx, expr) else {
             return;
         };
@@ -217,4 +301,9 @@ impl<'tcx> LateLintPass<'tcx> for Explicit088NoArrivingLength {
 #[test]
 fn ui() {
     dylint_testing::ui_test_example(env!("CARGO_PKG_NAME"), "main");
+}
+
+#[test]
+fn decoder_budgets() {
+    dylint_testing::ui_test(env!("CARGO_PKG_NAME"), "ui_budgets");
 }

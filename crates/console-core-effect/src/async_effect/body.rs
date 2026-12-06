@@ -78,13 +78,6 @@ where
 {
   #[doc = "Run interruptible async work with access to this run's clock."]
   #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the recipe reports its typed exit once the driver runs it"
-    )
-  )]
-  #[cfg_attr(
     dylint_lib = "explicit081_no_shared_ownership",
     expect(
       explicit081_no_shared_ownership,

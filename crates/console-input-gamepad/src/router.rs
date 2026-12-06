@@ -183,19 +183,27 @@ impl Router {
 }
 
 #[cfg(feature = "read")]
-pub fn every_profile(
+#[must_use]
+pub fn every_profile<Dependency: console_core_atomic_writes::filesystem::FileSystem>(
   root: &std::path::Path,
-) -> Result<std::collections::BTreeMap<String, crate::profile::Profile>, crate::GamepadError> {
-  let mut profiles = crate::profile::load_all(root)?;
+) -> impl console_core_atomic_writes::Effect<
+  std::collections::BTreeMap<String, crate::profile::Profile>,
+  crate::GamepadError,
+  Dependency,
+> {
+  move |files: &mut Dependency| {
+    let mut profiles =
+      console_core_atomic_writes::Effect::run(crate::profile::load_all(root), files)?;
 
-  let Ok(every) = legion_go();
+    let Ok(every) = legion_go();
 
-  let Ok(router) = Router::of(&every);
+    let Ok(router) = Router::of(&every);
 
-  let routed = router.profile()?;
+    let routed = router.profile()?;
 
-  profiles.insert(NAME.to_string(), routed);
-  Ok(profiles)
+    profiles.insert(NAME.to_string(), routed);
+    Ok(profiles)
+  }
 }
 
 #[cfg(test)]

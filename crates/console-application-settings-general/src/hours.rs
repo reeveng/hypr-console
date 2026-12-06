@@ -52,9 +52,9 @@ pub fn regions(zones: &[String]) -> Result<Vec<String>, Never> {
   for zone in zones {
     let Ok(part) = part_of(zone);
 
-    match ::core::primitive::bool::then_some(part.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match part.len() {
+      0 => {}
+      1.. => {
         let _ = parts.insert(part);
       }
     }
@@ -100,9 +100,9 @@ pub fn parse_zone(said: &str) -> Result<Option<String>, Never> {
   let zone = said.trim();
 
   Ok(
-    match ::core::primitive::bool::then_some(zone.is_empty(), ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(zone.to_string()),
+    match zone.len() {
+      0 => None,
+      1.. => Some(zone.to_string()),
     },
   )
 }

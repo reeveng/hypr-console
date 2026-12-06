@@ -2,10 +2,10 @@
 //! Hosted programs write warnings and errors to stderr by default, which
 //! systemd services can collect in the journal. A host can install a destination and
 //! choose its minimum severity at startup. The first installation wins.
-//! Freestanding builds need a destination to emit diagnostics.
+//! Freestanding builds supply a destination when running `LogDestination::record`.
 
 #![no_std]
-#![cfg_attr(feature = "std", forbid(unsafe_code))]
+#![forbid(unsafe_code)]
 
 #[cfg(any(feature = "std", test))]
 extern crate std;
@@ -13,14 +13,9 @@ extern crate std;
 #[cfg(all(feature = "std", target_os = "linux"))]
 pub mod orbit;
 
-use core::fmt;
-#[cfg(all(not(feature = "std"), target_has_atomic = "ptr"))]
-use core::{
-  ptr::{from_ref, null_mut},
-  sync::atomic::{AtomicPtr, Ordering},
-};
-
 use console_core_never::Never;
+pub use console_core_state_machine::portable::{Effect, run_shared};
+use core::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
@@ -60,6 +55,18 @@ pub struct LogDestination {
   pub write: fn(Record<'_>),
 }
 
+impl LogDestination {
+  #[must_use]
+  pub fn record<'destination>(record: Record<'_>) -> impl Effect<(), Never, &'destination Self> {
+    move |destination: &mut &'destination Self| match (record.severity >= destination.minimum)
+      .then_some(())
+    {
+      Some(()) => emit(record).run(destination),
+      None => Ok(()),
+    }
+  }
+}
+
 #[cfg(all(feature = "std", target_has_atomic = "ptr"))]
 #[cfg_attr(
   dylint_lib = "explicit044_no_ambient_value",
@@ -77,23 +84,6 @@ pub struct LogDestination {
 )]
 static INSTALLED: std::sync::OnceLock<&'static LogDestination> = std::sync::OnceLock::new();
 
-#[cfg(all(not(feature = "std"), target_has_atomic = "ptr"))]
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  expect(
-    explicit044_no_ambient_value,
-    reason = "libraries emit diagnostics to the one destination the process host installs at startup"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "the host installs one diagnostic destination for all the libraries in its process"
-  )
-)]
-static INSTALLED: AtomicPtr<LogDestination> = AtomicPtr::new(null_mut());
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AlreadyInstalled;
 
@@ -105,24 +95,47 @@ impl fmt::Display for AlreadyInstalled {
 
 impl core::error::Error for AlreadyInstalled {}
 
-#[cfg(all(feature = "std", target_has_atomic = "ptr"))]
-pub fn install(destination: &'static LogDestination) -> Result<(), AlreadyInstalled> {
-  INSTALLED
-    .set(destination)
-    .map_err(|_installed| AlreadyInstalled)
+pub trait Destinations {
+  fn selected(&mut self, severity: Severity) -> Result<Option<&'static LogDestination>, Never>;
+
+  #[cfg(all(feature = "std", target_has_atomic = "ptr"))]
+  fn install(&mut self, destination: &'static LogDestination) -> Result<(), AlreadyInstalled>;
 }
 
-#[cfg(all(not(feature = "std"), target_has_atomic = "ptr"))]
-pub fn install(destination: &'static LogDestination) -> Result<(), AlreadyInstalled> {
-  INSTALLED
-    .compare_exchange(
-      null_mut(),
-      from_ref(destination).cast_mut(),
-      Ordering::SeqCst,
-      Ordering::SeqCst,
-    )
-    .map(|_empty| ())
-    .map_err(|_installed| AlreadyInstalled)
+pub struct LocalLogging;
+
+impl LocalLogging {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl Destinations for LocalLogging {
+  fn selected(&mut self, severity: Severity) -> Result<Option<&'static LogDestination>, Never> {
+    #[cfg(all(feature = "std", target_has_atomic = "ptr"))]
+    let destination = INSTALLED.get().copied().or(DEFAULT);
+    #[cfg(not(all(feature = "std", target_has_atomic = "ptr")))]
+    let destination = DEFAULT;
+
+    Ok(destination.filter(|available| severity >= available.minimum))
+  }
+
+  #[cfg(all(feature = "std", target_has_atomic = "ptr"))]
+  fn install(&mut self, destination: &'static LogDestination) -> Result<(), AlreadyInstalled> {
+    INSTALLED
+      .set(destination)
+      .map_err(|_installed| AlreadyInstalled)
+  }
+}
+
+#[cfg(all(feature = "std", target_has_atomic = "ptr"))]
+#[must_use]
+pub fn install<LoggingService: Destinations>(
+  destination: &'static LogDestination,
+) -> impl Effect<(), AlreadyInstalled, LoggingService> {
+  move |logging: &mut LoggingService| logging.install(destination)
 }
 
 #[cfg(feature = "std")]
@@ -147,42 +160,31 @@ fn stderr(record: Record<'_>) -> Result<(), Never> {
 }
 
 #[doc(hidden)]
-pub fn destination_for(severity: Severity) -> Result<Option<&'static LogDestination>, Never> {
-  #[cfg(all(feature = "std", target_has_atomic = "ptr"))]
-  let destination = INSTALLED.get().copied().or(DEFAULT);
-  #[cfg(all(not(feature = "std"), target_has_atomic = "ptr"))]
-  #[cfg_attr(
-    dylint_lib = "explicit058_contain_unsafe",
-    expect(
-      explicit058_contain_unsafe,
-      reason = "install only publishes immutable static destinations and never replaces an installed pointer"
-    )
-  )]
-  let destination = {
-    let installed = INSTALLED.load(Ordering::SeqCst);
-    // SAFETY: install only publishes shared references to immutable static destinations.
-    // A published destination is never replaced or freed.
-    unsafe { installed.as_ref() }.or(DEFAULT)
-  };
-  #[cfg(not(target_has_atomic = "ptr"))]
-  let destination = DEFAULT;
-
-  Ok(destination.filter(|available| severity >= available.minimum))
+#[must_use]
+pub fn destination_for<LoggingService: Destinations>(
+  severity: Severity,
+) -> impl Effect<Option<&'static LogDestination>, Never, LoggingService> {
+  move |logging: &mut LoggingService| logging.selected(severity)
 }
 
 #[doc(hidden)]
-pub fn emit(destination: &LogDestination, record: Record<'_>) -> Result<(), Never> {
-  #[cfg(all(feature = "std", target_os = "linux"))]
-  match record.severity {
-    Severity::Error => {
-      let Ok(()) = orbit::keep_error(record.module, record.message);
+#[must_use]
+pub fn emit<'destination>(
+  record: Record<'_>,
+) -> impl Effect<(), Never, &'destination LogDestination> {
+  move |destination: &mut &'destination LogDestination| {
+    #[cfg(all(feature = "std", target_os = "linux"))]
+    match record.severity {
+      Severity::Error => {
+        let Ok(()) = orbit::keep_error(record.module, record.message);
+      }
+      Severity::Trace | Severity::Debug | Severity::Info | Severity::Warning => {}
     }
-    Severity::Trace | Severity::Debug | Severity::Info | Severity::Warning => {}
+
+    (destination.write)(record);
+
+    Ok(())
   }
-
-  (destination.write)(record);
-
-  Ok(())
 }
 
 #[macro_export]
@@ -197,14 +199,14 @@ pub fn emit(destination: &LogDestination, record: Record<'_>) -> Result<(), Neve
 macro_rules! report {
   ($severity:ident, $($message:tt)+) => {{
     let severity = $crate::Severity::$severity;
-    let Ok(selected) = $crate::destination_for(severity);
+    let Ok(selected) = $crate::LocalLogging::run($crate::destination_for(severity));
     match selected {
       Some(destination) => {
-        let Ok(()) = $crate::emit(destination, $crate::Record {
+        let Ok(()) = $crate::run_shared($crate::emit($crate::Record {
           severity,
           module: ::core::module_path!(),
           message: ::core::format_args!($($message)+),
-        });
+        }), destination);
       }
       None => {},
     }
@@ -281,25 +283,52 @@ mod tests {
     static RECEIVED: Cell<bool> = const { Cell::new(false) };
   }
 
-  #[test]
-  fn a_destination_receives_the_source_severity_and_message_at_its_threshold() {
-    static DESTINATION: LogDestination = LogDestination {
-      minimum: Severity::Warning,
-      write: |record| {
-        assert_eq!(record.severity, Severity::Warning);
-        assert_eq!(record.module, module_path!());
-        assert_eq!(record.message.to_string(), "diagnostic 42");
-        RECEIVED.set(true);
-      },
-    };
+  static DESTINATION: LogDestination = LogDestination {
+    minimum: Severity::Warning,
+    write: |record| {
+      assert_eq!(record.severity, Severity::Warning);
+      assert_eq!(record.module, module_path!());
+      assert_eq!(record.message.to_string(), "diagnostic 42");
+      RECEIVED.set(true);
+    },
+  };
 
-    let Ok(verbose) = destination_for(Severity::Info);
-    let Ok(warnings) = destination_for(Severity::Warning);
+  #[test]
+  fn a_supplied_destination_receives_diagnostics_at_its_threshold() {
+    let Ok(()) = run_shared(
+      LogDestination::record(Record {
+        severity: Severity::Info,
+        module: module_path!(),
+        message: format_args!("below the threshold"),
+      }),
+      &DESTINATION,
+    );
+    assert!(!RECEIVED.get());
+
+    let Ok(()) = run_shared(
+      LogDestination::record(Record {
+        severity: Severity::Warning,
+        module: module_path!(),
+        message: format_args!("diagnostic {}", 42),
+      }),
+      &DESTINATION,
+    );
+    assert!(RECEIVED.get());
+  }
+
+  #[cfg(feature = "std")]
+  #[test]
+  fn a_host_installs_its_destination_once() {
+    let Ok(verbose) = LocalLogging::run(destination_for(Severity::Info));
+    let Ok(warnings) = LocalLogging::run(destination_for(Severity::Warning));
     assert!(verbose.is_none());
     assert_eq!(warnings.is_some(), cfg!(feature = "std"));
 
-    assert_eq!(install(&DESTINATION), Ok(()));
-    assert_eq!(install(&DESTINATION), Err(AlreadyInstalled));
+    assert_eq!(LocalLogging::run(install(&DESTINATION)), Ok(()));
+    assert_eq!(
+      LocalLogging::run(install(&DESTINATION)),
+      Err(AlreadyInstalled)
+    );
 
     let evaluated = Cell::new(false);
     debug!("{:?}", evaluated.set(true));

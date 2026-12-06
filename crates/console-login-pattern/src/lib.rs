@@ -37,8 +37,19 @@
 //! Login is a target like the dots, below them, so down from the bottom of the
 //! ring is the way to it and up from it is the way back.
 
-use std::collections::BTreeSet;
-use std::fmt;
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+#[cfg(test)]
+extern crate std;
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use alloc::collections::BTreeSet;
+use core::fmt;
 
 use console_core_geometry::{Point, Size};
 use console_core_highlight::Activation;
@@ -228,9 +239,9 @@ impl Pattern {
         Ok(Clicked::Traced(drawn))
       }
       (Touch::Up, Some(_)) => {
-        match ::core::primitive::bool::then_some(self.path.is_empty(), ()) {
-          ::core::option::Option::Some(()) => Ok(Clicked::Traced(lifted)),
-          ::core::option::Option::None => {
+        match self.path.len() {
+          0 => Ok(Clicked::Traced(lifted)),
+          1.. => {
             let Ok(secret) = secret_from(&self.path);
 
             Ok(Clicked::Submitted(secret))
@@ -457,10 +468,15 @@ fn cost(here: Point<i32>, there: Point<i32>, direction: Direction) -> Result<Opt
 
 #[cfg(test)]
 mod tests {
+  use alloc::boxed::Box;
+  use alloc::format;
+  use alloc::string::ToString;
+  use alloc::vec;
+
   use super::*;
   use console_core_number_conversion::toward_zero_i32;
+  use core::error::Error;
   use std::collections::{HashSet, VecDeque};
-  use std::error::Error;
 
   type Failure = Box<dyn Error>;
 

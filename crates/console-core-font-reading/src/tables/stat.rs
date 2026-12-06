@@ -1,6 +1,6 @@
 //! The [STAT](https://learn.microsoft.com/en-us/typography/opentype/spec/stat) table
 
-include!("../../generated/generated_stat.rs");
+include!("../../../../generated/console-core-font-reading/generated_stat.rs");
 
 impl AxisValue<'_> {
   #[must_use]

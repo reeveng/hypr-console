@@ -82,9 +82,9 @@ pub enum VintBits {
 
 impl From<bool> for VintBits {
   fn from(all_ones: bool) -> Self {
-    match bool::then_some(all_ones, ()) {
-      Some(()) => Self::AllOnes,
-      None => Self::ContainsZero,
+    match all_ones {
+      true => Self::AllOnes,
+      false => Self::ContainsZero,
     }
   }
 }

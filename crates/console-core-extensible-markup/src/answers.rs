@@ -44,9 +44,9 @@ pub enum NodeMatch {
 
 impl From<bool> for NodeMatch {
   fn from(matches: bool) -> Self {
-    match bool::then_some(matches, ()) {
-      Some(()) => Self::Matches,
-      None => Self::Different,
+    match matches {
+      true => Self::Matches,
+      false => Self::Different,
     }
   }
 }

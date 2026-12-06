@@ -587,9 +587,9 @@ impl FormatReader for IsoMp4Reader {
   }
 
   fn seek(&mut self, _mode: SeekMode, to: SeekTo) -> Result<SeekedTo> {
-    match ::core::primitive::bool::then_some(self.tracks.is_empty(), ()) {
-      ::core::option::Option::Some(()) => return seek_error(SeekErrorKind::Unseekable),
-      ::core::option::Option::None => {}
+    match self.tracks.len() {
+      0 => return seek_error(SeekErrorKind::Unseekable),
+      1.. => {}
     }
 
     match to {

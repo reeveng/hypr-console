@@ -198,6 +198,11 @@ explicit:
 explicit-gate *scope:
     @{{ runner }} explicit-batch audit "$@"
 
+# Run library proof harnesses in every workspace package that owns them.
+[positional-arguments]
+kani-laws *arguments:
+    @cargo run --locked --quiet -p console-development-tasks --example kani-laws -- "$@"
+
 # Verify that unsafe Rust is confined to the recorded sites outside the kernel.
 [positional-arguments]
 unsafe-rust *arguments:
@@ -276,10 +281,31 @@ _explicit-fix +args:
 kernel-image:
     @{{ runner }} kernel-image
 
+# Audit the compiled x86-64 entry sequences in the staged firmware image.
+kernel-entry-audit: kernel-image
+    cargo run --locked -p console-kernel --example kernel-entry-audit -- target/kernel/esp/EFI/BOOT/BOOTX64.EFI
+
 # boot the removable-media tree with UEFI and check the serial and display milestones
 [positional-arguments]
 kernel cpu="qemu64" memory="256M": kernel-image
     @{{ runner }} kernel "$@"
+
+# Compare polled and interrupt-driven VirtIO reads and check DMA retirement.
+kernel-storage:
+    @{{ runner }} kernel-storage
+
+# Flush a document and its receipt to a scratch disk, then boot a fresh guest to retry it.
+kernel-storage-recovery:
+    @{{ runner }} kernel-storage-recovery
+
+# Exercise timer-preempted ring-3 interprocess communication and a document save across service restarts.
+kernel-task-scheduling:
+    @{{ runner }} kernel-task-scheduling
+
+# Time ring-3 handoffs, capability channels and shared rings on one QEMU processor.
+[positional-arguments]
+kernel-ipc-benchmark acceleration="kvm":
+    @{{ runner }} kernel-ipc-benchmark "$@"
 
 # inject keys through a virtual xHCI keyboard and check the portrait screen
 kernel-input: kernel-image

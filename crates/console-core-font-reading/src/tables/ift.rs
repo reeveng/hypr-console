@@ -1,6 +1,6 @@
 //! Incremental Font Transfer [Patch Map](https://w3c.github.io/IFT/Overview.html#font-format-extensions)
 
-include!("../../generated/generated_ift.rs");
+include!("../../../../generated/console-core-font-reading/generated_ift.rs");
 
 use std::str;
 
@@ -190,14 +190,14 @@ impl FontReadWithArgs<'_> for U8Or16 {
     data: FontData<'_>,
     max_entry_index: &Self::Arguments,
   ) -> Result<Self, ReadError> {
-    match ::core::primitive::bool::then_some(*max_entry_index < 256, ()) {
-      ::core::option::Option::Some(()) => data.read_at::<u8>(0).map(|v| {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(*max_entry_index), &::core::convert::identity(256)) {
+      ::core::cmp::Ordering::Less => data.read_at::<u8>(0).map(|v| {
         Self({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(v);
           migrated_value
         })
       }),
-      ::core::option::Option::None => data.read_at::<u16>(0).map(Self),
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => data.read_at::<u16>(0).map(Self),
     }
   }
 }

@@ -18,20 +18,62 @@
 //! A step of the volume reads the sound again as soon as it is taken, because a
 //! person is looking at the figure to see whether it moved.
 
-use std::process::{Command, Stdio};
+use std::io;
+use std::process::{Command, ExitStatus, Stdio};
 
 use console_core_never::Never;
+use console_program_lifetime::{Effect, wait_for_exit};
 use console_status_bar::clock::{self, Standing};
 use console_status_bar::lock_screen::{LockScreenBarEffect, LockScreenBarEvent, READ};
 use console_status_bar::reading::{Reading, StatusItem, read_level};
 
 use crate::greeting::GreeterEvent;
 
+pub trait GreeterBar {
+  fn time(&mut self) -> Result<String, Never>;
+
+  fn minute(&mut self) -> Result<Standing, Never>;
+
+  fn read(&mut self, item: StatusItem) -> Result<Option<Reading>, Never>;
+
+  fn wait(&mut self, command: &mut Command) -> io::Result<ExitStatus>;
+}
+
+pub struct LocalBar;
+
+impl LocalBar {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
+}
+
+impl GreeterBar for LocalBar {
+  fn time(&mut self) -> Result<String, Never> {
+    clock::LocalClock::run(clock::now())
+  }
+
+  fn minute(&mut self) -> Result<Standing, Never> {
+    clock::LocalClock::run(clock::current())
+  }
+
+  fn read(&mut self, item: StatusItem) -> Result<Option<Reading>, Never> {
+    read(item)
+  }
+
+  fn wait(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
+    wait_for_exit().run(command)
+  }
+}
+
 fn read(item: StatusItem) -> Result<Option<Reading>, Never> {
   match item {
     StatusItem::Sound => read_level(),
     StatusItem::Battery | StatusItem::Bluetooth | StatusItem::Network => item
-      .reading(console_operating_system_linux::battery::charge)
+      .reading(|| {
+        console_operating_system_linux::battery::LocalBattery::run(
+          console_operating_system_linux::battery::charge(),
+        )
+      })
       .map(Some),
   }
 }
@@ -40,13 +82,18 @@ fn told(asked: LockScreenBarEvent) -> Result<GreeterEvent, Never> {
   Ok(GreeterEvent::Bar(asked))
 }
 
-pub fn read_all() -> Result<Vec<GreeterEvent>, Never> {
-  let Ok(now) = clock::now();
+#[must_use]
+pub fn read_all<Dependency: GreeterBar>() -> impl Effect<Vec<GreeterEvent>, Never, Dependency> {
+  |bar: &mut Dependency| readings(bar)
+}
+
+fn readings(bar: &mut impl GreeterBar) -> Result<Vec<GreeterEvent>, Never> {
+  let Ok(now) = bar.time();
   let Ok(ticked) = told(LockScreenBarEvent::Ticked(now));
   let mut read_out = vec![ticked];
 
   for item in READ {
-    let Ok(reading) = read(item);
+    let Ok(reading) = bar.read(item);
     let Ok(said) = told(LockScreenBarEvent::Read(item, reading));
 
     read_out.push(said);
@@ -55,15 +102,20 @@ pub fn read_all() -> Result<Vec<GreeterEvent>, Never> {
   Ok(read_out)
 }
 
-pub fn again(was: Standing) -> Result<(Standing, Vec<GreeterEvent>), Never> {
-  let Ok(now) = clock::current();
+#[must_use]
+pub fn again<Dependency: GreeterBar>(
+  was: Standing,
+) -> impl Effect<(Standing, Vec<GreeterEvent>), Never, Dependency> {
+  move |bar: &mut Dependency| {
+    let Ok(now) = bar.minute();
 
-  match ::core::primitive::bool::then_some(now == was, ()) {
-    ::core::option::Option::Some(()) => Ok((now, Vec::new())),
-    ::core::option::Option::None => {
-      let Ok(read_out) = read_all();
+    match (now == was).then_some(()) {
+      Some(()) => Ok((now, Vec::new())),
+      None => {
+        let Ok(read_out) = read_all().run(bar);
 
-      Ok((now, read_out))
+        Ok((now, read_out))
+      }
     }
   }
 }
@@ -75,36 +127,39 @@ pub fn again(was: Standing) -> Result<(Standing, Vec<GreeterEvent>), Never> {
     reason = "the volume command reaches the person's sound server through the environment the greeter was started with, so a cleared environment would leave it unable to find one"
   )
 )]
-fn ran(mut command: Command) -> Result<(), Never> {
+fn ran(mut command: Command, bar: &mut impl GreeterBar) -> Result<(), Never> {
   command.stdin(Stdio::null()).stdout(Stdio::null());
 
-  match command.status() {
+  match bar.wait(&mut command) {
     Ok(status) => match ::core::primitive::bool::then_some(status.success(), ()) {
       ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => eprintln!("{command:?} ended {status}"),
+      ::core::option::Option::None => console_core_logging::warn!("{command:?} ended {status}"),
     },
-    Err(why) => eprintln!("{command:?} would not start: {why}"),
+    Err(why) => console_core_logging::warn!("{command:?} would not start: {why}"),
   }
 
   Ok(())
 }
 
-pub fn carried(effect: LockScreenBarEffect) -> Result<Vec<GreeterEvent>, Never> {
-  match effect {
+#[must_use]
+pub fn carried<Dependency: GreeterBar>(
+  effect: LockScreenBarEffect,
+) -> impl Effect<Vec<GreeterEvent>, Never, Dependency> {
+  move |bar: &mut Dependency| match effect {
     LockScreenBarEffect::Volume(volume) => {
       let Ok(command) = volume.command();
-      let Ok(()) = ran(command);
+      let Ok(()) = ran(command, bar);
 
       Ok(Vec::new())
     }
     LockScreenBarEffect::Power(power) => {
       let Ok(command) = power.command();
-      let Ok(()) = ran(command);
+      let Ok(()) = ran(command, bar);
 
       Ok(Vec::new())
     }
     LockScreenBarEffect::Read(item) => {
-      let Ok(reading) = read(item);
+      let Ok(reading) = bar.read(item);
       let Ok(said) = told(LockScreenBarEvent::Read(item, reading));
 
       Ok(vec![said])

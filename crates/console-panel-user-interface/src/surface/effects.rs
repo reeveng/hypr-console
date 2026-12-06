@@ -272,7 +272,7 @@ impl Showing for Front {
   }
 
   fn leave_running(&self, arguments: Vec<String>) {
-    let Ok(()) = crate::running::left_running(&arguments);
+    let Ok(()) = crate::running::pressed(crate::running::left_running(&arguments));
   }
 
   fn interrupt(&self, command: &console_program_contract::Command) {

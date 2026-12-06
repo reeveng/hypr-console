@@ -103,7 +103,9 @@ pub struct Decoder {
   draft: DecodeQuality,
   pending: VecDeque<Pending>,
   #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-  jobs: VecDeque<std::thread::JoinHandle<std::result::Result<(), Never>>>,
+  jobs: VecDeque<std::sync::mpsc::Receiver<()>>,
+  #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
+  post_workers: Option<console_concurrency::WorkQueue<PostWork>>,
 }
 
 impl Default for Decoder {
@@ -139,9 +141,9 @@ enum PreviousGrid {
 
 impl From<bool> for PreviousGrid {
   fn from(compatible: bool) -> Self {
-    match compatible.then_some(()) {
-      Some(()) => Self::Use,
-      None => Self::Reset,
+    match compatible {
+      true => Self::Use,
+      false => Self::Reset,
     }
   }
 }
@@ -343,6 +345,8 @@ impl Decoder {
       pending: VecDeque::new(),
       #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
       jobs: VecDeque::new(),
+      #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
+      post_workers: None,
     })
   }
 
@@ -375,23 +379,23 @@ impl Decoder {
   pub fn decode(&mut self, data: &[u8], pts: i64) -> Result<Vec<Picture>> {
     let Ok(frames) = split_superframe(data);
 
-    match ::core::primitive::bool::then_some(frames.len() > 1, ()) {
-      ::core::option::Option::Some(()) => {
+    match frames.len().cmp(&1) {
+      ::core::cmp::Ordering::Greater => {
         {
           let numeric_amount = 1;
           let numeric_target = &mut (self.stats.superframes);
           *numeric_target = u64::wrapping_add(*numeric_target, numeric_amount);
         };
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
     }
 
     for f in frames {
-      match ::core::primitive::bool::then_some(f.is_empty(), ()) {
-        ::core::option::Option::Some(()) => {
+      match f.len() {
+        0 => {
           continue;
         }
-        ::core::option::Option::None => {}
+        1.. => {}
       }
 
       self.decode_frame(f, pts)?;
@@ -908,29 +912,42 @@ impl Decoder {
   #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
   fn run_threaded_post(&mut self, job: PostJob) -> std::result::Result<(), Never> {
     let Ok(()) = self.trim_jobs();
-    let delivery = match job.out {
-      Some(_) => OutputDelivery::Shown,
-      None => OutputDelivery::Hidden,
-    };
-    let (send_picture, receive_picture) = std::sync::mpsc::sync_channel(1);
-    let (send_job, receive_job) = std::sync::mpsc::sync_channel(1);
-    let started = std::thread::Builder::new()
-      .name(String::from("vp9-post"))
-      .spawn(move || post_worker(receive_job, send_picture));
-
-    let worker = match started {
-      Ok(worker) => worker,
-      Err(fault) => {
-        console_core_logging::warn!(
-          "VP9 post worker could not start, finishing on the caller thread: {fault}"
+    let delivery = OutputDelivery::from(job.out.is_some());
+    let workers = match &mut self.post_workers {
+      Some(workers) => workers,
+      empty @ None => {
+        let Ok(width) = console_core_number_conversion::fitted::<_, u32>(
+          self.threads.wrapping_div(3).clamp(2, 6),
         );
-        return self.run_serial_post(job);
+        let width_2 = match std::num::NonZeroU32::new(width) {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => std::num::NonZeroU32::MIN,
+        };
+
+        match console_concurrency::HostWorkers::run(console_concurrency::WorkQueue::start(
+          "vp9-post",
+          width_2,
+          width_2,
+          |work| {
+            let Ok(()) = post_worker(work);
+          },
+        )) {
+          Ok(workers) => empty.insert(workers),
+          Err(fault) => {
+            console_core_logging::warn!(
+              "VP9 post workers could not start, finishing on the caller thread: {fault}"
+            );
+            return self.run_serial_post(job);
+          }
+        }
       }
     };
+    let (picture, receive_picture) = std::sync::mpsc::sync_channel(1);
+    let (done, finished) = std::sync::mpsc::sync_channel(0);
 
-    match send_job.send(job) {
+    match workers.try_submit(PostWork { job, picture, done }) {
       Ok(()) => {
-        self.jobs.push_back(worker);
+        self.jobs.push_back(finished);
 
         match delivery {
           OutputDelivery::Shown => self.pending.push_back(Pending::Task(receive_picture)),
@@ -939,10 +956,10 @@ impl Decoder {
 
         Ok(())
       }
-      Err(std::sync::mpsc::SendError(unsent)) => {
-        let Ok(()) = join_post_worker(worker);
-        self.run_serial_post(unsent)
-      }
+      Err(
+        std::sync::mpsc::TrySendError::Full(unsent)
+        | std::sync::mpsc::TrySendError::Disconnected(unsent),
+      ) => self.run_serial_post(unsent.job),
     }
   }
 
@@ -952,7 +969,12 @@ impl Decoder {
     let Ok(initial_jobs) = fixed_index(self.jobs.len());
 
     for _ in 0..initial_jobs {
-      let finished = self.jobs.front().is_some_and(|job| job.is_finished());
+      let finished = self.jobs.front().is_some_and(|job| {
+        matches!(
+          job.try_recv(),
+          Err(std::sync::mpsc::TryRecvError::Disconnected)
+        )
+      });
       let Ok(active) = fixed_index(self.jobs.len());
 
       match (finished || active >= max_jobs).then_some(()) {
@@ -966,7 +988,7 @@ impl Decoder {
             }
           };
 
-          let Ok(()) = join_post_worker(job);
+          let Ok(()) = wait_for_post(job);
         }
         None => break,
       }
@@ -978,7 +1000,7 @@ impl Decoder {
   fn join_jobs(&mut self) -> std::result::Result<(), Never> {
     #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
     for job in self.jobs.drain(..) {
-      let Ok(()) = join_post_worker(job);
+      let Ok(()) = wait_for_post(job);
     }
 
     Ok(())
@@ -1052,6 +1074,17 @@ impl Decoder {
 impl Drop for Decoder {
   fn drop(&mut self) {
     let Ok(()) = self.join_jobs();
+
+    #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
+    match self.post_workers.take() {
+      Some(workers) => match workers.close() {
+        Ok(()) => {}
+        Err(console_concurrency::Failed) => {
+          console_core_logging::error!("a VP9 post worker failed before it could be joined");
+        }
+      },
+      None => {}
+    }
   }
 }
 
@@ -1062,49 +1095,31 @@ enum OutputDelivery {
 }
 
 #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-fn post_worker(
-  input: std::sync::mpsc::Receiver<PostJob>,
-  output: std::sync::mpsc::SyncSender<Picture>,
-) -> std::result::Result<(), Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the caller owns the single job sender and either sends the job immediately after spawn or drops the sender"
-    )
-  )]
-  let job = match input.recv() {
-    Ok(job) => job,
-    Err(_caller_dropped_before_submitting) => return Ok(()),
-  };
-  let Ok(rendered) = job.run();
-
-  match rendered {
-    Some(picture) => match output.send(picture) {
-      Ok(()) => {}
-      Err(std::sync::mpsc::SendError(discarded_after_reset)) => drop(discarded_after_reset),
-    },
-    None => {}
+impl From<bool> for OutputDelivery {
+  fn from(show: bool) -> Self {
+    match show {
+      true => Self::Shown,
+      false => Self::Hidden,
+    }
   }
-
-  Ok(())
 }
 
 #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-fn join_post_worker(
-  job: std::thread::JoinHandle<std::result::Result<(), Never>>,
-) -> std::result::Result<(), Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the decoder owns this finite post job and drains it in submission order; PublishGuard publishes unfinished reference bands during unwind"
-    )
-  )]
-  let finished = job.join();
+struct PostWork {
+  job: PostJob,
+  picture: std::sync::mpsc::SyncSender<Picture>,
+  done: std::sync::mpsc::SyncSender<()>,
+}
 
-  match finished {
-    Ok(Ok(())) => {}
+#[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
+fn post_worker(work: PostWork) -> std::result::Result<(), Never> {
+  let PostWork { job, picture, done } = work;
+
+  match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.run())) {
+    Ok(Ok(Some(rendered))) => {
+      let _shown_or_discarded = picture.send(rendered);
+    }
+    Ok(Ok(None)) => {}
     Err(fault) => {
       let detail = fault
         .downcast_ref::<&str>()
@@ -1117,6 +1132,22 @@ fn join_post_worker(
       }
     }
   }
+
+  drop(picture);
+  drop(done);
+  Ok(())
+}
+
+#[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
+fn wait_for_post(done: std::sync::mpsc::Receiver<()>) -> std::result::Result<(), Never> {
+  #[cfg_attr(
+    dylint_lib = "explicit057_no_unbounded_wait",
+    expect(
+      explicit057_no_unbounded_wait,
+      reason = "the finite post job closes its completion channel after publishing its bands"
+    )
+  )]
+  let _finished = done.recv();
 
   Ok(())
 }

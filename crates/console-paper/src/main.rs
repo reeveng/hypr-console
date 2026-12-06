@@ -8,14 +8,16 @@ mod play;
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::os::fd::AsFd;
+use std::os::unix::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::Instant;
 
 use console_core_iteration::{Step, iterate};
-use console_core_never::Never;
 use console_core_state_machine::Machine;
-use console_paper::{Motion, Request, Socket};
+use console_core_time::monotonic_time;
+use console_operating_system_linux::run_shared;
+use console_paper::{LocalWallpaper, Motion, Request, Socket};
+use console_waiting::clock::SystemMonotonicClock;
 
 use decoder::Decoder;
 use display::Wall;
@@ -70,7 +72,7 @@ fn parse_color(color: &std::ffi::OsStr) -> io::Result<[u8; 3]> {
 fn run(command: Command) -> io::Result<()> {
   match command {
     Command::Ask(request) => {
-      let reply = console_paper::ask(&request)?;
+      let reply = LocalWallpaper::run(console_paper::ask(&request))?;
       io::stdout().lock().write_all(reply.as_bytes())
     }
     Command::Serve(color) => {
@@ -85,17 +87,13 @@ struct Desktop {
   socket: Socket,
   decoder: Decoder,
   drawing: Drawing,
-  state: Option<State>,
+  state: Option<State<SocketAddr>>,
 }
 
 enum Turn {
   Next,
   Stop,
-  Report(Event),
-}
-
-fn now() -> Result<Instant, Never> {
-  Ok(Instant::now())
+  Report(Event<SocketAddr>),
 }
 
 enum Running {
@@ -106,11 +104,11 @@ enum Running {
 impl Desktop {
   fn open(color: [u8; 3]) -> io::Result<Self> {
     let wall = Wall::open()?;
-    let socket = Socket::open()?;
+    let socket = LocalWallpaper::run(Socket::open())?;
     let decoder = Decoder::start()?;
     let Ok(drawing) = Drawing::new(color);
     let Ok(initial) = Paper::initial_transition(&(), None);
-    console_readiness::ready()?;
+    console_readiness::LocalServiceManager::run(console_readiness::ready())?;
     Ok(Self {
       wall,
       socket,
@@ -134,7 +132,7 @@ impl Desktop {
   }
 
   fn turn(&mut self) -> io::Result<Running> {
-    let received = self.socket.receive()?;
+    let received = run_shared(Socket::receive(), &self.socket)?;
 
     match received {
       Some((peer, request)) => {
@@ -163,7 +161,7 @@ impl Desktop {
     }
 
     let Ok(display) = self.wall.observe(&self.drawing);
-    let Ok(woke) = now();
+    let Ok(woke) = console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock);
     let handling = self.respond(Event::Woke(woke, display))?;
 
     match handling {
@@ -172,7 +170,7 @@ impl Desktop {
     }
 
     let Ok(availability) = self.wall.observe(&self.drawing);
-    let Ok(sample) = now();
+    let Ok(sample) = console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock);
     let state = self
       .state
       .as_ref()
@@ -185,7 +183,7 @@ impl Desktop {
     Ok(Running::Wait)
   }
 
-  fn respond(&mut self, event: Event) -> io::Result<Turn> {
+  fn respond(&mut self, event: Event<SocketAddr>) -> io::Result<Turn> {
     let mut next = event;
 
     for _ in 0..3 {
@@ -216,7 +214,7 @@ impl Desktop {
     Err(io::Error::other("wallpaper effect did not settle"))
   }
 
-  fn effect(&mut self, effect: Effect) -> io::Result<Turn> {
+  fn effect(&mut self, effect: Effect<SocketAddr>) -> io::Result<Turn> {
     match effect {
       Effect::Decode(ticket, path, motion) => {
         let Ok(input) = self.drawing.decoding(path, motion);
@@ -233,7 +231,8 @@ impl Desktop {
       }
       Effect::Install(peer, prepared) => {
         let Ok(activation) = self.drawing.install(prepared);
-        let Ok(sample) = now();
+        let Ok(sample) =
+          console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock);
 
         return Ok(Turn::Report(Event::Activated(peer, activation, sample)));
       }
@@ -246,18 +245,19 @@ impl Desktop {
       Effect::Present => self.wall.present(&self.drawing)?,
       Effect::Advance => {
         let Ok(timing) = self.drawing.advance();
-        let Ok(sample) = now();
+        let Ok(sample) =
+          console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock);
         return Ok(Turn::Report(Event::Advanced(timing, sample)));
       }
       Effect::ReadStatus(peer) => {
         let Ok(status) = self.wall.status();
-        let Ok(()) = self.socket.reply(&peer, Ok(&status));
+        let Ok(()) = run_shared(Socket::reply(&peer, Ok(&status)), &self.socket);
       }
       Effect::Reply(peer, Ok(())) => {
-        let Ok(()) = self.socket.reply(&peer, Ok(""));
+        let Ok(()) = run_shared(Socket::reply(&peer, Ok("")), &self.socket);
       }
       Effect::Reply(peer, Err(fault)) => {
-        let Ok(()) = self.socket.reply(&peer, Err(&fault.to_string()));
+        let Ok(()) = run_shared(Socket::reply(&peer, Err(&fault.to_string())), &self.socket);
       }
       Effect::Stop => return Ok(Turn::Stop),
     }

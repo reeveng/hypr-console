@@ -41,20 +41,27 @@
 //! ended -- and `Outcome` is that answer said out loud, so a caller that runs
 //! out of patience cannot mistake it for one that got what it came for.
 //!
-//! **The loop is handed its clock.** `until_some_handed_on` is the loop, and
-//! it takes the `Clock` it waits on; every other spelling hands it the
-//! machine's. A test hands it a `TestClock` instead, and a patience of twenty
-//! seconds is then asked every time it would have been, in no time at all.
+//! The waiting effects run against a `Clock`. Host callers use `LiveClock`,
+//! and tests can supply a `TestClock` to exercise a twenty-second schedule
+//! without waiting twenty seconds.
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(any(feature = "std", test))]
+extern crate std;
 
 pub mod clock;
 pub mod control;
 
 pub use console_core_schedules::Schedule;
 
-use clock::{Clock, LiveClock};
+use clock::Clock;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_schedules::{Decision, Elapsed, Lasting};
+pub use console_core_state_machine::portable::Effect;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ready {
@@ -77,60 +84,64 @@ impl Ready {
   }
 }
 
-pub fn until(
+#[must_use]
+pub fn until<TimeSource: Clock>(
   patience: Schedule,
   mut ask: impl FnMut() -> Result<Ready, Never>,
-) -> Result<Outcome, Never> {
-  until_handed(patience, &mut ask, |question| question())
+) -> impl Effect<Outcome, Never, TimeSource> {
+  move |clock: &mut TimeSource| until_handed(patience, &mut ask, |question| question()).run(clock)
 }
 
-pub fn until_some<T>(
+#[must_use]
+pub fn until_some<TimeSource: Clock, Value>(
   patience: Schedule,
-  mut look: impl FnMut() -> Result<Option<T>, Never>,
-) -> Result<Option<T>, Never> {
-  until_some_handed(patience, &mut look, |question| question())
+  mut look: impl FnMut() -> Result<Option<Value>, Never>,
+) -> impl Effect<Option<Value>, Never, TimeSource> {
+  move |clock: &mut TimeSource| {
+    until_some_handed(patience, &mut look, |question| question()).run(clock)
+  }
 }
 
-pub fn until_handed<M>(
+pub fn until_handed<TimeSource: Clock, Subject>(
   patience: Schedule,
-  handed: &mut M,
-  ask: impl Fn(&mut M) -> Result<Ready, Never>,
-) -> Result<Outcome, Never> {
-  let Ok(found) = until_some_handed(patience, handed, |subject| {
-    let Ok(seen) = ask(subject);
+  handed: &mut Subject,
+  ask: impl Fn(&mut Subject) -> Result<Ready, Never>,
+) -> impl Effect<Outcome, Never, TimeSource> {
+  move |clock: &mut TimeSource| {
+    let Ok(found) = until_some_handed(patience, handed, |subject| {
+      let Ok(seen) = ask(subject);
 
-    Ok(match seen {
-      Ready::Yes => Some(()),
-      Ready::NotYet => None,
+      Ok(match seen {
+        Ready::Yes => Some(()),
+        Ready::NotYet => None,
+      })
     })
-  });
+    .run(clock);
 
-  Ok(match found {
-    Some(()) => Outcome::Happened,
-    None => Outcome::RanOut,
-  })
+    Ok(match found {
+      Some(()) => Outcome::Happened,
+      None => Outcome::RanOut,
+    })
+  }
 }
 
-pub fn until_some_handed<M, T>(
+pub fn until_some_handed<TimeSource: Clock, Subject, Value>(
   patience: Schedule,
-  handed: &mut M,
-  look: impl Fn(&mut M) -> Result<Option<T>, Never>,
-) -> Result<Option<T>, Never> {
-  let Ok(mut clock) = LiveClock::started();
-
-  until_some_handed_on(&mut clock, patience, handed, look)
+  handed: &mut Subject,
+  look: impl Fn(&mut Subject) -> Result<Option<Value>, Never>,
+) -> impl Effect<Option<Value>, Never, TimeSource> {
+  until_some_handed_result(patience, handed, look)
 }
 
-pub fn until_some_handed_on<C: Clock, M, T>(
-  clock: &mut C,
+pub fn until_some_handed_result<TimeSource: Clock, Subject, Value, Failure>(
   patience: Schedule,
-  handed: &mut M,
-  look: impl Fn(&mut M) -> Result<Option<T>, Never>,
-) -> Result<Option<T>, Never> {
-  until_some_handed_on_result(clock, patience, handed, look)
+  handed: &mut Subject,
+  look: impl Fn(&mut Subject) -> Result<Option<Value>, Failure>,
+) -> impl Effect<Option<Value>, Failure, TimeSource> {
+  move |clock: &mut TimeSource| wait(clock, patience, handed, look)
 }
 
-pub fn until_some_handed_on_result<C: Clock, M, T, E>(
+fn wait<C: Clock, M, T, E>(
   clock: &mut C,
   patience: Schedule,
   handed: &mut M,
@@ -183,15 +194,19 @@ pub fn until_some_handed_on_result<C: Clock, M, T, E>(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use alloc::{string::String, vec, vec::Vec};
   use clock::TestClock;
-  use std::cell::Cell;
-  use std::time::{Duration, Instant};
+  use core::cell::Cell;
+  use core::time::Duration;
+  #[cfg(feature = "std")]
+  use std::time::Instant;
 
+  #[cfg(feature = "std")]
   #[test]
   fn a_thing_that_is_already_there_is_not_waited_for() {
     let began = Instant::now();
     let Ok(patience) = Schedule::asking_every(Duration::from_secs(30), Duration::from_secs(30));
-    let Ok(waited) = until(patience, || Ok(Ready::Yes));
+    let Ok(waited) = clock::LiveClock::run(until(patience, || Ok(Ready::Yes)));
 
     assert_eq!(waited, Outcome::Happened);
     assert!(
@@ -200,11 +215,12 @@ mod tests {
     );
   }
 
+  #[cfg(feature = "std")]
   #[test]
   fn a_thing_that_never_comes_runs_out_and_says_so() {
     let Ok(patience) =
       Schedule::asking_every(Duration::from_millis(30), Duration::from_millis(5));
-    let Ok(waited) = until(patience, || Ok(Ready::NotYet));
+    let Ok(waited) = clock::LiveClock::run(until(patience, || Ok(Ready::NotYet)));
 
     assert_eq!(waited, Outcome::RanOut);
   }
@@ -214,11 +230,14 @@ mod tests {
     let mut clock = TestClock::default();
     let mut asks = 0_u32;
     let Ok(patience) = Schedule::asking_every(Duration::from_secs(20), Duration::from_millis(50));
-    let Ok(found) = until_some_handed_on(&mut clock, patience, &mut asks, |count| {
-      *count = (*count).saturating_add(1);
+    let Ok(found) = Effect::run(
+      until_some_handed(patience, &mut asks, |count| {
+        *count = (*count).saturating_add(1);
 
-      Ok(None::<()>)
-    });
+        Ok(None::<()>)
+      }),
+      &mut clock,
+    );
 
     assert_eq!(found, None);
     assert_eq!(
@@ -234,14 +253,17 @@ mod tests {
     let mut clock = TestClock::default();
     let mut asks = 0_u32;
     let Ok(patience) = Schedule::asking_every(Duration::from_secs(10), Duration::from_secs(1));
-    let Ok(found) = until_some_handed_on(&mut clock, patience, &mut asks, |count| {
-      *count = (*count).saturating_add(1);
+    let Ok(found) = Effect::run(
+      until_some_handed(patience, &mut asks, |count| {
+        *count = (*count).saturating_add(1);
 
-      Ok(match ::core::primitive::bool::then_some(*count >= 3, ()) {
-        ::core::option::Option::Some(()) => Some(()),
-        ::core::option::Option::None => None,
-      })
-    });
+        Ok(match ::core::primitive::bool::then_some(*count >= 3, ()) {
+          ::core::option::Option::Some(()) => Some(()),
+          ::core::option::Option::None => None,
+        })
+      }),
+      &mut clock,
+    );
 
     assert_eq!(found, Some(()));
     assert_eq!(asks, 3);
@@ -257,7 +279,10 @@ mod tests {
     let mut clock = TestClock::default();
     let Ok(patience) =
       Schedule::asking_every(Duration::from_millis(75), Duration::from_millis(50));
-    let Ok(found) = until_some_handed_on(&mut clock, patience, &mut (), |()| Ok(None::<()>));
+    let Ok(found) = Effect::run(
+      until_some_handed(patience, &mut (), |()| Ok(None::<()>)),
+      &mut clock,
+    );
 
     assert_eq!(found, None);
     assert_eq!(clock.elapsed, Duration::from_millis(75));
@@ -294,13 +319,15 @@ mod tests {
     };
     let Ok(patience) = Schedule::of(Duration::from_secs(1));
     let mut handed = (&elapsed, 0_u32);
-    let found =
-      until_some_handed_on_result(&mut clock, patience, &mut handed, |(measured, asks)| {
+    let found = Effect::run(
+      until_some_handed_result(patience, &mut handed, |(measured, asks)| {
         measured.set(measured.get().saturating_add(Duration::from_secs(2)));
         *asks = asks.saturating_add(1);
 
         Ok::<Option<()>, u32>(None)
-      });
+      }),
+      &mut clock,
+    );
 
     assert_eq!(found, Ok(None));
     assert_eq!(handed.1, 1);
@@ -312,11 +339,14 @@ mod tests {
     let mut clock = TestClock::default();
     let mut asks = 0_u32;
     let Ok(patience) = Schedule::asking_every(Duration::from_millis(0), Duration::from_secs(30));
-    let Ok(found) = until_some_handed_on(&mut clock, patience, &mut asks, |count| {
-      *count = (*count).saturating_add(1);
+    let Ok(found) = Effect::run(
+      until_some_handed(patience, &mut asks, |count| {
+        *count = (*count).saturating_add(1);
 
-      Ok(None::<()>)
-    });
+        Ok(None::<()>)
+      }),
+      &mut clock,
+    );
 
     assert_eq!(found, None);
     assert_eq!(asks, 1, "a patience of nothing at all still gets one look");
@@ -329,11 +359,14 @@ mod tests {
     let Ok(()) = clock.adjust(Duration::from_secs(600));
     let mut asks = 0_u32;
     let Ok(patience) = Schedule::asking_every(Duration::from_secs(1), Duration::from_millis(500));
-    let Ok(_found) = until_some_handed_on(&mut clock, patience, &mut asks, |count| {
-      *count = (*count).saturating_add(1);
+    let Ok(_found) = Effect::run(
+      until_some_handed(patience, &mut asks, |count| {
+        *count = (*count).saturating_add(1);
 
-      Ok(None::<()>)
-    });
+        Ok(None::<()>)
+      }),
+      &mut clock,
+    );
 
     assert_eq!(
       asks, 3,
@@ -341,11 +374,12 @@ mod tests {
     );
   }
 
+  #[cfg(feature = "std")]
   #[test]
   fn what_was_looked_for_comes_back_with_it() {
     let asks = Cell::new(0_u32);
     let Ok(patience) = Schedule::asking_every(Duration::from_secs(10), Duration::from_millis(1));
-    let Ok(found) = until_some(patience, || {
+    let Ok(found) = clock::LiveClock::run(until_some(patience, || {
       asks.set(asks.get().saturating_add(1));
 
       Ok(
@@ -354,7 +388,7 @@ mod tests {
           ::core::option::Option::None => None,
         },
       )
-    });
+    }));
 
     assert_eq!(found, Some("here"));
   }
@@ -363,23 +397,27 @@ mod tests {
   fn nothing_found_is_nothing_rather_than_a_wait_that_looked_like_one() {
     let mut clock = TestClock::default();
     let Ok(patience) = Schedule::asking_every(Duration::from_secs(20), Duration::from_secs(5));
-    let Ok(found) = until_some_handed_on(&mut clock, patience, &mut (), |()| Ok(None::<u8>));
+    let Ok(found) = Effect::run(
+      until_some_handed(patience, &mut (), |()| Ok(None::<u8>)),
+      &mut clock,
+    );
 
     assert_eq!(found, None);
   }
 
+  #[cfg(feature = "std")]
   #[test]
   fn what_a_wait_was_handed_is_written_by_the_question_and_kept() {
     let mut asks = 0_u32;
     let Ok(patience) = Schedule::asking_every(Duration::from_secs(10), Duration::from_millis(1));
-    let Ok(waited) = until_handed(patience, &mut asks, |count| {
+    let Ok(waited) = clock::LiveClock::run(until_handed(patience, &mut asks, |count| {
       *count = (*count).saturating_add(1);
 
       Ok(match ::core::primitive::bool::then_some(*count >= 3, ()) {
         ::core::option::Option::Some(()) => Ready::Yes,
         ::core::option::Option::None => Ready::NotYet,
       })
-    });
+    }));
 
     assert_eq!(waited, Outcome::Happened);
     assert_eq!(asks, 3, "the question was handed the same count every time");
@@ -390,16 +428,19 @@ mod tests {
     let mut clock = TestClock::default();
     let mut said = String::new();
     let Ok(patience) = Schedule::asking_every(Duration::from_secs(20), Duration::from_secs(5));
-    let Ok(found) = until_some_handed_on(&mut clock, patience, &mut said, |written| {
-      written.push('.');
+    let Ok(found) = Effect::run(
+      until_some_handed(patience, &mut said, |written| {
+        written.push('.');
 
-      Ok(
-        match ::core::primitive::bool::then_some(written.len() >= 2, ()) {
-          ::core::option::Option::Some(()) => Some(written.clone()),
-          ::core::option::Option::None => None,
-        },
-      )
-    });
+        Ok(
+          match written.len().cmp(&2) {
+            ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => Some(written.clone()),
+            ::core::cmp::Ordering::Less => None,
+          },
+        )
+      }),
+      &mut clock,
+    );
 
     assert_eq!(found.as_deref(), Some(".."));
     assert_eq!(said, "..");

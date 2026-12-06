@@ -18,6 +18,7 @@
 //! rule and stays with it; what two digits spell is the same everywhere.
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 extern crate alloc;
 

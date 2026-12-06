@@ -1,6 +1,7 @@
 //! Music conversion owns its lock through discovery, encoding and publishing.
 //! Its driver reads bounded batches and runs one conversion at a time.
 
+use console_core_atomic_writes::LocalFiles;
 use std::fs::{File, TryLockError};
 use std::io;
 use std::path::Path;
@@ -12,6 +13,7 @@ use console_core_effect::{Cause, Exit, acquire_release};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_places::Base;
+use console_core_places::LocalPlaces;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
 };
@@ -33,11 +35,11 @@ pub(super) fn format(folder: &Path) -> Result<ExitCode, Never> {
       Err(fault) => Exit::Failure(Cause::Fail(fault)),
     },
     Claim::Busy => {
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         APPLICATION,
         "Music Library conversion is already running",
         None,
-      );
+      ));
 
       Exit::Success(())
     }
@@ -47,11 +49,11 @@ pub(super) fn format(folder: &Path) -> Result<ExitCode, Never> {
     Exit::Success(()) => ExitCode::SUCCESS,
     Exit::Failure(fault) => {
       console_core_logging::warn!("Music Library conversion could not finish: {fault}");
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         APPLICATION,
         "Music Library conversion could not finish",
         None,
-      );
+      ));
 
       ExitCode::FAILURE
     }
@@ -64,12 +66,16 @@ enum Claim {
 }
 
 fn claim((): &mut ()) -> io::Result<Claim> {
-  let Ok(configured_cache) = Base::Cache.ours();
+  let Ok(configured_cache) = LocalPlaces::run(Base::Cache.ours());
   let cache =
     configured_cache.ok_or_else(|| io::Error::other("Music Library cache is unavailable"))?;
   let directory = cache.join("music");
-  std::fs::create_dir_all(&directory)?;
-  let file = console_core_atomic_writes::open_lock_file(&directory.join("conversion.lock"))?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    &directory,
+  ))?;
+  let file = LocalFiles::run(console_core_atomic_writes::open_lock_file(
+    &directory.join("conversion.lock"),
+  ))?;
 
   match file.try_lock() {
     Ok(()) => Ok(Claim::Acquired(file)),
@@ -179,11 +185,12 @@ impl SingleEffectMachine for Conversion {
 }
 
 fn drive(folder: &Path) -> io::Result<()> {
-  let Ok(entries) = recursive(folder, |path| {
-    let Ok(descend) = visible_entry(path);
+  let Ok(entries) =
+    console_core_directory_listing::LocalDirectories::run(recursive(folder, |path| {
+      let Ok(descend) = visible_entry(path);
 
-    descend
-  });
+      descend
+    }));
   let Ok(turn) = Conversion::initialize(&(), None);
   let Ok(batch_size) = console_core_number_conversion::index(BATCH_SIZE);
   let Ok(cores) = Cores::one();

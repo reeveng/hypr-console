@@ -17,7 +17,12 @@ mod process;
 mod resource;
 #[cfg(feature = "host")]
 pub mod threads;
+#[cfg(all(unix, feature = "host"))]
+pub mod wait;
 
+#[cfg(feature = "host")]
+pub use console_core_processes::{capture_output, wait_for_exit};
+pub use console_core_state_machine::portable::Effect;
 #[cfg(feature = "host")]
 pub use process::*;
 pub use resource::{Cause, Defect, Exit, Resource, acquire_release};

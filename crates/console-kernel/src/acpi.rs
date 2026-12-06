@@ -3,6 +3,8 @@
 
 use core::slice;
 
+use console_core_state_machine::portable::Effect;
+
 const MAX_SIZE: u32 = 65_536;
 const HEADER_SIZE: u32 = 36;
 
@@ -28,8 +30,40 @@ impl core::fmt::Display for Error {
   }
 }
 
+#[must_use]
+pub(super) fn input_output_virtualization_table()
+-> impl Effect<Option<&'static [u8]>, Error, Root> {
+  |root: &mut Root| root.find(b"IVRS")
+}
+
+#[cfg(feature = "native-ipc-benchmark")]
+#[must_use]
+pub(super) fn high_precision_event_timer_address() -> impl Effect<Option<u64>, Error, Root> {
+  |root: &mut Root| {
+    let found = root.find(b"HPET")?;
+    let hpet = match found {
+      Some(hpet) => hpet,
+      None => return Ok(None),
+    };
+    let (space, address) = match hpet.get(40..52) {
+      Some([space, _, 0, _, a, b, c, d, e, f, g, h]) => {
+        (*space, u64::from_le_bytes([*a, *b, *c, *d, *e, *f, *g, *h]))
+      }
+      Some(_) | None => return Err(Error::Length),
+    };
+
+    let aligned =
+      ::core::primitive::bool::then_some(address != 0 && address.is_multiple_of(4096), ());
+
+    match (space, aligned) {
+      (0, ::core::option::Option::Some(())) => Ok(Some(address)),
+      _ => Err(Error::Address),
+    }
+  }
+}
+
 impl Root {
-  pub(super) fn ivrs(self) -> Result<Option<&'static [u8]>, Error> {
+  fn find(self, wanted: &[u8; 4]) -> Result<Option<&'static [u8]>, Error> {
     let prefix = bytes(self.0, HEADER_SIZE);
     let rsdp = prefix?;
     let header = rsdp.first_chunk::<36>().ok_or(Error::Length);
@@ -95,13 +129,13 @@ impl Root {
     let (signature, xsdt) = table(address)?;
 
     match signature {
-      [b'X', b'S', b'D', b'T'] => find_ivrs(xsdt),
+      [b'X', b'S', b'D', b'T'] => find_table(xsdt, wanted),
       _ => Err(Error::Signature),
     }
   }
 }
 
-fn find_ivrs(bytes: &[u8]) -> Result<Option<&'static [u8]>, Error> {
+fn find_table(bytes: &[u8], wanted: &[u8; 4]) -> Result<Option<&'static [u8]>, Error> {
   let body = bytes.get(36..).ok_or(Error::Length);
   let entries = body?;
   let (addresses, tail) = entries.as_chunks::<8>();
@@ -115,13 +149,13 @@ fn find_ivrs(bytes: &[u8]) -> Result<Option<&'static [u8]>, Error> {
     let address = u64::from_le_bytes(*encoded);
     let prefix = bytes_at(address, 4)?;
 
-    match prefix {
-      b"IVRS" => {
-        let (_, ivrs) = table(address)?;
+    match (prefix == wanted).then_some(()) {
+      Some(()) => {
+        let (_, found) = table(address)?;
 
-        return Ok(Some(ivrs));
+        return Ok(Some(found));
       }
-      _ => {}
+      None => {}
     }
   }
 

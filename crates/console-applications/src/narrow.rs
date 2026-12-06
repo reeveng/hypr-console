@@ -16,9 +16,9 @@ use console_core_never::Never;
 pub fn matching(names: &[String], word: &str) -> Result<Vec<String>, Never> {
   let wanted = word.trim().to_lowercase();
 
-  match ::core::primitive::bool::then_some(wanted.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Ok(names.to_vec()),
-    ::core::option::Option::None => {}
+  match wanted.len() {
+    0 => return Ok(names.to_vec()),
+    1.. => {}
   }
 
   let (starts, holds): (Vec<String>, Vec<String>) = names

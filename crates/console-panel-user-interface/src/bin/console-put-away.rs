@@ -20,5 +20,6 @@ fn main() {
     ::core::option::Option::None => {}
   }
 
-  let Ok(_done) = console_compositor::Action::CloseWindow.dispatch();
+  let Ok(_done) =
+    console_compositor::LocalCompositor::run(console_compositor::Action::CloseWindow.dispatch());
 }

@@ -1,10 +1,12 @@
 //! The desktop's update panel and its approval handoff.
 
 use std::error::Error;
+use std::io;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, ExitStatus, Output};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
 
+use console_concurrency::{HostWorkers, Workers};
 use console_core_external_programs::Program;
 use console_core_internal_programs::{CONFIRM_DOES, InternalProgram};
 use console_core_never::Never;
@@ -14,14 +16,14 @@ use console_panel_user_interface::handoff::{self, DrawnBy};
 use console_panel_user_interface::page::{ActionOutcome, Aside, Handler, Page, Row, Rows};
 use console_panel_user_interface::picker::{self, Again, Alone};
 use console_panel_user_interface::surface;
-use console_program_lifetime::threads;
+use console_program_lifetime::{Effect, capture_output, wait_for_exit};
 
 mod commands;
 mod record;
 mod work;
 
 use commands::diagnostic;
-pub use commands::{checked, output};
+pub use commands::{UpdateProcesses, checked, output};
 pub use record::{Hex, PreviousRelease, ReleaseSlot, UndoFault, hex, undo_target};
 use work::{Check, CheckResult, Rollback, View, Work};
 
@@ -55,24 +57,70 @@ enum Choice {
   Undo(PreviousRelease),
 }
 
-pub fn open() -> Result<(), UpdateError> {
-  let Ok(alone) = picker::alone_once_drawn(WHO, Again::Closes);
+pub trait UpdateMenuServices: UpdateProcesses {
+  fn alone(&mut self) -> Result<Alone, Never>;
 
-  match alone {
-    Alone::No => return Ok(()),
-    Alone::Yes => {}
+  fn handoff(&mut self) -> Result<DrawnBy, Never>;
+
+  fn show(&mut self, build: Build) -> Result<(), Never>;
+}
+
+pub struct LocalUpdates;
+
+impl LocalUpdates {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
+}
+
+impl UpdateProcesses for LocalUpdates {
+  fn capture(&mut self, command: &mut Command) -> io::Result<Output> {
+    capture_output().run(command)
   }
 
-  let Ok(drawn) = handoff::stood_in(WHO, &[PROMPT_ARGUMENT.to_owned()]);
+  fn wait(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
+    wait_for_exit().run(command)
+  }
+}
 
-  match drawn {
-    DrawnBy::ByTheHost => Ok(()),
-    DrawnBy::Here => {
-      let Ok((build, work, selected)) = prepare();
-      let Ok(()) = surface::show(build, 0, None);
-      let Ok(()) = work.close();
+impl UpdateMenuServices for LocalUpdates {
+  fn alone(&mut self) -> Result<Alone, Never> {
+    picker::alone_once_drawn(WHO, Again::Closes)
+  }
 
-      choose_after_close(&selected)
+  fn handoff(&mut self) -> Result<DrawnBy, Never> {
+    handoff::LocalHandoff::run(handoff::stood_in(WHO, &[PROMPT_ARGUMENT.to_owned()]))
+  }
+
+  fn show(&mut self, build: Build) -> Result<(), Never> {
+    surface::show(build, 0, None)
+  }
+}
+
+#[must_use]
+pub fn open<Dependency: UpdateMenuServices>() -> impl Effect<(), UpdateError, Dependency> {
+  move |services: &mut Dependency| {
+    let Ok(alone) = services.alone();
+
+    match alone {
+      Alone::No => return Ok(()),
+      Alone::Yes => {}
+    }
+
+    let Ok(drawn) = services.handoff();
+
+    match drawn {
+      DrawnBy::ByTheHost => Ok(()),
+      DrawnBy::Here => {
+        let Ok((build, work, selected)) = prepare();
+        let Ok(()) = services.show(build);
+        let Ok(()) = work.close();
+
+        match selected.try_recv() {
+          Ok(choice) => chosen(choice, services),
+          Err(TryRecvError::Empty | TryRecvError::Disconnected) => Ok(()),
+        }
+      }
     }
   }
 }
@@ -88,11 +136,20 @@ pub fn card(_asked: &[String]) -> Result<Card, Never> {
       Err(TryRecvError::Empty | TryRecvError::Disconnected) => return Ok(()),
     };
 
-    match std::thread::Builder::new().spawn(move || match chosen(choice) {
-      Ok(()) => {}
-      Err(fault) => console_core_logging::warn!("Console Updates: {fault}"),
-    }) {
-      Ok(worker) => threads::let_go(worker),
+    let started = HostWorkers::run(move |workers: &mut HostWorkers| {
+      workers.start("console-update-approval".to_owned(), move || {
+        match chosen(choice, &mut LocalUpdates) {
+          Ok(()) => {}
+          Err(fault) => console_core_logging::warn!("Console Updates: {fault}"),
+        }
+      })
+    });
+
+    match started {
+      Ok(worker) => {
+        drop(worker);
+        Ok(())
+      }
       Err(fault) => {
         console_core_logging::warn!(
           "Console Updates: could not start the approval prompt: {fault}"
@@ -128,23 +185,16 @@ fn prepare() -> Result<(Build, Work, Receiver<Choice>), Never> {
   Ok((build, work, selected))
 }
 
-fn choose_after_close(selected: &Receiver<Choice>) -> Result<(), UpdateError> {
-  match selected.try_recv() {
-    Ok(choice) => chosen(choice),
-    Err(TryRecvError::Empty | TryRecvError::Disconnected) => Ok(()),
-  }
-}
-
-fn chosen(choice: Choice) -> Result<(), UpdateError> {
+fn chosen(choice: Choice, processes: &mut impl UpdateProcesses) -> Result<(), UpdateError> {
   match choice {
-    Choice::Install(tag) => install_prompt(&tag),
-    Choice::Undo(previous) => match undo(&previous) {
+    Choice::Install(tag) => install_prompt(&tag, processes),
+    Choice::Undo(previous) => match undo(&previous, processes) {
       Ok(()) => Ok(()),
       Err(fault) => {
         let Ok(mut notice) =
           Options::default().command("Could not undo Console update", Some(&fault.to_string()));
 
-        match checked(&mut notice) {
+        match checked(&mut notice).run(processes) {
           Ok(()) => {}
           Err(posting) => {
             console_core_logging::warn!(
@@ -197,11 +247,12 @@ fn rows(view: &View, actions: &Actions) -> Result<Vec<Row>, Never> {
     } => {
       let detail = fault.clone();
       let Ok(action) = Handler::and_stay(move |_| {
-        let Ok(()) = console_notifications::notify(
-          console_notifications::Application("Console Updates"),
-          "Could not check for updates",
-          Some(&detail),
-        );
+        let Ok(()) =
+          console_notifications::LocalNotifications::run(console_notifications::notify(
+            console_notifications::Application("Console Updates"),
+            "Could not check for updates",
+            Some(&detail),
+          ));
       });
       let Ok(reason) = Row::new("Could not check for updates", Aside("Details"), action);
 
@@ -231,11 +282,11 @@ fn check_action(checking: SyncSender<u64>, seen: u64) -> Result<Handler, Never> 
   Handler::and_stay(move |_| match checking.try_send(seen) {
     Ok(()) | Err(TrySendError::Full(_)) => {}
     Err(TrySendError::Disconnected(_)) => {
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Console Updates"),
         "Could not start the update check",
         None,
-      );
+      ));
     }
   })
 }
@@ -311,15 +362,19 @@ fn previous(status: &str) -> Result<Rollback, UpdateError> {
   }
 }
 
-fn undo(PreviousRelease { target, label }: &PreviousRelease) -> Result<(), UpdateError> {
+fn undo(
+  PreviousRelease { target, label }: &PreviousRelease,
+  processes: &mut impl UpdateProcesses,
+) -> Result<(), UpdateError> {
   let Ok(updater) = InternalProgram::Update.path();
   let Ok(mut sudo) = Program::Sudo.command_from(Path::new("/usr/bin"));
-  let approval = output(sudo.args(["-n", "--", updater, "--pattern-status"]))?;
+  let approval = output(sudo.args(["-n", "--", updater, "--pattern-status"])).run(processes)?;
 
   match approval.as_str() {
     "enrolled" => {
       let Ok(dialog) = InternalProgram::UpdatePattern.path();
-      return checked(Command::new(dialog).args(["--undo", target.as_str(), label.as_str()]));
+      return checked(Command::new(dialog).args(["--undo", target.as_str(), label.as_str()]))
+        .run(processes);
     }
     "absent" => {}
     _ => {
@@ -330,12 +385,9 @@ fn undo(PreviousRelease { target, label }: &PreviousRelease) -> Result<(), Updat
   }
 
   let Ok(confirm) = InternalProgram::Confirm.path();
-  let confirmed = Command::new(confirm)
-    .env(CONFIRM_DOES, UNDO)
-    .arg(format!(
-      "Restore {label}? This will restart Console services."
-    ))
-    .status()?;
+  let confirmed = processes.wait(Command::new(confirm).env(CONFIRM_DOES, UNDO).arg(format!(
+    "Restore {label}? This will restart Console services."
+  )))?;
 
   match confirmed.code() {
     Some(0) => {}
@@ -348,7 +400,7 @@ fn undo(PreviousRelease { target, label }: &PreviousRelease) -> Result<(), Updat
   }
 
   let Ok(mut pkexec) = Program::Pkexec.command();
-  let restored = pkexec.args([updater, "--undo", target.as_str()]).output()?;
+  let restored = processes.capture(pkexec.args([updater, "--undo", target.as_str()]))?;
 
   match restored.status.code() {
     Some(0) => {}
@@ -365,7 +417,7 @@ fn undo(PreviousRelease { target, label }: &PreviousRelease) -> Result<(), Updat
   let Ok(mut notice) =
     Options::default().command("Previous Console release restored", Some(label));
 
-  match checked(&mut notice) {
+  match checked(&mut notice).run(processes) {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!("Console Updates: could not show the rollback result: {fault}")
@@ -375,16 +427,16 @@ fn undo(PreviousRelease { target, label }: &PreviousRelease) -> Result<(), Updat
   Ok(())
 }
 
-fn install_prompt(tag: &str) -> Result<(), UpdateError> {
+fn install_prompt(tag: &str, processes: &mut impl UpdateProcesses) -> Result<(), UpdateError> {
   let Ok(updater) = InternalProgram::Update.path();
   let Ok(mut sudo) = Program::Sudo.command_from(Path::new("/usr/bin"));
 
-  let status = output(sudo.args(["-n", "--", updater, "--pattern-status"]))?;
+  let status = output(sudo.args(["-n", "--", updater, "--pattern-status"])).run(processes)?;
 
   match status.as_str() {
     "enrolled" => {
       let Ok(dialog) = InternalProgram::UpdatePattern.path();
-      return checked(Command::new(dialog).arg(tag));
+      return checked(Command::new(dialog).arg(tag)).run(processes);
     }
     "absent" => {}
     _ => {
@@ -396,15 +448,16 @@ fn install_prompt(tag: &str) -> Result<(), UpdateError> {
 
   let question = format!("Install {tag} now? This will restart Console services.");
   let Ok(confirm) = InternalProgram::Confirm.path();
-  let accepted = Command::new(confirm)
-    .env(console_core_internal_programs::CONFIRM_DOES, "Install")
-    .arg(question)
-    .status()?;
+  let accepted = processes.wait(
+    Command::new(confirm)
+      .env(console_core_internal_programs::CONFIRM_DOES, "Install")
+      .arg(question),
+  )?;
 
   match { ::core::primitive::bool::then_some(accepted.success(), ()) } {
     ::core::option::Option::Some(()) => {
       let Ok(mut pkexec) = Program::Pkexec.command();
-      checked(pkexec.args([updater, tag]))?;
+      checked(pkexec.args([updater, tag])).run(processes)?;
     }
     ::core::option::Option::None => {}
   }

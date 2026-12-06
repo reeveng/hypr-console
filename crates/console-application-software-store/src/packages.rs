@@ -1,21 +1,70 @@
 //! The Software Store catalogue, profile location, and application launch policy.
 
-use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::ffi::OsStr;
-use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
-use std::process::Output;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use console_core_external_programs::{Installed, Program, installed, path_entries};
-use console_core_places::Base;
+use console_applications::service::{self, Availability, Launcher};
+use console_concurrency::{HostWorkers, Workers};
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+pub use console_core_external_programs::LocalPrograms;
+use console_core_external_programs::{
+  Effect, Installed, Program, Programs, installed, path_entries,
+};
+pub use console_core_places::LocalPlaces;
+use console_core_places::{Base, Locations};
+use console_operating_system_linux::gio::Gio;
+use console_operating_system_linux::program_runtime::commands::check_output;
+use console_package_manager::catalogue::{PackageServices, desktop_fields};
 use console_package_manager::user::{Activation, Profile, ProfileEntry};
 
 use crate::catalogue::{self, Package, Source};
 
 pub mod sources;
+
+pub trait ApplicationLauncher: Programs {
+  fn desktop_launcher(
+    &mut self,
+  ) -> impl Launcher<Application = Path, Options = OsStr, Error = io::Error>;
+
+  fn start_flatpak(&mut self, command: Command, title: String) -> io::Result<()>;
+}
+
+impl ApplicationLauncher for LocalPrograms {
+  fn desktop_launcher(
+    &mut self,
+  ) -> impl Launcher<Application = Path, Options = OsStr, Error = io::Error> {
+    Gio(LocalPrograms)
+  }
+
+  fn start_flatpak(&mut self, mut command: Command, title: String) -> io::Result<()> {
+    let worker = HostWorkers.start("open Flatpak from the store".to_owned(), move || {
+      let response = console_program_lifetime::Effect::run(
+        console_program_lifetime::capture_output(),
+        &mut command,
+      );
+
+      match response.and_then(check_output) {
+        Ok(()) => {}
+        Err(fault) => {
+          let summary = format!("{title} could not be opened.");
+          let Ok(()) =
+            console_notifications::LocalNotifications::run(console_notifications::notify(
+              console_notifications::Application("Console Store"),
+              &summary,
+              Some(&fault.to_string()),
+            ));
+        }
+      }
+    })?;
+    drop(worker);
+
+    Ok(())
+  }
+}
 
 #[derive(Clone, Debug)]
 pub struct Local {
@@ -60,14 +109,25 @@ impl Local {
     })
   }
 
-  pub fn remove(&self, profile: &Profile) -> io::Result<()> {
+  #[must_use]
+  pub fn remove<Dependency: PackageServices>(
+    &self,
+    profile: &Profile,
+  ) -> impl Effect<(), io::Error, Dependency> {
     self.package.source.remove(profile, self.entry.as_ref())
   }
 
   #[must_use]
-  pub fn launch_label(
+  pub fn launch_label<Dependency: ApplicationLauncher>(
     &self,
-  ) -> core::result::Result<Option<&'static str>, core::convert::Infallible> {
+  ) -> impl Effect<Option<&'static str>, Infallible, Dependency> {
+    move |programs: &mut Dependency| self.launch_label_with(programs)
+  }
+
+  fn launch_label_with(
+    &self,
+    programs: &mut impl ApplicationLauncher,
+  ) -> Result<Option<&'static str>, Infallible> {
     match matches!(&self.package.source, Source::Flatpak(_)).then_some(()) {
       Some(()) => return Ok(Some("Open")),
       None => {}
@@ -75,12 +135,15 @@ impl Local {
 
     Ok(
       match bool::then_some(
-        self.launcher.is_some() && console_gio::availability() == Ok(Installed::Yes),
+        self.launcher.is_some()
+          && service::available().run(&mut programs.desktop_launcher())
+            == Ok(Availability::Available),
         (),
       ) {
         Some(()) => Some("Open"),
         None => match bool::then_some(
-          self.executable.is_some() && has(Program::Alacritty) == Ok(Installed::Yes),
+          self.executable.is_some()
+            && has(Program::Alacritty).run(programs) == Ok(Installed::Yes),
           (),
         ) {
           Some(()) => Some("Run in terminal"),
@@ -90,36 +153,31 @@ impl Local {
     )
   }
 
-  pub fn launch(&self) -> io::Result<()> {
+  #[must_use]
+  pub fn launch<Dependency: ApplicationLauncher>(
+    &self,
+  ) -> impl Effect<(), io::Error, Dependency> {
+    move |programs: &mut Dependency| self.launch_with(programs)
+  }
+
+  fn launch_with(&self, programs: &mut impl ApplicationLauncher) -> io::Result<()> {
     match &self.package.source {
       Source::Flatpak(reference) => {
-        let mut command = reference.launch()?;
-        let title = self.package.title.clone();
-        let worker = std::thread::Builder::new()
-          .name("store-open-flatpak".to_owned())
-          .spawn(move || match command.output().and_then(checked) {
-            Ok(()) => {}
-            Err(fault) => {
-              let summary = format!("{title} could not be opened.");
-              let Ok(()) = console_notifications::notify(
-                console_notifications::Application("Console Store"),
-                &summary,
-                Some(&fault.to_string()),
-              );
-            }
-          })?;
-        let Ok(()) = console_program_lifetime::threads::let_go(worker);
-
-        return Ok(());
+        let command = reference.launch().run(programs)?;
+        return programs.start_flatpak(command, self.package.title.clone());
       }
       Source::Nix(_) | Source::Pacman(_) | Source::Aur(_) | Source::Mise { .. } => {}
     }
 
-    match self
-      .launcher
-      .as_ref()
-      .filter(|_| console_gio::availability() == Ok(Installed::Yes))
-    {
+    let desktop = match self.launcher.as_ref() {
+      Some(launcher) => {
+        let availability = service::available().run(&mut programs.desktop_launcher());
+        (availability == Ok(Availability::Available)).then_some(launcher)
+      }
+      None => None,
+    };
+
+    match desktop {
       Some(launcher) => {
         let mut bins: Vec<_> = self
           .entry
@@ -128,7 +186,7 @@ impl Local {
           .map(|path| path.join("bin"))
           .collect();
 
-        let Ok(configured) = path_entries();
+        let Ok(configured) = path_entries().run(programs);
 
         match configured {
           Some(directories) => bins.extend(directories),
@@ -136,24 +194,27 @@ impl Local {
         }
 
         let path = std::env::join_paths(bins).map_err(io::Error::other)?;
-        let Ok(mut command) = console_gio::launch(launcher);
-        let response = command.env("PATH", path).output()?;
-        checked(response)?;
+        service::launch(launcher.as_path(), Some(path.as_os_str()))
+          .run(&mut programs.desktop_launcher())?;
         return Ok(());
       }
       None => {}
     }
 
-    match self
-      .executable
-      .as_ref()
-      .filter(|_| has(Program::Alacritty) == Ok(Installed::Yes))
-    {
+    let terminal = match self.executable.as_ref() {
+      Some(executable) => {
+        let Ok(available) = has(Program::Alacritty).run(programs);
+        (available == Installed::Yes).then_some(executable)
+      }
+      None => None,
+    };
+
+    match terminal {
       Some(executable) => {
         let Ok(mut command) = Program::Alacritty.command();
         command.args(["--hold", "-e"]).arg(executable);
-        let response = command.output()?;
-        checked(response)?;
+        let response = programs.capture(&mut command)?;
+        check_output(response)?;
         return Ok(());
       }
       None => {}
@@ -165,79 +226,66 @@ impl Local {
   }
 }
 
-pub fn profile() -> io::Result<Profile> {
-  let Ok(state_home) = Base::ours(Base::State);
-  let state =
-    state_home.ok_or_else(|| io::Error::other("Your home folder could not be found."))?;
-  let Ok(profile) = Profile::at(state.join("software-store/profile"));
-  Ok(profile)
+#[must_use]
+pub fn profile<Dependency: Locations>() -> impl Effect<Profile, io::Error, Dependency> {
+  |places: &mut Dependency| {
+    let Ok(state_home) = Base::State.ours().run(places);
+    let state =
+      state_home.ok_or_else(|| io::Error::other("Your home folder could not be found."))?;
+    let Ok(profile) = Profile::at(state.join("software-store/profile"));
+    Ok(profile)
+  }
 }
 
-pub fn list(profile: &Profile) -> io::Result<Vec<Local>> {
-  let entries = profile.list()?;
-  let mut rows: Vec<_> = entries
-    .into_iter()
-    .map(|entry| {
-      let Ok(raw) = console_package_manager::catalogue::name_in_profile(&entry);
-      let Ok(package) = catalogue::present(raw);
-      let (launcher, executable) = match entry.activation {
-        Activation::Enabled => {
-          let Ok(launcher) = desktop(&entry.outputs, &entry.attribute);
-          let Ok(executable) = binary(&entry.outputs, &entry.attribute);
-          (launcher, executable)
-        }
-        Activation::Disabled => (None, None),
-      };
+#[must_use]
+pub fn list<Dependency: PackageServices>(
+  profile: &Profile,
+) -> impl Effect<Vec<Local>, io::Error, Dependency> {
+  move |services: &mut Dependency| {
+    let entries = profile.list().run(services.nix())?;
+    let Ok(rows) = list_entries(entries, services.files());
+    Ok(rows)
+  }
+}
 
-      Local {
-        entry: Some(entry),
-        package,
-        launcher,
-        executable,
+fn list_entries(
+  entries: Vec<ProfileEntry>,
+  files: &mut impl FileSystem,
+) -> Result<Vec<Local>, Infallible> {
+  let mut rows = Vec::with_capacity(entries.len());
+
+  for entry in entries {
+    let Ok(raw) = console_package_manager::catalogue::name_in_profile(&entry);
+    let Ok(package) = catalogue::present(raw);
+    let (launcher, executable) = match entry.activation {
+      Activation::Enabled => {
+        let Ok(launcher) = desktop(&entry.outputs, &entry.attribute, files);
+        let Ok(executable) = binary(&entry.outputs, &entry.attribute, files);
+        (launcher, executable)
       }
-    })
-    .collect();
+      Activation::Disabled => (None, None),
+    };
+
+    rows.push(Local {
+      entry: Some(entry),
+      package,
+      launcher,
+      executable,
+    });
+  }
 
   rows.sort_by_cached_key(|row| row.package.title.to_lowercase());
   Ok(rows)
 }
 
 #[must_use]
-pub fn has(program: Program) -> Result<Installed, core::convert::Infallible> {
-  let Ok(name) = program.name();
-  let Ok(found) = installed(name);
-
-  Ok(found)
-}
-
-fn checked(response: Output) -> io::Result<()> {
-  match bool::then_some(response.status.success(), ()) {
-    Some(()) => {
-      return Ok(());
-    }
-    None => {}
-  }
-
-  let stderr = std::str::from_utf8(&response.stderr).map_err(|fault| {
-    io::Error::new(
-      io::ErrorKind::InvalidData,
-      format!(
-        "The command exited with {} and printed unreadable diagnostics: {fault}",
-        response.status
-      ),
-    )
-  })?;
-  let mut lines: Vec<_> = stderr.trim().lines().rev().take(10).collect();
-
-  match lines.as_slice() {
-    [] => Err(io::Error::other(format!(
-      "The command exited with {}.",
-      response.status
-    ))),
-    _diagnostic => {
-      lines.reverse();
-      Err(io::Error::other(lines.join("\n")))
-    }
+pub fn has<Dependency: Programs>(
+  program: Program,
+) -> impl Effect<Installed, Infallible, Dependency> {
+  move |programs: &mut Dependency| {
+    let Ok(name) = program.name();
+    let Ok(available) = installed(name).run(programs);
+    Ok(available)
   }
 }
 
@@ -245,52 +293,65 @@ fn checked(response: Output) -> io::Result<()> {
 fn desktop(
   outputs: &[PathBuf],
   attribute: &str,
+  files: &mut impl FileSystem,
 ) -> core::result::Result<Option<PathBuf>, core::convert::Infallible> {
-  let Ok(mut entries) = files_in(outputs, OutputDirectory::DesktopEntries);
-  entries.retain(|path| {
-    path.extension() == Some(OsStr::new("desktop"))
-      && fs::read_to_string(path).is_ok_and(|entry| {
-        let Ok(values) = desktop_fields(&entry);
-        values.get("Type") == Some(&"Application")
-          && !["Hidden", "NoDisplay", "Terminal"]
-            .iter()
-            .any(|key| values.get(key) == Some(&"true"))
-      })
-  });
-  entries.sort_by_key(|path| {
+  let Ok(candidates) = files_in(outputs, OutputDirectory::DesktopEntries, files);
+  let desktop_entries = candidates
+    .into_iter()
+    .filter(|path| path.extension() == Some(OsStr::new("desktop")));
+  let mut launchers = Vec::new();
+
+  for path in desktop_entries {
+    let entry = match filesystem::read_text(&path).run(files) {
+      Ok(entry) => entry,
+      Err(_entry_unreadable) => continue,
+    };
+    let Ok(values) = desktop_fields(&entry);
+    let visible = values.get("Type") == Some(&"Application")
+      && !["Hidden", "NoDisplay", "Terminal"]
+        .iter()
+        .any(|key| values.get(key) == Some(&"true"));
+
+    match visible.then_some(()) {
+      Some(()) => launchers.push(path),
+      None => {}
+    }
+  }
+
+  launchers.sort_by_key(|path| {
     let name = match path.file_stem().and_then(OsStr::to_str) {
       Some(present) => present,
       None => "",
     };
     name != attribute && name != "libreoffice-startcenter" && name != "com.obsproject.Studio"
   });
-  Ok(entries.into_iter().next())
-}
-
-fn desktop_fields(entry: &str) -> Result<BTreeMap<&str, &str>, Infallible> {
-  Ok(
-    entry
-      .lines()
-      .skip_while(|line| line.trim() != "[Desktop Entry]")
-      .skip(1)
-      .take_while(|line| !line.trim_start().starts_with('['))
-      .filter_map(|line| line.trim().split_once('='))
-      .collect(),
-  )
+  Ok(launchers.into_iter().next())
 }
 
 #[must_use]
 fn binary(
   outputs: &[PathBuf],
   attribute: &str,
+  filesystem: &mut impl FileSystem,
 ) -> core::result::Result<Option<PathBuf>, core::convert::Infallible> {
-  let Ok(mut files) = files_in(outputs, OutputDirectory::Executables);
-  files.retain(|path| {
-    fs::metadata(path)
-      .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-  });
-  files.sort_by_key(|path| path.file_name() != Some(OsStr::new(attribute)));
-  Ok(files.into_iter().next())
+  let Ok(candidates) = files_in(outputs, OutputDirectory::Executables, filesystem);
+  let mut executables = Vec::new();
+
+  for path in candidates {
+    let metadata = match filesystem::metadata(&path).run(filesystem) {
+      Ok(metadata) => metadata,
+      Err(_file_unavailable) => continue,
+    };
+
+    match (metadata.is_file() && metadata.permissions().mode() & 0o111 != 0).then_some(()) {
+      Some(()) => executables.push(path),
+      None => {}
+    }
+  }
+
+  executables.sort_by_key(|path| path.file_name() != Some(OsStr::new(attribute)));
+
+  Ok(executables.into_iter().next())
 }
 
 enum OutputDirectory {
@@ -302,6 +363,7 @@ enum OutputDirectory {
 fn files_in(
   outputs: &[PathBuf],
   subdirectory: OutputDirectory,
+  filesystem: &mut impl FileSystem,
 ) -> core::result::Result<Vec<PathBuf>, core::convert::Infallible> {
   let mut files = Vec::new();
 
@@ -310,7 +372,7 @@ fn files_in(
       OutputDirectory::DesktopEntries => output.join("share/applications"),
       OutputDirectory::Executables => output.join("bin"),
     };
-    let entries = match fs::read_dir(&directory) {
+    let entries = match filesystem::read_directory(&directory).run(filesystem) {
       Ok(entries) => entries,
       Err(fault) => {
         let absent = (fault.kind() == io::ErrorKind::NotFound).then_some(());

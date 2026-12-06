@@ -449,6 +449,13 @@ struct WedgeMasks<const LEN_444: usize, const LEN_422: usize, const LEN_420: usi
 impl<const LEN_444: usize, const LEN_422: usize, const LEN_420: usize>
   WedgeMasks<LEN_444, LEN_422, LEN_420>
 {
+  #[cfg_attr(
+    dylint_lib = "explicit004_no_panic",
+    expect(
+      explicit004_no_panic,
+      reason = "only static wedge mask initializers generate these tables, so incompatible mask dimensions fail compilation"
+    )
+  )]
   const fn fill2d_16x2(
     size: Size<u32>,
     master: &WedgeMaster,

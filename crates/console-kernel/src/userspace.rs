@@ -1,27 +1,36 @@
-//! The first isolated renderer and browser tasks. Both execute instructions
-//! from a user code page and exit through a software interrupt. The trap
-//! entry runs on the stack from TSS.RSP0 and restores the kernel continuation
-//! from the two words reserved above that stack. Only the boot CPU runs these
-//! fixed, non-preemptible programs.
+//! Isolated ring-3 programs on the boot processor. The renderer and browser
+//! enter for one invocation. The native scheduling experiment also saves and
+//! resumes user contexts across timer interrupts and system calls. Both
+//! paths use the kernel trap stack and restore the kernel continuation.
 
 pub(super) mod document;
 mod paging;
+#[cfg(feature = "native-task-scheduling")]
+pub(super) mod scheduled;
 
 use core::arch::global_asm;
 use core::fmt;
 
+use console_core_never::Never;
+use console_core_state_machine::portable::Effect;
 use console_kernel::interrupts::{Address, KERNEL_DATA, USER_CODE, USER_DATA, USER_SYSCALL};
 use console_kernel_handles::{
   Boot, ByteCount, CreatedProcess, HandleError, HandleValue, Kernel, MappingAccess, ProcessId,
-  Right, Rights,
+  Right, Rights, Share,
 };
 
+pub(super) use paging::IdentityMappedFrames;
 pub use paging::Reserved;
-use paging::{CODE_ADDRESS, FRAME_ADDRESS, FRAME_ALIAS, PagingError, STACK_TOP, Task, UserCall};
+use paging::{
+  CODE_ADDRESS, FRAME_ADDRESS, FRAME_ALIAS, PagingError, PreparedEntry, STACK_TOP, Task, UserCall,
+};
 
-pub const RETURN_CONTEXT_BYTES: u64 = 16;
+pub use console_kernel::interrupts::scheduled::RETURN_CONTEXT_BYTES;
+use console_kernel::interrupts::scheduled::{
+  KERNEL_PAGE_TABLE_OFFSET, KERNEL_STACK_OFFSET, SCHEDULED_KERNEL_SAVE_BYTES,
+  USER_EXECUTION_CONTROL_MASK,
+};
 
-const USER_CR4_MASK: i32 = !((1 << 7) | (1 << 18));
 const RENDERED: u64 = 42;
 const READ: u64 = 43;
 #[cfg_attr(
@@ -38,31 +47,54 @@ const USER_READ_PROTECTION: u64 = 0b101;
 const USER_WRITE_PROTECTION: u64 = 0b111;
 const USER_PAGE_ABSENT: u64 = 0b100;
 const USER_EXECUTE_PROTECTION: u64 = 0b1_0101;
+const REGISTER_SENTINEL: u64 = 0x1357_9bdf_2468_ace0;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Trap {
+pub(super) struct Trap {
   reason: u64,
   value: u64,
 }
 
-pub(super) fn calculate(
+pub(super) trait UserExecution {
+  fn prepare(&mut self, memory: &mut Reserved) -> Result<(), PagingError>;
+
+  fn enter(
+    &mut self,
+    entry: PreparedEntry,
+    observed: Option<&mut [u64; 3]>,
+  ) -> Result<Trap, Never>;
+}
+
+pub(super) struct BootstrapProcessor;
+
+impl BootstrapProcessor {
+  pub(super) fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+pub(super) fn calculate<Processor: UserExecution>(
   memory: &mut Reserved,
   stack: Address,
   program: &[u8],
   request: [u8; 8],
-) -> Result<Option<f64>, PagingError> {
-  let call = UserCall {
-    stack: stack.0,
-    argument: u64::from_le_bytes(request),
-  };
-  let trap = memory.browser.run(program, call)?;
-  let answer = f64::from_bits(trap.value);
+) -> impl Effect<Option<f64>, PagingError, Processor> {
+  move |processor: &mut Processor| {
+    let call = UserCall {
+      stack: stack.0,
+      argument: u64::from_le_bytes(request),
+    };
+    let trap = memory.browser.enter(program, call).run(processor)?;
+    let answer = f64::from_bits(trap.value);
 
-  Ok(match (trap.reason, answer.is_finite()) {
-    (0, true) => Some(answer),
-    _ => None,
-  })
+    Ok(match (trap.reason, answer.is_finite()) {
+      (0, true) => Some(answer),
+      _ => None,
+    })
+  }
 }
 
 const _: () = {
@@ -73,6 +105,7 @@ const _: () = {
 };
 
 enum Program {
+  RegisterProbe,
   Renderer,
   Browser,
   ReadSupervisor,
@@ -87,6 +120,7 @@ pub enum Error {
   Handle(HandleError),
   UnexpectedMapping,
   InvalidProgram,
+  RegisterProbe(TrapKind),
   Renderer(u64, u64),
   Browser(u64, u64),
   SupervisorAccess(u64, u64),
@@ -103,6 +137,12 @@ pub enum Error {
   FrameReuse(u64, u64),
 }
 
+#[derive(Debug)]
+pub enum TrapKind {
+  Syscall,
+  PageFault,
+}
+
 impl fmt::Display for Error {
   fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
@@ -112,6 +152,7 @@ impl fmt::Display for Error {
         to.write_str("the frame mapping authorization returned an unexpected result")
       }
       Self::InvalidProgram => to.write_str("the user program has invalid code boundaries"),
+      Self::RegisterProbe(kind) => write!(to, "{kind:?} register round trip failed"),
       Self::Renderer(reason, value) => write!(to, "renderer exit: {reason:#x}, {value:#x}"),
       Self::Browser(reason, value) => write!(to, "browser exit: {reason:#x}, {value:#x}"),
       Self::SupervisorAccess(reason, value) => {
@@ -166,6 +207,17 @@ unsafe extern "sysv64" {
     argument: u64,
   ) -> Trap;
 
+  fn console_probe_user(
+    root: u64,
+    program: u64,
+    stack: u64,
+    trap_stack: u64,
+    argument: u64,
+    observed: &mut [u64; 3],
+  ) -> Trap;
+
+  static register_probe_start: u8;
+  static register_probe_end: u8;
   static renderer_start: u8;
   static renderer_end: u8;
   static browser_start: u8;
@@ -181,6 +233,20 @@ unsafe extern "sysv64" {
 }
 
 global_asm!(
+  ".global console_probe_user",
+  "console_probe_user:",
+  "push r12",
+  "sub rsp, 16",
+  "mov [rsp], r9",
+  "movabs r12, {register_sentinel}",
+  "pcmpeqb xmm15, xmm15",
+  "call console_enter_user",
+  "mov rcx, [rsp]",
+  "mov [rcx], r12",
+  "movdqu [rcx + 8], xmm15",
+  "add rsp, 16",
+  "pop r12",
+  "ret",
   ".global console_enter_user",
   "console_enter_user:",
   "push rbp",
@@ -201,6 +267,7 @@ global_asm!(
   "mov [rcx], rsp",
   "mov rax, cr3",
   "mov [rcx + 8], rax",
+  "mov qword ptr [rcx + 16], 0",
   "mov cr3, rdi",
   "push {user_data}",
   "push rdx",
@@ -227,23 +294,34 @@ global_asm!(
   "CONSOLE_USER_SYSCALL:",
   "mov rdx, rdi",
   "test rax, rax",
-  "jz restore_kernel",
+  "jz CONSOLE_RESTORE_KERNEL",
   "mov rdx, rax",
   "mov rax, -1",
-  "jmp restore_kernel",
+  "jmp CONSOLE_RESTORE_KERNEL",
+  ".global CONSOLE_RESTORE_SCHEDULED_KERNEL",
+  "CONSOLE_RESTORE_SCHEDULED_KERNEL:",
+  "cld",
+  "mov rcx, [rsp + {kernel_page_table_offset}]",
+  "mov cr3, rcx",
+  "mov rsp, [rsp + {kernel_stack_offset}]",
+  "fxrstor64 [rsp]",
+  "add rsp, {scheduled_kernel_save_bytes}",
+  "jmp restore_kernel_segments",
   ".global CONSOLE_USER_PAGE_FAULT",
   "CONSOLE_USER_PAGE_FAULT:",
   "mov rax, [rsp + 8]",
   "mov rdx, cr2",
-  "restore_kernel:",
+  ".global CONSOLE_RESTORE_KERNEL",
+  "CONSOLE_RESTORE_KERNEL:",
   "cld",
-  "mov rcx, [rsp + 64]",
+  "mov rcx, [rsp + {kernel_page_table_offset}]",
   "mov cr3, rcx",
-  "mov rsp, [rsp + 56]",
+  "mov rsp, [rsp + {kernel_stack_offset}]",
   "fxrstor64 [rsp]",
   "add rsp, 520",
   "pop rcx",
   "mov cr4, rcx",
+  "restore_kernel_segments:",
   "mov cx, {kernel_data}",
   "mov ss, cx",
   "mov ds, cx",
@@ -262,6 +340,27 @@ global_asm!(
   ".zero 22",
   ".long 0x1f80",
   ".zero 484",
+  ".global register_probe_start, register_probe_end",
+  "register_probe_start:",
+  "test r12, r12",
+  "jnz 5f",
+  "pxor xmm14, xmm14",
+  "pcmpeqb xmm14, xmm15",
+  "pmovmskb eax, xmm14",
+  "cmp eax, 0xffff",
+  "jne 5f",
+  "xor r12d, r12d",
+  "pxor xmm15, xmm15",
+  "test rdi, rdi",
+  "jz 4f",
+  "mov edi, [rdi]",
+  "4:",
+  "xor eax, eax",
+  "int {syscall}",
+  "5:",
+  "mov eax, 1",
+  "int {syscall}",
+  "register_probe_end:",
   ".global renderer_start, renderer_end",
   "renderer_start:",
   "push {rendered}",
@@ -327,7 +426,11 @@ global_asm!(
   "xor edi, edi",
   "int {syscall}",
   "read_zero_end:",
-  user_cr4_mask = const USER_CR4_MASK,
+  kernel_page_table_offset = const KERNEL_PAGE_TABLE_OFFSET,
+  kernel_stack_offset = const KERNEL_STACK_OFFSET,
+  user_cr4_mask = const USER_EXECUTION_CONTROL_MASK,
+  scheduled_kernel_save_bytes = const SCHEDULED_KERNEL_SAVE_BYTES,
+  register_sentinel = const REGISTER_SENTINEL,
   kernel_data = const KERNEL_DATA.0,
   user_code = const USER_CODE.0,
   user_data = const USER_DATA.0,
@@ -366,6 +469,10 @@ impl Program {
   )]
   fn bytes(self) -> Result<&'static [u8], Error> {
     let (start, end) = match self {
+      Self::RegisterProbe => (
+        &raw const register_probe_start,
+        &raw const register_probe_end,
+      ),
       Self::Renderer => (&raw const renderer_start, &raw const renderer_end),
       Self::Browser => (&raw const browser_start, &raw const browser_end),
       Self::ReadSupervisor => (
@@ -399,29 +506,15 @@ fn lend_frame(
   source: HandleValue,
   receiver: &CreatedProcess,
 ) -> Result<HandleValue, HandleError> {
-  let Ok(readable) = Rights::from_rights(&[Right::Read, Right::Transfer]);
-  lend(kernel, owner, source, receiver, readable)
-}
-
-fn lend(
-  kernel: &mut Kernel,
-  owner: ProcessId,
-  source: HandleValue,
-  receiver: &CreatedProcess,
-  rights: Rights,
-) -> Result<HandleValue, HandleError> {
-  let outgoing = kernel.duplicate(owner, source, rights)?;
-  kernel.write(owner, receiver.channel, &[], &[outgoing])?;
-
-  let held = kernel.handles(receiver.id)?;
-  let bootstrap =
-    ::core::result::Result::<&_, _>::copied(held.first().ok_or(HandleError::BadState))?;
-  let received = kernel.read(receiver.id, bootstrap)?;
-
-  match received.handles.as_slice() {
-    [frame] => Ok(*frame),
-    _ => Err(HandleError::BadState),
-  }
+  let Ok(readable) = Rights::from_rights(&[Right::Read]);
+  kernel.share(
+    owner,
+    Share {
+      source,
+      target: receiver.process,
+      rights: readable,
+    },
+  )
 }
 
 fn expect_unmapped(
@@ -429,6 +522,7 @@ fn expect_unmapped(
   task: &mut Task<'_>,
   frame: HandleValue,
   reason: HandleError,
+  processor: &mut impl UserExecution,
 ) -> Result<(), Error> {
   match ::core::primitive::bool::then_some(
     !matches!(kernel.authorize_mapping(task.id, frame, MappingAccess::Read), Err(actual) if actual == reason),
@@ -443,13 +537,14 @@ fn expect_unmapped(
   let read = Program::Browser.bytes()?;
 
   for address in [FRAME_ADDRESS, FRAME_ALIAS] {
-    let trap = task.space.run(
+    let entry = task.space.enter(
       read,
       UserCall {
         stack: task.stack,
         argument: address,
       },
-    )?;
+    );
+    let trap = entry.run(processor)?;
 
     match ::core::primitive::bool::then_some(
       trap
@@ -479,8 +574,10 @@ fn expect_frame_read(
   frame: HandleValue,
   program: &[u8],
   address: u64,
+  processor: &mut impl UserExecution,
 ) -> Result<(), Error> {
-  let trap = task.run_mapped(kernel, frame, MappingAccess::Read, program, address)?;
+  let entry = task.enter_mapped(kernel, frame, MappingAccess::Read, program, address);
+  let trap = entry.run(processor)?;
 
   match trap {
     Trap {
@@ -491,16 +588,21 @@ fn expect_frame_read(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit058_contain_unsafe",
-  expect(
-    explicit058_contain_unsafe,
-    reason = "the check registers its boot-reserved, exclusively owned frame, and re-registers only after revoking and scrubbing it"
-  )
-)]
-pub fn check(memory: &mut Reserved, stack: Address) -> Result<(), Error> {
-  memory.prepare()?;
+pub(super) fn check<Processor: UserExecution>(
+  memory: &mut Reserved,
+  stack: Address,
+) -> impl Effect<(), Error, Processor> {
+  move |processor: &mut Processor| check_on_processor(memory, stack, processor)
+}
+
+fn check_on_processor(
+  memory: &mut Reserved,
+  stack: Address,
+  processor: &mut impl UserExecution,
+) -> Result<(), Error> {
+  memory.prepare().run(processor)?;
   let Ok(physical) = memory.frame.identity_address();
+  check_registers(&mut memory.renderer, stack, physical, processor)?;
   let Boot {
     mut kernel,
     root,
@@ -508,28 +610,25 @@ pub fn check(memory: &mut Reserved, stack: Address) -> Result<(), Error> {
     executable_resource: _,
   } = Kernel::boot_with_memory_backing(ByteCount(262_144), ByteCount(0), 0)?;
   let browser_process = kernel.create_process(root, root_job)?;
-  let mut renderer = Task {
-    id: root,
-    space: &mut memory.renderer,
-    stack: stack.0,
-  };
-  let mut browser = Task {
-    id: browser_process.id,
-    space: &mut memory.browser,
-    stack: stack.0,
-  };
+  let Ok(mut renderer) = Task::new(root, &mut memory.renderer, stack, &memory.frame);
+  let Ok(mut browser) = Task::new(
+    browser_process.id,
+    &mut memory.browser,
+    stack,
+    &memory.frame,
+  );
   let Ok(()) = memory.frame.scrub();
 
-  // SAFETY: Reserved holds this initialized page for the entire check, and no other registration or user mapping exists yet.
-  let source = unsafe { kernel.register_frame(root, physical) }?;
+  let source = memory.frame.register(&mut kernel, root)?;
   let borrowed = lend_frame(&mut kernel, root, source, &browser_process)?;
-  render_frame(&mut kernel, &mut renderer, source)?;
+  render_frame(&mut kernel, &mut renderer, source, processor)?;
   check_permissions(
     &mut kernel,
     &mut renderer,
     &mut browser,
     borrowed,
     Address(physical),
+    processor,
   )?;
   check_revocation(
     &mut kernel,
@@ -537,22 +636,23 @@ pub fn check(memory: &mut Reserved, stack: Address) -> Result<(), Error> {
     &mut browser,
     &browser_process,
     FrameHandles { source, borrowed },
+    processor,
   )?;
 
   let next = kernel.create_process(root, root_job)?;
   renderer.id = next.id;
   let Ok(()) = memory.frame.scrub();
 
-  // SAFETY: the prior registration has no remaining handles or mappings, each loan was removed after switching away, and the frame is scrubbed.
-  let reused = unsafe { kernel.register_frame(next.id, physical) }?;
+  let reused = memory.frame.register(&mut kernel, next.id)?;
   let zero = Program::ReadZero.bytes()?;
-  let trap = renderer.run_mapped(
+  let entry = renderer.enter_mapped(
     &mut kernel,
     reused,
     MappingAccess::Read,
     zero,
     FRAME_ADDRESS,
-  )?;
+  );
+  let trap = entry.run(processor)?;
 
   match trap {
     Trap {
@@ -562,7 +662,7 @@ pub fn check(memory: &mut Reserved, stack: Address) -> Result<(), Error> {
     Trap { reason, value } => return Err(Error::FrameReuse(reason, value)),
   }
 
-  render_frame(&mut kernel, &mut renderer, reused)?;
+  render_frame(&mut kernel, &mut renderer, reused, processor)?;
   kernel.close(next.id, reused)?;
   kernel.exit(next.id)?;
 
@@ -582,13 +682,61 @@ pub fn check(memory: &mut Reserved, stack: Address) -> Result<(), Error> {
   }
 }
 
+fn check_registers(
+  space: &mut paging::AddressSpace,
+  stack: Address,
+  physical: u64,
+  processor: &mut impl UserExecution,
+) -> Result<(), Error> {
+  let probe = Program::RegisterProbe.bytes()?;
+
+  for (kind, expected) in [
+    (
+      TrapKind::Syscall,
+      Trap {
+        reason: 0,
+        value: 0,
+      },
+    ),
+    (
+      TrapKind::PageFault,
+      Trap {
+        reason: USER_READ_PROTECTION,
+        value: physical,
+      },
+    ),
+  ] {
+    let mut observed = [0; 3];
+    let entry = space.probe(
+      probe,
+      UserCall {
+        stack: stack.0,
+        argument: expected.value,
+      },
+      &mut observed,
+    );
+    let actual = entry.run(processor)?;
+
+    match (actual == expected && observed == [REGISTER_SENTINEL, u64::MAX, u64::MAX])
+      .then_some(())
+    {
+      Some(()) => {}
+      None => return Err(Error::RegisterProbe(kind)),
+    }
+  }
+
+  Ok(())
+}
+
 fn render_frame(
   kernel: &mut Kernel,
   renderer: &mut Task<'_>,
   frame: HandleValue,
+  processor: &mut impl UserExecution,
 ) -> Result<(), Error> {
   let program = Program::Renderer.bytes()?;
-  let trap = renderer.run_mapped(kernel, frame, MappingAccess::Write, program, FRAME_ADDRESS)?;
+  let entry = renderer.enter_mapped(kernel, frame, MappingAccess::Write, program, FRAME_ADDRESS);
+  let trap = entry.run(processor)?;
 
   match trap {
     Trap {
@@ -605,11 +753,12 @@ fn check_permissions(
   browser: &mut Task<'_>,
   borrowed: HandleValue,
   physical: Address,
+  processor: &mut impl UserExecution,
 ) -> Result<(), Error> {
   let read = Program::Browser.bytes()?;
 
   for address in [FRAME_ADDRESS, FRAME_ALIAS] {
-    expect_frame_read(kernel, browser, borrowed, read, address)?;
+    expect_frame_read(kernel, browser, borrowed, read, address, processor)?;
   }
 
   let write_denied = matches!(
@@ -623,13 +772,14 @@ fn check_permissions(
   }
 
   let read_supervisor = Program::ReadSupervisor.bytes()?;
-  let supervisor = renderer.space.run(
+  let supervisor_read = renderer.space.enter(
     read_supervisor,
     UserCall {
       stack: renderer.stack,
       argument: physical.0,
     },
-  )?;
+  );
+  let supervisor = supervisor_read.run(processor)?;
 
   match ::core::primitive::bool::then_some(
     supervisor
@@ -646,13 +796,14 @@ fn check_permissions(
   }
 
   let write_byte = Program::WriteByte.bytes()?;
-  let frame_write = browser.run_mapped(
+  let frame_write_entry = browser.enter_mapped(
     kernel,
     borrowed,
     MappingAccess::Read,
     write_byte,
     FRAME_ADDRESS,
-  )?;
+  );
+  let frame_write = frame_write_entry.run(processor)?;
 
   match frame_write {
     Trap {
@@ -662,13 +813,14 @@ fn check_permissions(
     Trap { reason, value } => return Err(Error::FrameWrite(reason, value)),
   }
 
-  let code_write = browser.space.run(
+  let code_write_entry = browser.space.enter(
     write_byte,
     UserCall {
       stack: browser.stack,
       argument: CODE_ADDRESS,
     },
-  )?;
+  );
+  let code_write = code_write_entry.run(processor)?;
 
   match code_write {
     Trap {
@@ -679,13 +831,14 @@ fn check_permissions(
   }
 
   let execute = Program::ExecuteStack.bytes()?;
-  let stack = browser.space.run(
+  let stack_execution = browser.space.enter(
     execute,
     UserCall {
       stack: browser.stack,
       argument: 0,
     },
-  )?;
+  );
+  let stack = stack_execution.run(processor)?;
   let denied = Trap {
     reason: USER_EXECUTE_PROTECTION,
     value: STACK_TOP.saturating_sub(8),
@@ -708,13 +861,15 @@ fn check_revocation(
   browser: &mut Task<'_>,
   browser_process: &CreatedProcess,
   handles: FrameHandles,
+  processor: &mut impl UserExecution,
 ) -> Result<(), Error> {
   let FrameHandles { source, borrowed } = handles;
   kernel.revoke(renderer.id, source)?;
-  expect_unmapped(kernel, browser, borrowed, HandleError::BadHandle)?;
+  expect_unmapped(kernel, browser, borrowed, HandleError::BadHandle, processor)?;
 
   let read = Program::Browser.bytes()?;
-  let owner = renderer.run_mapped(kernel, source, MappingAccess::Read, read, FRAME_ADDRESS)?;
+  let entry = renderer.enter_mapped(kernel, source, MappingAccess::Read, read, FRAME_ADDRESS);
+  let owner = entry.run(processor)?;
 
   match owner {
     Trap {
@@ -725,14 +880,20 @@ fn check_revocation(
   }
 
   let closed = lend_frame(kernel, renderer.id, source, browser_process)?;
-  expect_frame_read(kernel, browser, closed, read, FRAME_ADDRESS)?;
+  expect_frame_read(kernel, browser, closed, read, FRAME_ADDRESS, processor)?;
   kernel.close(browser.id, closed)?;
-  expect_unmapped(kernel, browser, closed, HandleError::BadHandle)?;
+  expect_unmapped(kernel, browser, closed, HandleError::BadHandle, processor)?;
 
   let exited = lend_frame(kernel, renderer.id, source, browser_process)?;
-  expect_frame_read(kernel, browser, exited, read, FRAME_ALIAS)?;
+  expect_frame_read(kernel, browser, exited, read, FRAME_ALIAS, processor)?;
   kernel.exit(browser.id)?;
-  expect_unmapped(kernel, browser, exited, HandleError::ProcessNotFound)?;
+  expect_unmapped(
+    kernel,
+    browser,
+    exited,
+    HandleError::ProcessNotFound,
+    processor,
+  )?;
   kernel.close(renderer.id, source)?;
 
   Ok(())

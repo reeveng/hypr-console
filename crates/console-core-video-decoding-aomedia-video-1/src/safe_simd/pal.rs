@@ -97,9 +97,9 @@ fn pack_visible_row(
 
   pack_row(token, PaletteRow { packed, indices })?;
 
-  match padding.is_empty().then_some(()) {
-    Some(()) => {}
-    None => {
+  match padding {
+    [] => {}
+    [_, ..] => {
       let edge = source_padding.first().ok_or(Rav1dError::EINVAL)?;
       padding.fill(edge.wrapping_mul(0x11));
     }

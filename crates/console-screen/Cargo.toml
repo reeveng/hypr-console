@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 console-compositor.workspace = true
+console-core-atomic-writes.workspace = true
 console-core-geometry.workspace = true
 console-core-never.workspace = true
 console-core-places.workspace = true
@@ -14,7 +15,6 @@ console-core-screen-orientation.workspace = true
 console-core-number-conversion.workspace = true
 
 [dev-dependencies]
-console-core-atomic-writes.workspace = true
 console-core-temporary-directories.workspace = true
 
 [lints]

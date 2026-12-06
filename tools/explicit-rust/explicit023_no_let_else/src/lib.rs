@@ -50,6 +50,8 @@ extern crate rustc_span;
 mod local_enums;
 #[path = "../../shared/local_type_path.rs"]
 mod local_type_path;
+#[path = "../../shared/option_presence.rs"]
+mod option_presence;
 
 use clippy_utils::{
     diagnostics::span_lint_and_then, is_lang_item_or_ctor,
@@ -462,7 +464,9 @@ impl<'tcx> LateLintPass<'tcx> for Explicit023NoLetElse {
             stmt.span,
             "`let … else` leaves an outcome without a name: the case that did not bind is spelled `else`",
             |diagnostic| {
-                if let Some(replacement) = named_match(cx, stmt, binding) {
+                if option_presence::is_presence_pattern(cx, binding.pat) {
+                    diagnostic.help("match on an enum that names what presence and absence mean here");
+                } else if let Some(replacement) = named_match(cx, stmt, binding) {
                     diagnostic.span_suggestion(
                         stmt.span,
                         "name the matching and failed cases",

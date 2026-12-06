@@ -167,6 +167,7 @@ pub enum AnnotationEvent {
 pub enum AnnotationEffect {
   Save(Vec<Note>),
   ShowKeyboard,
+  HideKeyboard,
   Back,
 }
 
@@ -174,7 +175,7 @@ impl EffectDependencies for AnnotationEffect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
       Self::Save(_) => &[Service::FileSystem],
-      Self::ShowKeyboard => &[Service::Input],
+      Self::ShowKeyboard | Self::HideKeyboard => &[Service::Input],
       Self::Back => &[],
     })
   }
@@ -230,6 +231,7 @@ impl Machine for Annotating {
     event: AnnotationEvent,
     effects: &mut Effects,
   ) -> Result<Annotations, Never> {
+    let was_writing = state.writing.is_some();
     let Ok(state_2) = match &event {
       AnnotationEvent::Typed(_)
       | AnnotationEvent::Tapped(_)
@@ -247,7 +249,7 @@ impl Machine for Annotating {
       | AnnotationEvent::Closed(_) => finished(state, effects),
     };
 
-    match event {
+    let Ok(updated) = match event {
       AnnotationEvent::Loaded(notes) => {
         let Ok(empty) = Annotations::empty();
 
@@ -278,7 +280,16 @@ impl Machine for Annotating {
       AnnotationEvent::Tapped(at) => tapped(state_2, at, effects),
       AnnotationEvent::Typed(typed) => typed_into(state_2, typed, effects),
       AnnotationEvent::Backed(page) => backed(state_2, &page, effects),
+    };
+
+    match (was_writing, &updated.writing) {
+      (true, None) => {
+        let Ok(()) = effects.offer(AnnotationEffect::HideKeyboard);
+      }
+      (false, _) | (true, Some(_)) => {}
     }
+
+    Ok(updated)
   }
 }
 
@@ -867,13 +878,13 @@ fn backed(
     }
   }
 
-  match ::core::primitive::bool::then_some(closed.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match closed.len() {
+    0 => {
       let Ok(()) = effects.offer(AnnotationEffect::Back);
 
       Ok(state)
     }
-    ::core::option::Option::None => saved(state, effects),
+    1.. => saved(state, effects),
   }
 }
 
@@ -1219,6 +1230,46 @@ mod tests {
       },
       "the last letter was saved as it was typed"
     );
+  }
+
+  #[test]
+  fn changing_notes_keeps_the_keyboard_open_and_leaving_writing_closes_it_once() {
+    let another = Spot {
+      block: 2,
+      ..ISHMAEL
+    };
+    let Ok(requests) = events(vec![
+      a_note_on(ISHMAEL),
+      Ok(AnnotationEvent::Typed(Typed::Letter('a'))),
+      a_note_on(another),
+      Ok(AnnotationEvent::Left),
+      Ok(AnnotationEvent::Left),
+    ]);
+    let Ok(trace) = run::<Annotating>(&(), &requests);
+
+    assert!(matches!(
+      trace.on(0),
+      Ok(Some([
+        AnnotationEffect::ShowKeyboard,
+        AnnotationEffect::Save(_)
+      ]))
+    ));
+    assert!(matches!(trace.on(1), Ok(Some([AnnotationEffect::Save(_)]))));
+    assert!(matches!(
+      trace.on(2),
+      Ok(Some([
+        AnnotationEffect::ShowKeyboard,
+        AnnotationEffect::Save(_)
+      ]))
+    ));
+    assert!(matches!(
+      trace.on(3),
+      Ok(Some([
+        AnnotationEffect::Save(_),
+        AnnotationEffect::HideKeyboard
+      ]))
+    ));
+    assert_eq!(trace.on(4), Ok(Some([].as_slice())));
   }
 
   #[test]

@@ -1,0 +1,27 @@
+error: an assertion in a fallible function panics on failure
+  --> $DIR/assertions.rs:5:5
+   |
+LL |     assert!(value < 10);
+   |     ^^^^^^^^^^^^^^^^^^^
+   |
+   = help: return a typed error when this check fails
+   = note: `#[deny(explicit004_no_panic)]` on by default
+
+error: an assertion in a fallible function panics on failure
+  --> $DIR/assertions.rs:7:5
+   |
+LL |     assert_eq!(value, 1);
+   |     ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: return a typed error when this check fails
+
+error: an assertion in a fallible function panics on failure
+  --> $DIR/assertions.rs:9:5
+   |
+LL |     assert_ne!(value, 2);
+   |     ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: return a typed error when this check fails
+
+error: aborting due to 3 previous errors
+

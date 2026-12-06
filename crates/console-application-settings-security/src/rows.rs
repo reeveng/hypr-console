@@ -1,5 +1,6 @@
 use console_application_settings_controls::rows::{OFF, ON, choices, turned};
 use console_core_controls::Switch;
+use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::Program;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
@@ -41,24 +42,38 @@ pub fn apply_lock_timing(
 ) -> core::result::Result<(), console_core_never::Never> {
   {
     let Ok(command) = Program::Systemctl.arguments(&["--user", "try-restart", idle::SERVICE]);
-    let Ok(()) = console_panel_user_interface::running::on_exit(command, |result| match result {
-      console_panel_user_interface::running::Exit::Success => {}
-      console_panel_user_interface::running::Exit::Failure { said } => {
-        console_core_logging::warn!("applying screen and lock preferences: {said}");
-        let Ok(()) = console_notifications::saying::report(
-          console_notifications::Application("Settings"),
-          "idle-settings",
-          console_notifications::saying::Content {
-            summary: "Could not apply inactivity settings",
-            body: &said,
-          },
-        );
+    let submitted = console_panel_user_interface::running::LocalThreads::run(
+      console_panel_user_interface::running::on_exit(command, |result| match result {
+        console_panel_user_interface::running::Exit::Success => {}
+        console_panel_user_interface::running::Exit::Failure { said } => {
+          let Ok(()) = report_lock_timing_failure(&said);
+        }
+      }),
+    );
+
+    match submitted {
+      Ok(()) => {}
+      Err(fault) => {
+        let Ok(()) = report_lock_timing_failure(&fault.to_string());
       }
-    });
+    }
+
     showing.refresh();
   };
 
   Ok(())
+}
+
+fn report_lock_timing_failure(said: &str) -> Result<(), console_core_never::Never> {
+  console_core_logging::warn!("applying screen and lock preferences: {said}");
+  console_notifications::LocalNotifications::run(console_notifications::saying::report(
+    console_notifications::Application("Settings"),
+    "idle-settings",
+    console_notifications::saying::Content {
+      summary: "Could not apply inactivity settings",
+      body: said,
+    },
+  ))
 }
 
 fn unlock_method(preferred: Option<Method>) -> Result<Row, Never> {
@@ -132,8 +147,8 @@ fn password_row() -> Result<Row, Never> {
   let Ok(terminal) = Program::Alacritty.name();
 
   match (
-    console_core_external_programs::installed(name),
-    console_core_external_programs::installed(terminal),
+    LocalPrograms::run(console_core_external_programs::installed(name)),
+    LocalPrograms::run(console_core_external_programs::installed(terminal)),
   ) {
     (
       Ok(console_core_external_programs::Installed::Yes),
@@ -160,7 +175,7 @@ pub fn measurements(measuring: Measuring) -> Result<Row, Never> {
   };
   let Ok(turning) = Handler::and_stay(move |showing| {
     let Ok(turned) = measuring.flipped();
-    let Ok(()) = measuring::choose(turned);
+    let Ok(()) = measuring::LocalDefaults::run(measuring::choose(turned));
 
     showing.refresh();
   });
@@ -177,7 +192,7 @@ pub(super) fn security_rows(enrollment: &Enrollment) -> Result<Vec<Row>, Never> 
   let Ok(pattern_rows) = login_rows(pattern);
   let Ok(fingerprint) = enrollment.row();
   let Ok(password) = password_row();
-  let Ok(measuring) = measuring::current();
+  let Ok(measuring) = measuring::LocalDefaults::run(measuring::current());
   let Ok(switch) = measurements(measuring);
 
   let mut rows = vec![lock, method];

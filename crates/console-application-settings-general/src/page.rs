@@ -4,7 +4,7 @@ use console_core_external_programs::Program;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_default_applications::editors::{self, Application};
-use console_panel_user_interface::before::{last, run_and_note};
+use console_panel_user_interface::before::{LocalObservations, last, run_and_note};
 use console_panel_user_interface::page::{Aside, Handler, Page};
 
 use console_application_settings_controls::rows::{computed, the_clock, where_you_are};
@@ -23,7 +23,7 @@ use crate::{defaults, hours, named};
 fn opening(kind: &defaults::Kind, applications: &[Application]) -> Result<String, Never> {
   match kind.editor {
     Some(editor) => {
-      let Ok(app) = editor.preferred(kind.mime, applications);
+      let Ok(app) = editors::LocalDefaults::run(editor.preferred(kind.mime, applications));
 
       Ok(match app.map(|app_2| app_2.id.clone()) {
         ::core::option::Option::Some(present) => present,
@@ -31,7 +31,9 @@ fn opening(kind: &defaults::Kind, applications: &[Application]) -> Result<String
       })
     }
     None => Ok(
-      match console_default_applications::opening::default_for(kind.mime) {
+      match console_default_applications::opening::LocalPrograms::run(
+        console_default_applications::opening::default_for(kind.mime),
+      ) {
         Ok(application) => application,
         Err(_default_unavailable) => String::new(),
       },
@@ -55,13 +57,13 @@ fn use_it(
   Handler::and_stay(move |showing| {
     match editor {
       Some(editor_2) => {
-        let Ok(()) = editor_2.choose(&id);
+        let Ok(()) = editors::LocalDefaults::run(editor_2.choose(&id));
       }
       None => {
         for mime in &every_2 {
-          use console_default_applications::opening::{Association, set_default};
+          use console_default_applications::opening::{Association, LocalPrograms, set_default};
 
-          match set_default(Association { mime, desktop: &id }) {
+          match LocalPrograms::run(set_default(Association { mime, desktop: &id })) {
             Ok(()) => {}
             Err(fault) => {
               console_core_logging::warn!("could not associate {mime} with {id}: {fault}")
@@ -71,7 +73,9 @@ fn use_it(
 
         match ::core::primitive::bool::then_some(scheme, ()) {
           ::core::option::Option::Some(()) => {
-            match console_default_applications::browsers::set_default(&id) {
+            match console_default_applications::browsers::LocalPrograms::run(
+              console_default_applications::browsers::set_default(&id),
+            ) {
               Ok(()) => {}
               Err(fault) => {
                 console_core_logging::warn!("could not select {id} as default browser: {fault}")
@@ -123,7 +127,9 @@ fn defaults_tab(
     Destination::Search => {
       let Ok(back) = back_up(looking);
 
-      let Ok(chosen) = console_default_applications::engines::current();
+      let Ok(chosen) = console_default_applications::engines::LocalDefaults::run(
+        console_default_applications::engines::current(),
+      );
 
       search_rows(&chosen, back)
     }
@@ -153,7 +159,9 @@ fn defaults_tab(
     }
     Destination::Clock => {
       let Ok(back) = back_up(looking);
-      let Ok(now) = console_default_applications::clock::clock();
+      let Ok(now) = console_default_applications::clock::LocalDefaults::run(
+        console_default_applications::clock::clock(),
+      );
 
       clock_rows(now, back)
     }
@@ -175,7 +183,8 @@ fn defaults_tab(
         None => return Ok(Vec::new()),
       };
 
-      let Ok(applications) = editors::installed();
+      let Ok(applications) =
+        console_default_applications::LocalDesktopPreferences::run(editors::installed());
 
       defaults::choice_rows(
         kind,
@@ -197,9 +206,9 @@ fn defaults_meanwhile(
 
   match onto {
     Destination::Settings | Destination::Wallpaper(_) => {
-      let Ok(zone) = last(TIMEZONE);
+      let Ok(zone) = LocalObservations::run(last(TIMEZONE));
       let Ok(here) = hours::parse_zone(&zone);
-      let Ok(name) = last(HOSTNAME);
+      let Ok(name) = LocalObservations::run(last(HOSTNAME));
       let Ok(called) = named::read(&name);
       let Ok(mut rows) = device_rows(looking, here.as_deref(), &called);
       let Ok(kinds) = defaults::meanwhile_rows(|at| open(looking, Destination::Kind(at)));
@@ -228,23 +237,28 @@ const TIMEZONE: &str = "timezone";
 const HOSTNAME: &str = "hostname";
 
 fn zones() -> Result<Vec<String>, Never> {
-  let Ok(said) = run_and_note(ZONES, Program::Timedatectl, &["list-timezones"]);
+  let Ok(said) = LocalObservations::run(run_and_note(
+    ZONES,
+    Program::Timedatectl,
+    &["list-timezones"],
+  ));
 
   hours::zones(&said)
 }
 
 fn here() -> Result<Option<String>, Never> {
-  let Ok(said) = run_and_note(
+  let Ok(said) = LocalObservations::run(run_and_note(
     TIMEZONE,
     Program::Timedatectl,
     &["show", "--property=Timezone", "--value"],
-  );
+  ));
 
   hours::parse_zone(&said)
 }
 
 fn called() -> Result<String, Never> {
-  let Ok(said) = run_and_note(HOSTNAME, Program::Hostnamectl, &["--static"]);
+  let Ok(said) =
+    LocalObservations::run(run_and_note(HOSTNAME, Program::Hostnamectl, &["--static"]));
 
   named::read(&said)
 }
@@ -267,7 +281,9 @@ fn where_row(
 }
 
 fn clock_row(looking: &Navigation) -> Result<console_panel_user_interface::page::Row, Never> {
-  let Ok(now) = console_default_applications::clock::clock();
+  let Ok(now) = console_default_applications::clock::LocalDefaults::run(
+    console_default_applications::clock::clock(),
+  );
   let Ok(reads) = now.says();
   let Ok(says) = the_clock();
   let Ok(opens) = open(looking, Destination::Clock);
@@ -277,7 +293,9 @@ fn clock_row(looking: &Navigation) -> Result<console_panel_user_interface::page:
 }
 
 fn search_row(looking: &Navigation) -> Result<console_panel_user_interface::page::Row, Never> {
-  let Ok(engine) = console_default_applications::engines::current();
+  let Ok(engine) = console_default_applications::engines::LocalDefaults::run(
+    console_default_applications::engines::current(),
+  );
   let Ok(says) = engine_says(&engine);
   let Ok(opens) = open(looking, Destination::Search);
   let Ok(row) =
@@ -336,7 +354,8 @@ fn setting_rows(
   let Ok(about) = crate::about::rows();
   rows.extend(about);
 
-  let Ok(applications) = editors::installed();
+  let Ok(applications) =
+    console_default_applications::LocalDesktopPreferences::run(editors::installed());
   let Ok(kinds) =
     defaults::defaults_rows(&applications, &|kind| opening(kind, &applications), |at| {
       open(looking, Destination::Kind(at))

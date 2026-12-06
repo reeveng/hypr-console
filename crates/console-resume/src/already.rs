@@ -20,6 +20,8 @@
 //! declines to put anything back, because the failure that matters here is not a
 //! desktop that did not come back -- it is one that was taken away.
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_places::LocalPlaces;
 use std::path::PathBuf;
 
 use console_core_never::Never;
@@ -34,14 +36,14 @@ pub enum Already {
 }
 
 pub(crate) fn mark() -> Result<Option<PathBuf>, Never> {
-  let Ok(said) = console_core_places::runtime();
+  let Ok(said) = LocalPlaces::run(console_core_places::runtime());
 
   let runtime = match said {
     Some(runtime) => runtime,
     None => return Ok(None),
   };
 
-  let Ok(named) = console_compositor::instance();
+  let Ok(named) = console_core_places::LocalPlaces::run(console_compositor::instance());
 
   let instance = match named {
     Some(instance) => instance,
@@ -64,15 +66,20 @@ pub fn check() -> Result<Already, Never> {
     None => return Ok(Already::CannotTell),
   };
 
-  Ok(match std::fs::metadata(&at) {
-    Ok(_mark) => Already::Restore,
-    Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => Already::NotYet,
-        ::core::option::Option::None => Already::CannotTell,
+  Ok(
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&at),
+    ) {
+      Ok(_mark) => Already::Restore,
+      Err(fault) => {
+        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
+        {
+          ::core::cmp::Ordering::Equal => Already::NotYet,
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Already::CannotTell,
+        }
       }
-    }
-  })
+    },
+  )
 }
 
 pub fn mark_resumed() -> Result<(), Unresumed> {
@@ -84,10 +91,12 @@ pub fn mark_resumed() -> Result<(), Unresumed> {
   };
 
   match at.parent() {
-    Some(above) => std::fs::create_dir_all(above)
-      .map_err(|fault| Unresumed::Making(above.to_path_buf(), fault))?,
+    Some(above) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      above,
+    ))
+    .map_err(|fault| Unresumed::Making(above.to_path_buf(), fault))?,
     None => {}
   }
 
-  console_core_atomic_writes::whole(&at, b"").map_err(Unresumed::Unwritten)
+  LocalFiles::run(console_core_atomic_writes::whole(&at, b"")).map_err(Unresumed::Unwritten)
 }

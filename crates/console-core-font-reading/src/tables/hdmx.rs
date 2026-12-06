@@ -1,6 +1,6 @@
 //! The [Horizontal Device Metrics](https://learn.microsoft.com/en-us/typography/opentype/spec/hdmx) table.
 
-include!("../../generated/generated_hdmx.rs");
+include!("../../../../generated/console-core-font-reading/generated_hdmx.rs");
 
 use std::cmp::Ordering;
 

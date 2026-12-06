@@ -3,7 +3,7 @@ use console_application_settings_controls::rows::{Chosen, leading, running, the_
 use console_application_settings_controls::words::Word;
 use console_application_settings_general::machine::MachineSetting;
 use console_core_external_programs::Program;
-use console_core_localization::text;
+use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
 use console_panel_user_interface::page::{Aside, Handler, NOW, Row};
 use console_program_contract::Command;
@@ -12,7 +12,7 @@ pub fn dictation_rows(language: &str, back: impl Chosen) -> Result<Vec<Row>, Nev
   let leaving = back.clone();
   let Ok(tab) = the_language();
   let Ok(way_back) = Row::back(&tab, move |showing| leaving(showing));
-  let Ok(listens) = text(&Word::DictationLanguage);
+  let Ok(listens) = LocalLocale::run(text(&Word::DictationLanguage));
   let Ok(naming) = Row::naming(&listens, Aside(""));
   let mut rows = vec![way_back, naming];
 
@@ -55,9 +55,9 @@ pub struct Languages<'a> {
 pub fn language_rows(languages: Languages<'_>, into: [Handler; 3]) -> Result<Vec<Row>, Never> {
   let [words, keyboard, dictation] = into;
 
-  let Ok(what_says) = text(&Word::PreferredLanguage);
-  let Ok(what_types) = text(&Word::Keyboards);
-  let Ok(what_listens) = text(&Word::DictationLanguage);
+  let Ok(what_says) = LocalLocale::run(text(&Word::PreferredLanguage));
+  let Ok(what_types) = LocalLocale::run(text(&Word::Keyboards));
+  let Ok(what_listens) = LocalLocale::run(text(&Word::DictationLanguage));
 
   let Ok(row) = Row::new(&what_says, Aside(languages.says), words);
   let Ok(said) = row.opening();
@@ -66,7 +66,7 @@ pub fn language_rows(languages: Languages<'_>, into: [Handler; 3]) -> Result<Vec
   let Ok(row_3) = Row::new(&what_listens, Aside(languages.listens), dictation);
   let Ok(heard) = row_3.opening();
 
-  let Ok(english) = text(&Word::EnglishOnly);
+  let Ok(english) = LocalLocale::run(text(&Word::EnglishOnly));
   let Ok(standing) = Row::placeholder(&english);
 
   Ok(vec![said, typed, heard, standing])
@@ -78,7 +78,7 @@ pub fn language_picker_rows(
   back: impl Chosen,
   opening: impl Fn(u32, &str) -> Result<Handler, Never>,
 ) -> Result<Vec<Row>, Never> {
-  let Ok(what_says) = text(&Word::PreferredLanguage);
+  let Ok(what_says) = LocalLocale::run(text(&Word::PreferredLanguage));
   let Ok(mut rows) = leading(&what_says, back);
 
   let Ok(first) = console_core_number_conversion::fitted::<_, u32>(rows.len());
@@ -111,7 +111,7 @@ pub fn place_rows(
   back: impl Chosen,
 ) -> Result<Vec<Row>, Never> {
   let leaving = back.clone();
-  let Ok(where_) = text(&Word::Region);
+  let Ok(where_) = LocalLocale::run(text(&Word::Region));
   let Ok(mut rows) = leading(&where_, leaving);
 
   let here = match standing.map(|locale| locale.name.clone()) {
@@ -135,7 +135,7 @@ pub fn place_rows(
     let note = match made {
       Made::Yes => None,
       Made::No => {
-        let Ok(making) = text(&Word::PreparingLanguage);
+        let Ok(making) = LocalLocale::run(text(&Word::PreparingLanguage));
 
         Some(making)
       }

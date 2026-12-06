@@ -1,6 +1,6 @@
 //! CFF version 2.
 
-include!("../../../generated/generated_cff2.rs");
+include!("../../../../../generated/console-core-font-reading/generated_cff2.rs");
 
 #[derive(Clone)]
 pub struct Cff2<'a> {

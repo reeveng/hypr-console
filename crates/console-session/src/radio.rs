@@ -30,13 +30,17 @@
 //! property was a fault that came back as a line of text; what comes back now
 //! is the bus that would not be reached or bluez's error by name.
 
+pub use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::filesystem::FileSystem;
+use console_core_atomic_writes::{Reader, Writer, filesystem};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 use console_bluetooth_client::adapter::{self, Power};
 use console_bluetooth_client::errors::Error;
 use console_bluetooth_client::objects::{self, Objects};
-use console_bus::connection::{Bus, ConnectionError};
+pub use console_bus::connection::LocalBus;
+use console_bus::connection::{Bus, ConnectionError, Connector, Effect};
 use console_bus::properties::ObjectPath;
 use console_core_never::Never;
 use console_core_words::Words;
@@ -113,8 +117,8 @@ pub fn beside(runtime: &Path) -> Result<PathBuf, Never> {
   Ok(runtime.join(NAMED))
 }
 
-fn reached() -> Result<Bus, Unkept> {
-  match Bus::system() {
+fn reached(connector: &mut impl Connector) -> Result<Bus, Unkept> {
+  match Bus::system().run(connector) {
     Ok(bus) => Ok(bus),
     Err(why) => Err(Unkept::Unreached(why)),
   }
@@ -123,7 +127,7 @@ fn reached() -> Result<Bus, Unkept> {
 fn asked(bus: &mut Bus) -> Result<Objects, Unkept> {
   let Ok(asking) = objects::managed();
 
-  let answer = match bus.call(&asking) {
+  let answer = match Bus::call(&asking).run(bus) {
     Ok(answer) => answer,
     Err(why) => return Err(Unkept::Unreached(why)),
   };
@@ -142,22 +146,30 @@ fn asked(bus: &mut Bus) -> Result<Objects, Unkept> {
   }
 }
 
-pub fn query_radio() -> Result<Radio, Unkept> {
-  let mut bus = reached()?;
-  let read = asked(&mut bus)?;
-  let Ok(radio) = shown(&read);
+#[must_use]
+pub fn query_radio<Dependency: Connector>() -> impl Effect<Radio, Unkept, Dependency> {
+  |connector: &mut Dependency| {
+    let mut bus = reached(connector)?;
+    let read = asked(&mut bus)?;
 
-  Ok(radio)
+    let Ok(radio) = shown(&read);
+    Ok(radio)
+  }
 }
 
-pub fn power_radio(power: Power) -> Result<(), Unkept> {
-  let mut bus = reached()?;
+#[must_use]
+pub fn power_radio<Dependency: Connector>(power: Power) -> impl Effect<(), Unkept, Dependency> {
+  move |connector: &mut Dependency| change_power(power, connector)
+}
+
+fn change_power(power: Power, connector: &mut impl Connector) -> Result<(), Unkept> {
+  let mut bus = reached(connector)?;
   let read = asked(&mut bus)?;
 
   for radio in &read.adapters {
     let Ok(powering) = adapter::power(ObjectPath(&radio.path), power);
 
-    let answer = match bus.call(&powering) {
+    let answer = match Bus::call(&powering).run(&mut bus) {
       Ok(answer) => answer,
       Err(why) => return Err(Unkept::Unreached(why)),
     };
@@ -175,24 +187,43 @@ pub fn power_radio(power: Power) -> Result<(), Unkept> {
   Ok(())
 }
 
-pub fn remember(runtime: &Path, radio: Radio) -> Result<(), Unkept> {
+#[must_use]
+pub fn remember<Dependency: FileSystem + Writer>(
+  runtime: &Path,
+  radio: Radio,
+) -> impl Effect<(), Unkept, Dependency> {
+  move |files: &mut Dependency| save(runtime, radio, files)
+}
+
+fn save(
+  runtime: &Path,
+  radio: Radio,
+  files: &mut (impl FileSystem + Writer),
+) -> Result<(), Unkept> {
   let Ok(at) = beside(runtime);
   let Ok(word) = radio.word();
 
-  match std::fs::create_dir_all(runtime) {
+  match filesystem::create_folders(runtime).run(files) {
     Ok(()) => {}
     Err(fault) => return Err(Unkept::Unwritten(fault.to_string())),
   }
 
-  match console_core_atomic_writes::whole(&at, word.as_bytes()) {
+  match console_core_atomic_writes::whole(&at, word.as_bytes()).run(files) {
     Ok(()) => Ok(()),
     Err(fault) => Err(Unkept::Unwritten(fault.to_string())),
   }
 }
 
-pub fn load_saved(runtime: &Path) -> Result<Option<Radio>, Unkept> {
+#[must_use]
+pub fn load_saved<Dependency: Reader>(
+  runtime: &Path,
+) -> impl Effect<Option<Radio>, Unkept, Dependency> {
+  move |files: &mut Dependency| read_saved(runtime, files)
+}
+
+fn read_saved(runtime: &Path, files: &mut impl Reader) -> Result<Option<Radio>, Unkept> {
   let Ok(at) = beside(runtime);
-  let Ok(held) = console_core_atomic_writes::read(&at);
+  let Ok(held) = console_core_atomic_writes::read(&at).run(files);
 
   match held {
     console_core_atomic_writes::Stored::Absent => Ok(None),
@@ -205,15 +236,20 @@ pub fn load_saved(runtime: &Path) -> Result<Option<Radio>, Unkept> {
   }
 }
 
-pub fn forget(runtime: &Path) -> Result<(), Unkept> {
+#[must_use]
+pub fn forget<Dependency: FileSystem>(runtime: &Path) -> impl Effect<(), Unkept, Dependency> {
+  move |files: &mut Dependency| remove_saved(runtime, files)
+}
+
+fn remove_saved(runtime: &Path, files: &mut impl FileSystem) -> Result<(), Unkept> {
   let Ok(at) = beside(runtime);
 
-  match std::fs::remove_file(&at) {
+  match filesystem::remove_file(&at).run(files) {
     Ok(()) => Ok(()),
     Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => Ok(()),
-        ::core::option::Option::None => Err(Unkept::Read(fault.to_string())),
+      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => Ok(()),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Unkept::Read(fault.to_string())),
       }
     }
   }
@@ -292,19 +328,27 @@ mod tests {
 
   #[test]
   fn what_was_written_down_is_what_comes_back() -> Result<(), Box<dyn std::error::Error>> {
-    let held = console_core_temporary_directories::fresh("radio")?;
+    let held = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("radio"),
+    )?;
 
-    assert_eq!(load_saved(&held), Ok(None), "nothing has been left here");
+    assert_eq!(
+      LocalFiles::run(load_saved(&held)),
+      Ok(None),
+      "nothing has been left here"
+    );
 
-    remember(&held, Radio::On)?;
+    LocalFiles::run(remember(&held, Radio::On))?;
 
-    assert_eq!(load_saved(&held), Ok(Some(Radio::On)));
+    assert_eq!(LocalFiles::run(load_saved(&held)), Ok(Some(Radio::On)));
 
-    forget(&held)?;
+    LocalFiles::run(forget(&held))?;
 
-    assert_eq!(load_saved(&held), Ok(None));
+    assert_eq!(LocalFiles::run(load_saved(&held)), Ok(None));
 
-    std::fs::remove_dir_all(&held)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &held,
+    ))?;
     Ok(())
   }
 }

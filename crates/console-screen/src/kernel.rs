@@ -24,6 +24,9 @@
 use std::path::{Path, PathBuf};
 
 use console_compositor::lua::MonitorRule;
+pub use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::filesystem::FileSystem;
+use console_core_atomic_writes::{Effect, filesystem};
 use console_core_geometry::Size;
 use console_core_never::Never;
 
@@ -144,8 +147,13 @@ pub fn connector_name(of: &Path) -> Result<Option<String>, Never> {
   )
 }
 
-pub fn plugged(at: &Path) -> Result<Plugged, Never> {
-  let said = match std::fs::read_to_string(at.join(STATUS)) {
+#[must_use]
+pub fn plugged<Dependency: FileSystem>(at: &Path) -> impl Effect<Plugged, Never, Dependency> {
+  move |files: &mut Dependency| read_status(at, files)
+}
+
+fn read_status(at: &Path, files: &mut impl FileSystem) -> Result<Plugged, Never> {
+  let said = match filesystem::read_text(at.join(STATUS)).run(files) {
     Ok(said) => said,
     Err(_nothing_says_so) => return Ok(Plugged::None),
   };
@@ -156,8 +164,15 @@ pub fn plugged(at: &Path) -> Result<Plugged, Never> {
   })
 }
 
-pub fn mode(at: &Path) -> Result<Option<Size<u32>>, Never> {
-  let said = match std::fs::read_to_string(at.join(MODES)) {
+#[must_use]
+pub fn mode<Dependency: FileSystem>(
+  at: &Path,
+) -> impl Effect<Option<Size<u32>>, Never, Dependency> {
+  move |files: &mut Dependency| read_mode(at, files)
+}
+
+fn read_mode(at: &Path, files: &mut impl FileSystem) -> Result<Option<Size<u32>>, Never> {
+  let said = match filesystem::read_text(at.join(MODES)).run(files) {
     Ok(said) => said,
     Err(_no_modes_to_read) => return Ok(None),
   };
@@ -181,8 +196,15 @@ pub fn mode(at: &Path) -> Result<Option<Size<u32>>, Never> {
   })
 }
 
-pub fn find_panels(under: &Path) -> Result<Vec<Panel>, Never> {
-  let entries = match std::fs::read_dir(under) {
+#[must_use]
+pub fn find_panels<Dependency: FileSystem>(
+  under: &Path,
+) -> impl Effect<Vec<Panel>, Never, Dependency> {
+  move |files: &mut Dependency| read_panels(under, files)
+}
+
+fn read_panels(under: &Path, files: &mut impl FileSystem) -> Result<Vec<Panel>, Never> {
+  let entries = match filesystem::read_directory(under).run(files) {
     Ok(entries) => entries,
     Err(_no_drm_here) => return Ok(Vec::new()),
   };
@@ -190,7 +212,7 @@ pub fn find_panels(under: &Path) -> Result<Vec<Panel>, Never> {
   let mut every: Vec<Panel> = Vec::new();
 
   for at in entries.flatten().map(|entry| entry.path()) {
-    let Ok(plugged) = plugged(&at);
+    let Ok(plugged) = plugged(&at).run(files);
 
     match plugged {
       Plugged::None => continue,
@@ -198,7 +220,7 @@ pub fn find_panels(under: &Path) -> Result<Vec<Panel>, Never> {
     }
 
     let Ok(named) = connector_name(&at);
-    let Ok(mode) = mode(&at);
+    let Ok(mode) = mode(&at).run(files);
 
     match (named, mode) {
       (Some(named_2), Some(mode_2)) => every.push(Panel {
@@ -214,15 +236,19 @@ pub fn find_panels(under: &Path) -> Result<Vec<Panel>, Never> {
   Ok(every)
 }
 
-pub fn panel(under: &Path) -> Result<Option<Panel>, Never> {
-  let Ok(every) = find_panels(under);
-
-  let built_in = every.iter().find(|panel| panel.named.starts_with(INTERNAL));
-
-  Ok(built_in.or_else(|| every.first()).cloned())
+#[must_use]
+pub fn panel<Dependency: FileSystem>(
+  under: &Path,
+) -> impl Effect<Option<Panel>, Never, Dependency> {
+  move |files: &mut Dependency| {
+    let Ok(every) = find_panels(under).run(files);
+    let built_in = every.iter().find(|panel| panel.named.starts_with(INTERNAL));
+    Ok(built_in.or_else(|| every.first()).cloned())
+  }
 }
 
-pub fn here() -> Result<Option<Panel>, Never> {
+#[must_use]
+pub fn here<Dependency: FileSystem>() -> impl Effect<Option<Panel>, Never, Dependency> {
   panel(Path::new(DRM))
 }
 
@@ -232,7 +258,9 @@ mod tests {
   use std::error::Error;
 
   fn drm(whose: &str, said: &[(&str, &str, &str)]) -> Result<PathBuf, Box<dyn Error>> {
-    let at = console_core_temporary_directories::fresh(&format!("drm-{whose}"))?;
+    let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(&format!("drm-{whose}")),
+    )?;
 
     for (connector, status, modes) in said {
       #[cfg_attr(
@@ -245,8 +273,14 @@ mod tests {
       let under = at.join(connector);
 
       std::fs::create_dir_all(&under)?;
-      console_core_atomic_writes::whole(&under.join(STATUS), format!("{status}\n").as_bytes())?;
-      console_core_atomic_writes::whole(&under.join(MODES), modes.as_bytes())?;
+      console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+        &under.join(STATUS),
+        format!("{status}\n").as_bytes(),
+      ))?;
+      console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+        &under.join(MODES),
+        modes.as_bytes(),
+      ))?;
     }
 
     Ok(at)
@@ -266,7 +300,7 @@ mod tests {
   #[test]
   fn the_mode_a_panel_prefers_is_the_first_one_it_lists() -> Result<(), Box<dyn Error>> {
     let at = drm("preferred", &[("card1-eDP-1", "connected", LAPTOP)])?;
-    let Ok(mode) = mode(&at.join("card1-eDP-1"));
+    let Ok(mode) = LocalFiles::run(mode(&at.join("card1-eDP-1")));
 
     assert_eq!(
       mode,
@@ -282,7 +316,7 @@ mod tests {
   #[test]
   fn nothing_is_plugged_into_a_connector_that_says_disconnected() -> Result<(), Box<dyn Error>> {
     let at = drm("unplugged", &[("card1-DP-1", "disconnected", "")])?;
-    let Ok(plugged) = plugged(&at.join("card1-DP-1"));
+    let Ok(plugged) = LocalFiles::run(plugged(&at.join("card1-DP-1")));
 
     assert_eq!(plugged, Plugged::None);
 
@@ -298,7 +332,7 @@ mod tests {
         ("card1-eDP-1", "connected", HANDHELD),
       ],
     )?;
-    let Ok(panel) = panel(&at);
+    let Ok(panel) = LocalFiles::run(panel(&at));
 
     assert_eq!(
       panel,
@@ -317,7 +351,7 @@ mod tests {
   #[test]
   fn with_no_panel_built_in_it_is_whatever_is_plugged_in() -> Result<(), Box<dyn Error>> {
     let at = drm("external", &[("card1-DP-2", "connected", "1920x1080\n")])?;
-    let Ok(panel) = panel(&at);
+    let Ok(panel) = LocalFiles::run(panel(&at));
 
     assert_eq!(
       panel,
@@ -336,7 +370,7 @@ mod tests {
   #[test]
   fn a_machine_with_nothing_connected_says_nothing() -> Result<(), Box<dyn Error>> {
     let at = drm("nothing", &[("card1-HDMI-A-1", "disconnected", "")])?;
-    let Ok(panel) = panel(&at);
+    let Ok(panel) = LocalFiles::run(panel(&at));
 
     assert_eq!(panel, None);
 

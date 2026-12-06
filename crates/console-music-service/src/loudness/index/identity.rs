@@ -10,9 +10,10 @@ use console_core_bytes::hex::{self, Case};
 use console_core_checksums::sha256::Sha256;
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_operating_system_linux::program_lifetime::{TimedReadPipe, alongside};
+use console_core_state_machine::portable::Effect;
+use console_operating_system_linux::program_lifetime::TimedReadPipe;
 
-use super::super::{Request, read_pipe};
+use super::super::{LoudnessServices, Request, read_pipe};
 
 const FIELDS: &str = concat!(
   "program_version=version:library_version=name,major,minor,micro:",
@@ -52,7 +53,11 @@ impl AsRef<Path> for AudioKey {
   }
 }
 
-pub(super) fn of(song: &Path, wanted: impl Fn() -> Request) -> io::Result<Option<AudioKey>> {
+pub(super) fn of(
+  song: &Path,
+  wanted: impl Fn() -> Request,
+  services: &mut impl LoudnessServices,
+) -> io::Result<Option<AudioKey>> {
   match wanted() {
     Request::Continue => {}
     Request::Cancel => return Err(io::Error::from(ErrorKind::Interrupted)),
@@ -80,12 +85,18 @@ pub(super) fn of(song: &Path, wanted: impl Fn() -> Request) -> io::Result<Option
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::null());
-  let mut probe = alongside(&mut asking)?;
+  let mut probe = services.start_child(&mut asking)?;
   let Ok(stdout) = probe.take_stdout();
   let stream = stdout.ok_or_else(|| io::Error::other("missing encoded audio report pipe"))?;
-  let reader = TimedReadPipe::new(OwnedFd::from(stream))?;
-  let report = read_pipe(&reader, wanted, Report::default(), Report::take)?;
-  let status = probe.wait()?;
+  let reader = TimedReadPipe::new(OwnedFd::from(stream)).run(services.pipes())?;
+  let report = read_pipe(
+    &reader,
+    wanted,
+    Report::default(),
+    Report::take,
+    services.pipes(),
+  )?;
+  let status = services.wait_for_child(&mut probe)?;
 
   match status.success().then_some(()) {
     Some(()) => {

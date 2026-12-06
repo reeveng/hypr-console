@@ -1,10 +1,12 @@
 //! The Language settings tab and its subpages.
 
+use console_core_atomic_writes::LocalFiles;
 use std::path::Path;
 use std::sync::OnceLock;
 
 use console_core_external_programs::Program;
 use console_core_never::Never;
+use console_input_language::LocalLanguage;
 use console_panel_user_interface::page::Page;
 use console_panel_user_interface::running::run_output;
 
@@ -25,7 +27,7 @@ use crate::rows::{
 struct Description<'a>(&'a str);
 
 fn run(at: &str, what: Description<'_>) -> Result<String, Never> {
-  let Ok(held) = console_core_atomic_writes::read(Path::new(at));
+  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(Path::new(at)));
 
   Ok(match held {
     console_core_atomic_writes::Stored::Text(said) => said,
@@ -98,13 +100,17 @@ fn supported_languages() -> Result<&'static Vec<Language>, Never> {
 }
 
 fn generated() -> Result<Vec<String>, Never> {
-  let Ok(said) = run_output(Program::Locale, &["-a"]);
+  let Ok(said) =
+    console_panel_user_interface::running::background(run_output(Program::Locale, &["-a"]));
 
   languages::generated(&said)
 }
 
 fn lang() -> Result<Option<String>, Never> {
-  let Ok(said) = run_output(Program::Localectl, &["status"]);
+  let Ok(said) = console_panel_user_interface::running::background(run_output(
+    Program::Localectl,
+    &["status"],
+  ));
 
   languages::parse_lang(&said)
 }
@@ -129,7 +135,7 @@ fn language_top(
     },
   };
 
-  let Ok(active) = console_input_language::active();
+  let Ok(active) = LocalLanguage::run(console_input_language::active());
 
   let Ok(heard) = console_input_dictation::languages::current();
   let Ok(listens) = dictation_says(&heard);
@@ -196,8 +202,10 @@ fn language_tab(
     }
     Destination::Alphabets(menu) => {
       let Ok(back) = back_up(looking);
-      let Ok(chosen) = console_input_alphabets::current();
-      let Ok(active) = console_input_language::active();
+      let Ok(chosen) = console_default_applications::keyboard::LocalDefaults::run(
+        console_input_alphabets::current(),
+      );
+      let Ok(active) = LocalLanguage::run(console_input_language::active());
       let panel = looking.clone();
 
       crate::keyboard_layouts::rows(menu, &chosen, active, back, move |menu_2, showing| {

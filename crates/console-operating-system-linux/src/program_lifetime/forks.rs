@@ -46,15 +46,17 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus};
 
-use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_program_lifetime::{Insistence, Reached};
+use console_waiting::clock::Clock;
 use rustix::fs::fstat;
 use rustix::io::Errno;
 use rustix::process::{
-  Pid, PidfdFlags, Signal, WaitId, WaitIdOptions, kill_process_group, pidfd_open,
-  pidfd_send_signal, waitid,
+  Pid, PidfdFlags, Signal, WaitId, WaitIdOptions, kill_process_group, pidfd_open, waitid,
 };
+
+use super::{COMMAND_TIMEOUT, ProcessSignals, wait_for_exit};
+use crate::Effect;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProcessIdentity {
@@ -67,26 +69,32 @@ pub struct Forked {
   child: Child,
   descriptor: OwnedFd,
   identity: ProcessIdentity,
-  reaped: Reaped,
+  state: State,
 }
 
 pub(crate) struct ForkCancellation(OwnedFd);
 
 impl ForkCancellation {
-  pub(crate) fn interrupt(&self, insistence: Insistence) -> Result<Reached, Never> {
-    let Ok(interrupt) = signal(insistence);
+  #[must_use]
+  pub(crate) fn interrupt<Dependency: ProcessSignals>(
+    &self,
+    insistence: Insistence,
+  ) -> impl Effect<Reached, Never, Dependency> {
+    move |signals: &mut Dependency| {
+      let Ok(interrupt) = signal(insistence);
 
-    Ok(match pidfd_send_signal(&self.0, interrupt) {
-      Ok(()) => Reached::Yes,
-      Err(_already_gone) => Reached::Gone,
-    })
+      Ok(match signals.send(self.0.as_fd(), interrupt) {
+        Ok(()) => Reached::Yes,
+        Err(_already_gone) => Reached::Gone,
+      })
+    }
   }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Reaped {
-  Yes,
-  No,
+enum State {
+  Running,
+  Reaped(ExitStatus),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +103,12 @@ enum Same {
   Other,
 }
 
-pub fn forked(command: &mut Command) -> io::Result<Forked> {
+#[must_use]
+pub fn forked() -> impl crate::Effect<Forked, io::Error, Command> {
+  start_fork
+}
+
+fn start_fork(command: &mut Command) -> io::Result<Forked> {
   let Ok(()) = super::hooks::bind(command);
 
   command.process_group(0);
@@ -113,7 +126,7 @@ pub fn forked(command: &mut Command) -> io::Result<Forked> {
       child,
       descriptor,
       identity: ProcessIdentity { process, inode },
-      reaped: Reaped::No,
+      state: State::Running,
     }),
     Err(fault) => {
       let Ok(()) = end_the_group(process);
@@ -141,42 +154,19 @@ impl Forked {
     Ok(self.child.stderr.take())
   }
 
-  pub fn wait(&mut self) -> io::Result<ExitStatus> {
-    match self.reaped {
-      Reaped::Yes => return self.child.wait(),
-      Reaped::No => {}
+  #[must_use]
+  pub fn wait<TimeSource: Clock>(&mut self) -> impl Effect<ExitStatus, io::Error, TimeSource> {
+    move |clock: &mut TimeSource| {
+      drop(self.child.stdin.take());
+
+      wait_for_exit(self, COMMAND_TIMEOUT, Self::try_wait, clock)
     }
-
-    let ended = iterate(&self.descriptor, |descriptor| {
-      Ok(
-        match waitid(
-          WaitId::PidFd(descriptor.as_fd()),
-          WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
-        ) {
-          Err(Errno::INTR) => Step::Again(descriptor),
-          Ok(_) => Step::Halt(Ok(())),
-          Err(fault) => Step::Halt(Err(fault)),
-        },
-      )
-    });
-
-    match ended {
-      Ok(Ok(())) => {
-        let Ok(()) = end_the_group(self.identity.process);
-      }
-      Ok(Err(fault)) => console_core_logging::debug!("could not wait on the pidfd: {fault}"),
-      Err(fault) => {
-        console_core_logging::error!("the pidfd wait ended without a result: {fault}")
-      }
-    }
-
-    self.reap()
   }
 
   pub(crate) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-    match self.reaped {
-      Reaped::Yes => return self.child.try_wait(),
-      Reaped::No => {}
+    match self.state {
+      State::Reaped(status) => return Ok(Some(status)),
+      State::Running => {}
     }
 
     let ended = waitid(
@@ -187,28 +177,24 @@ impl Forked {
     match ended {
       Ok(Some(_ended)) => {
         let Ok(()) = end_the_group(self.identity.process);
+        let exited = self.child.try_wait()?;
+        let status =
+          exited.ok_or_else(|| io::Error::other("the exited fork was not ready to reap"))?;
+        self.state = State::Reaped(status);
 
-        self.reap().map(Some)
+        Ok(Some(status))
       }
       Ok(None) | Err(Errno::INTR) => Ok(None),
       Err(fault) => Err(io::Error::from(fault)),
     }
   }
-
-  fn reap(&mut self) -> io::Result<ExitStatus> {
-    let status = self.child.wait()?;
-
-    self.reaped = Reaped::Yes;
-
-    Ok(status)
-  }
 }
 
 impl Drop for Forked {
   fn drop(&mut self) {
-    match self.reaped {
-      Reaped::Yes => {}
-      Reaped::No => {
+    match self.state {
+      State::Reaped(_) => {}
+      State::Running => {
         let Ok(()) = end_the_group(self.identity.process);
         let Ok(()) = super::kill_and_reap(&mut self.child);
       }
@@ -217,13 +203,25 @@ impl Drop for Forked {
 }
 
 impl ProcessIdentity {
-  pub fn interrupt(self, insistence: Insistence) -> Result<Reached, Never> {
-    let descriptor = match pidfd_open(self.process, PidfdFlags::empty()) {
+  #[must_use]
+  pub fn interrupt<Dependency: ProcessSignals>(
+    self,
+    insistence: Insistence,
+  ) -> impl Effect<Reached, Never, Dependency> {
+    move |signals: &mut Dependency| self.interrupt_with(insistence, signals)
+  }
+
+  fn interrupt_with(
+    self,
+    insistence: Insistence,
+    signals: &mut impl ProcessSignals,
+  ) -> Result<Reached, Never> {
+    let descriptor = match signals.descriptor(self.process) {
       Ok(descriptor) => descriptor,
       Err(_already_gone) => return Ok(Reached::Gone),
     };
-    let same = match fstat(&descriptor) {
-      Ok(stat) => match ::core::primitive::bool::then_some(stat.st_ino == self.inode, ()) {
+    let same = match signals.inode(descriptor.as_fd()) {
+      Ok(inode) => match ::core::primitive::bool::then_some(inode == self.inode, ()) {
         ::core::option::Option::Some(()) => Same::Process,
         ::core::option::Option::None => Same::Other,
       },
@@ -234,7 +232,7 @@ impl ProcessIdentity {
 
     Ok(match same {
       Same::Other => Reached::Gone,
-      Same::Process => match pidfd_send_signal(&descriptor, interrupt) {
+      Same::Process => match signals.send(descriptor.as_fd(), interrupt) {
         Ok(()) => Reached::Yes,
         Err(_already_gone) => Reached::Gone,
       },
@@ -261,8 +259,8 @@ fn end_the_group(head: Pid) -> Result<(), Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_bounded_reads::{Line, LineEnding};
   use std::error::Error;
-  use std::io::{BufRead, BufReader};
   use std::os::unix::process::ExitStatusExt;
   use std::process::Stdio;
   use std::time::Duration;
@@ -298,9 +296,11 @@ mod tests {
   fn first_line(fork: &mut Forked) -> Result<String, Failure> {
     let Ok(printing) = fork.take_stdout();
     let said = printing.ok_or("the fork has nothing to read")?;
-    let mut line = String::new();
-
-    BufReader::new(said).read_line(&mut line)?;
+    let mut input = crate::program_lifetime::tests::fixture_stdout(said)?;
+    let Ok(mut frame) = Line::new(4096, LineEnding::OptionalAtEof);
+    let next = console_core_bounded_reads::Effect::run(frame.read(), &mut input)?;
+    let bytes = next.ok_or("the fork closed its pipe before printing a line")?;
+    let line = std::str::from_utf8(bytes)?;
 
     Ok(line.trim().to_string())
   }
@@ -315,27 +315,30 @@ mod tests {
   fn gone_within(process: Pid, seconds: u64) -> Result<Outcome, Never> {
     let Ok(patience) = Schedule::of(Duration::from_secs(seconds));
 
-    until_handed(patience, &mut (), |()| {
+    console_waiting::clock::LiveClock::run(until_handed(patience, &mut (), |()| {
       let Ok(state) = process_presence(process);
 
       Ok(match state {
         Still::Running => Ready::NotYet,
         Still::Ended => Ready::Yes,
       })
-    })
+    }))
   }
 
   #[test]
   fn an_interrupted_fork_ends_of_the_signal_it_was_asked_with() -> Result<(), Failure> {
     let Ok(mut command) = saying("echo up; exec sleep 600");
-    let mut fork = forked(&mut command)?;
+    let mut fork = crate::Effect::run(forked(), &mut command)?;
     let up = first_line(&mut fork)?;
     let Ok(identity) = fork.identity();
 
     assert_eq!(up, "up");
-    assert_eq!(identity.interrupt(Insistence::Ask), Ok(Reached::Yes));
+    assert_eq!(
+      super::super::LocalSignals::run(identity.interrupt(Insistence::Ask)),
+      Ok(Reached::Yes)
+    );
 
-    let status = fork.wait()?;
+    let status = super::super::LiveClock::run(fork.wait())?;
 
     assert_eq!(status.signal(), Some(Signal::TERM.as_raw()), "{status:?}");
 
@@ -345,7 +348,7 @@ mod tests {
   #[test]
   fn what_a_fork_started_is_ended_when_it_ends() -> Result<(), Failure> {
     let Ok(mut command) = saying("sleep 600 & echo $!");
-    let mut fork = forked(&mut command)?;
+    let mut fork = crate::Effect::run(forked(), &mut command)?;
     let left = first_line(&mut fork)?;
     let started = child_pid(&left)?;
 
@@ -355,7 +358,7 @@ mod tests {
       "what it started never started: {left}"
     );
 
-    let status = fork.wait()?;
+    let status = super::super::LiveClock::run(fork.wait())?;
 
     assert!(status.success(), "{status:?}");
     assert_eq!(
@@ -370,7 +373,7 @@ mod tests {
   #[test]
   fn dropping_a_fork_ends_it_and_what_it_started() -> Result<(), Failure> {
     let Ok(mut command) = saying("sleep 600 & echo $!; exec sleep 600");
-    let mut fork = forked(&mut command)?;
+    let mut fork = crate::Effect::run(forked(), &mut command)?;
     let left = first_line(&mut fork)?;
     let Ok(identity) = fork.identity();
     let started = child_pid(&left)?;
@@ -394,18 +397,24 @@ mod tests {
   #[test]
   fn a_fork_that_will_not_be_asked_is_ended_when_it_is_asked_again() -> Result<(), Failure> {
     let Ok(mut command) = saying("trap '' TERM; echo up; exec sleep 600");
-    let mut fork = forked(&mut command)?;
+    let mut fork = crate::Effect::run(forked(), &mut command)?;
     let _up = first_line(&mut fork)?;
     let Ok(identity) = fork.identity();
-    assert_eq!(identity.interrupt(Insistence::Ask), Ok(Reached::Yes));
+    assert_eq!(
+      super::super::LocalSignals::run(identity.interrupt(Insistence::Ask)),
+      Ok(Reached::Yes)
+    );
     assert_eq!(
       gone_within(identity.process, 1),
       Ok(Outcome::RanOut),
       "a program that ignores being asked was ended by the asking"
     );
-    assert_eq!(identity.interrupt(Insistence::Insist), Ok(Reached::Yes));
+    assert_eq!(
+      super::super::LocalSignals::run(identity.interrupt(Insistence::Insist)),
+      Ok(Reached::Yes)
+    );
 
-    let status = fork.wait()?;
+    let status = super::super::LiveClock::run(fork.wait())?;
 
     assert_eq!(status.signal(), Some(Signal::KILL.as_raw()), "{status:?}");
 
@@ -415,7 +424,7 @@ mod tests {
   #[test]
   fn an_identity_reaches_only_the_process_it_was_written_down_for() -> Result<(), Failure> {
     let Ok(mut command) = saying("echo up; exec sleep 600");
-    let mut fork = forked(&mut command)?;
+    let mut fork = crate::Effect::run(forked(), &mut command)?;
     let _up = first_line(&mut fork)?;
     let Ok(identity) = fork.identity();
     let someone_else = ProcessIdentity {
@@ -424,15 +433,18 @@ mod tests {
     };
 
     assert_eq!(
-      someone_else.interrupt(Insistence::Insist),
+      super::super::LocalSignals::run(someone_else.interrupt(Insistence::Insist)),
       Ok(Reached::Gone)
     );
-    assert_eq!(identity.interrupt(Insistence::Insist), Ok(Reached::Yes));
+    assert_eq!(
+      super::super::LocalSignals::run(identity.interrupt(Insistence::Insist)),
+      Ok(Reached::Yes)
+    );
 
-    let _status = fork.wait()?;
+    let _status = super::super::LiveClock::run(fork.wait())?;
 
     assert_eq!(
-      identity.interrupt(Insistence::Insist),
+      super::super::LocalSignals::run(identity.interrupt(Insistence::Insist)),
       Ok(Reached::Gone),
       "a reaped fork was still reached"
     );

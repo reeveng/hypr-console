@@ -78,9 +78,9 @@ enum RowReadiness {
 
 impl From<bool> for RowReadiness {
   fn from(ready: bool) -> Self {
-    match bool::then_some(ready, ()) {
-      Some(()) => Self::Ready,
-      None => Self::Pending,
+    match ready {
+      true => Self::Ready,
+      false => Self::Pending,
     }
   }
 }

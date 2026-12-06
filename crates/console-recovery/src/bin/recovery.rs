@@ -11,19 +11,23 @@
 //! unit that never hears it gives up on it, and the next rung down is
 //! whatever its `OnFailure=` names.
 
+use std::fs::File;
 use std::io::{self, Write};
+use std::os::fd::{AsFd, OwnedFd};
 use std::process::ExitCode;
 
+use console_concurrency::{Effect, HostWorkers, Worker, Workers};
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_input_event_devices::presses::ButtonPress;
+use console_operating_system_linux::input::LocalInput;
 use console_operating_system_linux::input::device::INPUT;
-use console_operating_system_linux::input::devices::Devices;
+use console_operating_system_linux::input::devices::{Devices, Ready};
+use console_operating_system_linux::latch::{self, Latch, LocalWakeups};
 use console_operating_system_linux::program_runtime::{
   Clock, Delivery, Interpreter, Subscribed, Tell, run,
 };
 use console_program_contract::{Event, Exit};
-use console_program_lifetime::threads;
 use console_recovery::menu::{Menu, Recovery, Screen, screen};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,19 +38,25 @@ enum Readiness {
 
 struct Console {
   devices: Option<Devices>,
+  listener: Option<Listener>,
   said: Readiness,
+}
+
+struct Listener {
+  stop: File,
+  worker: Worker,
 }
 
 impl Interpreter for Console {
   type Event = ButtonPress;
   type Effect = Screen;
-  type Error = Never;
+  type Error = io::Error;
 
   fn interpret(
     &mut self,
     effect: &Screen,
     _clock: &Clock,
-  ) -> Result<Vec<Event<ButtonPress>>, Never> {
+  ) -> io::Result<Vec<Event<ButtonPress>>> {
     match effect {
       Screen::Show(menu) => {
         let Ok(()) = self.show(menu);
@@ -56,42 +66,88 @@ impl Interpreter for Console {
     Ok(Vec::new())
   }
 
-  fn listen(&mut self, tell: Tell<ButtonPress>) -> Result<Subscribed, Never> {
+  fn listen(&mut self, tell: Tell<ButtonPress>) -> io::Result<Subscribed> {
     let devices = match self.devices.take() {
       Some(devices) => devices,
       None => return Ok(Subscribed::No),
     };
 
-    let Ok(()) = threads::let_go(std::thread::spawn(move || {
-      let _ended = console_core_iteration::iterate(devices, |mut devices_2| {
-        let woke = match devices_2.wait(None, None) {
-          Ok(woke) => woke,
-          Err(why) => {
-            let Ok(_delivery) =
-              tell.end(Exit::Failure(format!("cannot wait for a press: {why}")));
-
-            return Ok(Step::Halt(()));
-          }
-        };
-
-        let gone = woke.presses.into_iter().find_map(|press| {
-          let Ok(heard) = tell.tell(press);
-
-          match heard {
-            Delivery::Yes => None,
-            Delivery::Gone => Some(Delivery::Gone),
-          }
-        });
-
-        Ok(match gone {
-          Some(_gone) => Step::Halt(()),
-          None => Step::Again(devices_2),
-        })
-      });
-    }));
+    let active = HostWorkers::run(listening(devices, tell))?;
+    self.listener = Some(active);
 
     Ok(Subscribed::Yes)
   }
+
+  fn finish(&mut self) -> io::Result<()> {
+    match self.listener.take() {
+      Some(Listener { stop, worker }) => {
+        drop(stop);
+        HostWorkers
+          .join(worker)
+          .map_err(|_failed| io::Error::other("the recovery input worker panicked"))
+      }
+      None => Ok(()),
+    }
+  }
+}
+
+#[must_use]
+fn listening<Dependency: Workers<StartError = io::Error>>(
+  devices: Devices,
+  tell: Tell<ButtonPress>,
+) -> impl Effect<Listener, io::Error, Dependency> {
+  move |workers: &mut Dependency| {
+    let Latch { waiting, saying } = LocalWakeups::run(latch::pipe())?;
+    let worker = workers.start("recovery input".to_owned(), move || {
+      let Ok(()) = forward_presses(devices, waiting, &tell);
+    })?;
+
+    Ok(Listener {
+      stop: saying,
+      worker,
+    })
+  }
+}
+
+fn forward_presses(
+  devices: Devices,
+  stop: OwnedFd,
+  tell: &Tell<ButtonPress>,
+) -> Result<(), Never> {
+  let _ended = console_core_iteration::iterate(devices, |mut devices_2| {
+    let woke = match console_operating_system_linux::Effect::run(
+      Devices::wait(Some(stop.as_fd()), None),
+      &mut devices_2,
+    ) {
+      Ok(woke) => woke,
+      Err(why) => {
+        let Ok(_delivery) = tell.end(Exit::Failure(format!("cannot wait for a press: {why}")));
+
+        return Ok(Step::Halt(()));
+      }
+    };
+
+    match woke.also {
+      Ready::Yes => return Ok(Step::Halt(())),
+      Ready::No => {}
+    }
+
+    let gone = woke.presses.into_iter().find_map(|press| {
+      let Ok(heard) = tell.tell(press);
+
+      match heard {
+        Delivery::Yes => None,
+        Delivery::Gone => Some(Delivery::Gone),
+      }
+    });
+
+    Ok(match gone {
+      Some(_gone) => Step::Halt(()),
+      None => Step::Again(devices_2),
+    })
+  });
+
+  Ok(())
 }
 
 impl Console {
@@ -107,10 +163,12 @@ impl Console {
 
     match self.said {
       Readiness::Ready => {}
-      Readiness::NotYet => match console_readiness::ready() {
-        Ok(()) => self.said = Readiness::Ready,
-        Err(why) => eprintln!("recovery: cannot tell systemd the menu is up: {why}"),
-      },
+      Readiness::NotYet => {
+        match console_readiness::LocalServiceManager::run(console_readiness::ready()) {
+          Ok(()) => self.said = Readiness::Ready,
+          Err(why) => eprintln!("recovery: cannot tell systemd the menu is up: {why}"),
+        }
+      }
     }
 
     Ok(())
@@ -118,7 +176,7 @@ impl Console {
 }
 
 fn main() -> ExitCode {
-  let devices = match Devices::open() {
+  let devices = match LocalInput::run(Devices::open()) {
     Ok(devices) => devices,
     Err(why) => {
       eprintln!("recovery: cannot watch {INPUT}: {why}");
@@ -129,9 +187,13 @@ fn main() -> ExitCode {
 
   let mut console = Console {
     devices: Some(devices),
+    listener: None,
     said: Readiness::NotYet,
   };
-  let Ok(ended) = run::<Recovery, Console>("recovery", &(), &mut console);
+  let Ok(ended) = console_operating_system_linux::Effect::run(
+    run::<Recovery, Console>("recovery", &()),
+    &mut console,
+  );
 
   ended
 }

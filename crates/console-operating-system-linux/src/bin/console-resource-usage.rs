@@ -12,8 +12,6 @@
 //! while it was awake, how much battery that came to, and which programs were
 //! holding the CPU while it happened.
 
-use std::fs::File;
-use std::io::BufReader;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -21,8 +19,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use console_core_arguments::{Command, Flag, Operands, Subcommand, Takes, read_with};
 use console_core_never::Never;
 use console_core_words::Words;
-use console_operating_system_linux::resource_usage::{append, sample, where_};
-use console_resource_usage::{read_moments, summarize, usage_between};
+use console_operating_system_linux::resource_usage::{
+  LocalResources, append, read_log, sample, where_,
+};
+use console_resource_usage::{summarize, usage_between};
 use console_response_times::measuring::{self, Measuring};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
@@ -73,7 +73,7 @@ fn main() -> ExitCode {
   };
   let Ok(taking) = line.subcommand();
   let Ok(file) = line.value(FILE);
-  let Ok(store) = where_();
+  let Ok(store) = LocalResources::run(where_());
   let at = match file {
     Some(file_2) => Some(PathBuf::from(file_2)),
     None => store,
@@ -90,7 +90,7 @@ fn main() -> ExitCode {
 
   match taking {
     Some(Taking::Note) => {
-      let Ok(chosen) = measuring::current();
+      let Ok(chosen) = measuring::LocalDefaults::run(measuring::current());
 
       match chosen {
         Measuring::On => {}
@@ -105,9 +105,9 @@ fn main() -> ExitCode {
           return ExitCode::FAILURE;
         }
       };
-      let Ok(moment) = sample(now);
+      let Ok(moment) = LocalResources::run(sample(now));
 
-      match append(&at_3, &moment) {
+      match LocalResources::run(append(&at_3, &moment)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(fault) => {
           eprintln!("console-resource-usage: {fault}");
@@ -117,15 +117,19 @@ fn main() -> ExitCode {
       }
     }
     None => {
-      let store_3 = match File::open(&at_3) {
-        Ok(store_2) => store_2,
-        Err(_nothing_kept_yet) => {
+      let moments = match LocalResources::run(read_log(&at_3)) {
+        Ok(Some(moments)) => moments,
+        Ok(None) => {
           println!("nothing measured yet: {}", at_3.display());
 
           return ExitCode::SUCCESS;
         }
+        Err(fault) => {
+          eprintln!("console-resource-usage: {}: {fault}", at_3.display());
+
+          return ExitCode::FAILURE;
+        }
       };
-      let Ok(moments) = read_moments(BufReader::new(store_3));
       let Ok(used) = usage_between(&moments);
 
       match used {

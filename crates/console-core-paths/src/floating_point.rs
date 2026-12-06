@@ -98,13 +98,13 @@ pub trait SaturateCast<T>: Sized {
 
 impl SaturateCast<f32> for i32 {
   fn saturate_from(mut x: f32) -> Self {
-    x = match ::core::primitive::bool::then_some(x < MAX_I32_FITS_IN_F32, ()) {
-      ::core::option::Option::Some(()) => x,
-      ::core::option::Option::None => MAX_I32_FITS_IN_F32,
+    x = match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(x), &::core::convert::identity(MAX_I32_FITS_IN_F32)) {
+      ::core::option::Option::Some(::core::cmp::Ordering::Less) => x,
+      ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => MAX_I32_FITS_IN_F32,
     };
-    x = match ::core::primitive::bool::then_some(x > MIN_I32_FITS_IN_F32, ()) {
-      ::core::option::Option::Some(()) => x,
-      ::core::option::Option::None => MIN_I32_FITS_IN_F32,
+    x = match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(x), &::core::convert::identity(MIN_I32_FITS_IN_F32)) {
+      ::core::option::Option::Some(::core::cmp::Ordering::Greater) => x,
+      ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::None => MIN_I32_FITS_IN_F32,
     };
 
     {
@@ -116,13 +116,13 @@ impl SaturateCast<f32> for i32 {
 
 impl SaturateCast<f64> for i32 {
   fn saturate_from(mut x: f64) -> Self {
-    x = match ::core::primitive::bool::then_some(x < f64::from(i32::MAX), ()) {
-      ::core::option::Option::Some(()) => x,
-      ::core::option::Option::None => f64::from(i32::MAX),
+    x = match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(x), &::core::convert::identity(f64::from(i32::MAX))) {
+      ::core::option::Option::Some(::core::cmp::Ordering::Less) => x,
+      ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => f64::from(i32::MAX),
     };
-    x = match ::core::primitive::bool::then_some(x > f64::from(i32::MIN), ()) {
-      ::core::option::Option::Some(()) => x,
-      ::core::option::Option::None => f64::from(i32::MIN),
+    x = match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(x), &::core::convert::identity(f64::from(i32::MIN))) {
+      ::core::option::Option::Some(::core::cmp::Ordering::Greater) => x,
+      ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::None => f64::from(i32::MIN),
     };
 
     {
@@ -162,12 +162,12 @@ pub(crate) fn float_bits_in_value_order(
 }
 
 fn sign_bit_to_2s_compliment(mut x: i32) -> core::result::Result<i32, console_core_never::Never> {
-  match ::core::primitive::bool::then_some(x < 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(x), &::core::convert::identity(0)) {
+    ::core::cmp::Ordering::Less => {
       x &= 0x7FFFFFFF;
       x = (x).wrapping_neg();
     }
-    ::core::option::Option::None => {}
+    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
   }
 
   Ok(x)

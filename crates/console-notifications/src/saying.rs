@@ -24,13 +24,16 @@ use std::time::Duration;
 #[cfg(test)]
 use std::time::Instant;
 
+use console_core_atomic_writes::{LocalFiles, Reader, Writer};
 use console_core_external_programs::Program;
 use console_core_never::Never;
+use console_core_places::{LocalPlaces, Locations};
+pub use console_core_state_machine::portable::Effect;
 use console_core_words::Words;
 use console_operating_system_linux::notification;
 use console_operating_system_linux::program_runtime::commands::reap_in_background;
 use console_program_lifetime::let_go;
-use console_waiting::{Outcome, Ready, Schedule, until_handed};
+use console_operating_system_linux::program_runtime::commands::{CaptureBudget, capture_stdout};
 
 const NEVER_SAID_BEFORE: u32 = 0;
 
@@ -67,109 +70,198 @@ pub struct Content<'a> {
 #[derive(Clone, Copy)]
 pub struct Application(pub &'static str);
 
-pub fn notify(application: Application, summary: &str, body: Option<&str>) -> Result<(), Never> {
-  let options = notification::Options {
-    app_name: Some(application.0),
-    ..notification::Options::default()
-  };
-  let Ok(command) = options.command(summary, body);
+pub trait Delivery {
+  fn post(&mut self, command: Command) -> Result<(), Never>;
 
-  post(command)
+  fn capture(&mut self, arguments: &[String], waiting: Duration)
+  -> Result<Option<String>, Never>;
 }
 
-fn post(mut command: Command) -> Result<(), Never> {
-  match let_go(&mut command) {
-    Ok(child) => reap_in_background(child),
-    Err(fault) => {
-      console_core_logging::warn!("Could not send a desktop notification: {fault}");
+pub trait NotificationServices: Delivery {
+  type Places: Locations;
+  type Files: Reader + Writer;
 
-      Ok(())
+  fn locations(&mut self) -> &mut Self::Places;
+
+  fn files(&mut self) -> &mut Self::Files;
+}
+
+pub struct LocalNotifications {
+  locations: LocalPlaces,
+  files: LocalFiles,
+}
+
+impl LocalNotifications {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self::default())
+  }
+}
+
+impl Default for LocalNotifications {
+  fn default() -> Self {
+    Self {
+      locations: LocalPlaces,
+      files: LocalFiles,
     }
   }
 }
 
-pub struct LiveNotification {
+impl Delivery for LocalNotifications {
+  fn post(&mut self, mut command: Command) -> Result<(), Never> {
+    match console_program_lifetime::Effect::run(let_go(), &mut command) {
+      Ok(child) => reap_in_background(child),
+      Err(fault) => {
+        console_core_logging::warn!("Could not send a desktop notification: {fault}");
+
+        Ok(())
+      }
+    }
+  }
+
+  fn capture(
+    &mut self,
+    arguments: &[String],
+    waiting: Duration,
+  ) -> Result<Option<String>, Never> {
+    said_within(arguments, waiting)
+  }
+}
+
+impl NotificationServices for LocalNotifications {
+  type Places = LocalPlaces;
+  type Files = LocalFiles;
+
+  fn locations(&mut self) -> &mut Self::Places {
+    &mut self.locations
+  }
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.files
+  }
+}
+
+#[must_use]
+pub fn notify<DeliveryService: Delivery>(
   application: Application,
-  id: Option<u32>,
+  summary: &str,
+  body: Option<&str>,
+) -> impl Effect<(), Never, DeliveryService> {
+  move |delivery: &mut DeliveryService| {
+    let options = notification::Options {
+      app_name: Some(application.0),
+      ..notification::Options::default()
+    };
+    let Ok(command) = options.command(summary, body);
+
+    delivery.post(command)
+  }
+}
+
+pub struct LiveNotification<DeliveryService: Delivery = LocalNotifications> {
+  application: Application,
+  identifier: Option<u32>,
+  delivery: DeliveryService,
 }
 
 impl LiveNotification {
   pub fn new(application: Application) -> Result<Self, Never> {
+    Self::with_delivery(application, LocalNotifications::default())
+  }
+}
+
+impl<DeliveryService: Delivery> LiveNotification<DeliveryService> {
+  pub fn with_delivery(
+    application: Application,
+    delivery: DeliveryService,
+  ) -> Result<Self, Never> {
     Ok(Self {
       application,
-      id: None,
+      identifier: None,
+      delivery,
     })
   }
 
-  pub fn update(&mut self, summary: &str) -> Result<(), Never> {
-    let options = notification::Options {
-      app_name: Some(self.application.0),
-      expire_ms: Some(60_000),
-      history: notification::History::Transient,
-      id_output: notification::IdOutput::Requested,
-      replace_id: self.id,
-      ..notification::Options::default()
-    };
-    let Ok(arguments) = options.invocation(summary, None);
-    let Ok(answer) = said_within(&arguments, WAITING);
+  #[must_use]
+  pub fn update(summary: &str) -> impl Effect<(), Never, Self> {
+    move |notice: &mut Self| {
+      let options = notification::Options {
+        app_name: Some(notice.application.0),
+        expire_ms: Some(60_000),
+        history: notification::History::Transient,
+        id_output: notification::IdOutput::Requested,
+        replace_id: notice.identifier,
+        ..notification::Options::default()
+      };
+      let Ok(arguments) = options.invocation(summary, None);
+      let Ok(answer) = notice.delivery.capture(&arguments, WAITING);
 
-    match answer.map(|text| text.trim().parse::<u32>()) {
-      Some(Ok(id)) => self.id = Some(id),
-      Some(Err(fault)) => {
-        console_core_logging::warn!("Could not read the notification ID: {fault}")
-      }
-      None => {}
-    }
-
-    Ok(())
-  }
-
-  pub fn leave_until_expiry(mut self) -> Result<(), Never> {
-    self.id = None;
-
-    Ok(())
-  }
-}
-
-impl Drop for LiveNotification {
-  fn drop(&mut self) {
-    match self.id {
-      Some(id) => {
-        let Ok(effect) = crate::serving::closing_one(id);
-        let Ok(program) = effect.program.name();
-        let mut command = Command::new(program);
-        command.args(effect.arguments);
-        let Ok(()) = post(command);
-      }
-      None => {}
-    }
-  }
-}
-
-pub fn report(application: Application, kind: &str, said: Content<'_>) -> Result<(), Never> {
-  let Ok(line) = for_the_journal(kind, said);
-  let Ok(()) = journal(&line);
-  let Ok(counter) = StatePath::counting(kind);
-  let Ok(count) = counter.again();
-  let Ok(offered) = fault(said, count);
-
-  match offered {
-    Some(notification) => {
-      let Ok(arguments) = notification.arguments_for(application);
-
-      match arguments.split_first() {
-        Some((program, parameters)) => {
-          let mut command = Command::new(program);
-          command.args(parameters).stdout(Stdio::null());
-          let Ok(()) = post(command);
+      match answer.map(|text| text.trim().parse::<u32>()) {
+        Some(Ok(identifier)) => notice.identifier = Some(identifier),
+        Some(Err(fault)) => {
+          console_core_logging::warn!("Could not read the notification ID: {fault}")
         }
         None => {}
       }
+
+      Ok(())
     }
-    None => {}
   }
 
-  Ok(())
+  pub fn leave_until_expiry(mut self) -> Result<(), Never> {
+    self.identifier = None;
+
+    Ok(())
+  }
+}
+
+impl<DeliveryService: Delivery> Drop for LiveNotification<DeliveryService> {
+  fn drop(&mut self) {
+    match self.identifier {
+      Some(identifier) => {
+        let Ok(effect) = crate::serving::closing_one(identifier);
+        let Ok(program) = effect.program.name();
+        let mut command = Command::new(program);
+        command.args(effect.arguments);
+        let Ok(()) = self.delivery.post(command);
+      }
+      None => {}
+    }
+  }
+}
+
+#[must_use]
+pub fn report<Services: NotificationServices>(
+  application: Application,
+  kind: &str,
+  said: Content<'_>,
+) -> impl Effect<(), Never, Services> {
+  move |services: &mut Services| {
+    let Ok(line) = for_the_journal(kind, said);
+    let Ok(()) = journal(&line).run(services);
+    let Ok(counter) = StatePath::counting(kind).run(services.locations());
+    let Ok(count) = counter.again().run(services.files());
+    let Ok(offered) = fault(said, count);
+
+    match offered {
+      Some(notification) => {
+        let Ok(arguments) = notification.arguments_for(application);
+
+        match arguments.split_first() {
+          Some((program, parameters)) => {
+            let mut command = Command::new(program);
+            command.args(parameters).stdout(Stdio::null());
+            let Ok(()) = services.post(command);
+          }
+          None => {}
+        }
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
 }
 
 impl Notification {
@@ -262,9 +354,9 @@ pub fn last_of_them(body: &str) -> Result<String, Never> {
   let said = "Not shown again this session.";
 
   Ok(
-    match ::core::primitive::bool::then_some(body.is_empty(), ()) {
-      ::core::option::Option::Some(()) => said.to_string(),
-      ::core::option::Option::None => format!("{body} {said}"),
+    match body.len() {
+      0 => said.to_string(),
+      1.. => format!("{body} {said}"),
     },
   )
 }
@@ -315,17 +407,20 @@ pub fn for_the_journal(kind: &str, said: Content<'_>) -> Result<String, Never> {
   let Content { summary, body } = said;
 
   Ok(
-    match ::core::primitive::bool::then_some(body.is_empty(), ()) {
-      ::core::option::Option::Some(()) => format!("{kind}: {summary}"),
-      ::core::option::Option::None => format!("{kind}: {summary} - {body}"),
+    match body.len() {
+      0 => format!("{kind}: {summary}"),
+      1.. => format!("{kind}: {summary} - {body}"),
     },
   )
 }
 
-pub fn under() -> Result<PathBuf, Never> {
-  let Ok(runtime) = console_core_places::runtime_or_user();
+#[must_use]
+pub fn under<LocationService: Locations>() -> impl Effect<PathBuf, Never, LocationService> {
+  |locations: &mut LocationService| {
+    let Ok(runtime) = console_core_places::runtime_or_user().run(locations);
 
-  Ok(runtime.join(console_core_places::APPLICATION))
+    Ok(runtime.join(console_core_places::APPLICATION))
+  }
 }
 
 struct StateName<'a>(&'a Path);
@@ -339,16 +434,26 @@ impl AsRef<Path> for StateName<'_> {
 pub struct StatePath(Option<PathBuf>);
 
 impl StatePath {
-  pub fn new(name: &str) -> Result<Self, Never> {
-    let Ok(under) = under();
+  #[must_use]
+  pub fn new<LocationService: Locations>(
+    name: &str,
+  ) -> impl Effect<Self, Never, LocationService> {
+    move |locations: &mut LocationService| {
+      let Ok(under) = under().run(locations);
 
-    Self::below(&under, name)
+      Self::below(&under, name)
+    }
   }
 
-  pub fn counting(kind: &str) -> Result<Self, Never> {
-    let Ok(under) = under();
+  #[must_use]
+  pub fn counting<LocationService: Locations>(
+    kind: &str,
+  ) -> impl Effect<Self, Never, LocationService> {
+    move |locations: &mut LocationService| {
+      let Ok(under) = under().run(locations);
 
-    Self::below(&under.join("said"), kind)
+      Self::below(&under.join("said"), kind)
+    }
   }
 
   fn below(parent: &Path, name: &str) -> Result<Self, Never> {
@@ -369,78 +474,95 @@ impl StatePath {
     )
   }
 
-  pub fn read(&self) -> Result<Option<u32>, Never> {
-    match &self.0 {
-      Some(at) => console_core_atomic_writes::number(at),
+  #[must_use]
+  pub fn read<FileReader: Reader>(&self) -> impl Effect<Option<u32>, Never, FileReader> {
+    move |files: &mut FileReader| match &self.0 {
+      Some(at) => console_core_atomic_writes::number(at).run(files),
       None => Ok(None),
     }
   }
 
-  pub fn write(&self, number: u32) -> Result<(), Never> {
-    let at = match &self.0 {
-      Some(at) => at,
-      None => return Ok(()),
-    };
+  #[must_use]
+  pub fn write<FileWriter: Writer>(&self, number: u32) -> impl Effect<(), Never, FileWriter> {
+    move |files: &mut FileWriter| {
+      let at = match &self.0 {
+        Some(at) => at,
+        None => return Ok(()),
+      };
 
-    match console_core_atomic_writes::whole_with_folders(at, format!("{number}\n").as_bytes()) {
-      Ok(()) => {}
-      Err(fault) => {
-        console_core_logging::warn!("console: could not keep notification state: {fault}")
+      match console_core_atomic_writes::whole_with_folders(at, format!("{number}\n").as_bytes())
+        .run(files)
+      {
+        Ok(()) => {}
+        Err(fault) => {
+          console_core_logging::warn!("console: could not keep notification state: {fault}")
+        }
       }
-    }
 
-    Ok(())
+      Ok(())
+    }
   }
 
-  pub fn forget(&self) -> Result<(), Never> {
-    let at = match &self.0 {
-      Some(at) => at,
-      None => return Ok(()),
-    };
+  #[must_use]
+  pub fn forget<FileWriter: Writer>(&self) -> impl Effect<(), Never, FileWriter> {
+    move |files: &mut FileWriter| {
+      let at = match &self.0 {
+        Some(at) => at,
+        None => return Ok(()),
+      };
 
-    match console_core_atomic_writes::gone(at) {
-      Ok(()) => {}
-      Err(fault) => {
-        console_core_logging::warn!("console: could not clear notification state: {fault}")
+      match console_core_atomic_writes::gone(at).run(files) {
+        Ok(()) => {}
+        Err(fault) => {
+          console_core_logging::warn!("console: could not clear notification state: {fault}")
+        }
       }
-    }
 
-    Ok(())
+      Ok(())
+    }
   }
 
-  pub fn again(&self) -> Result<u32, Never> {
-    let Ok(read) = self.read();
+  #[must_use]
+  pub fn again<FileReader: Reader + Writer>(&self) -> impl Effect<u32, Never, FileReader> {
+    move |files: &mut FileReader| {
+      let Ok(read) = self.read().run(files);
 
-    let before = match read {
-      Some(before) => before,
-      None => NEVER_SAID_BEFORE,
-    };
+      let before = match read {
+        Some(before) => before,
+        None => NEVER_SAID_BEFORE,
+      };
 
-    let now = before.saturating_add(1);
+      let now = before.saturating_add(1);
 
-    let Ok(()) = self.write(now);
+      let Ok(()) = self.write(now).run(files);
 
-    Ok(now)
+      Ok(now)
+    }
   }
 }
 
 const WAITING: Duration = Duration::from_secs(2);
 
-pub fn raise(notification: &Notification) -> Result<Option<u32>, Never> {
-  let Ok(arguments) = notification.arguments();
-  let Ok(said) = said_within(&arguments, WAITING);
+#[must_use]
+pub fn raise<DeliveryService: Delivery>(
+  notification: &Notification,
+) -> impl Effect<Option<u32>, Never, DeliveryService> {
+  move |delivery: &mut DeliveryService| {
+    let Ok(arguments) = notification.arguments();
+    let Ok(captured) = delivery.capture(&arguments, WAITING);
 
-  let said_3 = match said {
-    Some(said_2) => said_2,
-    None => return Ok(None),
-  };
+    let said = match captured {
+      Some(text) => text,
+      None => return Ok(None),
+    };
 
-  let number = match said_3.trim().parse::<u32>() {
-    Ok(number) => number,
-    Err(_not_a_number) => return Ok(None),
-  };
+    let number = match said.trim().parse::<u32>() {
+      Ok(number) => number,
+      Err(_not_a_number) => return Ok(None),
+    };
 
-  Ok(Some(number))
+    Ok(Some(number))
+  }
 }
 
 fn said_within(arguments: &[String], waiting: Duration) -> Result<Option<String>, Never> {
@@ -449,81 +571,52 @@ fn said_within(arguments: &[String], waiting: Duration) -> Result<Option<String>
     None => return Ok(None),
   };
 
-  let mut running = match Command::new(program)
-    .args(rest)
-    .stdout(Stdio::piped())
-    .stderr(Stdio::null())
-    .spawn()
-  {
-    Ok(running) => running,
-    Err(_would_not_start) => return Ok(None),
+  let mut command = Command::new(program);
+  command.args(rest);
+  let asked = capture_stdout(CaptureBudget {
+    time: waiting,
+    stdout_bytes: 4096,
+    stderr_bytes: 0,
+  })
+  .run(&mut command);
+
+  let said = match asked {
+    Ok(said) => said,
+    Err(fault) => {
+      console_core_logging::debug!("could not read the notification identifier: {fault}");
+      return Ok(None);
+    }
   };
 
-  let Ok(patience) = Schedule::asking_every(waiting, LOOKING);
-  let Ok(ended) = until_handed(patience, &mut running, |running_2| {
-    Ok(match running_2.try_wait() {
-      Ok(Some(_)) => Ready::Yes,
-      Ok(None) => Ready::NotYet,
-      Err(_nothing_can_be_asked_about_it) => Ready::Yes,
-    })
-  });
-
-  match ended {
-    Outcome::Happened => {
-      let said = match running.wait_with_output() {
-        Ok(said) => said,
-        Err(_would_not_wait) => return Ok(None),
-      };
-
-      return Ok(
-        match ::core::primitive::bool::then_some(said.status.success(), ()) {
-          ::core::option::Option::Some(()) => match String::from_utf8(said.stdout) {
-            Ok(bytes) => Some(bytes),
-            Err(_not_an_identifier) => None,
-          },
-          ::core::option::Option::None => None,
-        },
-      );
-    }
-    Outcome::RanOut => {}
-  }
-
-  match running.kill() {
-    Ok(()) => match running.wait() {
-      Ok(_reaped) => {}
-      Err(fault) => {
-        console_core_logging::warn!("console: waiting for the notification command: {fault}")
-      }
+  match said.status.success().then_some(()) {
+    Some(()) => match String::from_utf8(said.stdout) {
+      Ok(text) => Ok(Some(text)),
+      Err(_not_an_identifier) => Ok(None),
     },
-    Err(fault) => match running.try_wait() {
-      Ok(Some(_already_exited)) => {}
-      Ok(None) => {
-        console_core_logging::warn!("console: stopping the notification command: {fault}")
-      }
-      Err(status_fault) => console_core_logging::warn!(
-        "console: stopping the notification command: {fault}, reading its status: {status_fault}"
-      ),
-    },
+    None => Ok(None),
   }
-
-  Ok(None)
 }
 
-const LOOKING: Duration = Duration::from_millis(20);
 
-pub fn raise_kept(notification: Notification, kept: &StatePath) -> Result<(), Never> {
-  let Ok(read) = kept.read();
-  let Ok(notification_2) = notification.replacing(read);
-  let Ok(raised) = raise(&notification_2);
+#[must_use]
+pub fn raise_kept<Services: NotificationServices>(
+  notification: Notification,
+  kept: &StatePath,
+) -> impl Effect<(), Never, Services> {
+  move |services: &mut Services| {
+    let Ok(read) = kept.read().run(services.files());
+    let Ok(replacing) = notification.replacing(read);
+    let Ok(raised) = raise(&replacing).run(services);
 
-  match raised {
-    Some(number) => {
-      let Ok(()) = kept.write(number);
+    match raised {
+      Some(number) => {
+        let Ok(()) = kept.write(number).run(services.files());
+      }
+      None => {}
     }
-    None => {}
-  }
 
-  Ok(())
+    Ok(())
+  }
 }
 
 pub fn closing(number: u32) -> Result<Vec<String>, Never> {
@@ -537,45 +630,52 @@ pub fn closing(number: u32) -> Result<Vec<String>, Never> {
   )
 }
 
-pub fn withdraw(kept: &StatePath) -> Result<(), Never> {
-  let Ok(read) = kept.read();
+#[must_use]
+pub fn withdraw<Services: NotificationServices>(
+  kept: &StatePath,
+) -> impl Effect<(), Never, Services> {
+  move |services: &mut Services| {
+    let Ok(read) = kept.read().run(services.files());
 
-  let number = match read {
-    Some(number) => number,
-    None => return Ok(()),
-  };
+    let number = match read {
+      Some(number) => number,
+      None => return Ok(()),
+    };
 
-  let Ok(closing) = closing(number);
-  let Ok(_) = said_within(&closing, WAITING);
-  let Ok(()) = kept.forget();
+    let Ok(closing) = closing(number);
+    let Ok(_) = services.capture(&closing, WAITING);
+    let Ok(()) = kept.forget().run(services.files());
 
-  Ok(())
+    Ok(())
+  }
 }
 
-pub fn journal(said: &str) -> Result<(), Never> {
-  let Ok(logger) = Program::Logger.name();
+#[must_use]
+pub fn journal<DeliveryService: Delivery>(said: &str) -> impl Effect<(), Never, DeliveryService> {
+  move |delivery: &mut DeliveryService| {
+    let Ok(logger) = Program::Logger.name();
 
-  let arguments = [
-    logger,
-    "--socket-errors=on",
-    "-t",
-    "console",
-    "-p",
-    "user.warning",
-    "--",
-    said,
-  ]
-  .map(str::to_string)
-  .to_vec();
+    let arguments = [
+      logger,
+      "--socket-errors=on",
+      "-t",
+      "console",
+      "-p",
+      "user.warning",
+      "--",
+      said,
+    ]
+    .map(str::to_string);
 
-  let Ok(delivered) = said_within(&arguments, WAITING);
+    let Ok(delivered) = delivery.capture(&arguments, WAITING);
 
-  match delivered {
-    Some(_output) => {}
-    None => console_core_logging::warn!("journal delivery failed: {said}"),
+    match delivered {
+      Some(_output) => {}
+      None => console_core_logging::warn!("journal delivery failed: {said}"),
+    }
+
+    Ok(())
   }
-
-  Ok(())
 }
 
 #[cfg(test)]
@@ -797,14 +897,22 @@ mod tests {
   #[test]
   fn a_card_no_one_kept_a_number_for_is_left_alone()
   -> Result<(), console_core_temporary_directories::Unmade> {
-    let fresh = console_core_temporary_directories::fresh("withdraw")?;
+    let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("withdraw"),
+    )?;
     let at = fresh.join("kept");
 
     let kept = StatePath(Some(at.clone()));
-    let Ok(()) = withdraw(&kept);
+    let Ok(()) = LocalNotifications::run(withdraw(&kept));
 
-    assert_eq!(kept.read(), Ok(None));
-    let observed = std::fs::symlink_metadata(&at).map_err(|fault| fault.kind());
+    assert_eq!(
+      console_core_atomic_writes::LocalFiles::run(kept.read()),
+      Ok(None)
+    );
+    let observed = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::link_metadata(&at),
+    )
+    .map_err(|fault| fault.kind());
 
     assert!(
       matches!(observed, Err(std::io::ErrorKind::NotFound)),
@@ -833,7 +941,10 @@ mod tests {
       let Ok(invalid) = StatePath::below(parent, name);
 
       assert_eq!(invalid.0, None);
-      assert_eq!(invalid.read(), Ok(None));
+      assert_eq!(
+        console_core_atomic_writes::LocalFiles::run(invalid.read()),
+        Ok(None)
+      );
     }
   }
 }

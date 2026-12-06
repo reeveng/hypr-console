@@ -90,9 +90,9 @@ enum TransferCurve {
 
 impl From<bool> for TransferCurve {
   fn from(linear: bool) -> Self {
-    match bool::then_some(linear, ()) {
-      Some(()) => Self::Linear,
-      None => Self::Power,
+    match linear {
+      true => Self::Linear,
+      false => Self::Power,
     }
   }
 }
@@ -476,9 +476,9 @@ pub enum Gamut {
 
 impl From<bool> for Gamut {
   fn from(inside: bool) -> Self {
-    match bool::then_some(inside, ()) {
-      Some(()) => Self::Inside,
-      None => Self::Outside,
+    match inside {
+      true => Self::Inside,
+      false => Self::Outside,
     }
   }
 }
@@ -675,9 +675,9 @@ pub enum Clears {
 
 impl From<bool> for Clears {
   fn from(clears_floor: bool) -> Self {
-    match bool::then_some(clears_floor, ()) {
-      Some(()) => Self::Yes,
-      None => Self::No,
+    match clears_floor {
+      true => Self::Yes,
+      false => Self::No,
     }
   }
 }

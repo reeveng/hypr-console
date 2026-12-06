@@ -105,15 +105,19 @@
 //! `quietly`, which wipes before it prints: a `println!` beside the strip is a
 //! line drawn on top of it.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::sync::{Mutex, MutexGuard, TryLockError};
+use std::thread::{Builder, ScopedJoinHandle};
 use std::time::{Duration, Instant};
 
+use console_concurrency::Effect;
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_u16;
+use console_core_time::monotonic_time;
 use console_notifications::saying::{Content, Notification};
 use console_notifications::updating::Progress;
 use console_terminal_progress::Bar;
+use console_waiting::clock::SystemMonotonicClock;
 use console_waiting::{Ready, Schedule, until, until_some};
 
 use crate::device::Device;
@@ -221,38 +225,24 @@ pub struct Watching {
 }
 
 impl Watching {
-  #[cfg_attr(
-    all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
-    expect(
-      explicit039_no_reading_the_clock,
-      reason = "the progress watcher starts its own stopwatch"
-    )
-  )]
-  pub fn of(many: u32) -> Result<Self, Never> {
+  pub fn of(many: u32, now: Instant) -> Result<Self, Never> {
     let Ok(bar) = Bar::of(many);
 
     Ok(Watching {
       bar,
       ahead: None,
       doing: String::new(),
-      started: Instant::now(),
+      started: now,
       said: 0,
       ended: Ended::No,
     })
   }
 
-  #[cfg_attr(
-    all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
-    expect(
-      explicit039_no_reading_the_clock,
-      reason = "a new stage resets the progress watcher's stopwatch"
-    )
-  )]
-  pub fn on(&mut self, ahead: &Ahead, doing: &str) -> Result<(), Never> {
+  pub fn on(&mut self, ahead: &Ahead, doing: &str, now: Instant) -> Result<(), Never> {
     let Ok(at) = ahead.far();
 
     self.ahead = Some(ahead.clone());
-    self.started = Instant::now();
+    self.started = now;
     self.said = at;
     self.doing = doing.to_string();
 
@@ -266,7 +256,7 @@ impl Watching {
     Ok(self.ended)
   }
 
-  pub fn redraw(&mut self) -> Result<(), Never> {
+  fn redraw(&mut self, now: Instant) -> Result<(), Never> {
     match self.ended {
       Ended::Yes => return Ok(()),
       Ended::No => {}
@@ -277,7 +267,7 @@ impl Watching {
       None => return Ok(()),
     };
 
-    let elapsed = self.started.elapsed();
+    let elapsed = now.saturating_duration_since(self.started);
     let Ok(along) = ahead.along(elapsed);
     let Ok(expecting) = ahead.expecting();
     let Ok(late) = late(elapsed, expecting);
@@ -286,8 +276,8 @@ impl Watching {
     self.bar.set_progress(into, &late)
   }
 
-  pub fn tick(&mut self) -> Result<Option<Progress>, Never> {
-    let Ok(()) = self.redraw();
+  pub fn tick(&mut self, now: Instant) -> Result<Option<Progress>, Never> {
+    let Ok(()) = self.redraw(now);
 
     match self.ended {
       Ended::Yes => return Ok(None),
@@ -299,7 +289,7 @@ impl Watching {
       None => return Ok(None),
     };
 
-    let Ok(far) = ahead.along(self.started.elapsed());
+    let Ok(far) = ahead.along(now.saturating_duration_since(self.started));
 
     match ::core::primitive::bool::then_some(far == self.said, ()) {
       ::core::option::Option::Some(()) => return Ok(None),
@@ -336,14 +326,18 @@ fn try_lock(watching: &Mutex<Watching>) -> Result<Option<MutexGuard<'_, Watching
 pub fn lock(watching: &Mutex<Watching>) -> Result<Option<MutexGuard<'_, Watching>>, Never> {
   let Ok(patience) = Schedule::asking_every(LOCK_BUDGET, LOCK_RETRY);
 
-  until_some(patience, || try_lock(watching))
+  console_waiting::clock::LiveClock::run(until_some(patience, || try_lock(watching)))
 }
 
 pub fn on(watching: &Mutex<Watching>, ahead: &Ahead, doing: &str) -> Result<(), Never> {
   let Ok(held) = lock(watching);
 
   match held {
-    Some(mut acquired) => acquired.on(ahead, doing),
+    Some(mut acquired) => {
+      let Ok(now) = SystemMonotonicClock::run(monotonic_time());
+
+      acquired.on(ahead, doing, now)
+    }
     None => Ok(()),
   }
 }
@@ -380,99 +374,114 @@ pub fn ending(watching: &Mutex<Watching>) -> Result<(), Never> {
   }
 }
 
-struct StopOnExit<'watch> {
+struct Drawing<'watch, 'scope> {
   watching: &'watch Mutex<Watching>,
-  stop: &'watch AtomicBool,
+  stop: Option<SyncSender<()>>,
+  worker: DrawingWorker<'scope>,
 }
 
-impl Drop for StopOnExit<'_> {
-  fn drop(&mut self) {
-    self.stop.store(true, Ordering::SeqCst);
-    let Ok(held) = lock(self.watching);
+enum DrawingWorker<'scope> {
+  Running(ScopedJoinHandle<'scope, ()>),
+  StartFailed(std::io::Error),
+  Stopped,
+}
 
-    match held {
-      Some(mut acquired) => acquired.ended = Ended::Yes,
-      None => {}
-    }
+impl Drawing<'_, '_> {
+  fn stop(&mut self) -> Result<Option<DrawingFault>, Never> {
+    let worker = std::mem::replace(&mut self.worker, DrawingWorker::Stopped);
+    drop(self.stop.take());
+
+    let issue = match worker {
+      DrawingWorker::Running(running) => match console_program_lifetime::threads::join_scoped(running) {
+        Ok(()) => None,
+        Err(fault) => Some(DrawingFault::Panic(fault)),
+      },
+      DrawingWorker::StartFailed(fault) => Some(DrawingFault::Start(fault)),
+      DrawingWorker::Stopped => return Ok(None),
+    };
+    let Ok(()) = ending(self.watching);
+
+    Ok(issue)
+  }
+}
+
+impl Drop for Drawing<'_, '_> {
+  fn drop(&mut self) {
+    let Ok(_fault) = self.stop();
   }
 }
 
 #[derive(Debug)]
 pub enum DrawingFault {
   Start(std::io::Error),
-  Panic,
+  Panic(console_program_lifetime::Defect),
 }
 
-pub fn while_drawing<C, R>(
+pub struct LocalDrawing;
+
+impl LocalDrawing {
+  pub fn run<Value, Fault>(effect: impl Effect<Value, Fault, Self>) -> Result<Value, Fault> {
+    effect.run(&mut Self)
+  }
+}
+
+#[must_use]
+pub fn while_drawing<Context, Value>(
   watching: &Mutex<Watching>,
-  context: &mut C,
-  work: impl FnOnce(&mut C) -> R,
-) -> Result<(R, Option<DrawingFault>), Never> {
-  let stop = AtomicBool::new(false);
-  let drawing_stops = &stop;
+  context: &mut Context,
+  work: impl FnOnce(&mut Context) -> Value,
+) -> impl Effect<(Value, Option<DrawingFault>), Never, LocalDrawing> {
+  move |_: &mut LocalDrawing| {
+    std::thread::scope(move |scope| {
+      let (stop, stopped) = sync_channel(0);
+      let worker = Builder::new().name("verification progress".to_owned()).spawn_scoped(scope, move || {
+        let Ok(()) = draw_until_ended(watching, &stopped);
+      });
+      let mut drawing = Drawing {
+        watching,
+        stop: Some(stop),
+        worker: match worker {
+          Ok(started) => DrawingWorker::Running(started),
+          Err(fault) => DrawingWorker::StartFailed(fault),
+        },
+      };
+      let answer = work(context);
+      let Ok(issue) = drawing.stop();
 
-  Ok(std::thread::scope(move |scope| {
-    let _stop_when_leaving = StopOnExit {
-      watching,
-      stop: drawing_stops,
-    };
-    let worker = std::thread::Builder::new().spawn_scoped(scope, move || {
-      let Ok(()) = draw_until_ended(watching, drawing_stops);
-    });
-    let answer = work(context);
-    let Ok(()) = ending(watching);
-
-    drawing_stops.store(true, Ordering::SeqCst);
-
-    let issue = match worker {
-      Ok(drawing) => {
-        #[cfg_attr(
-          dylint_lib = "explicit057_no_unbounded_wait",
-          expect(
-            explicit057_no_unbounded_wait,
-            reason = "the scoped renderer sees the stop flag on its next bounded poll, including when the progress lock is busy"
-          )
-        )]
-        let joined = drawing.join();
-
-        match joined {
-          Ok(()) => None,
-          Err(_drawing_panicked) => Some(DrawingFault::Panic),
-        }
-      }
-      Err(fault) => Some(DrawingFault::Start(fault)),
-    };
-
-    (answer, issue)
-  }))
+      Ok((answer, issue))
+    })
+  }
 }
 
-fn draw_until_ended(watching: &Mutex<Watching>, stop: &AtomicBool) -> Result<(), Never> {
+fn draw_until_ended(watching: &Mutex<Watching>, stop: &Receiver<()>) -> Result<(), Never> {
   let Ok(patience) = Schedule::asking_every(OUTSIDE, BETWEEN);
-  let Ok(_) = until(patience, || {
-    match bool::then_some(stop.load(Ordering::SeqCst), ()) {
-      Some(()) => return Ok(Ready::Yes),
-      None => {}
+  let Ok(_) = console_waiting::clock::LiveClock::run(until(patience, || {
+    match stop.try_recv() {
+      Ok(()) | Err(TryRecvError::Disconnected) => Ok(Ready::Yes),
+      Err(TryRecvError::Empty) => redraw_while_running(watching),
     }
-
-    let Ok(held) = try_lock(watching);
-    let mut progress = match held {
-      Some(acquired) => acquired,
-      None => return Ok(Ready::NotYet),
-    };
-    let Ok(ended) = progress.ended();
-
-    Ok(match ended {
-      Ended::Yes => Ready::Yes,
-      Ended::No => {
-        let Ok(()) = progress.redraw();
-
-        Ready::NotYet
-      }
-    })
-  });
+  }));
 
   Ok(())
+}
+
+fn redraw_while_running(watching: &Mutex<Watching>) -> Result<Ready, Never> {
+  let Ok(held) = try_lock(watching);
+  let mut progress = match held {
+    Some(acquired) => acquired,
+    None => return Ok(Ready::NotYet),
+  };
+  let Ok(ended) = progress.ended();
+
+  Ok(match ended {
+    Ended::Yes => Ready::Yes,
+    Ended::No => {
+      let Ok(now) = SystemMonotonicClock::run(monotonic_time());
+      let Ok(()) = progress.redraw(now);
+
+      Ready::NotYet
+    }
+  })
 }
 
 pub fn done_showing(device: &mut Device) -> Result<(), Never> {
@@ -574,19 +583,39 @@ mod tests {
 
   #[test]
   fn the_drawing_worker_ends_when_the_check_returns_a_failure() {
-    let Ok(state) = Watching::of(1);
+    let Ok(now) = SystemMonotonicClock::run(monotonic_time());
+    let Ok(state) = Watching::of(1, now);
     let watching = Mutex::new(state);
     let mut attempted = 0_u32;
-    let Ok((result, drawing_fault)) = while_drawing(&watching, &mut attempted, |attempts| {
+    let drawing = while_drawing(&watching, &mut attempted, |attempts| {
       *attempts = 1;
 
       Err::<(), _>("check failed")
     });
+    let Ok((result, drawing_fault)) = LocalDrawing::run(drawing);
     let Ok(held) = lock(&watching);
 
     assert_eq!(result, Err("check failed"));
     assert_eq!(attempted, 1);
     assert!(drawing_fault.is_none());
+    assert!(matches!(held, Some(progress) if progress.ended() == Ok(Ended::Yes)));
+  }
+
+  #[test]
+  fn the_drawing_worker_ends_when_the_check_panics() {
+    let Ok(now) = SystemMonotonicClock::run(monotonic_time());
+    let Ok(state) = Watching::of(1, now);
+    let watching = Mutex::new(state);
+    let outcome = std::panic::catch_unwind(|| {
+      let mut context = ();
+      let drawing = while_drawing(&watching, &mut context, |()| {
+        std::panic::resume_unwind(Box::new("check panicked"))
+      });
+      let Ok(((), _drawing_fault)) = LocalDrawing::run(drawing);
+    });
+    let Ok(held) = lock(&watching);
+
+    assert!(matches!(outcome, Err(panic) if panic.downcast_ref::<&str>() == Some(&"check panicked")));
     assert!(matches!(held, Some(progress) if progress.ended() == Ok(Ended::Yes)));
   }
 
@@ -653,13 +682,14 @@ mod tests {
 
   #[test]
   fn a_tick_hands_over_the_progress_for_the_current_check() {
-    let Ok(mut watching) = Watching::of(2);
+    let Ok(now) = SystemMonotonicClock::run(monotonic_time());
+    let Ok(mut watching) = Watching::of(2, now);
     let Ok(carried) = crate::lasting::reading("010-one 1000\n020-two 1000\n");
     let Ok(ahead) = Ahead::from(&crate::lasting::Lengths::default(), &carried, &[&ONE, &TWO]);
-    let Ok(()) = watching.on(&ahead, ONE.name);
+    let Ok(()) = watching.on(&ahead, ONE.name, now);
     watching.said = u16::MAX;
 
-    let Ok(said) = watching.tick();
+    let Ok(said) = watching.tick(now);
 
     assert_eq!(
       said.as_ref().map(|progress| progress.label.as_str()),
@@ -669,14 +699,15 @@ mod tests {
 
   #[test]
   fn a_command_sent_after_the_run_has_ended_does_not_draw_the_strip_back() {
-    let Ok(mut watching) = Watching::of(2);
+    let Ok(now) = SystemMonotonicClock::run(monotonic_time());
+    let Ok(mut watching) = Watching::of(2, now);
     let Ok(carried) = crate::lasting::reading("010-one 1000\n020-two 1000\n");
     let Ok(ahead) = Ahead::from(&crate::lasting::Lengths::default(), &carried, &[&ONE, &TWO]);
-    let Ok(()) = watching.on(&ahead, ONE.name);
+    let Ok(()) = watching.on(&ahead, ONE.name, now);
     watching.said = u16::MAX;
     let Ok(()) = watching.ending();
 
-    let Ok(said) = watching.tick();
+    let Ok(said) = watching.tick(now);
 
     assert_eq!(
       said, None,

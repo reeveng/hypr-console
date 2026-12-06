@@ -43,7 +43,7 @@ pub fn literal(body: &[u8], out: &mut impl Extend<u8>) -> Result<(), ScanError> 
       [b'\n' | b'\r', after @ ..] => {
         let Ok(line_on) = line_ends_skipped(after);
 
-        out.extend(std::iter::once(b'\n'));
+        out.extend(core::iter::once(b'\n'));
         rest = line_on;
       }
       [byte, after @ ..] => {

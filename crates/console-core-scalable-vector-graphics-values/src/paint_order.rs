@@ -95,11 +95,11 @@ impl core::str::FromStr for PaintOrder {
       ::core::option::Option::None => {}
     }
 
-    match ::core::primitive::bool::then_some(order.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match order.len() {
+      0 => {
         return Ok(Self::default());
       }
-      ::core::option::Option::None => {}
+      1.. => {}
     }
 
     for (left, kind) in [

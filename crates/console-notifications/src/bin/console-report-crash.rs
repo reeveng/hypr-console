@@ -14,12 +14,15 @@
 //! Services normally restart on failure. The lock screen exits with 78 when
 //! it has no usable unlock method, and its unit leaves it stopped in that case.
 
-use std::process::ExitCode;
+use std::process::{ExitCode, Stdio};
+use std::time::Duration;
 
 use console_core_arguments::{Command, Operands, read};
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_notifications::saying::{Content, StatePath, fault, for_the_journal, journal, raise};
+use console_operating_system_linux::Effect;
+use console_operating_system_linux::program_runtime::commands::{CaptureBudget, capture_command};
 
 const SOMETHING_OF_THE_DESKTOPS: &str = "Part of the desktop";
 
@@ -53,9 +56,9 @@ pub fn crashed(
     ::core::option::Option::None => {}
   }
 
-  let what = match ::core::primitive::bool::then_some(said.trim().is_empty(), ()) {
-    ::core::option::Option::Some(()) => unit.to_string(),
-    ::core::option::Option::None => said.trim().to_string(),
+  let what = match said.trim().as_bytes() {
+    [] => unit.to_string(),
+    [_, ..] => said.trim().to_string(),
   };
 
   let (summary, body) = match (unit, how, exit_status) {
@@ -64,7 +67,10 @@ pub fn crashed(
       "There is no available unlock method. Check your unlock methods in Security settings."
         .to_owned(),
     ),
-    (_, _, _) => (format!("{what} restarted"), "It quit unexpectedly.".to_owned()),
+    (_, _, _) => (
+      format!("{what} restarted"),
+      "It quit unexpectedly.".to_owned(),
+    ),
   };
 
   Ok(Some((format!("unit-{unit}"), summary, body)))
@@ -73,12 +79,21 @@ pub fn crashed(
 fn described(unit: &str) -> Result<String, Never> {
   let Ok(mut asking) = Program::Systemctl.command();
 
-  let said = match asking
+  asking
     .args(["--user", "show", "-p", "Description", "--value", unit])
-    .output()
-  {
+    .stdin(Stdio::null());
+  let output = capture_command(CaptureBudget {
+    time: Duration::from_secs(2),
+    stdout_bytes: 4096,
+    stderr_bytes: 4096,
+  })
+  .run(&mut asking);
+  let said = match output {
     Ok(message) => message,
-    Err(_would_not_start) => return Ok(String::new()),
+    Err(fault) => {
+      console_core_logging::debug!("could not read the description of {unit}: {fault}");
+      return Ok(String::new());
+    }
   };
 
   Ok(match std::str::from_utf8(&said.stdout) {
@@ -168,11 +183,11 @@ fn report(unit: &str) -> Result<(), Never> {
       body: &reasoned,
     },
   );
-  let Ok(()) = journal(&said);
+  let Ok(()) = console_notifications::LocalNotifications::run(journal(&said));
   #[cfg(target_os = "linux")]
   let Ok(()) = console_core_logging::orbit::keep_crash(unit, format_args!("{said}"));
-  let Ok(counting) = StatePath::counting(&kind);
-  let Ok(again) = counting.again();
+  let Ok(counting) = console_core_places::LocalPlaces::run(StatePath::counting(&kind));
+  let Ok(again) = console_core_atomic_writes::LocalFiles::run(counting.again());
   let Ok(fault) = fault(
     Content {
       summary: &summary,
@@ -183,7 +198,7 @@ fn report(unit: &str) -> Result<(), Never> {
 
   match fault {
     Some(notification) => {
-      let Ok(_) = raise(&notification);
+      let Ok(_) = console_notifications::LocalNotifications::run(raise(&notification));
     }
     None => {}
   }
@@ -258,7 +273,8 @@ mod tests {
   }
 
   #[test]
-  fn a_lock_without_an_unlock_method_reports_why_it_could_not_start() -> Result<(), &'static str> {
+  fn a_lock_without_an_unlock_method_reports_why_it_could_not_start() -> Result<(), &'static str>
+  {
     let stopped = Stopped {
       unit: "console-lock.service",
       said: "Lock Screen",

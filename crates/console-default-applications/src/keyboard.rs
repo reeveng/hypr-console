@@ -1,8 +1,8 @@
-//! Whether an application raises the on-screen keyboard automatically.
+//! Whether applications open or close the on-screen keyboard automatically.
 
+use console_core_atomic_writes::Effect;
 use console_core_never::Never;
-
-const KEY: &str = "automatic-on-screen-keyboard";
+pub use console_defaults::{LocalDefaults, Store};
 
 #[derive(Clone, Copy)]
 pub enum Automatic {
@@ -10,18 +10,58 @@ pub enum Automatic {
   Off,
 }
 
-pub fn automatic() -> Result<Automatic, Never> {
-  let Ok(saved) = console_defaults::setting(KEY);
-  Ok(match saved.as_deref() {
-    Some("off") => Automatic::Off,
-    Some(_) | None => Automatic::On,
-  })
+#[derive(Clone, Copy)]
+pub enum AutomaticAction {
+  Open,
+  Close,
 }
 
-pub fn choose(automatic: Automatic) -> Result<(), Never> {
-  let value = match automatic {
-    Automatic::On => "on",
-    Automatic::Off => "off",
-  };
-  console_defaults::set(console_defaults::Setting { key: KEY, value })
+impl AutomaticAction {
+  fn key(self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Self::Open => "automatic-on-screen-keyboard",
+      Self::Close => "automatic-close-on-screen-keyboard",
+    })
+  }
+
+  #[must_use]
+  pub fn setting<SettingsStore: Store>(self) -> impl Effect<Automatic, Never, SettingsStore> {
+    move |settings: &mut SettingsStore| {
+      let Ok(key) = self.key();
+      let Ok(saved) = console_defaults::setting(key).run(settings);
+
+      Ok(match saved.as_deref() {
+        Some("off") => Automatic::Off,
+        Some(_) | None => Automatic::On,
+      })
+    }
+  }
+
+  #[must_use]
+  pub fn choose<SettingsStore: Store>(
+    self,
+    automatic: Automatic,
+  ) -> impl Effect<(), Never, SettingsStore> {
+    move |settings: &mut SettingsStore| {
+      let Ok(key) = self.key();
+      let value = match automatic {
+        Automatic::On => "on",
+        Automatic::Off => "off",
+      };
+
+      console_defaults::set(console_defaults::Setting { key, value }).run(settings)
+    }
+  }
+}
+
+#[must_use]
+pub fn automatic<SettingsStore: Store>() -> impl Effect<Automatic, Never, SettingsStore> {
+  AutomaticAction::Open.setting()
+}
+
+#[must_use]
+pub fn choose<SettingsStore: Store>(
+  automatic: Automatic,
+) -> impl Effect<(), Never, SettingsStore> {
+  AutomaticAction::Open.choose(automatic)
 }

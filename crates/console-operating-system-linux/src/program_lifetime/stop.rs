@@ -2,6 +2,9 @@
 
 #![forbid(unsafe_code)]
 
+use crate::Effect;
+use crate::unix_stream::LocalSocket;
+use super::unix::{Exit, poll_exit};
 use std::ffi::OsString;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -11,7 +14,7 @@ use std::time::Duration;
 
 use console_core_iteration::{Step, iterate};
 use console_waiting::clock::{Clock, LiveClock};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::event::Timespec;
 use rustix::fs::{AtFlags, Mode, OFlags, Stat, fstat, mkdir, open, statat, unlinkat};
 use rustix::io::Errno;
 use rustix::net::{
@@ -23,6 +26,53 @@ use crate::unix_stream::connect;
 
 const STARTUP_RETRY: Duration = Duration::from_millis(10);
 
+pub trait StopControls {
+  fn bind(&mut self, path: &Path) -> io::Result<StopSocket>;
+
+  fn identify(&mut self, process: Pid) -> rustix::io::Result<OwnedFd>;
+
+  fn elapsed(&self) -> Result<Duration, console_core_never::Never>;
+
+  fn connect(&mut self, path: &Path) -> io::Result<UnixStream>;
+
+  fn exited(&mut self, process: BorrowedFd<'_>, wait: Duration) -> io::Result<Exit>;
+}
+
+pub struct LocalStopControls {
+  clock: LiveClock,
+}
+
+impl LocalStopControls {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    let Ok(clock) = LiveClock::started();
+    effect.run(&mut Self { clock })
+  }
+}
+
+impl StopControls for LocalStopControls {
+  fn bind(&mut self, path: &Path) -> io::Result<StopSocket> {
+    StopSocket::bind_local(path)
+  }
+
+  fn identify(&mut self, process: Pid) -> rustix::io::Result<OwnedFd> {
+    pidfd_open(process, PidfdFlags::empty())
+  }
+
+  fn elapsed(&self) -> Result<Duration, console_core_never::Never> {
+    self.clock.elapsed()
+  }
+
+  fn connect(&mut self, path: &Path) -> io::Result<UnixStream> {
+    LocalSocket::run(connect(path))
+  }
+
+  fn exited(&mut self, process: BorrowedFd<'_>, wait: Duration) -> io::Result<Exit> {
+    process_exited(process, wait)
+  }
+}
+
 #[doc = "A listener in a private directory. A connection makes its descriptor readable."]
 pub struct StopSocket {
   socket: OwnedFd,
@@ -32,7 +82,12 @@ pub struct StopSocket {
 }
 
 impl StopSocket {
-  pub fn bind(path: &Path) -> io::Result<Self> {
+  #[must_use]
+  pub fn bind<Dependency: StopControls>(path: &Path) -> impl Effect<Self, io::Error, Dependency> {
+    move |controls: &mut Dependency| controls.bind(path)
+  }
+
+  fn bind_local(path: &Path) -> io::Result<Self> {
     let parent = path
       .parent()
       .filter(|directory| directory.is_absolute())
@@ -129,27 +184,38 @@ enum Request {
   Waiting(UnixStream),
 }
 
-enum Process {
-  Running,
-  Exited,
+#[doc = "Request a stop and wait for the identified process to exit within the same budget."]
+#[must_use]
+pub fn stop_and_wait<Dependency: StopControls>(
+  path: &Path,
+  process: Pid,
+  patience: Duration,
+) -> impl Effect<(), io::Error, Dependency> {
+  move |controls: &mut Dependency| stop_with(path, process, patience, controls)
 }
 
-#[doc = "Request a stop and wait for the identified process to exit within the same budget."]
-pub fn stop_and_wait(path: &Path, pid: Pid, patience: Duration) -> io::Result<()> {
-  let Ok(clock) = LiveClock::started();
-  let process = match pidfd_open(pid, PidfdFlags::empty()) {
-    Ok(process) => process,
+fn stop_with(
+  path: &Path,
+  process: Pid,
+  patience: Duration,
+  controls: &mut impl StopControls,
+) -> io::Result<()> {
+  let process_3 = match controls.identify(process) {
+    Ok(process_2) => process_2,
     Err(Errno::SRCH) => return Ok(()),
     Err(fault) => return Err(io::Error::from(fault)),
   };
-  let stopped = iterate(Request::Connecting, |request| {
-    let Ok(elapsed) = clock.elapsed();
+  let stopped = iterate((Request::Connecting, controls), |(request, controls_2)| {
+    let Ok(elapsed) = controls_2.elapsed();
     let remaining = patience.saturating_sub(elapsed);
 
-    Ok(match advance(path, process.as_fd(), request, remaining) {
-      Ok(next) => next,
-      Err(fault) => Step::Halt(Err(fault)),
-    })
+    Ok(
+      match advance(path, process_3.as_fd(), request, remaining, controls_2) {
+        Ok(Step::Again(next)) => Step::Again((next, controls_2)),
+        Ok(Step::Halt(outcome)) => Step::Halt(outcome),
+        Err(fault) => Step::Halt(Err(fault)),
+      },
+    )
   });
 
   stopped.map_err(io::Error::other)?
@@ -160,16 +226,18 @@ fn advance(
   process: BorrowedFd<'_>,
   request: Request,
   remaining: Duration,
+  controls: &mut impl StopControls,
 ) -> io::Result<Step<Request, io::Result<()>>> {
   let wait = match &request {
     Request::Connecting => Duration::ZERO,
     Request::Waiting(_) => remaining,
   };
-  let current = process_status(process, wait)?;
 
-  match current {
-    Process::Exited => return Ok(Step::Halt(Ok(()))),
-    Process::Running => {}
+  let exited = controls.exited(process, wait)?;
+
+  match exited {
+    Exit::Exited => return Ok(Step::Halt(Ok(()))),
+    Exit::Pending => {}
   }
 
   match remaining.is_zero().then_some(()) {
@@ -183,7 +251,7 @@ fn advance(
   }
 
   match request {
-    Request::Connecting => request_stop(path, process, remaining),
+    Request::Connecting => request_stop(path, process, remaining, controls),
     Request::Waiting(connection) => Ok(Step::Again(Request::Waiting(connection))),
   }
 }
@@ -192,8 +260,9 @@ fn request_stop(
   path: &Path,
   process: BorrowedFd<'_>,
   remaining: Duration,
+  controls: &mut impl StopControls,
 ) -> io::Result<Step<Request, io::Result<()>>> {
-  let fault = match connect(path) {
+  let fault = match controls.connect(path) {
     Ok(connection) => return Ok(Step::Again(Request::Waiting(connection))),
     Err(fault) => fault,
   };
@@ -208,34 +277,20 @@ fn request_stop(
     None => return Err(fault),
   }
 
-  let current = process_status(process, remaining.min(STARTUP_RETRY))?;
+  let exited = controls.exited(process, remaining.min(STARTUP_RETRY))?;
 
-  Ok(match current {
-    Process::Running => Step::Again(Request::Connecting),
-    Process::Exited => Step::Halt(Ok(())),
+  Ok(match exited {
+    Exit::Pending => Step::Again(Request::Connecting),
+    Exit::Exited => Step::Halt(Ok(())),
   })
 }
 
-fn process_status(process: BorrowedFd<'_>, wait: Duration) -> io::Result<Process> {
+fn process_exited(process: BorrowedFd<'_>, wait: Duration) -> io::Result<Exit> {
   let timeout = Timespec::try_from(wait).map_err(io::Error::other)?;
-  let mut watched = [PollFd::from_borrowed_fd(process, PollFlags::IN)];
 
-  match poll(&mut watched, Some(&timeout)) {
-    Ok(_) => {}
-    Err(Errno::INTR) => return Ok(Process::Running),
-    Err(fault) => return Err(io::Error::from(fault)),
+  match poll_exit(process, &timeout) {
+    Ok(exit) => Ok(exit),
+    Err(Errno::INTR) => Ok(Exit::Pending),
+    Err(fault) => Err(io::Error::from(fault)),
   }
-
-  let [event] = watched;
-
-  Ok(
-    match event
-      .revents()
-      .intersects(PollFlags::IN | PollFlags::HUP)
-      .then_some(())
-    {
-      Some(()) => Process::Exited,
-      None => Process::Running,
-    },
-  )
 }

@@ -56,9 +56,9 @@ pub enum IsGraphicAnswer {
 
 impl From<bool> for IsGraphicAnswer {
   fn from(applies: bool) -> Self {
-    match applies.then_some(()) {
-      Some(()) => Self::Yes,
-      None => Self::No,
+    match applies {
+      true => Self::Yes,
+      false => Self::No,
     }
   }
 }
@@ -71,9 +71,9 @@ pub enum IsGradientAnswer {
 
 impl From<bool> for IsGradientAnswer {
   fn from(applies: bool) -> Self {
-    match applies.then_some(()) {
-      Some(()) => Self::Yes,
-      None => Self::No,
+    match applies {
+      true => Self::Yes,
+      false => Self::No,
     }
   }
 }
@@ -86,9 +86,9 @@ pub enum IsPaintServerAnswer {
 
 impl From<bool> for IsPaintServerAnswer {
   fn from(applies: bool) -> Self {
-    match applies.then_some(()) {
-      Some(()) => Self::Yes,
-      None => Self::No,
+    match applies {
+      true => Self::Yes,
+      false => Self::No,
     }
   }
 }
@@ -101,9 +101,9 @@ pub enum IsPresentationAnswer {
 
 impl From<bool> for IsPresentationAnswer {
   fn from(applies: bool) -> Self {
-    match applies.then_some(()) {
-      Some(()) => Self::Yes,
-      None => Self::No,
+    match applies {
+      true => Self::Yes,
+      false => Self::No,
     }
   }
 }
@@ -122,9 +122,9 @@ pub enum AllowsInheritValueAnswer {
 
 impl From<bool> for AllowsInheritValueAnswer {
   fn from(applies: bool) -> Self {
-    match applies.then_some(()) {
-      Some(()) => Self::Yes,
-      None => Self::No,
+    match applies {
+      true => Self::Yes,
+      false => Self::No,
     }
   }
 }
@@ -137,9 +137,9 @@ pub enum IsNonInheritableAnswer {
 
 impl From<bool> for IsNonInheritableAnswer {
   fn from(applies: bool) -> Self {
-    match applies.then_some(()) {
-      Some(()) => Self::Yes,
-      None => Self::No,
+    match applies {
+      true => Self::Yes,
+      false => Self::No,
     }
   }
 }

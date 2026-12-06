@@ -25,9 +25,9 @@ pub enum Nullness {
 
 impl From<bool> for Nullness {
   fn from(zero: bool) -> Self {
-    match zero.then_some(()) {
-      Some(()) => Self::Null,
-      None => Self::NonNull,
+    match zero {
+      true => Self::Null,
+      false => Self::NonNull,
     }
   }
 }

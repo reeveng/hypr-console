@@ -472,15 +472,15 @@ fn control_line<'message>(
   process: ProcessId,
   message: &'message Message,
 ) -> Result<&'message str, HandleError> {
-  match ::core::primitive::bool::then_some(!message.handles.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match message.handles.len() {
+    1.. => {
       for handle in &message.handles {
         kernel.close(process, *handle)?;
       }
 
       return Err(HandleError::BadState);
     }
-    ::core::option::Option::None => {}
+    0 => {}
   }
 
   str::from_utf8(&message.bytes).map_err(|_| HandleError::BadState)

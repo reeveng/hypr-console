@@ -3,6 +3,8 @@ use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
 
+use console_core_atomic_writes::Effect;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_never::Never;
 
 pub(crate) struct Name<'a>(&'a OsStr);
@@ -39,17 +41,22 @@ pub(crate) enum Status {
   Unavailable,
 }
 
-pub(crate) fn status(at: &Path) -> Result<Status, Never> {
-  let metadata = match at.metadata() {
-    Ok(metadata) => metadata,
-    Err(_unavailable) => return Ok(Status::Unavailable),
-  };
+#[must_use]
+pub(crate) fn status<Dependency: FileSystem>(
+  at: &Path,
+) -> impl Effect<Status, Never, Dependency> {
+  move |files: &mut Dependency| {
+    let metadata = match filesystem::metadata(at).run(files) {
+      Ok(metadata) => metadata,
+      Err(_unavailable) => return Ok(Status::Unavailable),
+    };
 
-  Ok(match (metadata.is_dir(), metadata.is_file()) {
-    (true, _) => Status::Directory,
-    (false, true) => Status::File,
-    (false, false) => Status::Other,
-  })
+    Ok(match (metadata.is_dir(), metadata.is_file()) {
+      (true, _) => Status::Directory,
+      (false, true) => Status::File,
+      (false, false) => Status::Other,
+    })
+  }
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::whole;
 use console_core_external_programs::Program;
 
@@ -10,23 +11,27 @@ type Failure = Box<dyn Error>;
 const RENAME: &str = env!("CARGO_BIN_EXE_console-rename");
 
 fn tree(named: &str) -> Result<PathBuf, Failure> {
-  let at = console_core_temporary_directories::fresh(named)?;
+  let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh(named),
+  )?;
 
-  whole(&at.join("desktop.conf"), b"[packages]\n")?;
-  whole(&at.join("notes.txt"), b"the console-lamp is on\n")?;
+  LocalFiles::run(whole(&at.join("desktop.conf"), b"[packages]\n"))?;
+  LocalFiles::run(whole(&at.join("notes.txt"), b"the console-lamp is on\n"))?;
 
   Ok(at)
 }
 
 fn renaming(at: &Path) -> Result<Output, Failure> {
   let above = at.parent().ok_or("a directory above")?;
-  let done = Command::new(RENAME)
-    .args(["console-lamp", "console-light"])
-    .current_dir(at)
-    .env_remove("GIT_DIR")
-    .env_remove("GIT_WORK_TREE")
-    .env("GIT_CEILING_DIRECTORIES", above)
-    .output()?;
+  let done = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    Command::new(RENAME)
+      .args(["console-lamp", "console-light"])
+      .current_dir(at)
+      .env_remove("GIT_DIR")
+      .env_remove("GIT_WORK_TREE")
+      .env("GIT_CEILING_DIRECTORIES", above),
+  )?;
 
   Ok(done)
 }
@@ -48,7 +53,9 @@ fn a_tree_git_will_not_list_is_a_failure_and_not_a_tree_with_nothing_in_it() -> 
     "the rename did not say why it stopped: {diagnostic}"
   );
 
-  let notes = std::fs::read_to_string(at.join("notes.txt"))?;
+  let notes = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(at.join("notes.txt")),
+  )?;
 
   assert_eq!(notes, "the console-lamp is on\n");
 
@@ -64,7 +71,10 @@ fn a_checkout_is_swept() -> Result<(), Failure> {
     vec!["add", "desktop.conf", "notes.txt"],
   ] {
     let Ok(mut git) = Program::Git.command();
-    let done = git.arg("-C").arg(&at).args(asked).output()?;
+    let done = console_program_lifetime::Effect::run(
+      console_program_lifetime::capture_output(),
+      git.arg("-C").arg(&at).args(asked),
+    )?;
 
     assert!(
       done.status.success(),
@@ -81,7 +91,9 @@ fn a_checkout_is_swept() -> Result<(), Failure> {
     std::str::from_utf8(&done.stderr)
   );
 
-  let notes = std::fs::read_to_string(at.join("notes.txt"))?;
+  let notes = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(at.join("notes.txt")),
+  )?;
 
   assert_eq!(notes, "the console-light is on\n");
 

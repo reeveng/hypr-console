@@ -463,9 +463,9 @@ enum Access {
 
 impl From<bool> for Access {
   fn from(allowed: bool) -> Self {
-    match allowed.then_some(()) {
-      Some(()) => Self::Allowed,
-      None => Self::Unavailable,
+    match allowed {
+      true => Self::Allowed,
+      false => Self::Unavailable,
     }
   }
 }

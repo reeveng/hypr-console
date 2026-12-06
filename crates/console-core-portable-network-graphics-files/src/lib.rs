@@ -30,6 +30,14 @@
 //! is what a thumbnail and an edited photograph are saved as, where ffmpeg and
 //! the image crate wrote them before.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::vec;
+use alloc::vec::Vec;
+
 mod chunks;
 mod filters;
 mod pixels;
@@ -42,6 +50,7 @@ use console_core_pixel_buffers::{BYTES_PER_PIXEL, Packing};
 use crate::chunks::{Header, Lacing};
 
 const MOST_BYTES: u64 = 1 << 30;
+const MOST_FILTERED_BYTES: u32 = 1 << 30;
 
 const EIGHT_BITS: u32 = 8;
 
@@ -57,8 +66,8 @@ pub enum PngError {
   Deflate(DeflateError),
 }
 
-impl std::fmt::Display for PngError {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for PngError {
+  fn fmt(&self, to: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     match self {
       PngError::NotAPng => write!(to, "this is not a PNG"),
       PngError::Truncated => write!(to, "the file ends before the picture in it does"),
@@ -75,7 +84,7 @@ impl std::fmt::Display for PngError {
   }
 }
 
-impl std::error::Error for PngError {}
+impl core::error::Error for PngError {}
 
 pub type Picture = console_core_pixel_buffers::PackedPixels;
 
@@ -129,7 +138,7 @@ fn decoded_pixels(mut read: chunks::Read, reduction: Reduction) -> Result<Pictur
   let filtered = filters::filtered_length(&read.header)?;
 
   let rgba_bytes = affordable(&read.header, filtered)?;
-  let unpacked = unpacked(std::mem::take(&mut read.packed), filtered)?;
+  let unpacked = unpacked(core::mem::take(&mut read.packed), filtered)?;
   let Ok(length) = index(rgba_bytes);
   #[cfg_attr(
     dylint_lib = "explicit088_no_arriving_length",
@@ -230,7 +239,7 @@ fn unpacked(packed: Vec<u8>, filtered: u64) -> Result<Vec<u8>, PngError> {
     Ok(size) => size,
     Err(_more_than_four_gigabytes) => return Err(PngError::TooLarge),
   };
-  let unpacked = match zlib::decode(&packed, size) {
+  let unpacked = match zlib::decode(&packed, size.min(MOST_FILTERED_BYTES)) {
     Ok(unpacked) => unpacked,
     Err(DeflateError::Truncated) => return Err(PngError::Truncated),
     Err(_damaged) => return Err(PngError::Corrupt),

@@ -18,6 +18,7 @@
 use console_core_arguments::{
   Command, CommandLine, Flag, NoSubcommand, Operands, Reason, Takes, ValidationError,
 };
+use console_core_atomic_writes::LocalFiles;
 use console_core_geometry::Size;
 use console_core_internal_programs::{WALLPAPER_DROPPED, WALLPAPER_TAKE};
 use console_core_never::Never;
@@ -225,13 +226,13 @@ fn chosen(line: &CommandLine<NoSubcommand>) -> Result<Option<Flag>, ValidationEr
 fn taken(line: &CommandLine<NoSubcommand>) -> Result<Vec<PathBuf>, ValidationError> {
   let Ok(operands) = line.operands();
 
-  match ::core::primitive::bool::then_some(operands.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match operands.len() {
+    0 => {
       let Ok(refusal) = line.refusal(Reason::MissingOperands(vec!["PATH"]));
 
       Err(refusal)
     }
-    ::core::option::Option::None => Ok(operands.iter().map(PathBuf::from).collect()),
+    1.. => Ok(operands.iter().map(PathBuf::from).collect()),
   }
 }
 
@@ -255,19 +256,21 @@ fn run(effect: Action, into: Option<PathBuf>) -> Result<(), Unrendered> {
     Action::Set { again } => press_set(again, into),
     Action::Take(paths) => press_hers(&paths, into),
     Action::Dropped => {
-      let Ok(dropped) = place::dropped();
+      let Ok(dropped) = place::LocalPlaces::run(place::dropped());
 
       let at = dropped.ok_or(Unrendered::NoOnes)?;
 
-      let reading =
-        std::fs::read_dir(&at).map_err(|fault| Unrendered::Read(at.clone(), fault))?;
+      let reading = console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::read_directory(&at),
+      )
+      .map_err(|fault| Unrendered::Read(at.clone(), fault))?;
       let mut found: Vec<PathBuf> = Vec::new();
 
       for entry in reading {
         let entry_2 = entry.map_err(|fault| Unrendered::Read(at.clone(), fault))?;
 
         let path = entry_2.path();
-        let Ok(status) = place::file_status(&path);
+        let Ok(status) = place::LocalFiles::run(place::file_status(&path));
 
         match status {
           place::FileStatus::File => found.push(path),
@@ -277,12 +280,12 @@ fn run(effect: Action, into: Option<PathBuf>) -> Result<(), Unrendered> {
 
       found.sort();
 
-      match ::core::primitive::bool::then_some(found.is_empty(), ()) {
-        ::core::option::Option::Some(()) => {
+      match found.len() {
+        0 => {
           println!("there is nothing in {}", at.display());
           Ok(())
         }
-        ::core::option::Option::None => press_hers(&found, into),
+        1.. => press_hers(&found, into),
       }
     }
   }
@@ -295,14 +298,15 @@ enum SourceFile {
 }
 
 fn read(named: SourceFile) -> Result<String, Unrendered> {
-  let Ok(tree) = place::tree();
+  let Ok(tree) = place::LocalFiles::run(place::tree());
   let at = match named {
     SourceFile::Theme => tree.join("theme/report.md"),
     SourceFile::Screen => tree.join(CONFIGURATION),
     SourceFile::Sky => tree.join("theme/sky.toml"),
   };
 
-  console_core_atomic_writes::read_text(&at).map_err(|fault| Unrendered::Read(at, fault))
+  LocalFiles::run(console_core_atomic_writes::read_text(&at))
+    .map_err(|fault| Unrendered::Read(at, fault))
 }
 
 fn read_ramp() -> Result<Ramp, Unrendered> {
@@ -337,15 +341,18 @@ fn read_grade(how: &str) -> Result<Grade, Unrendered> {
 fn write_cube(ramp: &Ramp, how: &Grade, into: &Path) -> Result<(), Unrendered> {
   match into.parent() {
     Some(holding) => {
-      std::fs::create_dir_all(holding)
-        .map_err(|fault| Unrendered::Holding(holding.to_path_buf(), fault))?;
+      LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+        holding,
+      ))
+      .map_err(|fault| Unrendered::Holding(holding.to_path_buf(), fault))?;
     }
     None => {}
   }
 
   let Ok(written) = cube(ramp, how, SIDE);
 
-  console_core_atomic_writes::whole(into, written.as_bytes()).map_err(Unrendered::Unwritten)
+  LocalFiles::run(console_core_atomic_writes::whole(into, written.as_bytes()))
+    .map_err(Unrendered::Unwritten)
 }
 
 fn screen() -> Result<Screen, Unrendered> {
@@ -362,29 +369,41 @@ fn write_one(
   into: &Path,
 ) -> Result<render::Rendered, Unrendered> {
   match into.parent() {
-    Some(holding) => std::fs::create_dir_all(holding)
-      .map_err(|fault| Unrendered::Holding(holding.to_path_buf(), fault))?,
+    Some(holding) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      holding,
+    ))
+    .map_err(|fault| Unrendered::Holding(holding.to_path_buf(), fault))?,
     None => {}
   }
 
-  let Ok(spare) = console_core_atomic_writes::beside(&into.with_extension("cube"));
+  let Ok(spare) = LocalFiles::run(console_core_atomic_writes::beside(
+    &into.with_extension("cube"),
+  ));
   let cube = spare.with_added_extension("cube");
   let ramp = read_ramp()?;
 
   write_cube(&ramp, grade, &cube)?;
   let rendered = render::render(source, &cube, size, stir);
 
-  match std::fs::remove_file(&cube) {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(&cube),
+  ) {
     Ok(()) => {}
     Err(fault) => eprintln!("wallpaper-render: cleaning up {}: {fault}", cube.display()),
   }
 
   let rendered_2 = rendered?;
 
-  console_core_atomic_writes::whole(&into.with_extension("webp"), &rendered_2.animation)
-    .map_err(Unrendered::Unwritten)?;
-  console_core_atomic_writes::whole(&into.with_extension("still.webp"), &rendered_2.still)
-    .map_err(Unrendered::Unwritten)?;
+  LocalFiles::run(console_core_atomic_writes::whole(
+    &into.with_extension("webp"),
+    &rendered_2.animation,
+  ))
+  .map_err(Unrendered::Unwritten)?;
+  LocalFiles::run(console_core_atomic_writes::whole(
+    &into.with_extension("still.webp"),
+    &rendered_2.still,
+  ))
+  .map_err(Unrendered::Unwritten)?;
   Ok(rendered_2)
 }
 
@@ -417,41 +436,30 @@ fn press_set(again: Again, into: Option<PathBuf>) -> Result<(), Unrendered> {
     size.width,
     size.height
   );
-  let mut rendered: u32 = 0;
   let mut left = Vec::new();
 
   for picture in &table.pictures {
     let name = place::Name::new(&picture.name)
       .map_err(|_bad_name| Unrendered::BadName(picture.name.clone()))?;
     let at = into_3.join(name);
-    let Ok(existing) = place::file_status(&at.with_extension("webp"));
+    let Ok(existing) = place::LocalFiles::run(place::file_status(&at.with_extension("webp")));
 
-    match ::core::primitive::bool::then_some(
-      again == Again::No && existing == place::FileStatus::File,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+    match (again, existing) {
+      (Again::No, place::FileStatus::File) => continue,
+      (Again::No, place::FileStatus::Other) | (Again::Yes, _) => {}
     }
 
     match press_named(picture, &table.stir, size, &at) {
       Ok(done) => {
         let Ok(()) = say(&picture.name, &done);
-
-        rendered = rendered.saturating_add(1);
       }
       Err(fault) => left.push(format!("  {}: {fault}", picture.name)),
     }
   }
 
-  match ::core::primitive::bool::then_some(rendered > 0, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {}
-  }
-
-  match ::core::primitive::bool::then_some(left.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => Err(Unrendered::SomeLeft(left)),
+  match left.len() {
+    0 => Ok(()),
+    1.. => Err(Unrendered::SomeLeft(left)),
   }
 }
 
@@ -461,7 +469,7 @@ fn press_named(
   size: Size<u32>,
   at: &Path,
 ) -> Result<render::Rendered, Unrendered> {
-  let Ok(kept) = source::cache_path();
+  let Ok(kept) = place::LocalPlaces::run(source::cache_path());
 
   let kept_3 = match kept {
     Some(kept_2) => kept_2,
@@ -472,13 +480,13 @@ fn press_named(
     .map_err(|_bad_name| Unrendered::BadName(picture.name.clone()))?;
   let held = kept_3.join(name);
 
-  let got = source::get(
+  let got = source::LocalSources::run(source::get(
     source::Source {
       from: &picture.from,
       wanted: &picture.sha256,
     },
     &held,
-  )?;
+  ))?;
 
   match got {
     source::NameRequestResult::Replaced { wanted, found } => {
@@ -499,7 +507,7 @@ fn press_hers(paths: &[PathBuf], into: Option<PathBuf>) -> Result<(), Unrendered
   let into_2 = match into {
     Some(at) => at,
     None => {
-      let Ok(hers) = place::user();
+      let Ok(hers) = place::LocalPlaces::run(place::user());
 
       hers.ok_or(Unrendered::NoOnes)?
     }
@@ -511,7 +519,6 @@ fn press_hers(paths: &[PathBuf], into: Option<PathBuf>) -> Result<(), Unrendered
   let grade = Grade::default();
 
   let mut left = Vec::new();
-  let mut rendered: u32 = 0;
 
   for path in paths {
     let name = match path.file_stem().and_then(|name| name.to_str()) {
@@ -534,21 +541,14 @@ fn press_hers(paths: &[PathBuf], into: Option<PathBuf>) -> Result<(), Unrendered
     match write_one(path, &grade, &stir, size, &destination) {
       Ok(done) => {
         let Ok(()) = say(name, &done);
-
-        rendered = rendered.saturating_add(1);
       }
       Err(fault) => left.push(format!("  {name}: {fault}")),
     }
   }
 
-  match ::core::primitive::bool::then_some(rendered > 0, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {}
-  }
-
-  match ::core::primitive::bool::then_some(left.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => Err(Unrendered::SomeLeft(left)),
+  match left.len() {
+    0 => Ok(()),
+    1.. => Err(Unrendered::SomeLeft(left)),
   }
 }
 

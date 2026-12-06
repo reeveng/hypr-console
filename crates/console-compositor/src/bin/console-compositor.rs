@@ -1,5 +1,4 @@
 use std::ffi::OsStr;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -30,7 +29,11 @@ fn main() -> ExitCode {
         }
       }
 
-      console_core_logging::warn!("console-compositor: {}", start.exec());
+      let Err(fault) = console_core_external_programs::Effect::run(
+        console_core_external_programs::replace_process(),
+        &mut start,
+      );
+      console_core_logging::warn!("console-compositor: {fault}");
 
       return ExitCode::FAILURE;
     }
@@ -44,7 +47,7 @@ fn main() -> ExitCode {
       };
     }
     Some(("quick-workspace", [])) => {
-      let Ok(outcome) = quick_workspace::toggle();
+      let Ok(outcome) = quick_workspace::LocalWorkspace::run(quick_workspace::toggle());
       let Ok(status) = report(outcome);
 
       return status;
@@ -57,13 +60,14 @@ fn main() -> ExitCode {
           return ExitCode::from(2);
         }
       };
-      let Ok(outcome) = quick_workspace::toggle_named(target);
+      let Ok(outcome) =
+        quick_workspace::LocalWorkspace::run(quick_workspace::toggle_named(target));
       let Ok(status) = report(outcome);
 
       return status;
     }
     Some(("quick-workspace-rules", [])) => {
-      let rules = quick_workspace::rules();
+      let rules = quick_workspace::LocalWorkspace::run(quick_workspace::rules());
 
       return match rules {
         Ok(script) => {
@@ -79,7 +83,8 @@ fn main() -> ExitCode {
       };
     }
     Some(("reload", [])) => {
-      let Ok(outcome) = console_compositor::reload_configuration();
+      let Ok(outcome) =
+        console_compositor::LocalCompositor::run(console_compositor::reload_configuration());
       let Ok(status) = report(outcome);
 
       return status;
@@ -115,7 +120,7 @@ fn main() -> ExitCode {
       return ExitCode::from(2);
     }
   };
-  let Ok(outcome) = power.set();
+  let Ok(outcome) = console_compositor::LocalCompositor::run(power.set());
   let Ok(status) = report(outcome);
 
   status
@@ -138,11 +143,13 @@ fn tile_place(column: &OsStr, edge: &OsStr) -> Result<ExitCode, Never> {
       return Ok(ExitCode::from(2));
     }
   };
-  let Ok(outcome) = Action::Tile(TileChange::Place {
-    column: tile_column,
-    edge: tile_edge,
-  })
-  .dispatch();
+  let Ok(outcome) = console_compositor::LocalCompositor::run(
+    Action::Tile(TileChange::Place {
+      column: tile_column,
+      edge: tile_edge,
+    })
+    .dispatch(),
+  );
   let Ok(status) = report(outcome);
 
   Ok(status)
@@ -176,25 +183,32 @@ fn report(outcome: DispatchResult) -> Result<ExitCode, Never> {
 
 #[must_use]
 fn music(library: &OsStr, panel: &OsStr) -> Result<ExitCode, Never> {
-  let Ok(path) = quick_workspace::path();
+  let Ok(path) = quick_workspace::LocalPlaces::run(quick_workspace::path());
 
   match (path, library.to_str()) {
-    (Some(path_2), Some(command)) => match quick_workspace::load(&path_2) {
-      Ok(apps) => match apps.get(quick_workspace::MUSIC) {
-        Some(_) => {
-          let Ok(outcome) = quick_workspace::music(command);
-          return report(outcome);
+    (Some(path_2), Some(command)) => {
+      match quick_workspace::LocalFiles::run(quick_workspace::load(&path_2)) {
+        Ok(apps) => match apps.get(quick_workspace::MUSIC) {
+          Some(_) => {
+            let Ok(outcome) =
+              console_compositor::LocalCompositor::run(quick_workspace::music(command));
+            return report(outcome);
+          }
+          None => {}
+        },
+        Err(fault) => {
+          console_core_logging::warn!("could not read Quick Workspace settings: {fault}")
         }
-        None => {}
-      },
-      Err(fault) => {
-        console_core_logging::warn!("could not read Quick Workspace settings: {fault}")
       }
-    },
+    }
     (::core::option::Option::None, _) | (_, ::core::option::Option::None) => {}
   }
 
-  let fault = std::process::Command::new(panel).exec();
+  let mut command = std::process::Command::new(panel);
+  let Err(fault) = console_core_external_programs::Effect::run(
+    console_core_external_programs::replace_process(),
+    &mut command,
+  );
   console_core_logging::warn!("could not open the Music panel: {fault}");
   Ok(ExitCode::FAILURE)
 }

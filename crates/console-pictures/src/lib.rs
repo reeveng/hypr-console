@@ -80,10 +80,13 @@
 
 mod stills;
 
-use std::io::{self, BufRead, Read};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
 use console_concurrency::Cores;
+pub use console_core_external_programs::Effect;
+use console_core_external_programs::{LocalPrograms, Programs};
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_joint_photographic_experts_group_files::{JpegError, Task};
 use console_core_never::Never;
@@ -93,7 +96,7 @@ use console_core_raster_image_decoding::DecodeMode;
 pub use console_core_raster_image_decoding::Format;
 use console_core_shapes::Pixels;
 use console_core_webp_files::WebpError;
-use console_film_decoding::FilmError;
+use console_film_decoding::{Film, FilmError};
 
 pub const SVG: &str = "svg";
 
@@ -152,6 +155,42 @@ pub enum FullSize {
   Unrecognized,
 }
 
+pub trait PictureSources {
+  fn header(&mut self, at: &Path) -> io::Result<[u8; 12]>;
+
+  fn read(&mut self, at: &Path) -> io::Result<Vec<u8>>;
+
+  fn film(&mut self, at: &Path) -> Result<Option<Film>, FilmError>;
+
+  fn capture(&mut self, command: &mut Command) -> io::Result<Output>;
+}
+
+pub struct LocalPictureSources;
+
+impl LocalPictureSources {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
+}
+
+impl PictureSources for LocalPictureSources {
+  fn header(&mut self, at: &Path) -> io::Result<[u8; 12]> {
+    file_header(at)
+  }
+
+  fn read(&mut self, at: &Path) -> io::Result<Vec<u8>> {
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(at))
+  }
+
+  fn film(&mut self, at: &Path) -> Result<Option<Film>, FilmError> {
+    console_film_decoding::LocalFilmFiles::run(console_film_decoding::open(at))
+  }
+
+  fn capture(&mut self, command: &mut Command) -> io::Result<Output> {
+    Programs::capture(&mut LocalPrograms, command)
+  }
+}
+
 #[cfg_attr(
   dylint_lib = "explicit057_no_unbounded_wait",
   expect(
@@ -186,8 +225,8 @@ fn file_header(at: &Path) -> std::io::Result<[u8; 12]> {
   Ok(opening)
 }
 
-fn opened(at: &Path) -> Result<Option<Opened>, Never> {
-  let opening = match file_header(at) {
+fn opened(at: &Path, sources: &mut impl PictureSources) -> Result<Option<Opened>, Never> {
+  let opening = match sources.header(at) {
     Ok(opening) => opening,
     Err(_unreadable_so_ffmpeg_will_say_why) => return Ok(None),
   };
@@ -197,7 +236,7 @@ fn opened(at: &Path) -> Result<Option<Opened>, Never> {
     Err(_unrecognized) => return Ok(None),
   };
 
-  Ok(match std::fs::read(at) {
+  Ok(match sources.read(at) {
     Ok(bytes) => Some(Opened { format, bytes }),
     Err(_unreadable_so_ffmpeg_will_say_why) => None,
   })
@@ -443,8 +482,18 @@ fn spread_out<T: Sync, E: Send>(
   }
 }
 
-pub fn measure(at: &Path) -> Result<Option<Size<u32>>, PictureError> {
-  let Ok(opened) = opened(at);
+#[must_use]
+pub fn measure<Dependency: PictureSources>(
+  at: &Path,
+) -> impl Effect<Option<Size<u32>>, PictureError, Dependency> {
+  move |sources: &mut Dependency| measure_with(at, sources)
+}
+
+fn measure_with(
+  at: &Path,
+  sources: &mut impl PictureSources,
+) -> Result<Option<Size<u32>>, PictureError> {
+  let Ok(opened) = opened(at, sources);
   let Ok(measured) = opened.as_ref().map_or(Ok(None), measured);
 
   match measured {
@@ -452,16 +501,19 @@ pub fn measure(at: &Path) -> Result<Option<Size<u32>>, PictureError> {
     None => {}
   }
 
-  let filmed = film_measured(at)?;
+  let filmed = film_measured(at, sources)?;
 
   match filmed {
     Some(upright) => Ok(Some(upright)),
-    None => stills::measured(at),
+    None => stills::measured(at, sources),
   }
 }
 
-fn film_measured(at: &Path) -> Result<Option<Size<u32>>, PictureError> {
-  let film = console_film_decoding::open(at);
+fn film_measured(
+  at: &Path,
+  sources: &mut impl PictureSources,
+) -> Result<Option<Size<u32>>, PictureError> {
+  let film = sources.film(at);
 
   let film_3 = match film {
     Ok(Some(film_2)) => film_2,
@@ -509,8 +561,9 @@ pub fn fit_within(had: Size<u32>, within: Size<u32>) -> Result<Size<u32>, Never>
 fn first_picture(
   cores: Cores,
   at: &Path,
+  sources: &mut impl PictureSources,
 ) -> Result<Option<console_film_decoding::Picture>, PictureError> {
-  let film = console_film_decoding::open(at);
+  let film = sources.film(at);
 
   let film_3 = match film {
     Ok(Some(film_2)) => film_2,
@@ -518,7 +571,10 @@ fn first_picture(
     Err(fault) => return unless_decoding(fault),
   };
 
-  match film_3.first_picture(&cores) {
+  match console_film_decoding::run_shared(
+    console_film_decoding::Film::first_picture(&cores),
+    &film_3,
+  ) {
     Ok(picture) => Ok(picture),
     Err(fault) => unless_decoding(fault),
   }
@@ -556,8 +612,14 @@ enum Rendering {
   AsPixels,
 }
 
-fn drawn_from_paths(at: &Path, within: Size<u32>) -> Result<Option<Pixels>, PictureError> {
-  let bytes = std::fs::read(at).map_err(|fault| PictureError::Unread(at.to_path_buf(), fault))?;
+fn drawn_from_paths(
+  at: &Path,
+  within: Size<u32>,
+  sources: &mut impl PictureSources,
+) -> Result<Option<Pixels>, PictureError> {
+  let bytes = sources
+    .read(at)
+    .map_err(|fault| PictureError::Unread(at.to_path_buf(), fault))?;
   let options = console_core_scalable_vector_graphics::Options::default();
   let tree = console_core_scalable_vector_graphics::Tree::from_data(&bytes, &options)
     .map_err(|fault| PictureError::Unrendered(at.to_path_buf(), fault))?;
@@ -618,7 +680,9 @@ fn drawn_from_paths(at: &Path, within: Size<u32>) -> Result<Option<Pixels>, Pict
 
 #[cfg(test)]
 fn fixture_path(extension: &str) -> Result<PathBuf, console_core_temporary_directories::Unmade> {
-  let directory = console_core_temporary_directories::private("picture")?;
+  let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::private("picture"),
+  )?;
   let resolved = directory
     .canonicalize()
     .map_err(|fault| console_core_temporary_directories::Unmade::Making(directory, fault))?;
@@ -626,21 +690,29 @@ fn fixture_path(extension: &str) -> Result<PathBuf, console_core_temporary_direc
   Ok(resolved.join("picture").with_extension(extension))
 }
 
-pub fn decoded(
+#[must_use]
+pub fn decoded<Dependency: PictureSources>(
   cores: Cores,
   at: &Path,
   within: Size<u32>,
-) -> Result<Option<Pixels>, PictureError> {
-  let Ok(drawn_as) = is_a_drawing(at);
+) -> impl Effect<Option<Pixels>, PictureError, Dependency> {
+  move |sources: &mut Dependency| {
+    let Ok(drawn_as) = is_a_drawing(at);
 
-  match drawn_as {
-    Rendering::AsPixels => read(cores, at, within),
-    Rendering::AsPaths => drawn_from_paths(at, within),
+    match drawn_as {
+      Rendering::AsPixels => read(cores, at, within, sources),
+      Rendering::AsPaths => drawn_from_paths(at, within, sources),
+    }
   }
 }
 
-fn read(cores: Cores, at: &Path, within: Size<u32>) -> Result<Option<Pixels>, PictureError> {
-  let Ok(opened) = opened(at);
+fn read(
+  cores: Cores,
+  at: &Path,
+  within: Size<u32>,
+  sources: &mut impl PictureSources,
+) -> Result<Option<Pixels>, PictureError> {
+  let Ok(opened) = opened(at, sources);
   let Ok(read) = from_opened(cores, opened.as_ref(), Shape::Fitted(within));
 
   match read {
@@ -648,11 +720,11 @@ fn read(cores: Cores, at: &Path, within: Size<u32>) -> Result<Option<Pixels>, Pi
     None => {}
   }
 
-  let first = first_picture(cores, at)?;
+  let first = first_picture(cores, at, sources)?;
 
   let picture = match first {
     Some(picture) => picture,
-    None => return stills::fitted(at, within),
+    None => return stills::fitted(at, within, sources),
   };
 
   let Ok(had) = picture.size();
@@ -672,170 +744,26 @@ fn read(cores: Cores, at: &Path, within: Size<u32>) -> Result<Option<Pixels>, Pi
   Ok(Some(pixels))
 }
 
-struct ImageHeader<'a> {
+pub use console_core_portable_pixmap_files::{
+  from_portable_pixmap, portable_pixmap, read_portable_pixmap,
+};
+
+#[must_use]
+pub fn square<Dependency: PictureSources>(
+  cores: Cores,
+  at: &Path,
   size: Size<u32>,
-  pixels: &'a [u8],
+) -> impl Effect<Option<Pixels>, PictureError, Dependency> {
+  move |sources: &mut Dependency| square_with(cores, at, size, sources)
 }
 
-fn portable_pixmap_header(bytes: &[u8]) -> Result<Option<ImageHeader<'_>>, Never> {
-  let (magic, remaining) = match bytes.split_first_chunk::<2>() {
-    Some(split) => split,
-    None => return Ok(None),
-  };
-
-  match ::core::primitive::bool::then_some(magic == b"P6", ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(None),
-  }
-
-  let read = (0..3).try_fold(
-    (Vec::new(), remaining),
-    |(mut numbers, remaining_2), _each| {
-      let mut parts = remaining_2
-        .trim_ascii_start()
-        .splitn(2, u8::is_ascii_whitespace);
-
-      let (word, after) = match (parts.next(), parts.next()) {
-        (Some(word), Some(after)) => (word, after),
-        (None, _) | (_, None) => return None,
-      };
-
-      let number = match std::str::from_utf8(word).map(str::parse::<u32>) {
-        Ok(Ok(number)) => number,
-        Ok(Err(_not_a_number)) => return None,
-        Err(_not_text) => return None,
-      };
-
-      numbers.push(number);
-
-      Some((numbers, after))
-    },
-  );
-
-  Ok(match read {
-    Some((numbers, remaining_3)) => match numbers.as_slice() {
-      [wide, tall, 255] => Some(ImageHeader {
-        size: Size {
-          width: *wide,
-          height: *tall,
-        },
-        pixels: remaining_3,
-      }),
-      _ => None,
-    },
-    None => None,
-  })
-}
-
-pub fn portable_pixmap(size: Size<u32>, rgb: &[u8]) -> Result<Vec<u8>, Never> {
-  let mut made = format!("P6\n{} {}\n255\n", size.width, size.height).into_bytes();
-
-  made.extend_from_slice(rgb);
-
-  Ok(made)
-}
-
-pub fn from_portable_pixmap(bytes: &[u8]) -> Result<Option<Pixels>, Never> {
-  let header = portable_pixmap_header(bytes)?;
-
-  let ImageHeader {
-    size,
-    pixels: remaining,
-  } = match header {
-    Some(header_2) => header_2,
-    None => return Ok(None),
-  };
-
-  let wanted = u64::from(size.width)
-    .saturating_mul(3)
-    .saturating_mul(u64::from(size.height));
-  let Ok(got) = console_core_number_conversion::fitted::<_, u64>(remaining.len());
-
-  match ::core::primitive::bool::then_some(got >= wanted, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(None),
-  }
-
-  let mut pixels = Vec::new();
-
-  for pixel in remaining.as_chunks::<3>().0 {
-    pixels.extend_from_slice(pixel);
-    pixels.push(u8::MAX);
-  }
-
-  Pixels::packed(size, pixels).map(Some)
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "the caller supplies the buffered reader and the camera supplies a deadline for each pipe read"
-  )
-)]
-pub fn read_portable_pixmap(
-  reader: &mut impl BufRead,
-  limit: Size<u32>,
-) -> io::Result<Option<Pixels>> {
-  let mut frame = Vec::new();
-
-  for line in 0..3 {
-    let Ok(before) = console_core_number_conversion::fixed_index(frame.len());
-    let _ = reader.take(64).read_until(b'\n', &mut frame)?;
-    let Ok(after) = console_core_number_conversion::fixed_index(frame.len());
-
-    match (after.saturating_sub(before), line, frame.last()) {
-      (0, 0, _) => return Ok(None),
-      (0, _, _) => return Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
-      (_, _, Some(b'\n')) => {}
-      (_, _, _) => {
-        return Err(io::Error::new(
-          io::ErrorKind::InvalidData,
-          "invalid pixmap header line",
-        ));
-      }
-    }
-  }
-
-  let Ok(header) = portable_pixmap_header(&frame);
-  let header_2 =
-    header.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid pixmap header"))?;
-  let Size { width, height } = header_2.size;
-  let size_is_valid = width != 0
-    && height != 0
-    && width <= limit.width
-    && height <= limit.height
-    && header_2.pixels.is_empty();
-
-  match size_is_valid.then_some(()) {
-    Some(()) => {}
-    None => {
-      return Err(io::Error::new(
-        io::ErrorKind::InvalidData,
-        "invalid pixmap dimensions or header",
-      ));
-    }
-  }
-
-  let pixel_count = u64::from(width).saturating_mul(u64::from(height));
-  let bytes = pixel_count
-    .checked_mul(3)
-    .ok_or(io::ErrorKind::InvalidData)?;
-  let mut payload = reader.take(bytes);
-  let _ = payload.read_to_end(&mut frame)?;
-
-  match payload.limit() {
-    0 => {}
-    _ => return Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
-  }
-
-  let Ok(pixels) = from_portable_pixmap(&frame);
-
-  Ok(pixels)
-}
-
-pub fn square(cores: Cores, at: &Path, size: Size<u32>) -> Result<Option<Pixels>, PictureError> {
-  let Ok(opened) = opened(at);
+fn square_with(
+  cores: Cores,
+  at: &Path,
+  size: Size<u32>,
+  sources: &mut impl PictureSources,
+) -> Result<Option<Pixels>, PictureError> {
+  let Ok(opened) = opened(at, sources);
   let Ok(read) = from_opened(cores, opened.as_ref(), Shape::Squared(size));
 
   match read {
@@ -843,11 +771,11 @@ pub fn square(cores: Cores, at: &Path, size: Size<u32>) -> Result<Option<Pixels>
     None => {}
   }
 
-  let first = first_picture(cores, at)?;
+  let first = first_picture(cores, at, sources)?;
 
   let picture = match first {
     Some(picture) => picture,
-    None => return stills::squared(at, size),
+    None => return stills::squared(at, size, sources),
   };
 
   let Ok(whole) = picture.color_pixels();
@@ -856,8 +784,20 @@ pub fn square(cores: Cores, at: &Path, size: Size<u32>) -> Result<Option<Pixels>
   Ok(Some(pixels))
 }
 
-pub fn full_size(cores: Cores, at: &Path) -> Result<FullSize, Never> {
-  let Ok(opened) = opened(at);
+#[must_use]
+pub fn full_size<Dependency: PictureSources>(
+  cores: Cores,
+  at: &Path,
+) -> impl Effect<FullSize, Never, Dependency> {
+  move |sources: &mut Dependency| full_size_with(cores, at, sources)
+}
+
+fn full_size_with(
+  cores: Cores,
+  at: &Path,
+  sources: &mut impl PictureSources,
+) -> Result<FullSize, Never> {
+  let Ok(opened) = opened(at, sources);
 
   let opened_3 = match opened {
     Some(opened_2) => opened_2,
@@ -886,6 +826,7 @@ pub fn full_size(cores: Cores, at: &Path) -> Result<FullSize, Never> {
 mod tests {
   use super::*;
   use std::error::Error;
+  use std::io;
 
   #[test]
   fn a_page_poppler_drew_is_read_as_what_its_header_says() {
@@ -922,13 +863,13 @@ mod tests {
 
   #[test]
   fn streaming_pixmaps_consume_one_frame_at_a_time() -> io::Result<()> {
-    let mut input: &[u8] = b"P6\n1 1\n255\n\x01\x02\x03P6\n1 1\n255\n\x04\x05\x06";
+    let mut input: &[u8] = b"P6\n1 1\n255\n\n\x02\x03P6\n1 1\n255\n\x04\x05\x06";
     let limit = Size {
       width: 1,
       height: 1,
     };
 
-    for expected in [[1, 2, 3, 255], [4, 5, 6, 255]] {
+    for expected in [[b'\n', 2, 3, 255], [4, 5, 6, 255]] {
       let frame = read_portable_pixmap(&mut input, limit)?;
       let bytes = frame.as_ref().map(|pixels| pixels.bytes.as_ref());
 
@@ -1074,7 +1015,7 @@ mod tests {
     let written =
       console_core_portable_network_graphics_files::encoded(&Bitmap { size, bytes: rgba })?;
 
-    console_core_atomic_writes::whole(at, &written)?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(at, &written))?;
 
     Ok(())
   }
@@ -1100,14 +1041,14 @@ mod tests {
       [255, 0, 0, 255],
     )?;
 
-    let read = decoded(
+    let read = LocalPictureSources::run(decoded(
       cores,
       &at,
       Size {
         width: 20,
         height: 20,
       },
-    );
+    ));
     remove_fixture(&at)?;
 
     let read_2 = read?;
@@ -1139,20 +1080,20 @@ mod tests {
     let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at = fixture_path("mkv")?;
 
-    console_core_atomic_writes::whole(
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &at,
       include_bytes!("../../console-film-decoding/tests/films/red-then-blue.av1.mkv"),
-    )?;
+    ))?;
 
-    let measured = measure(&at);
-    let read = decoded(
+    let measured = LocalPictureSources::run(measure(&at));
+    let read = LocalPictureSources::run(decoded(
       cores,
       &at,
       Size {
         width: 48,
         height: 48,
       },
-    );
+    ));
     remove_fixture(&at)?;
 
     let measured_2 = measured?;
@@ -1190,19 +1131,19 @@ mod tests {
   fn a_drawing_comes_back_at_the_size_it_was_drawn_for() -> Result<(), Box<dyn Error>> {
     let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at_2 = fixture_path("svg")?;
-    console_core_atomic_writes::whole(
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
             &at_2,
             br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#00ff00"/></svg>"##,
-        )?;
+        ))?;
 
-    let read = decoded(
+    let read = LocalPictureSources::run(decoded(
       cores,
       &at_2,
       Size {
         width: 32,
         height: 32,
       },
-    );
+    ));
     remove_fixture(&at_2)?;
 
     let read_2 = read?;
@@ -1223,19 +1164,19 @@ mod tests {
   fn a_tall_drawing_keeps_its_shape_inside_a_square() -> Result<(), Box<dyn Error>> {
     let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at_2 = fixture_path("svg")?;
-    console_core_atomic_writes::whole(
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
             &at_2,
             br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 20"><rect width="10" height="20" fill="#ff0000"/></svg>"##,
-        )?;
+        ))?;
 
-    let read = decoded(
+    let read = LocalPictureSources::run(decoded(
       cores,
       &at_2,
       Size {
         width: 32,
         height: 32,
       },
-    );
+    ));
     remove_fixture(&at_2)?;
 
     let read_2 = read?;
@@ -1260,14 +1201,14 @@ mod tests {
       [0, 0, 255, 255],
     )?;
 
-    let read = square(
+    let read = LocalPictureSources::run(square(
       cores,
       &at,
       Size {
         width: 10,
         height: 4,
       },
-    );
+    ));
     remove_fixture(&at)?;
 
     let read_2 = read?;
@@ -1282,7 +1223,7 @@ mod tests {
   fn photograph(bytes: &[u8]) -> Result<PathBuf, Box<dyn Error>> {
     let at = fixture_path("jpg")?;
 
-    console_core_atomic_writes::whole(&at, bytes)?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(&at, bytes))?;
 
     Ok(at)
   }
@@ -1294,15 +1235,15 @@ mod tests {
       "../../console-core-joint-photographic-experts-group-files/tests/pictures/turned.jpg"
     ))?;
 
-    let measured = measure(&at);
-    let read = decoded(
+    let measured = LocalPictureSources::run(measure(&at));
+    let read = LocalPictureSources::run(decoded(
       cores,
       &at,
       Size {
         width: 53,
         height: 75,
       },
-    );
+    ));
     remove_fixture(&at)?;
 
     let measured_2 = measured?;
@@ -1348,30 +1289,30 @@ mod tests {
       "../../console-core-joint-photographic-experts-group-files/tests/pictures/subsampled.jpg"
     ))?;
 
-    let fitted = decoded(
+    let fitted = LocalPictureSources::run(decoded(
       cores,
       &at,
       Size {
         width: 20,
         height: 20,
       },
-    );
-    let spread = decoded(
+    ));
+    let spread = LocalPictureSources::run(decoded(
       cores,
       &at,
       Size {
         width: SPREAD_FROM,
         height: SPREAD_FROM,
       },
-    );
-    let squared = square(
+    ));
+    let squared = LocalPictureSources::run(square(
       cores,
       &at,
       Size {
         width: 10,
         height: 4,
       },
-    );
+    ));
     remove_fixture(&at)?;
 
     let fitted_2 = fitted?;
@@ -1400,30 +1341,30 @@ mod tests {
     let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at = fixture_path("png")?;
 
-    console_core_atomic_writes::whole(
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &at,
       include_bytes!(
         "../../console-core-portable-network-graphics-files/tests/pictures/rgba-8.png"
       ),
-    )?;
+    ))?;
 
-    let measured = measure(&at);
-    let read = decoded(
+    let measured = LocalPictureSources::run(measure(&at));
+    let read = LocalPictureSources::run(decoded(
       cores,
       &at,
       Size {
         width: 23,
         height: 17,
       },
-    );
-    let squared = square(
+    ));
+    let squared = LocalPictureSources::run(square(
       cores,
       &at,
       Size {
         width: 8,
         height: 8,
       },
-    );
+    ));
     remove_fixture(&at)?;
 
     let measured_2 = measured?;
@@ -1460,22 +1401,22 @@ mod tests {
     let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at_2 = fixture_path("gif")?;
 
-    console_core_atomic_writes::whole(
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &at_2,
       include_bytes!(
         "../../console-core-graphics-interchange-format-files/tests/pictures/two-frames.gif"
       ),
-    )?;
+    ))?;
 
-    let measured = measure(&at_2);
-    let read = decoded(
+    let measured = LocalPictureSources::run(measure(&at_2));
+    let read = LocalPictureSources::run(decoded(
       cores,
       &at_2,
       Size {
         width: 23,
         height: 17,
       },
-    );
+    ));
     remove_fixture(&at_2)?;
 
     let measured_2 = measured?;
@@ -1506,20 +1447,20 @@ mod tests {
     let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at = fixture_path("webp")?;
 
-    console_core_atomic_writes::whole(
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &at,
       include_bytes!("../../console-core-webp-files/tests/pictures/alpha.webp"),
-    )?;
+    ))?;
 
-    let measured = measure(&at);
-    let read = decoded(
+    let measured = LocalPictureSources::run(measure(&at));
+    let read = LocalPictureSources::run(decoded(
       cores,
       &at,
       Size {
         width: 53,
         height: 29,
       },
-    );
+    ));
     remove_fixture(&at)?;
 
     let measured_2 = measured?;
@@ -1549,20 +1490,20 @@ mod tests {
     let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at = fixture_path("webp")?;
 
-    console_core_atomic_writes::whole(
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &at,
       include_bytes!("../../console-core-webp-files/tests/pictures/lossy-alpha.webp"),
-    )?;
+    ))?;
 
-    let measured = measure(&at);
-    let read = decoded(
+    let measured = LocalPictureSources::run(measure(&at));
+    let read = LocalPictureSources::run(decoded(
       cores,
       &at,
       Size {
         width: 45,
         height: 27,
       },
-    );
+    ));
     remove_fixture(&at)?;
 
     let measured_2 = measured?;
@@ -1591,19 +1532,19 @@ mod tests {
     let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at = fixture_path("webp")?;
 
-    console_core_atomic_writes::whole(
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &at,
       include_bytes!("../../console-core-webp-files/tests/pictures/lossy-tall.webp"),
-    )?;
+    ))?;
 
-    let read = decoded(
+    let read = LocalPictureSources::run(decoded(
       cores,
       &at,
       Size {
         width: SPREAD_FROM,
         height: SPREAD_FROM,
       },
-    );
+    ));
     remove_fixture(&at)?;
 
     let read_2 = read?;
@@ -1642,19 +1583,19 @@ mod tests {
     let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at = fixture_path("webp")?;
 
-    console_core_atomic_writes::whole(
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &at,
       include_bytes!("../../console-core-webp-files/tests/pictures/lossy-tall.webp"),
-    )?;
+    ))?;
 
-    let read = square(
+    let read = LocalPictureSources::run(square(
       cores,
       &at,
       Size {
         width: 32,
         height: 32,
       },
-    );
+    ));
     remove_fixture(&at)?;
 
     let read_2 = read?;
@@ -1695,14 +1636,14 @@ mod tests {
       "../../console-core-joint-photographic-experts-group-files/tests/pictures/cmyk.jpg"
     ))?;
 
-    let read = decoded(
+    let read = LocalPictureSources::run(decoded(
       cores,
       &at,
       Size {
         width: 20,
         height: 20,
       },
-    );
+    ));
     remove_fixture(&at)?;
 
     let read_2 = read?;
@@ -1718,16 +1659,19 @@ mod tests {
   {
     let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
     let at = fixture_path("png")?;
-    console_core_atomic_writes::whole(&at, b"this is not a picture")?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &at,
+      b"this is not a picture",
+    ))?;
 
-    let read = decoded(
+    let read = LocalPictureSources::run(decoded(
       cores,
       &at,
       Size {
         width: 64,
         height: 64,
       },
-    );
+    ));
     remove_fixture(&at)?;
 
     assert!(

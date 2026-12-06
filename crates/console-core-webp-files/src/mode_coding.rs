@@ -24,9 +24,9 @@ enum ModeBranch {
 
 impl From<bool> for ModeBranch {
   fn from(right: bool) -> Self {
-    match bool::then_some(right, ()) {
-      Some(()) => Self::Right,
-      None => Self::Left,
+    match right {
+      true => Self::Right,
+      false => Self::Left,
     }
   }
 }

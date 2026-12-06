@@ -61,9 +61,9 @@ pub fn read(report: &str) -> Result<BTreeMap<String, String>, Unpainted> {
     }
   }
 
-  match ::core::primitive::bool::then_some(colors.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Err(Unpainted::NoColors),
-    ::core::option::Option::None => Ok(colors),
+  match colors.len() {
+    0 => Err(Unpainted::NoColors),
+    1.. => Ok(colors),
   }
 }
 

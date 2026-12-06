@@ -13,6 +13,8 @@
 //! stay here. Nothing about colour is said, so a
 //! reader draws the bytes as they are, which is how they were read here too.
 
+use alloc::vec::Vec;
+
 use console_core_checksums::crc32;
 use console_core_geometry::Size;
 use console_core_iteration::{Endless, Step, iterate};
@@ -447,7 +449,7 @@ fn palette(header: &Header, chunks: (&[u8], Option<&[u8]>)) -> Result<Vec<[u8; 4
     (_, Some(_) | None) => &[],
   };
 
-  let alphas_2 = alphas.iter().copied().chain(std::iter::repeat_n(
+  let alphas_2 = alphas.iter().copied().chain(core::iter::repeat_n(
     u8::MAX,
     entries.len().saturating_sub(alphas.len()),
   ));
@@ -475,6 +477,9 @@ fn key(header: &Header, transparency: Option<&[u8]>) -> Result<Option<Key>, Neve
 
 #[cfg(test)]
 mod tests {
+  use alloc::format;
+  use alloc::vec;
+
   use super::*;
 
   #[test]

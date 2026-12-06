@@ -1,5 +1,7 @@
 //! The charge ceiling presented by a battery and the values accepted by the UI.
 
+use alloc::string::String;
+
 use console_core_never::Never;
 
 pub const COMMAND: &str = "charge-limit";

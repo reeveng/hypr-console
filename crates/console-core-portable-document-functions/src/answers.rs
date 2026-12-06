@@ -8,9 +8,9 @@ pub enum AsBoolAnswer {
 
 impl From<bool> for AsBoolAnswer {
   fn from(truth: bool) -> Self {
-    match bool::then_some(truth, ()) {
-      Some(()) => Self::Yes,
-      None => Self::No,
+    match truth {
+      true => Self::Yes,
+      false => Self::No,
     }
   }
 }

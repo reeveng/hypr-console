@@ -369,7 +369,7 @@ fn on_cpu(
     .iter()
     .any(|layout| layout.parallelism() == Ok(Parallelism::Tiled));
   let Ok(cores) = match tiled.then_some(()) {
-    Some(()) => crate::cpu::cores(),
+    Some(()) => crate::Effect::run(crate::cpu::cores(), &mut crate::cpu::LocalTopology),
     None => Cores::one(),
   };
 

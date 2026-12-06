@@ -40,9 +40,9 @@ pub(crate) enum Constraint {
 
 impl From<bool> for Constraint {
   fn from(satisfied: bool) -> Self {
-    match bool::then_some(satisfied, ()) {
-      Some(()) => Self::Satisfied,
-      None => Self::Violated,
+    match satisfied {
+      true => Self::Satisfied,
+      false => Self::Violated,
     }
   }
 }

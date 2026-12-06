@@ -5,6 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::{Program, path_entries, provide_with};
 use console_core_never::Never;
 use rustix::fs::{Access, AtFlags, CWD, accessat};
@@ -18,7 +19,7 @@ enum Search {
 
 impl Search {
   fn configured() -> Result<Self, Never> {
-    let Ok(configured) = path_entries();
+    let Ok(configured) = LocalPrograms::run(path_entries());
     let relative = configured
       .into_iter()
       .flatten()
@@ -32,9 +33,9 @@ impl Search {
 }
 
 fn resolve(name: &str) -> io::Result<PathBuf> {
-  provide_with(name, |path| {
+  LocalPrograms::run(provide_with(name, |path| {
     accessat(CWD, path, Access::EXEC_OK, AtFlags::EACCESS).map_err(io::Error::from)
-  })
+  }))
 }
 
 #[derive(Default)]

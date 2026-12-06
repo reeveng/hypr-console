@@ -24,7 +24,9 @@
 //! session that would be the way round the lock.
 
 use console_core_never::Never;
+use console_core_places::LocalPlaces;
 use console_core_words::Words;
+use console_defaults::LocalDefaults;
 use console_login_window::protocol::{FromGreeter, ToGreeter};
 use console_login_window::stored_pattern::{
   self, Hash, PatternAttempts, PatternStoreError, StoredPattern,
@@ -56,16 +58,16 @@ impl Method {
 }
 
 pub fn preferred() -> Result<Option<Method>, Never> {
-  let Ok(value) = console_defaults::setting(METHOD_SETTING);
+  let Ok(value) = LocalDefaults::run(console_defaults::setting(METHOD_SETTING));
   value.as_deref().map_or(Ok(None), Method::from_key)
 }
 
 pub fn prefer(method: Option<Method>) -> Result<(), Never> {
   let Ok(value) = method.map_or(Ok("automatic"), |choice| choice.key());
-  console_defaults::set(console_defaults::Setting {
+  LocalDefaults::run(console_defaults::set(console_defaults::Setting {
     key: METHOD_SETTING,
     value,
-  })
+  }))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
@@ -113,7 +115,7 @@ pub fn current() -> Result<LockScreen, Never> {
 }
 
 pub fn session_pattern() -> Result<Result<StoredPattern, PatternStoreError>, Never> {
-  let Ok(home) = console_core_places::home();
+  let Ok(home) = LocalPlaces::run(console_core_places::home());
   Ok(match home {
     Some(directory) => stored_pattern::stored(&directory),
     None => Ok(StoredPattern::Absent),
@@ -124,7 +126,7 @@ pub fn for_method(
   pattern: &Result<StoredPattern, PatternStoreError>,
   method: Option<Method>,
 ) -> Result<LockScreen, Never> {
-  let told = console_defaults::setting(SETTING)?;
+  let told = LocalDefaults::run(console_defaults::setting(SETTING))?;
   configured(told.as_deref(), pattern, method)
 }
 
@@ -146,7 +148,10 @@ pub fn choose(chosen: LockScreen) -> Result<(), Never> {
 fn set_switch(key: &str, chosen: LockScreen) -> Result<(), Never> {
   let Ok(value) = chosen.key();
 
-  console_defaults::set(console_defaults::Setting { key, value })
+  LocalDefaults::run(console_defaults::set(console_defaults::Setting {
+    key,
+    value,
+  }))
 }
 
 pub fn respond(

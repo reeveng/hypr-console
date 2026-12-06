@@ -1265,9 +1265,9 @@ fn ipred_paeth_8bpc_avx512_inner(
       {
         ::core::option::Option::Some(()) => left_val,
         ::core::option::Option::None => {
-          match ::core::primitive::bool::then_some(tdiff <= tldiff, ()) {
-            ::core::option::Option::Some(()) => top_val,
-            ::core::option::Option::None => topleft_val,
+          match ::core::cmp::Ord::cmp(&::core::convert::identity(tdiff), &::core::convert::identity(tldiff)) {
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => top_val,
+            ::core::cmp::Ordering::Greater => topleft_val,
           }
         }
       };
@@ -1873,9 +1873,9 @@ fn ipred_paeth_8bpc_inner(
       {
         ::core::option::Option::Some(()) => left_val,
         ::core::option::Option::None => {
-          match ::core::primitive::bool::then_some(tdiff <= tldiff, ()) {
-            ::core::option::Option::Some(()) => top_val,
-            ::core::option::Option::None => topleft_val,
+          match ::core::cmp::Ord::cmp(&::core::convert::identity(tdiff), &::core::convert::identity(tldiff)) {
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => top_val,
+            ::core::cmp::Ordering::Greater => topleft_val,
           }
         }
       };
@@ -2485,8 +2485,8 @@ fn ipred_filter_8bpc_inner(
     );
 
     for x in (0..width_2).step_by(4) {
-      let (p1, p2, p3, p4) = match ::core::primitive::bool::then_some(y == 0, ()) {
-        ::core::option::Option::Some(()) => {
+      let (p1, p2, p3, p4) = match y {
+        0 => {
           let ::core::result::Result::Ok(top_base) =
             ::console_core_number_conversion::fitted::<_, u64>(
               tl_off.wrapping_add(
@@ -2543,7 +2543,7 @@ fn ipred_filter_8bpc_inner(
             }),
           )
         }
-        ::core::option::Option::None => {
+        _ => {
           let ::core::result::Result::Ok(top_row) =
             ::console_core_number_conversion::fitted::<_, u64>(
               (Wrapping(dst_base.cast_signed())
@@ -2619,8 +2619,8 @@ fn ipred_filter_8bpc_inner(
         }
       };
 
-      let (p5, p6) = match ::core::primitive::bool::then_some(x == 0, ()) {
-        ::core::option::Option::Some(()) => {
+      let (p5, p6) = match x {
+        0 => {
           let ::core::result::Result::Ok(left_base) =
             ::console_core_number_conversion::fitted::<_, u64>(
               tl_off.wrapping_add(
@@ -2652,7 +2652,7 @@ fn ipred_filter_8bpc_inner(
             }),
           )
         }
-        ::core::option::Option::None => (
+        _ => (
           <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
             let checked_value_32 = predictor_get(
               &*dst_2,
@@ -2861,8 +2861,18 @@ fn ipred_z1_8bpc_inner(
           ::core::option::Option::None => Ok(0),
         };
 
-      match ::core::primitive::bool::then_some(filter_strength != 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match filter_strength {
+        0 => {
+          top = &*{
+            let checked_value_25 = predictor_get(&*topleft, (Wrapping(tl_off) + Wrapping(1)).0..)
+              .ok_or(Rav1dError::EINVAL)?;
+            checked_value_25
+          };
+          max_base_x = (Wrapping((Wrapping(width) + Wrapping(std::cmp::min(width, height))).0)
+            - Wrapping(1))
+          .0;
+        },
+        _ => {
           filter_edge(
             &mut top_out,
             PredictionEdge {
@@ -2884,16 +2894,6 @@ fn ipred_z1_8bpc_inner(
               );
             explicit_position
           };
-        }
-        ::core::option::Option::None => {
-          top = &*{
-            let checked_value_25 = predictor_get(&*topleft, (Wrapping(tl_off) + Wrapping(1)).0..)
-              .ok_or(Rav1dError::EINVAL)?;
-            checked_value_25
-          };
-          max_base_x = (Wrapping((Wrapping(width) + Wrapping(std::cmp::min(width, height))).0)
-            - Wrapping(1))
-          .0;
         }
       }
 
@@ -2943,8 +2943,8 @@ fn ipred_z1_8bpc_inner(
 
     let mut x = 0u64;
 
-    match ::core::primitive::bool::then_some(base_inc == 1, ()) {
-      ::core::option::Option::Some(()) => {
+    match base_inc {
+      1 => {
         let source_remaining = max_base_x
           .saturating_sub(base0.wrapping_add(x))
           .saturating_sub(1);
@@ -3007,7 +3007,7 @@ fn ipred_z1_8bpc_inner(
           let ::core::result::Result::Ok(()) = advance_predictor_position(16, &mut x);
         }
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     'inner_for_2: for _ in (::core::ops::Range {
@@ -3023,13 +3023,10 @@ fn ipred_z1_8bpc_inner(
         .0,
       );
 
-      match ::core::primitive::bool::then_some(
-        (match ::console_core_number_conversion::fitted::<_, u64>(base) {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(match ::console_core_number_conversion::fitted::<_, u64>(base) {
           ::core::result::Result::Ok(native_position) => native_position,
-        }) < max_base_x,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+        }), &::core::convert::identity(max_base_x)) {
+        ::core::cmp::Ordering::Less => {
           let checked_value_4 = predictor_get(
             &*top_2,
             match ::console_core_number_conversion::fitted::<_, u64>(base) {
@@ -3080,7 +3077,7 @@ fn ipred_z1_8bpc_inner(
             ::core::result::Result::Ok(converted_position) => converted_position,
           };
         }
-        ::core::option::Option::None => {
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
           let checked_value_6 = predictor_get(&*top_2, max_base_x).ok_or(Rav1dError::EINVAL)?;
           let fill_val = *checked_value_6;
 
@@ -3207,8 +3204,18 @@ fn ipred_z1_8bpc_v4x_inner(
           ::core::option::Option::None => Ok(0),
         };
 
-      match ::core::primitive::bool::then_some(filter_strength != 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match filter_strength {
+        0 => {
+          top = &*{
+            let checked_value_25 = predictor_get(&*topleft, (Wrapping(tl_off) + Wrapping(1)).0..)
+              .ok_or(Rav1dError::EINVAL)?;
+            checked_value_25
+          };
+          max_base_x = (Wrapping((Wrapping(width) + Wrapping(std::cmp::min(width, height))).0)
+            - Wrapping(1))
+          .0;
+        },
+        _ => {
           filter_edge(
             &mut top_out,
             PredictionEdge {
@@ -3230,16 +3237,6 @@ fn ipred_z1_8bpc_v4x_inner(
               );
             explicit_position
           };
-        }
-        ::core::option::Option::None => {
-          top = &*{
-            let checked_value_25 = predictor_get(&*topleft, (Wrapping(tl_off) + Wrapping(1)).0..)
-              .ok_or(Rav1dError::EINVAL)?;
-            checked_value_25
-          };
-          max_base_x = (Wrapping((Wrapping(width) + Wrapping(std::cmp::min(width, height))).0)
-            - Wrapping(1))
-          .0;
         }
       }
 
@@ -3326,8 +3323,8 @@ fn ipred_z1_8bpc_v4x_inner(
       explicit_position
     };
 
-    match ::core::primitive::bool::then_some(base_inc == 1, ()) {
-      ::core::option::Option::Some(()) => {
+    match base_inc {
+      1 => {
         let base0_v = _mm512_set1_epi8(
           match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i8>(
             base0.min(127),
@@ -3376,7 +3373,7 @@ fn ipred_z1_8bpc_v4x_inner(
           let ::core::result::Result::Ok(()) = advance_predictor_position(32, &mut x);
         }
       }
-      ::core::option::Option::None => {
+      _ => {
         let mut x = 0u64;
 
         'inner_for_2: for _ in (::core::ops::Range {
@@ -3387,13 +3384,10 @@ fn ipred_z1_8bpc_v4x_inner(
             (Wrapping(base0) + Wrapping((Wrapping(base_inc) * Wrapping(x)).0)).0,
           );
 
-          match ::core::primitive::bool::then_some(
-            (match ::console_core_number_conversion::fitted::<_, u64>(base) {
+          match ::core::cmp::Ord::cmp(&::core::convert::identity(match ::console_core_number_conversion::fitted::<_, u64>(base) {
               ::core::result::Result::Ok(native_position) => native_position,
-            }) < max_base_x,
-            (),
-          ) {
-            ::core::option::Option::Some(()) => {
+            }), &::core::convert::identity(max_base_x)) {
+            ::core::cmp::Ordering::Less => {
               let checked_value_3 = predictor_get(
                 &*top_f,
                 match ::console_core_number_conversion::fitted::<_, u64>(base) {
@@ -3446,7 +3440,7 @@ fn ipred_z1_8bpc_v4x_inner(
                 ::core::result::Result::Ok(converted_position) => converted_position,
               };
             }
-            ::core::option::Option::None => {
+            ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
               let checked_value_5 =
                 predictor_get(&*top_f, max_base_x).ok_or(Rav1dError::EINVAL)?;
               let fv = *checked_value_5;
@@ -3593,27 +3587,8 @@ fn ipred_z2_8bpc_inner(
           ::core::option::Option::None => Ok(0),
         };
 
-      match ::core::primitive::bool::then_some(filter_strength != 0, ()) {
-        ::core::option::Option::Some(()) => {
-          filter_edge(
-            &mut *{
-              let checked_value_26 = predictor_get_mut(&mut edge, edge_tl.wrapping_add(1)..)
-                .ok_or(Rav1dError::EINVAL)?;
-              checked_value_26
-            },
-            PredictionEdge {
-              pixels: topleft,
-              origin: (Wrapping(tl_off) + Wrapping(1)).0,
-              window: -1..width_i,
-            },
-            EdgeFilter {
-              count: width_i,
-              filtered: 0..max_width,
-              strength: filter_strength,
-            },
-          )?;
-        }
-        ::core::option::Option::None => {
+      match filter_strength {
+        0 => {
           {
             let checked_copy_destination = predictor_get_mut(
               &mut edge,
@@ -3634,6 +3609,25 @@ fn ipred_z2_8bpc_inner(
               *destination_element = *source_element;
             }
           };
+        },
+        _ => {
+          filter_edge(
+            &mut *{
+              let checked_value_26 = predictor_get_mut(&mut edge, edge_tl.wrapping_add(1)..)
+                .ok_or(Rav1dError::EINVAL)?;
+              checked_value_26
+            },
+            PredictionEdge {
+              pixels: topleft,
+              origin: (Wrapping(tl_off) + Wrapping(1)).0,
+              window: -1..width_i,
+            },
+            EdgeFilter {
+              count: width_i,
+              filtered: 0..max_width,
+              strength: filter_strength,
+            },
+          )?;
         }
       }
     }
@@ -3670,8 +3664,25 @@ fn ipred_z2_8bpc_inner(
           ::core::option::Option::None => Ok(0),
         };
 
-      match ::core::primitive::bool::then_some(filter_strength != 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match filter_strength {
+        0 => {
+          {
+            let checked_copy_destination =
+              predictor_get_mut(&mut edge, (Wrapping(edge_tl) - Wrapping(height)).0..edge_tl)
+                .ok_or(Rav1dError::EINVAL)?;
+            let checked_copy_source =
+              predictor_get(&*topleft, (Wrapping(tl_off) - Wrapping(height)).0..tl_off)
+                .ok_or(Rav1dError::EINVAL)?;
+
+            for (destination_element, source_element) in checked_copy_destination
+              .iter_mut()
+              .zip(checked_copy_source.iter())
+            {
+              *destination_element = *source_element;
+            }
+          };
+        },
+        _ => {
           filter_edge(
             &mut *{
               let checked_value_30 =
@@ -3690,23 +3701,6 @@ fn ipred_z2_8bpc_inner(
               strength: filter_strength,
             },
           )?;
-        }
-        ::core::option::Option::None => {
-          {
-            let checked_copy_destination =
-              predictor_get_mut(&mut edge, (Wrapping(edge_tl) - Wrapping(height)).0..edge_tl)
-                .ok_or(Rav1dError::EINVAL)?;
-            let checked_copy_source =
-              predictor_get(&*topleft, (Wrapping(tl_off) - Wrapping(height)).0..tl_off)
-                .ok_or(Rav1dError::EINVAL)?;
-
-            for (destination_element, source_element) in checked_copy_destination
-              .iter_mut()
-              .zip(checked_copy_source.iter())
-            {
-              *destination_element = *source_element;
-            }
-          };
         }
       }
     }
@@ -3769,9 +3763,9 @@ fn ipred_z2_8bpc_inner(
         .cast_unsigned(),
     );
 
-    let left_count = match ::core::primitive::bool::then_some(base_x0 >= 0, ()) {
-      ::core::option::Option::Some(()) => 0u64,
-      ::core::option::Option::None => {
+    let left_count = match ::core::cmp::Ord::cmp(&::core::convert::identity(base_x0), &::core::convert::identity(0)) {
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => 0u64,
+      ::core::cmp::Ordering::Less => {
         let ::core::result::Result::Ok(needed) =
           ::console_core_number_conversion::fitted::<_, u64>({
             let ::core::result::Result::Ok(explicit_position) =
@@ -3872,8 +3866,8 @@ fn ipred_z2_8bpc_inner(
       x = (::core::num::Wrapping(x) + ::core::num::Wrapping(1)).0;
     }
 
-    match ::core::primitive::bool::then_some(base_inc_x == 1, ()) {
-      ::core::option::Option::Some(()) => {
+    match base_inc_x {
+      1 => {
         'inner_while_2: for _ in 0..width.saturating_sub(x).wrapping_div(16) {
           let ::core::result::Result::Ok(base_x) =
             ::console_core_number_conversion::fitted::<_, u64>({
@@ -3898,17 +3892,14 @@ fn ipred_z2_8bpc_inner(
             ))
           .0;
 
-          match ::core::primitive::bool::then_some(
-            (Wrapping(idx) + Wrapping(17)).0 > {
+          match ::core::cmp::Ord::cmp(&::core::convert::identity((Wrapping(idx) + Wrapping(17)).0), &::core::convert::identity({
               let Ok(length) = console_core_number_conversion::fixed_index(edge_2.len());
               length
-            },
-            (),
-          ) {
-            ::core::option::Option::Some(()) => {
+            })) {
+            ::core::cmp::Ordering::Greater => {
               break 'inner_while_2;
             }
-            ::core::option::Option::None => {}
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
           }
 
           let checked_value = predictor_get(&*edge_2, idx..(Wrapping(idx) + Wrapping(16)).0)
@@ -3960,7 +3951,7 @@ fn ipred_z2_8bpc_inner(
           let ::core::result::Result::Ok(()) = advance_predictor_position(16, &mut x);
         }
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     'inner_for_2: for _ in (::core::ops::Range {
@@ -3992,22 +3983,19 @@ fn ipred_z2_8bpc_inner(
         .0,
       );
 
-      match ::core::primitive::bool::then_some(
-        (Wrapping(
+      match ::core::cmp::Ord::cmp(&::core::convert::identity((Wrapping(
           match ::console_core_number_conversion::fitted::<_, u64>(idx) {
             ::core::result::Result::Ok(native_position) => native_position,
           },
         ) + Wrapping(2))
-        .0 > {
+        .0), &::core::convert::identity({
           let Ok(length) = console_core_number_conversion::fixed_index(edge_2.len());
           length
-        },
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+        })) {
+        ::core::cmp::Ordering::Greater => {
           break 'inner_for_2;
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
       }
 
       let checked_value_7 = predictor_get(
@@ -4165,27 +4153,8 @@ fn ipred_z2_8bpc_v4x_inner(
           ::core::option::Option::None => Ok(0),
         };
 
-      match ::core::primitive::bool::then_some(filter_strength != 0, ()) {
-        ::core::option::Option::Some(()) => {
-          filter_edge(
-            &mut *{
-              let checked_value_26 = predictor_get_mut(&mut edge, edge_tl.wrapping_add(1)..)
-                .ok_or(Rav1dError::EINVAL)?;
-              checked_value_26
-            },
-            PredictionEdge {
-              pixels: topleft,
-              origin: (Wrapping(tl_off) + Wrapping(1)).0,
-              window: -1..width_i,
-            },
-            EdgeFilter {
-              count: width_i,
-              filtered: 0..max_width,
-              strength: filter_strength,
-            },
-          )?;
-        }
-        ::core::option::Option::None => {
+      match filter_strength {
+        0 => {
           {
             let checked_copy_destination = predictor_get_mut(
               &mut edge,
@@ -4206,6 +4175,25 @@ fn ipred_z2_8bpc_v4x_inner(
               *destination_element = *source_element;
             }
           };
+        },
+        _ => {
+          filter_edge(
+            &mut *{
+              let checked_value_26 = predictor_get_mut(&mut edge, edge_tl.wrapping_add(1)..)
+                .ok_or(Rav1dError::EINVAL)?;
+              checked_value_26
+            },
+            PredictionEdge {
+              pixels: topleft,
+              origin: (Wrapping(tl_off) + Wrapping(1)).0,
+              window: -1..width_i,
+            },
+            EdgeFilter {
+              count: width_i,
+              filtered: 0..max_width,
+              strength: filter_strength,
+            },
+          )?;
         }
       }
     }
@@ -4242,8 +4230,25 @@ fn ipred_z2_8bpc_v4x_inner(
           ::core::option::Option::None => Ok(0),
         };
 
-      match ::core::primitive::bool::then_some(filter_strength != 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match filter_strength {
+        0 => {
+          {
+            let checked_copy_destination =
+              predictor_get_mut(&mut edge, (Wrapping(edge_tl) - Wrapping(height)).0..edge_tl)
+                .ok_or(Rav1dError::EINVAL)?;
+            let checked_copy_source =
+              predictor_get(&*topleft, (Wrapping(tl_off) - Wrapping(height)).0..tl_off)
+                .ok_or(Rav1dError::EINVAL)?;
+
+            for (destination_element, source_element) in checked_copy_destination
+              .iter_mut()
+              .zip(checked_copy_source.iter())
+            {
+              *destination_element = *source_element;
+            }
+          };
+        },
+        _ => {
           filter_edge(
             &mut *{
               let checked_value_30 =
@@ -4262,23 +4267,6 @@ fn ipred_z2_8bpc_v4x_inner(
               strength: filter_strength,
             },
           )?;
-        }
-        ::core::option::Option::None => {
-          {
-            let checked_copy_destination =
-              predictor_get_mut(&mut edge, (Wrapping(edge_tl) - Wrapping(height)).0..edge_tl)
-                .ok_or(Rav1dError::EINVAL)?;
-            let checked_copy_source =
-              predictor_get(&*topleft, (Wrapping(tl_off) - Wrapping(height)).0..tl_off)
-                .ok_or(Rav1dError::EINVAL)?;
-
-            for (destination_element, source_element) in checked_copy_destination
-              .iter_mut()
-              .zip(checked_copy_source.iter())
-            {
-              *destination_element = *source_element;
-            }
-          };
         }
       }
     }
@@ -4365,9 +4353,9 @@ fn ipred_z2_8bpc_v4x_inner(
         .cast_unsigned(),
     );
 
-    let left_count = match ::core::primitive::bool::then_some(base_x0 >= 0, ()) {
-      ::core::option::Option::Some(()) => 0u64,
-      ::core::option::Option::None => {
+    let left_count = match ::core::cmp::Ord::cmp(&::core::convert::identity(base_x0), &::core::convert::identity(0)) {
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => 0u64,
+      ::core::cmp::Ordering::Less => {
         let ::core::result::Result::Ok(needed) =
           ::console_core_number_conversion::fitted::<_, u64>({
             let ::core::result::Result::Ok(explicit_position) =
@@ -4468,8 +4456,8 @@ fn ipred_z2_8bpc_v4x_inner(
       x = (::core::num::Wrapping(x) + ::core::num::Wrapping(1)).0;
     }
 
-    match ::core::primitive::bool::then_some(base_inc_x == 1, ()) {
-      ::core::option::Option::Some(()) => {
+    match base_inc_x {
+      1 => {
         let frac_vec = _mm512_set1_epi16(frac_x);
         let inv_frac_vec = _mm512_set1_epi16(inv_frac_x);
 
@@ -4481,21 +4469,17 @@ fn ipred_z2_8bpc_v4x_inner(
             },
           );
 
-          match ::core::primitive::bool::then_some(
-            ({
+          match ::core::cmp::Ord::cmp(&::core::convert::identity(({
               let ::core::result::Result::Ok(explicit_position) =
                 ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(base_x);
               explicit_position
             })
             .wrapping_add(31)
-            .wrapping_add(1)
-              > top_k_max,
-            (),
-          ) {
-            ::core::option::Option::Some(()) => {
+            .wrapping_add(1)), &::core::convert::identity(top_k_max)) {
+            ::core::cmp::Ordering::Greater => {
               break 'inner_while_2;
             }
-            ::core::option::Option::None => {}
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
           }
 
           let k0 = _mm512_set1_epi8(
@@ -4537,7 +4521,7 @@ fn ipred_z2_8bpc_v4x_inner(
           let ::core::result::Result::Ok(()) = advance_predictor_position(32, &mut x);
         }
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     'inner_for_2: for _ in (::core::ops::Range {
@@ -4569,19 +4553,16 @@ fn ipred_z2_8bpc_v4x_inner(
         .0,
       );
 
-      match ::core::primitive::bool::then_some(
-        (Wrapping(
+      match ::core::cmp::Ord::cmp(&::core::convert::identity((Wrapping(
           match ::console_core_number_conversion::fitted::<_, u64>(idx) {
             ::core::result::Result::Ok(native_position) => native_position,
           },
         ) + Wrapping(2))
-        .0 > edge_len,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+        .0), &::core::convert::identity(edge_len)) {
+        ::core::cmp::Ordering::Greater => {
           break 'inner_for_2;
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
       }
 
       let checked_value_5 = predictor_get(
@@ -4728,8 +4709,15 @@ fn ipred_z3_8bpc_inner(
           ::core::option::Option::None => Ok(0),
         };
 
-      match ::core::primitive::bool::then_some(filter_strength != 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match filter_strength {
+        0 => {
+          left = topleft;
+          left_off = (Wrapping(tl_off) - Wrapping(1)).0;
+          max_base_y = (Wrapping((Wrapping(height) + Wrapping(std::cmp::min(width, height))).0)
+            - Wrapping(1))
+          .0;
+        },
+        _ => {
           filter_edge(
             &mut left_out,
             PredictionEdge {
@@ -4753,13 +4741,6 @@ fn ipred_z3_8bpc_inner(
           };
           max_base_y = left_off;
           left = left_out.as_slice();
-        }
-        ::core::option::Option::None => {
-          left = topleft;
-          left_off = (Wrapping(tl_off) - Wrapping(1)).0;
-          max_base_y = (Wrapping((Wrapping(height) + Wrapping(std::cmp::min(width, height))).0)
-            - Wrapping(1))
-          .0;
         }
       }
 
@@ -4799,13 +4780,10 @@ fn ipred_z3_8bpc_inner(
         ),
       );
 
-      match ::core::primitive::bool::then_some(
-        (match ::console_core_number_conversion::fitted::<_, u64>(base) {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(match ::console_core_number_conversion::fitted::<_, u64>(base) {
           ::core::result::Result::Ok(native_position) => native_position,
-        }) < max_base_y,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+        }), &::core::convert::identity(max_base_y)) {
+        ::core::cmp::Ordering::Less => {
           let checked_value = predictor_get(
             &*left_2,
             (Wrapping(left_off)
@@ -4870,7 +4848,7 @@ fn ipred_z3_8bpc_inner(
             ::core::result::Result::Ok(converted_position) => converted_position,
           };
         }
-        ::core::option::Option::None => {
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
           let checked_value_3 =
             predictor_get(&*left_2, (Wrapping(left_off) - Wrapping(max_base_y)).0)
               .ok_or(Rav1dError::EINVAL)?;
@@ -5006,8 +4984,15 @@ fn ipred_z3_8bpc_v4x_inner(
           ::core::option::Option::None => Ok(0),
         };
 
-      match ::core::primitive::bool::then_some(filter_strength != 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match filter_strength {
+        0 => {
+          left = topleft;
+          left_off = (Wrapping(tl_off) - Wrapping(1)).0;
+          max_base_y = (Wrapping((Wrapping(height) + Wrapping(std::cmp::min(width, height))).0)
+            - Wrapping(1))
+          .0;
+        },
+        _ => {
           filter_edge(
             &mut left_out,
             PredictionEdge {
@@ -5031,13 +5016,6 @@ fn ipred_z3_8bpc_v4x_inner(
           };
           max_base_y = left_off;
           left = left_out.as_slice();
-        }
-        ::core::option::Option::None => {
-          left = topleft;
-          left_off = (Wrapping(tl_off) - Wrapping(1)).0;
-          max_base_y = (Wrapping((Wrapping(height) + Wrapping(std::cmp::min(width, height))).0)
-            - Wrapping(1))
-          .0;
         }
       }
 
@@ -5088,8 +5066,8 @@ fn ipred_z3_8bpc_v4x_inner(
   let lane_off_v = loadu_512!(&lane_off, [u8; 64]);
   let one8 = _mm512_set1_epi8(1);
 
-  match ::core::primitive::bool::then_some(base_inc == 1, ()) {
-    ::core::option::Option::Some(()) => {
+  match base_inc {
+    1 => {
       for x in 0..width {
         let ::core::result::Result::Ok(ypos) = ::console_core_number_conversion::fitted::<_, u64>(
           (Wrapping(dy) * Wrapping((Wrapping(x) + Wrapping(1)).0)).0,
@@ -5182,7 +5160,7 @@ fn ipred_z3_8bpc_v4x_inner(
         }
       }
     }
-    ::core::option::Option::None => {
+    _ => {
       for x in 0..width {
         let ::core::result::Result::Ok(ypos) = ::console_core_number_conversion::fitted::<_, u64>(
           (Wrapping(dy) * Wrapping((Wrapping(x) + Wrapping(1)).0)).0,
@@ -5213,13 +5191,10 @@ fn ipred_z3_8bpc_v4x_inner(
             ),
           );
 
-          match ::core::primitive::bool::then_some(
-            (match ::console_core_number_conversion::fitted::<_, u64>(base) {
+          match ::core::cmp::Ord::cmp(&::core::convert::identity(match ::console_core_number_conversion::fitted::<_, u64>(base) {
               ::core::result::Result::Ok(native_position) => native_position,
-            }) < max_base_y,
-            (),
-          ) {
-            ::core::option::Option::Some(()) => {
+            }), &::core::convert::identity(max_base_y)) {
+            ::core::cmp::Ordering::Less => {
               let checked_value_2 = predictor_get(
                 &*left_f,
                 (Wrapping(left_off)
@@ -5286,7 +5261,7 @@ fn ipred_z3_8bpc_v4x_inner(
                 ::core::result::Result::Ok(converted_position) => converted_position,
               };
             }
-            ::core::option::Option::None => {
+            ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
               let checked_value_4 =
                 predictor_get(&*left_f, (Wrapping(left_off) - Wrapping(max_base_y)).0)
                   .ok_or(Rav1dError::EINVAL)?;
@@ -6225,9 +6200,9 @@ fn ipred_paeth_16bpc_avx512_inner(
         match ::core::primitive::bool::then_some(l_diff <= t_diff && l_diff <= tl_diff, ()) {
           ::core::option::Option::Some(()) => left_val,
           ::core::option::Option::None => {
-            match ::core::primitive::bool::then_some(t_diff <= tl_diff, ()) {
-              ::core::option::Option::Some(()) => top_val,
-              ::core::option::Option::None => topleft_val,
+            match ::core::cmp::Ord::cmp(&::core::convert::identity(t_diff), &::core::convert::identity(tl_diff)) {
+              ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => top_val,
+              ::core::cmp::Ordering::Greater => topleft_val,
             }
           }
         };
@@ -6890,9 +6865,9 @@ fn ipred_paeth_16bpc_inner(
         match ::core::primitive::bool::then_some(l_diff <= t_diff && l_diff <= tl_diff, ()) {
           ::core::option::Option::Some(()) => left_val,
           ::core::option::Option::None => {
-            match ::core::primitive::bool::then_some(t_diff <= tl_diff, ()) {
-              ::core::option::Option::Some(()) => top_val,
-              ::core::option::Option::None => topleft_val,
+            match ::core::cmp::Ord::cmp(&::core::convert::identity(t_diff), &::core::convert::identity(tl_diff)) {
+              ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => top_val,
+              ::core::cmp::Ordering::Greater => topleft_val,
             }
           }
         };
@@ -7528,8 +7503,23 @@ fn ipred_z1_16bpc_inner(
           ::core::option::Option::None => Ok(0),
         };
 
-      match ::core::primitive::bool::then_some(filter_strength != 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match filter_strength {
+        0 => {
+          for i in 0..(Wrapping(width) + Wrapping(std::cmp::min(width, height))).0 {
+            let checked_value_8 =
+              rd((Wrapping((Wrapping(tl_pix) + Wrapping(1)).0) + Wrapping(i)).0)?;
+            *{
+              let checked_value_34 =
+                predictor_get_mut(&mut top_px, i).ok_or(Rav1dError::EINVAL)?;
+              checked_value_34
+            } = checked_value_8;
+          }
+
+          max_base_x = (Wrapping((Wrapping(width) + Wrapping(std::cmp::min(width, height))).0)
+            - Wrapping(1))
+          .0;
+        },
+        _ => {
           static KERNEL: [[u8; 5]; 3] = [[0, 4, 8, 4, 0], [0, 5, 6, 5, 0], [2, 4, 4, 4, 2]];
           let ::core::result::Result::Ok(in_off) = ::console_core_number_conversion::fitted::<
             _,
@@ -7687,21 +7677,6 @@ fn ipred_z1_16bpc_inner(
             explicit_position
           };
         }
-        ::core::option::Option::None => {
-          for i in 0..(Wrapping(width) + Wrapping(std::cmp::min(width, height))).0 {
-            let checked_value_8 =
-              rd((Wrapping((Wrapping(tl_pix) + Wrapping(1)).0) + Wrapping(i)).0)?;
-            *{
-              let checked_value_34 =
-                predictor_get_mut(&mut top_px, i).ok_or(Rav1dError::EINVAL)?;
-              checked_value_34
-            } = checked_value_8;
-          }
-
-          max_base_x = (Wrapping((Wrapping(width) + Wrapping(std::cmp::min(width, height))).0)
-            - Wrapping(1))
-          .0;
-        }
       }
 
       base_inc = 1;
@@ -7751,8 +7726,8 @@ fn ipred_z1_16bpc_inner(
 
     let mut x = 0u64;
 
-    match ::core::primitive::bool::then_some(base_inc == 1, ()) {
-      ::core::option::Option::Some(()) => {
+    match base_inc {
+      1 => {
         let source_remaining = max_base_x
           .saturating_sub(base0.wrapping_add(x))
           .saturating_sub(1);
@@ -7823,7 +7798,7 @@ fn ipred_z1_16bpc_inner(
           let ::core::result::Result::Ok(()) = advance_predictor_position(8, &mut x);
         }
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     'inner_for_2: for _ in (::core::ops::Range {
@@ -7839,13 +7814,10 @@ fn ipred_z1_16bpc_inner(
         .0,
       );
 
-      match ::core::primitive::bool::then_some(
-        (match ::console_core_number_conversion::fitted::<_, u64>(base) {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(match ::console_core_number_conversion::fitted::<_, u64>(base) {
           ::core::result::Result::Ok(native_position) => native_position,
-        }) < max_base_x,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+        }), &::core::convert::identity(max_base_x)) {
+        ::core::cmp::Ordering::Less => {
           let checked_value_35 = predictor_get(
             &top_px,
             match ::console_core_number_conversion::fitted::<_, u64>(base) {
@@ -7894,7 +7866,7 @@ fn ipred_z1_16bpc_inner(
               .to_le_bytes();
           };
         }
-        ::core::option::Option::None => {
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
           let checked_value_38 = predictor_get(&top_px, max_base_x).ok_or(Rav1dError::EINVAL)?;
           let fill_val = *checked_value_38;
 
@@ -8155,8 +8127,22 @@ fn ipred_z2_16bpc_inner(
           ::core::option::Option::None => Ok(0),
         };
 
-      match ::core::primitive::bool::then_some(filter_strength != 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match filter_strength {
+        0 => {
+          for i in 0..width {
+            let checked_value_8 =
+              rd((Wrapping((Wrapping(tl_pix) + Wrapping(1)).0) + Wrapping(i)).0)?;
+            *{
+              let checked_value_34 = predictor_get_mut(
+                &mut edge_px,
+                (Wrapping(edge_tl.wrapping_add(1)) + Wrapping(i)).0,
+              )
+              .ok_or(Rav1dError::EINVAL)?;
+              checked_value_34
+            } = checked_value_8;
+          }
+        },
+        _ => {
           static KERNEL: [[u8; 5]; 3] = [[0, 4, 8, 4, 0], [0, 5, 6, 5, 0], [2, 4, 4, 4, 2]];
           let ::core::result::Result::Ok(in_off) = ::console_core_number_conversion::fitted::<
             _,
@@ -8315,20 +8301,6 @@ fn ipred_z2_16bpc_inner(
             i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
           }
         }
-        ::core::option::Option::None => {
-          for i in 0..width {
-            let checked_value_8 =
-              rd((Wrapping((Wrapping(tl_pix) + Wrapping(1)).0) + Wrapping(i)).0)?;
-            *{
-              let checked_value_34 = predictor_get_mut(
-                &mut edge_px,
-                (Wrapping(edge_tl.wrapping_add(1)) + Wrapping(i)).0,
-              )
-              .ok_or(Rav1dError::EINVAL)?;
-              checked_value_34
-            } = checked_value_8;
-          }
-        }
       }
     }
   }
@@ -8482,8 +8454,22 @@ fn ipred_z2_16bpc_inner(
           ::core::option::Option::None => Ok(0),
         };
 
-      match ::core::primitive::bool::then_some(filter_strength != 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match filter_strength {
+        0 => {
+          for i in 0..height {
+            let checked_value_13 =
+              rd((Wrapping((Wrapping(tl_pix) - Wrapping(height)).0) + Wrapping(i)).0)?;
+            *{
+              let checked_value_44 = predictor_get_mut(
+                &mut edge_px,
+                (Wrapping((Wrapping(edge_tl) - Wrapping(height)).0) + Wrapping(i)).0,
+              )
+              .ok_or(Rav1dError::EINVAL)?;
+              checked_value_44
+            } = checked_value_13;
+          }
+        },
+        _ => {
           static KERNEL: [[u8; 5]; 3] = [[0, 4, 8, 4, 0], [0, 5, 6, 5, 0], [2, 4, 4, 4, 2]];
           let ::core::result::Result::Ok(in_off) =
             ::console_core_number_conversion::fitted::<_, u64>(
@@ -8648,20 +8634,6 @@ fn ipred_z2_16bpc_inner(
             i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
           }
         }
-        ::core::option::Option::None => {
-          for i in 0..height {
-            let checked_value_13 =
-              rd((Wrapping((Wrapping(tl_pix) - Wrapping(height)).0) + Wrapping(i)).0)?;
-            *{
-              let checked_value_44 = predictor_get_mut(
-                &mut edge_px,
-                (Wrapping((Wrapping(edge_tl) - Wrapping(height)).0) + Wrapping(i)).0,
-              )
-              .ok_or(Rav1dError::EINVAL)?;
-              checked_value_44
-            } = checked_value_13;
-          }
-        }
       }
     }
   }
@@ -8720,9 +8692,9 @@ fn ipred_z2_16bpc_inner(
         .cast_unsigned(),
     );
 
-    let left_count = match ::core::primitive::bool::then_some(base_x0 >= 0, ()) {
-      ::core::option::Option::Some(()) => 0u64,
-      ::core::option::Option::None => {
+    let left_count = match ::core::cmp::Ord::cmp(&::core::convert::identity(base_x0), &::core::convert::identity(0)) {
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => 0u64,
+      ::core::cmp::Ordering::Less => {
         let ::core::result::Result::Ok(needed) =
           ::console_core_number_conversion::fitted::<_, u64>({
             let ::core::result::Result::Ok(explicit_position) =
@@ -8849,8 +8821,8 @@ fn ipred_z2_16bpc_inner(
       x = (::core::num::Wrapping(x) + ::core::num::Wrapping(1)).0;
     }
 
-    match ::core::primitive::bool::then_some(base_inc_x == 1, ()) {
-      ::core::option::Option::Some(()) => {
+    match base_inc_x {
+      1 => {
         'inner_while_2: for _ in 0..width.saturating_sub(x).wrapping_div(8) {
           let ::core::result::Result::Ok(base_x) =
             ::console_core_number_conversion::fitted::<_, u64>({
@@ -8891,17 +8863,14 @@ fn ipred_z2_16bpc_inner(
           ) * Wrapping(2))
           .0;
 
-          match ::core::primitive::bool::then_some(
-            (Wrapping(load1) + Wrapping(16)).0 > {
+          match ::core::cmp::Ord::cmp(&::core::convert::identity((Wrapping(load1) + Wrapping(16)).0), &::core::convert::identity({
               let Ok(length) = console_core_number_conversion::fixed_index(edge.len());
               length
-            },
-            (),
-          ) {
-            ::core::option::Option::Some(()) => {
+            })) {
+            ::core::cmp::Ordering::Greater => {
               break 'inner_while_2;
             }
-            ::core::option::Option::None => {}
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
           }
 
           let checked_value = predictor_get(&*edge, load0..(Wrapping(load0) + Wrapping(16)).0)
@@ -8942,7 +8911,7 @@ fn ipred_z2_16bpc_inner(
           let ::core::result::Result::Ok(()) = advance_predictor_position(8, &mut x);
         }
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     'inner_for_2: for _ in (::core::ops::Range {
@@ -8988,17 +8957,14 @@ fn ipred_z2_16bpc_inner(
       ) * Wrapping(2))
       .0;
 
-      match ::core::primitive::bool::then_some(
-        (Wrapping(t1_off) + Wrapping(2)).0 > {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity((Wrapping(t1_off) + Wrapping(2)).0), &::core::convert::identity({
           let Ok(length) = console_core_number_conversion::fixed_index(edge.len());
           length
-        },
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+        })) {
+        ::core::cmp::Ordering::Greater => {
           break 'inner_for_2;
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
       }
 
       let t0 =
@@ -9275,8 +9241,15 @@ fn ipred_z3_16bpc_inner(
           ::core::option::Option::None => Ok(0),
         };
 
-      match ::core::primitive::bool::then_some(filter_strength != 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match filter_strength {
+        0 => {
+          left_off = 0;
+          max_base_y = (Wrapping((Wrapping(height) + Wrapping(std::cmp::min(width, height))).0)
+            - Wrapping(1))
+          .0;
+          use_left_px = false;
+        },
+        _ => {
           static KERNEL: [[u8; 5]; 3] = [[0, 4, 8, 4, 0], [0, 5, 6, 5, 0], [2, 4, 4, 4, 2]];
           let ::core::result::Result::Ok(in_off) =
             ::console_core_number_conversion::fitted::<_, u64>(
@@ -9436,13 +9409,6 @@ fn ipred_z3_16bpc_inner(
           max_base_y = left_off;
           use_left_px = true;
         }
-        ::core::option::Option::None => {
-          left_off = 0;
-          max_base_y = (Wrapping((Wrapping(height) + Wrapping(std::cmp::min(width, height))).0)
-            - Wrapping(1))
-          .0;
-          use_left_px = false;
-        }
       }
 
       base_inc = 1;
@@ -9479,13 +9445,10 @@ fn ipred_z3_16bpc_inner(
         ),
       );
 
-      match ::core::primitive::bool::then_some(
-        (match ::console_core_number_conversion::fitted::<_, u64>(base) {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(match ::console_core_number_conversion::fitted::<_, u64>(base) {
           ::core::result::Result::Ok(native_position) => native_position,
-        }) < max_base_y,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+        }), &::core::convert::identity(max_base_y)) {
+        ::core::cmp::Ordering::Less => {
           let (l0, l1) = match ::core::primitive::bool::then_some(use_left_px, ()) {
             ::core::option::Option::Some(()) => (
               <i32 as ::core::convert::From<::core::primitive::u16>>::from(*{
@@ -9575,7 +9538,7 @@ fn ipred_z3_16bpc_inner(
               .to_le_bytes();
           };
         }
-        ::core::option::Option::None => {
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
           let fill_val = match ::core::primitive::bool::then_some(use_left_px, ()) {
             ::core::option::Option::Some(()) => {
               let checked_value_37 =
@@ -9710,8 +9673,8 @@ fn ipred_filter_16bpc_inner(
     );
 
     for x in (0..width_2).step_by(4) {
-      let (p1, p2, p3, p4) = match ::core::primitive::bool::then_some(y == 0, ()) {
-        ::core::option::Option::Some(()) => {
+      let (p1, p2, p3, p4) = match y {
+        0 => {
           let top_base = tl_off.wrapping_add(
             (Wrapping((Wrapping((Wrapping(topleft_off) + Wrapping(1)).0) + Wrapping(x)).0)
               * Wrapping(2))
@@ -9770,7 +9733,7 @@ fn ipred_filter_16bpc_inner(
             })),
           )
         }
-        ::core::option::Option::None => {
+        _ => {
           let ::core::result::Result::Ok(top_row) =
             ::console_core_number_conversion::fitted::<_, u64>(
               (Wrapping(dst_base.cast_signed())
@@ -9842,8 +9805,8 @@ fn ipred_filter_16bpc_inner(
         }
       };
 
-      let (p5, p6) = match ::core::primitive::bool::then_some(x == 0, ()) {
-        ::core::option::Option::Some(()) => {
+      let (p5, p6) = match x {
+        0 => {
           let left_base = tl_off.wrapping_add(
             (Wrapping(
               (match ::console_core_number_conversion::fitted::<_, u64>(cur_tl_off) {
@@ -9891,7 +9854,7 @@ fn ipred_filter_16bpc_inner(
             })),
           )
         }
-        ::core::option::Option::None => {
+        _ => {
           let p5_off = (Wrapping(
             match ::console_core_number_conversion::fitted::<_, u64>(row0_off) {
               ::core::result::Result::Ok(native_position) => native_position,
@@ -10038,8 +10001,8 @@ fn cfl_pred_8bpc_inner(
     .cast_unsigned();
     let ac_off = (Wrapping(y) * Wrapping(width)).0;
 
-    match ::core::primitive::bool::then_some(width >= 8, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(width), &::core::convert::identity(8)) {
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
         let mut x = 0;
 
         for _ in 0..width.saturating_sub(x).wrapping_div(8) {
@@ -10080,8 +10043,8 @@ fn cfl_pred_8bpc_inner(
           let ::core::result::Result::Ok(()) = advance_predictor_position(8, &mut x);
         }
       }
-      ::core::option::Option::None => match ::core::primitive::bool::then_some(width == 4, ()) {
-        ::core::option::Option::Some(()) => {
+      ::core::cmp::Ordering::Less => match width {
+        4 => {
           let mut buf = [0i16; 8];
 
           {
@@ -10116,7 +10079,7 @@ fn cfl_pred_8bpc_inner(
             .map_err(|_| Rav1dError::EINVAL)?;
           archmage::intrinsics::x86_64::_mm_storeu_si32(dst_chunk, p8);
         }
-        ::core::option::Option::None => {}
+        _ => {}
       },
     }
   }
@@ -10162,8 +10125,8 @@ fn cfl_pred_16bpc_inner(
     .cast_unsigned();
     let ac_off = (Wrapping(y) * Wrapping(width)).0;
 
-    match ::core::primitive::bool::then_some(width >= 8, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(width), &::core::convert::identity(8)) {
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
         let mut x = 0;
 
         for _ in 0..width.saturating_sub(x).wrapping_div(8) {
@@ -10222,8 +10185,8 @@ fn cfl_pred_16bpc_inner(
           let ::core::result::Result::Ok(()) = advance_predictor_position(8, &mut x);
         }
       }
-      ::core::option::Option::None => match ::core::primitive::bool::then_some(width == 4, ()) {
-        ::core::option::Option::Some(()) => {
+      ::core::cmp::Ordering::Less => match width {
+        4 => {
           let mut buf = [0i16; 8];
 
           {
@@ -10260,7 +10223,7 @@ fn cfl_pred_16bpc_inner(
             .map_err(|_| Rav1dError::EINVAL)?;
           archmage::intrinsics::x86_64::_mm_storeu_si64(dst_chunk, p16_lo);
         }
-        ::core::option::Option::None => {}
+        _ => {}
       },
     }
   }
@@ -11596,8 +11559,8 @@ fn cfl_ac_420_8bpc_inner(
       x = (::core::num::Wrapping(x) + ::core::num::Wrapping(1)).0;
     }
 
-    match ::core::primitive::bool::then_some(active_w < width, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(active_w), &::core::convert::identity(width)) {
+      ::core::cmp::Ordering::Less => {
         let checked_value_11 = predictor_get(
           &*ac,
           (Wrapping(
@@ -11629,12 +11592,12 @@ fn cfl_ac_420_8bpc_inner(
           } = pad;
         }
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
     }
   }
 
-  match ::core::primitive::bool::then_some(active_h < height, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(active_h), &::core::convert::identity(height)) {
+    ::core::cmp::Ordering::Less => {
       let src_row_start = (Wrapping((Wrapping(active_h) - Wrapping(1)).0) * Wrapping(width)).0;
 
       for y in active_h..height {
@@ -11647,7 +11610,7 @@ fn cfl_ac_420_8bpc_inner(
         ac.copy_within(row, destination);
       }
     }
-    ::core::option::Option::None => {}
+    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
   }
 
   let n = (Wrapping(width) * Wrapping(height)).0;
@@ -11952,8 +11915,8 @@ fn cfl_ac_422_8bpc_inner(
       x = (::core::num::Wrapping(x) + ::core::num::Wrapping(1)).0;
     }
 
-    match ::core::primitive::bool::then_some(active_w < width, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(active_w), &::core::convert::identity(width)) {
+      ::core::cmp::Ordering::Less => {
         let checked_value_7 = predictor_get(
           &*ac,
           (Wrapping(
@@ -11985,12 +11948,12 @@ fn cfl_ac_422_8bpc_inner(
           } = pad;
         }
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
     }
   }
 
-  match ::core::primitive::bool::then_some(active_h < height, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(active_h), &::core::convert::identity(height)) {
+    ::core::cmp::Ordering::Less => {
       let src_row_start = (Wrapping((Wrapping(active_h) - Wrapping(1)).0) * Wrapping(width)).0;
 
       for y in active_h..height {
@@ -12002,7 +11965,7 @@ fn cfl_ac_422_8bpc_inner(
         ac.copy_within(row, destination);
       }
     }
-    ::core::option::Option::None => {}
+    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
   }
 
   let n = (Wrapping(width) * Wrapping(height)).0;
@@ -12264,8 +12227,8 @@ fn cfl_ac_444_8bpc_inner(
       x = (::core::num::Wrapping(x) + ::core::num::Wrapping(1)).0;
     }
 
-    match ::core::primitive::bool::then_some(active_w < width, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(active_w), &::core::convert::identity(width)) {
+      ::core::cmp::Ordering::Less => {
         let checked_value_5 = predictor_get(
           &*ac,
           (Wrapping(
@@ -12297,12 +12260,12 @@ fn cfl_ac_444_8bpc_inner(
           } = pad;
         }
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
     }
   }
 
-  match ::core::primitive::bool::then_some(active_h < height, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(active_h), &::core::convert::identity(height)) {
+    ::core::cmp::Ordering::Less => {
       let src_row_start = (Wrapping((Wrapping(active_h) - Wrapping(1)).0) * Wrapping(width)).0;
 
       for y in active_h..height {
@@ -12314,7 +12277,7 @@ fn cfl_ac_444_8bpc_inner(
         ac.copy_within(row, destination);
       }
     }
-    ::core::option::Option::None => {}
+    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
   }
 
   let n = (Wrapping(width) * Wrapping(height)).0;
@@ -12547,7 +12510,8 @@ pub fn cfl_ac_dispatch<BD: BitDepth>(
   predicted.map(|()| PredictionDispatch::Applied)
 }
 
-#[cfg(all(test, target_arch = "x86_64"))]
+#[cfg(test)]
+#[cfg(target_arch = "x86_64")]
 mod v4x_dir_tests {
   use super::*;
 

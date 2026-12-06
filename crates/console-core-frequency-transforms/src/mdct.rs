@@ -39,9 +39,9 @@ enum ScalePhase {
 
 impl From<bool> for ScalePhase {
   fn from(negative: bool) -> Self {
-    match bool::then_some(negative, ()) {
-      Some(()) => Self::Inverted,
-      None => Self::Ordinary,
+    match negative {
+      true => Self::Inverted,
+      false => Self::Ordinary,
     }
   }
 }

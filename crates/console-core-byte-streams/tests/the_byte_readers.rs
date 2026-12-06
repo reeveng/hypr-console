@@ -924,6 +924,7 @@ fn each_source_says_whether_it_can_seek_and_how_long_it_is() -> Result<(), Failu
 )]
 fn a_stream_reads_to_its_end_through_the_standard_reader() -> Result<(), Failure> {
   const FIXTURE_LENGTH: u32 = 491_520;
+  const READ_LIMIT: u64 = 512 * 1024;
 
   let bytes = noise(FIXTURE_LENGTH)?;
   let Ok(mut sought) = seekable(bytes.clone());
@@ -937,10 +938,8 @@ fn a_stream_reads_to_its_end_through_the_standard_reader() -> Result<(), Failure
     Ok(0)
   );
 
-  let limit = u64::from(FIXTURE_LENGTH).saturating_add(1);
-
-  sought.take(limit).read_to_end(&mut from_seeking)?;
-  read.take(limit).read_to_end(&mut from_reading)?;
+  sought.take(READ_LIMIT).read_to_end(&mut from_seeking)?;
+  read.take(READ_LIMIT).read_to_end(&mut from_reading)?;
 
   assert!(
     from_seeking == bytes,

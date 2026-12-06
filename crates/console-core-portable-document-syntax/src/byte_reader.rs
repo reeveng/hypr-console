@@ -72,9 +72,9 @@ impl<'a> Reader<'a> {
   #[inline]
   pub fn is_empty(&self) -> core::result::Result<crate::Emptiness, console_core_never::Never> {
     Ok(
-      match ::core::primitive::bool::then_some(self.data.is_empty(), ()) {
-        ::core::option::Option::Some(()) => crate::Emptiness::Empty,
-        ::core::option::Option::None => crate::Emptiness::NonEmpty,
+      match self.data.len() {
+        0 => crate::Emptiness::Empty,
+        1.. => crate::Emptiness::NonEmpty,
       },
     )
   }

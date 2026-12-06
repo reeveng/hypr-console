@@ -6,9 +6,13 @@ use std::ascii;
 use std::cmp::Ordering;
 
 use console_core_audio_decoding_interfaces::audio::Channels;
+use console_core_audio_decoding_interfaces::codecs::{
+  CODEC_TYPE_FLAC, CodecParameters, PacketIntegrity, VerificationCheck,
+};
 use console_core_audio_decoding_interfaces::errors::{Result, decode_error};
 use console_core_audio_decoding_interfaces::formats::{Cue, CuePoint, util::SeekIndex};
 use console_core_audio_decoding_interfaces::meta::{StandardTagKey, Tag, Value};
+use console_core_audio_decoding_interfaces::units::TimeBase;
 use console_core_byte_streams::*;
 
 #[derive(PartialEq, Eq)]
@@ -85,6 +89,37 @@ pub struct StreamInfo {
 }
 
 impl StreamInfo {
+  pub fn read_with_codec_parameters(extra_data: Box<[u8]>) -> Result<(Self, CodecParameters)> {
+    let Ok(mut reader) = BufReader::new(&extra_data);
+    let info = Self::read(&mut reader)?;
+    let time_base = TimeBase::new(1, info.sample_rate)?;
+    let Ok(mut parameters) = CodecParameters::new();
+
+    let Ok(_codec) = parameters.for_codec(CODEC_TYPE_FLAC);
+    let Ok(_integrity) = parameters.with_packet_data_integrity(PacketIntegrity::Guaranteed);
+    let Ok(_extra_data) = parameters.with_extra_data(extra_data);
+    let Ok(_sample_rate) = parameters.with_sample_rate(info.sample_rate);
+    let Ok(_time_base) = parameters.with_time_base(time_base);
+    let Ok(_bits_per_sample) = parameters.with_bits_per_sample(info.bits_per_sample);
+    let Ok(_channels) = parameters.with_channels(info.channels);
+
+    match info.md5 {
+      Some(md5) => {
+        let Ok(_verification) = parameters.with_verification_code(VerificationCheck::Md5(md5));
+      }
+      None => {}
+    }
+
+    match info.n_samples {
+      Some(samples) => {
+        let Ok(_frames) = parameters.with_n_frames(samples);
+      }
+      None => {}
+    }
+
+    Ok((info, parameters))
+  }
+
   pub fn read<B: ReadBytes>(reader: &mut B) -> Result<StreamInfo> {
     let block_len_min = reader.read_be_u16()?;
     let block_len_max = reader.read_be_u16()?;

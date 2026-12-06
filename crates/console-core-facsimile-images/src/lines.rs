@@ -13,6 +13,7 @@
 //! which only a damaged picture asks for, takes the rest of the line: the fork
 //! subtracted and wrapped to the same answer, and this says it.
 
+use alloc::vec::Vec;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -238,7 +239,7 @@ impl DecoderContext {
       ::core::option::Option::None => return Err(DecodeError::LineLengthMismatch),
     }
 
-    std::mem::swap(&mut self.above, &mut self.here);
+    core::mem::swap(&mut self.above, &mut self.here);
     self.here.clear();
     self.decoded = 0;
     self.walked_from = 0;

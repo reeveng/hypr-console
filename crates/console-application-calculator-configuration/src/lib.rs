@@ -122,16 +122,24 @@ impl SingleEffectMachine for Calculator {
   }
 }
 
-pub fn run(file: &mut impl File, request: Request) -> Result<Format, Error> {
-  match configuration::run::<Calculator, _, LENGTH>(&request, file, 1) {
-    Ok(State::Complete(result)) => result,
-    Ok(State::Reading | State::Saving(_)) | Err(_) => Err(Error::Unavailable),
+#[must_use]
+pub fn run<SettingsFile: File>(
+  request: Request,
+) -> impl console_program_runtime::Effect<Format, Error, SettingsFile> {
+  move |file: &mut SettingsFile| {
+    let effect = configuration::run::<Calculator, _, LENGTH>(&request, 1);
+
+    match console_program_runtime::Effect::run(effect, file) {
+      Ok(State::Complete(result)) => result,
+      Ok(State::Reading | State::Saving(_)) | Err(_) => Err(Error::Unavailable),
+    }
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_program_runtime::Effect;
 
   #[derive(Default)]
   struct Disk {
@@ -168,9 +176,9 @@ mod tests {
   #[test]
   fn simulation_reopens_the_last_complete_configuration_and_retries() {
     let mut disk = Disk::default();
-    assert_eq!(run(&mut disk, Request::Open), Ok(Format::Decimal));
+    assert_eq!(run(Request::Open).run(&mut disk), Ok(Format::Decimal));
     assert_eq!(
-      run(&mut disk, Request::Set(Format::Decimal)),
+      run(Request::Set(Format::Decimal)).run(&mut disk),
       Ok(Format::Decimal)
     );
 
@@ -179,23 +187,26 @@ mod tests {
       (Error::DurabilityUnknown, Format::Scientific),
     ] {
       disk.failure = Some(error);
-      assert_eq!(run(&mut disk, Request::Set(Format::Scientific)), Err(error));
+      assert_eq!(
+        run(Request::Set(Format::Scientific)).run(&mut disk),
+        Err(error)
+      );
       disk = Disk {
         bytes: disk.bytes,
         failure: None,
       };
-      assert_eq!(run(&mut disk, Request::Open), Ok(expected));
+      assert_eq!(run(Request::Open).run(&mut disk), Ok(expected));
       assert_eq!(
-        run(&mut disk, Request::Set(Format::Scientific)),
+        run(Request::Set(Format::Scientific)).run(&mut disk),
         Ok(Format::Scientific)
       );
       assert_eq!(
-        run(&mut disk, Request::Set(Format::Decimal)),
+        run(Request::Set(Format::Decimal)).run(&mut disk),
         Ok(Format::Decimal)
       );
     }
 
     disk.bytes = Some(*b"CALC\x01?");
-    assert_eq!(run(&mut disk, Request::Open), Err(Error::InvalidData));
+    assert_eq!(run(Request::Open).run(&mut disk), Err(Error::InvalidData));
   }
 }

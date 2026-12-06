@@ -55,6 +55,7 @@ struct Written<'a> {
   fract_bits: u32,
 }
 
+#[cfg(test)]
 fn check_shortest(written: Written<'_>, read: &impl Fn(f64) -> Option<i64>) -> Result<(), Never> {
   let Written {
     raw,

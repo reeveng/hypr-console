@@ -9,6 +9,7 @@ pub use console_core_failures::{Audience, Classification, Classified, Recovery};
 
 mod supervisor;
 pub use console_core_reconnect::Wait;
+pub use console_core_state_machine::portable;
 pub use supervisor::{StopReason, Supervisor, WorkerEvent};
 
 #[cfg_attr(

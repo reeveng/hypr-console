@@ -10,6 +10,7 @@ name = "console_input_keymaps"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-atomic-writes.workspace = true
 console-input-key-symbols.workspace = true
 console-core-perfect-hash.workspace = true
 console-core-never.workspace = true

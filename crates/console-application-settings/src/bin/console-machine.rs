@@ -32,8 +32,9 @@ use console_application_settings::languages::{self, LOCALE_CONF, LOCALE_GEN, SUP
 use console_application_settings::machine::MachineSetting;
 use console_application_settings::named::{self, Allowed};
 use console_core_arguments::{Operands, ValidationError, read_with};
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
-use console_core_external_programs::Program;
+use console_core_external_programs::{Effect, LocalPrograms, Program, Programs};
 
 const COMMAND: console_core_arguments::Command = console_core_arguments::Command {
   name: "console-machine",
@@ -153,16 +154,23 @@ impl From<console_core_atomic_writes::Unwritten> for Unset {
   }
 }
 
-fn run_output(program: Program, arguments: &[&str]) -> Result<String, Unset> {
+#[must_use]
+fn run_output<Dependency: Programs>(
+  program: Program,
+  arguments: &[&str],
+) -> impl Effect<String, Unset, Dependency> {
+  move |programs: &mut Dependency| output_with(program, arguments, programs)
+}
+
+fn output_with(program: Program, arguments: &[&str], programs: &mut impl Programs) -> Result<String, Unset> {
   let Ok(name) = program.name();
   let mut command = match program.command() {
     Ok(command) => command,
     Err(_) => return Err(Unset::NoProgram(name)),
   };
 
-  let out = command
-    .args(arguments)
-    .output()
+  let out = programs
+    .capture(command.args(arguments))
     .map_err(|fault| Unset::WouldNotRun(name, fault))?;
 
   match ::core::primitive::bool::then_some(out.status.success(), ()) {
@@ -178,7 +186,7 @@ fn run_output(program: Program, arguments: &[&str]) -> Result<String, Unset> {
 }
 
 fn read_file(at: &Path) -> Result<String, Unset> {
-  let Ok(read) = console_core_atomic_writes::read(at);
+  let Ok(read) = LocalFiles::run(console_core_atomic_writes::read(at));
 
   match read {
     Stored::Text(said) => Ok(said),
@@ -196,8 +204,10 @@ struct Locale<'a> {
 fn language(locale: Locale<'_>) -> Result<(), Unset> {
   let Locale { name, charset } = locale;
   let line = format!("{name} {charset}");
-  let listed = std::fs::read_to_string(SUPPORTED)
-    .map_err(|fault| Unset::Read(SUPPORTED.to_string(), fault.to_string()))?;
+  let listed = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(SUPPORTED),
+  )
+  .map_err(|fault| Unset::Read(SUPPORTED.to_string(), fault.to_string()))?;
 
   let Ok(supported) = languages::supported(&listed);
 
@@ -220,11 +230,14 @@ fn language(locale: Locale<'_>) -> Result<(), Unset> {
   match ::core::primitive::bool::then_some(written == was, ()) {
     ::core::option::Option::Some(()) => {}
     ::core::option::Option::None => {
-      console_core_atomic_writes::whole(recipes, written.as_bytes())?;
+      LocalFiles::run(console_core_atomic_writes::whole(
+        recipes,
+        written.as_bytes(),
+      ))?;
 
       println!("making {name}");
 
-      run_output(Program::LocaleGen, &[])?;
+      LocalPrograms::run(run_output(Program::LocaleGen, &[]))?;
     }
   }
 
@@ -239,7 +252,10 @@ fn language(locale: Locale<'_>) -> Result<(), Unset> {
     Ok(None) | Err(_) => name.to_string(),
   };
 
-  console_core_atomic_writes::whole(Path::new(LOCALE_CONF), format!("LANG={lang}\n").as_bytes())?;
+  LocalFiles::run(console_core_atomic_writes::whole(
+    Path::new(LOCALE_CONF),
+    format!("LANG={lang}\n").as_bytes(),
+  ))?;
 
   println!("{lang}");
 
@@ -247,7 +263,7 @@ fn language(locale: Locale<'_>) -> Result<(), Unset> {
 }
 
 fn hour(zone: &str) -> Result<(), Unset> {
-  let listed = run_output(Program::Timedatectl, &["list-timezones"])?;
+  let listed = LocalPrograms::run(run_output(Program::Timedatectl, &["list-timezones"]))?;
 
   let Ok(zones) = console_application_settings::hours::zones(&listed);
 
@@ -258,7 +274,7 @@ fn hour(zone: &str) -> Result<(), Unset> {
     ::core::option::Option::None => return Err(Unset::NoSuchZone(zone.to_string())),
   }
 
-  run_output(Program::Timedatectl, &["set-timezone", zone])?;
+  LocalPrograms::run(run_output(Program::Timedatectl, &["set-timezone", zone]))?;
 
   println!("{zone}");
 
@@ -275,7 +291,7 @@ fn called(name: &str) -> Result<(), Unset> {
     }
   }
 
-  run_output(Program::Hostnamectl, &["set-hostname", name])?;
+  LocalPrograms::run(run_output(Program::Hostnamectl, &["set-hostname", name]))?;
 
   println!("{name}");
 

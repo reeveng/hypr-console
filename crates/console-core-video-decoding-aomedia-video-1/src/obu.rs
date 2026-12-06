@@ -107,9 +107,9 @@ enum IntraBlockCopy {
 
 impl From<bool> for IntraBlockCopy {
   fn from(allowed: bool) -> Self {
-    match allowed.then_some(()) {
-      Some(()) => Self::Allowed,
-      None => Self::Forbidden,
+    match allowed {
+      true => Self::Allowed,
+      false => Self::Forbidden,
     }
   }
 }
@@ -122,9 +122,9 @@ enum FrameQuantization {
 
 impl From<bool> for FrameQuantization {
   fn from(lossless: bool) -> Self {
-    match lossless.then_some(()) {
-      Some(()) => Self::Lossless,
-      None => Self::Lossy,
+    match lossless {
+      true => Self::Lossless,
+      false => Self::Lossy,
     }
   }
 }
@@ -137,9 +137,9 @@ enum SuperResolution {
 
 impl From<bool> for SuperResolution {
   fn from(enabled: bool) -> Self {
-    match enabled.then_some(()) {
-      Some(()) => Self::Enabled,
-      None => Self::Disabled,
+    match enabled {
+      true => Self::Enabled,
+      false => Self::Disabled,
     }
   }
 }
@@ -152,9 +152,9 @@ enum GlobalMvPrecision {
 
 impl From<bool> for GlobalMvPrecision {
   fn from(high_precision: bool) -> Self {
-    match high_precision.then_some(()) {
-      Some(()) => Self::EighthPel,
-      None => Self::QuarterPel,
+    match high_precision {
+      true => Self::EighthPel,
+      false => Self::QuarterPel,
     }
   }
 }
@@ -167,9 +167,9 @@ enum HeaderTrace {
 
 impl From<bool> for HeaderTrace {
   fn from(enabled: bool) -> Self {
-    match enabled.then_some(()) {
-      Some(()) => Self::Enabled,
-      None => Self::Disabled,
+    match enabled {
+      true => Self::Enabled,
+      false => Self::Disabled,
     }
   }
 }
@@ -1310,9 +1310,9 @@ fn verify_reference_id(
   let expected = frame_id.wrapping_sub(delta) & mask;
   let header = reference_header(state, slot)?;
 
-  match (header.frame_id == expected).then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(EINVAL),
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(header.frame_id), &::core::convert::identity(expected)) {
+    ::core::cmp::Ordering::Equal => Ok(()),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(EINVAL),
   }
 }
 
@@ -1591,9 +1591,9 @@ impl TileAxes {
     let Ok(update) = console_core_number_conversion::wrapped::<_, u16>(update_bits);
     let tile_count = u16::from(self.columns.count).wrapping_mul(u16::from(self.rows.count));
 
-    match (update < tile_count).then_some(()) {
-      Some(()) => {}
-      None => return Err(EINVAL),
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(update), &::core::convert::identity(tile_count)) {
+      ::core::cmp::Ordering::Less => {}
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => return Err(EINVAL),
     }
 
     let Ok(size_bits) = gb.get_bits(2);
@@ -1884,18 +1884,18 @@ fn parse_delta(
 ) -> core::result::Result<Rav1dFrameHeaderDelta, console_core_never::Never> {
   Ok({
     let q = {
-      let present = match ::core::primitive::bool::then_some(quant.yac != 0, ()) {
-        ::core::option::Option::Some(()) => u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One))),
-        ::core::option::Option::None => 0,
+      let present = match quant.yac {
+        0 => 0,
+        _ => u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One))),
       };
-      let res_log2 = match ::core::primitive::bool::then_some(present != 0, ()) {
-        ::core::option::Option::Some(()) => {
+      let res_log2 = match present {
+        0 => 0,
+        _ => {
           let Ok(bits) = gb.get_bits(2);
           let Ok(gb_bits) = console_core_number_conversion::wrapped::<_, u8>(bits);
 
           gb_bits
-        }
-        ::core::option::Option::None => 0,
+        },
       };
       Rav1dFrameHeaderDeltaQ { present, res_log2 }
     };
@@ -1905,18 +1905,18 @@ fn parse_delta(
           && intrabc == IntraBlockCopy::Forbidden
           && matches!(gb.get_bit(), Ok(HeaderBit::One)),
       );
-      let res_log2 = match ::core::primitive::bool::then_some(present != 0, ()) {
-        ::core::option::Option::Some(()) => {
+      let res_log2 = match present {
+        0 => 0,
+        _ => {
           let Ok(bits) = gb.get_bits(2);
           let Ok(gb_bits) = console_core_number_conversion::wrapped::<_, u8>(bits);
 
           gb_bits
-        }
-        ::core::option::Option::None => 0,
+        },
       };
-      let multi = match ::core::primitive::bool::then_some(present != 0, ()) {
-        ::core::option::Option::Some(()) => u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One))),
-        ::core::option::Option::None => 0,
+      let multi = match present {
+        0 => 0,
+        _ => u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One))),
       };
       Rav1dFrameHeaderDeltaLF {
         present,
@@ -2617,9 +2617,9 @@ fn parse_existing_frame_header(
       let Ok(id) = gb.get_bits(i32::from(sequence.frame_id_n_bits));
       let reference = reference_header(state, slot)?;
 
-      match (reference.frame_id == id).then_some(()) {
-        Some(()) => id,
-        None => return Err(EINVAL),
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(reference.frame_id), &::core::convert::identity(id)) {
+        ::core::cmp::Ordering::Equal => id,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(EINVAL),
       }
     }
   };
@@ -2677,8 +2677,11 @@ fn parse_new_frame_prefix(
   );
   let showable_frame;
 
-  match ::core::primitive::bool::then_some(show_frame != 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match show_frame {
+    0 => {
+      showable_frame = u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One)));
+    },
+    _ => {
       match ::core::primitive::bool::then_some(
         seqhdr.decoder_model_info_present != 0 && seqhdr.equal_picture_interval == 0,
         (),
@@ -2694,9 +2697,6 @@ fn parse_new_frame_prefix(
       }
 
       showable_frame = u8::from(frame_type != Rav1dFrameType::Key);
-    }
-    ::core::option::Option::None => {
-      showable_frame = u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One)));
     }
   }
 
@@ -2756,8 +2756,9 @@ fn parse_new_frame_prefix(
     (_, _) => FrameDimensions::SequenceMaximum,
   };
   let Ok(()) = debug.post(gb, "frame_size_override_flag");
-  let frame_offset = match ::core::primitive::bool::then_some(seqhdr.order_hint != 0, ()) {
-    ::core::option::Option::Some(()) => {
+  let frame_offset = match seqhdr.order_hint {
+    0 => 0,
+    _ => {
       let Ok(bits) = gb.get_bits(<::core::primitive::i32 as ::core::convert::From<
         ::core::primitive::u8,
       >>::from(seqhdr.order_hint_n_bits));
@@ -2765,7 +2766,6 @@ fn parse_new_frame_prefix(
 
       gb_bits
     }
-    ::core::option::Option::None => 0,
   };
   let primary_ref_frame = match ::core::primitive::bool::then_some(
     error_resilient_mode == 0 && frame_type.is_inter_or_switch(),
@@ -3242,13 +3242,17 @@ fn parse_tile_hdr(
     let Ok(cols) = console_core_number_conversion::wrapped::<_, i32>(tiling.cols);
     let Ok(rows) = console_core_number_conversion::wrapped::<_, i32>(tiling.rows);
     let n_tiles = i32::wrapping_mul(cols, rows);
-    let have_tile_pos = match ::core::primitive::bool::then_some(n_tiles > 1, ()) {
-      ::core::option::Option::Some(()) => i32::from(matches!(gb.get_bit(), Ok(HeaderBit::One))),
-      ::core::option::Option::None => 0,
+    let have_tile_pos = match ::core::cmp::Ord::cmp(&::core::convert::identity(n_tiles), &::core::convert::identity(1)) {
+      ::core::cmp::Ordering::Greater => i32::from(matches!(gb.get_bit(), Ok(HeaderBit::One))),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => 0,
     };
 
-    match ::core::primitive::bool::then_some(have_tile_pos != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match have_tile_pos {
+      0 => Rav1dTileGroupHeader {
+        start: 0,
+        end: i32::wrapping_sub(n_tiles, 1),
+      },
+      _ => {
         let n_bits = u8::wrapping_add(tiling.log2_cols, tiling.log2_rows);
         let Ok(bits) = gb.get_bits(<::core::primitive::i32 as ::core::convert::From<
           ::core::primitive::u8,
@@ -3260,10 +3264,6 @@ fn parse_tile_hdr(
         let Ok(end) = console_core_number_conversion::wrapped::<_, i32>(gb_bits);
         Rav1dTileGroupHeader { start, end }
       }
-      ::core::option::Option::None => Rav1dTileGroupHeader {
-        start: 0,
-        end: i32::wrapping_sub(n_tiles, 1),
-      },
     }
   })
 }
@@ -3343,9 +3343,9 @@ impl ParsedObuHeader {
         let spatial_bit = 1u32.wrapping_shl(u32::from(spatial.wrapping_add(8)));
         let required = temporal_bit | spatial_bit;
         Ok(
-          match ::core::primitive::bool::then_some(layer_mask & required == required, ()) {
-            ::core::option::Option::Some(()) => ObuAdmission::Selected,
-            ::core::option::Option::None => ObuAdmission::Filtered,
+          match ::core::cmp::Ord::cmp(&::core::convert::identity(layer_mask & required), &::core::convert::identity(required)) {
+            ::core::cmp::Ordering::Equal => ObuAdmission::Selected,
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => ObuAdmission::Filtered,
           },
         )
       }
@@ -3574,20 +3574,20 @@ fn complete_obu_frame(
     FrameDecoding::Decode => {}
   }
 
-  match ::core::primitive::bool::then_some(state.tiles.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Err(EINVAL),
-    ::core::option::Option::None => {}
+  match state.tiles.len() {
+    0 => return Err(EINVAL),
+    1.. => {}
   }
 
   rav1d_submit_frame(decoder, state)?;
 
-  match ::core::primitive::bool::then_some(state.tiles.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match state.tiles.len() {
+    0 => {
       state.frame_hdr = None;
       state.n_tiles = 0;
       Ok(())
     }
-    ::core::option::Option::None => Err(EINVAL),
+    1.. => Err(EINVAL),
   }
 }
 
@@ -3623,13 +3623,13 @@ fn install_sequence_header(
   );
   state.operating_point_idc = idc;
   let spatial_mask = u32::wrapping_shr(state.operating_point_idc, 8_u32);
-  state.max_spatial_id = match ::core::primitive::bool::then_some(spatial_mask != 0, ()) {
-    ::core::option::Option::Some(()) => {
+  state.max_spatial_id = match spatial_mask {
+    0 => 0,
+    _ => {
       let Ok(numeric_value) =
         console_core_number_conversion::wrapped::<_, u8>(ulog2(spatial_mask));
       numeric_value
     }
-    ::core::option::Option::None => 0,
   };
 
   let update = match &state.seq_hdr {

@@ -202,8 +202,8 @@ pub fn tokens(dict_data: &[u8]) -> impl Iterator<Item = Result<Token, Error>> + 
 fn parse_token(cursor: &mut Cursor) -> Result<Token, Error> {
   const ESCAPE: u8 = 12;
   let b0 = cursor.read::<u8>()?;
-  Ok(match ::core::primitive::bool::then_some(b0 == ESCAPE, ()) {
-    ::core::option::Option::Some(()) => {
+  Ok(match ::core::cmp::Ord::cmp(&::core::convert::identity(b0), &::core::convert::identity(ESCAPE)) {
+    ::core::cmp::Ordering::Equal => {
       let b1 = cursor.read::<u8>()?;
       let operator = ({
         let Ok(explicit_value) = Operator::from_extended_opcode(b1);
@@ -213,7 +213,7 @@ fn parse_token(cursor: &mut Cursor) -> Result<Token, Error> {
 
       Token::Operator(operator)
     }
-    ::core::option::Option::None => {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
       match b0 {
         28 | 29 | 32..=254 => {
           let int = num::parse_int(cursor, b0)?;
@@ -330,11 +330,11 @@ pub fn entries<'a>(
     for _ in 0..remaining {
       let Ok(value_5) = cursor_3.remaining_bytes();
 
-      match ::core::primitive::bool::then_some(value_5 == 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match value_5 {
+        0 => {
           return None;
         }
-        ::core::option::Option::None => {}
+        _ => {}
       }
 
       let token = match parse_token(cursor_3) {

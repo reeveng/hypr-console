@@ -10,7 +10,8 @@
 //! The sequence uses [SplitMix64](https://prng.di.unimi.it/splitmix.c) and takes
 //! one bit of its output for each choice.
 
-use std::fmt;
+use core::error::Error;
+use core::fmt;
 
 use console_core_never::Never;
 use console_core_state_machine::{Machine, Transition};
@@ -121,10 +122,8 @@ impl<A: fmt::Display, B: fmt::Display> fmt::Display for PlacementError<A, B> {
   }
 }
 
-impl<A: std::error::Error + 'static, B: std::error::Error + 'static> std::error::Error
-  for PlacementError<A, B>
-{
-  fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+impl<A: Error + 'static, B: Error + 'static> Error for PlacementError<A, B> {
+  fn source(&self) -> Option<&(dyn Error + 'static)> {
     match self {
       PlacementError::First(error) => Some(error),
       PlacementError::Second(error) => Some(error),

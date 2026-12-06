@@ -1,16 +1,17 @@
 use std::collections::BTreeMap;
 use std::env;
-use std::fs;
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::{self, Installed, Program};
+use console_program_lifetime::{Effect, LocalChildren, let_go};
 
 use super::{NIGHTLY, cargo, checked, temporary_dir};
 
 const RULES: &str = "tools/explicit-rust";
-const STRUCTURAL: &str = "explicit019_structural_only = true";
 const INDEX: &str = "explicit014_no_index_slice";
 const INDEX_CONFIG: &str = "explicit014_no_index_slice/decoder-bounds.toml";
 const SHADOW_CONFIG: &str = "explicit073_no_shadowing/av1-macros.toml";
@@ -49,7 +50,7 @@ pub(super) fn migration(name: &str, flags: &[String]) -> io::Result<()> {
   if name == "explicit-rust" {
     run.arg("fix-all");
     if env::var_os("DYLINT_TOML").is_none() && !Path::new("dylint.toml").try_exists()? {
-      run.env("DYLINT_TOML", configuration(&[STRUCTURAL], REVIEWED)?);
+      run.env("DYLINT_TOML", configuration(&[], REVIEWED)?);
     }
   }
 
@@ -72,7 +73,6 @@ pub(super) fn fix(name: &str, flags: &[String]) -> io::Result<()> {
         "explicit024_typed_coordinates = true",
         "explicit004_test_results = true",
         "explicit004_fixed_array_bounds = true",
-        STRUCTURAL,
       ];
       let files: Vec<_> = configs
         .into_iter()
@@ -80,10 +80,7 @@ pub(super) fn fix(name: &str, flags: &[String]) -> io::Result<()> {
         .collect();
       fix_all(Some(&configuration(&settings, &files)?), flags)
     }
-    "explicit-fix-branches" => {
-      let config = env::var_os("DYLINT_TOML").unwrap_or_else(|| STRUCTURAL.into());
-      dylint(Some("explicit019_no_if"), Some(&config), &[], flags)
-    }
+    "explicit-fix-branches" => dylint(Some("explicit019_no_if"), None, &[], flags),
     "explicit-wrap" => dylint(
       Some("explicit015_no_bare_arithmetic"),
       Some("explicit015_wrapping = true".as_ref()),
@@ -167,7 +164,7 @@ fn fix_all(config: Option<&str>, flags: &[String]) -> io::Result<()> {
 }
 
 fn with_file(rule: &str, file: &str, arguments: &[&str], flags: &[String]) -> io::Result<()> {
-  let config = fs::read_to_string(Path::new(RULES).join(file))?;
+  let config = LocalFiles::run(filesystem::read_text(Path::new(RULES).join(file)))?;
   dylint(Some(rule), Some(config.as_ref()), arguments, flags)
 }
 
@@ -207,7 +204,7 @@ fn configuration(settings: &[&str], files: &[&str]) -> io::Result<String> {
     config.push('\n');
   }
   for file in files {
-    let contents = fs::read_to_string(Path::new(RULES).join(file))?;
+    let contents = LocalFiles::run(filesystem::read_text(Path::new(RULES).join(file)))?;
     config.push_str(&contents);
     config.push('\n');
   }
@@ -255,7 +252,7 @@ fn explicit_command() -> io::Result<Command> {
   };
   let bin = cargo_home.join("bin");
   let Ok(rustup) = Program::Rustup.name();
-  let Ok(installed) = console_core_external_programs::installed(rustup);
+  let Ok(installed) = LocalPrograms::run(console_core_external_programs::installed(rustup));
   if installed == Installed::No && !bin.join(rustup).is_file() {
     return Err(io::Error::other("rustup is required to run Explicit Rust"));
   }
@@ -278,7 +275,8 @@ fn count_warnings(
 ) -> io::Result<BTreeMap<String, u32>> {
   let (reader, writer) = io::pipe()?;
   let stderr = writer.try_clone()?;
-  let mut child = command.stdout(writer).stderr(stderr).spawn()?;
+  command.stdout(writer).stderr(stderr);
+  let mut child = let_go().run(&mut command)?;
   let description = format!("{command:?}");
   drop(command);
   let mut counts = BTreeMap::new();
@@ -294,7 +292,7 @@ fn count_warnings(
       errors.push(line);
     }
   }
-  let exit = child.wait()?;
+  let exit = LocalChildren::run(child.wait())?;
   if !exit.success() {
     for error in errors {
       eprintln!("{error}");

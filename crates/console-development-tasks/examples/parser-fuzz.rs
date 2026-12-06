@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::{OsStr, OsString};
-use std::fs;
 use std::io::{self, BufReader};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -9,6 +8,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 use cargo_metadata::{Message, MetadataCommand, TargetKind};
 use console_concurrency::{Cores, for_each};
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::{Unwritten, whole_without_overwriting};
 use console_core_external_programs::Program;
 use console_core_state_machine::{
@@ -163,11 +163,15 @@ fn run_count(text: &str) -> Result<NonZeroU32, io::Error> {
 }
 
 fn plan(words: Vec<OsString>) -> Result<Plan, Failure> {
-  let Ok(workspace) = console_repository::above(Path::new(env!("CARGO_MANIFEST_DIR")));
+  let Ok(workspace) = console_repository::LocalFiles::run(console_repository::above(Path::new(
+    env!("CARGO_MANIFEST_DIR"),
+  )));
   let root = workspace.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
   let suite = root.join("tools/parser-fuzz");
   let request = parse(words)?;
-  let Ok(configured) = console_core_temporary_directories::configured_root();
+  let Ok(configured) = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::configured_root(),
+  );
   let build = match request.directory {
     Some(path) => std::path::absolute(path)?,
     None => match configured {
@@ -245,7 +249,11 @@ struct Job {
 
 fn build_targets(plan: &Plan) -> Result<Vec<Job>, Failure> {
   let Ok(mut rustc) = Program::Rustc.command();
-  let compiler = rustc.arg("-vV").current_dir(&plan.root).output()?;
+  rustc.arg("-vV").current_dir(&plan.root);
+  let compiler = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    &mut rustc,
+  )?;
 
   match compiler.status.success().then_some(()) {
     Some(()) => {}
@@ -280,10 +288,12 @@ fn build_targets(plan: &Plan) -> Result<Vec<Job>, Failure> {
     ])
     .args(plan.names.iter().flat_map(|name| ["--test", name]))
     .stdout(Stdio::piped());
-  let mut cargo = command.spawn()?;
-  let pipe = cargo.stdout.take().ok_or("Cargo stdout was not piped")?;
+  let mut cargo =
+    console_program_lifetime::Effect::run(console_program_lifetime::let_go(), &mut command)?;
+  let Ok(stdout) = cargo.take_stdout();
+  let pipe = stdout.ok_or("Cargo stdout was not piped")?;
   let observed = executables(BufReader::new(pipe));
-  let status = cargo.wait()?;
+  let status = console_program_lifetime::LocalChildren::run(cargo.wait())?;
 
   match status.success().then_some(()) {
     Some(()) => {}
@@ -417,8 +427,12 @@ fn campaign(plan: &Plan, job: &Job) -> Result<(), Failure> {
   let fixtures = plan.suite.join("corpus").join(&job.name);
   let recorded = plan.build.join("corpus").join(&job.name);
   let artifacts = plan.build.join("artifacts").join(&job.name);
-  fs::create_dir_all(&recorded)?;
-  fs::create_dir_all(&artifacts)?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    &recorded,
+  ))?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    &artifacts,
+  ))?;
 
   let Ok(seed_path) = seed(&job.name);
 
@@ -438,7 +452,9 @@ fn campaign(plan: &Plan, job: &Job) -> Result<(), Failure> {
     .arg(prefix)
     .arg(recorded);
 
-  let has_fixtures = match fs::metadata(&fixtures) {
+  let has_fixtures = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata(&fixtures),
+  ) {
     Ok(entry) => entry.is_dir().then_some(()),
     Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
       Some(()) => None,
@@ -453,7 +469,10 @@ fn campaign(plan: &Plan, job: &Job) -> Result<(), Failure> {
     None => {}
   }
 
-  let status = command.status()?;
+  let status = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    &mut command,
+  )?;
 
   match status.success().then_some(()) {
     Some(()) => Ok(()),
@@ -477,9 +496,11 @@ fn install_seed(root: &Path, relative: &str, recorded: &Path) -> Result<(), Fail
     .file_name()
     .ok_or("seed path ends without a filename")?;
   let destination = recorded.join(file);
-  let bytes = fs::read(source)?;
+  let bytes = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read(source),
+  )?;
 
-  match whole_without_overwriting(&destination, &bytes) {
+  match LocalFiles::run(whole_without_overwriting(&destination, &bytes)) {
     Ok(()) => Ok(()),
     Err(Unwritten::Moving(at, fault)) => {
       match (fault.kind() == io::ErrorKind::AlreadyExists).then_some(()) {

@@ -11,9 +11,11 @@ path = "src/lib.rs"
 
 [dependencies]
 console-core-never.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 rustix.workspace = true
 
 [dev-dependencies]
+console-core-processes.workspace = true
 console-application-calculator-configuration.workspace = true
 console-core-temporary-directories.workspace = true
 console-program-runtime = { path = "../console-program-runtime", default-features = false }

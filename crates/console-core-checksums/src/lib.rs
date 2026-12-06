@@ -21,6 +21,7 @@
 //! hashes. Callers own the protocol and security policy around these primitives.
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 extern crate alloc;
 

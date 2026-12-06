@@ -38,9 +38,9 @@ pub enum OutputSelection {
 
 impl From<bool> for OutputSelection {
   fn from(queue: bool) -> Self {
-    match queue.then_some(()) {
-      Some(()) => Self::Queue,
-      None => Self::Suppress,
+    match queue {
+      true => Self::Queue,
+      false => Self::Suppress,
     }
   }
 }
@@ -53,9 +53,9 @@ pub enum RaslPolicy {
 
 impl From<bool> for RaslPolicy {
   fn from(skip: bool) -> Self {
-    match skip.then_some(()) {
-      Some(()) => Self::Skip,
-      None => Self::Decode,
+    match skip {
+      true => Self::Skip,
+      false => Self::Decode,
     }
   }
 }

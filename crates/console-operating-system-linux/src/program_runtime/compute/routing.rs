@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 
 use console_core_never::Never;
 use console_core_state_machine::SingleEffectMachine;
+use console_core_time::{MonotonicClock, monotonic_time};
+use console_waiting::clock::SystemMonotonicClock;
 
 use super::{Target, Vulkan};
 
@@ -58,54 +60,6 @@ pub struct Routed<T> {
   pub id: ComputeId,
   pub backend: Backend,
   pub value: T,
-}
-
-struct Completion {
-  id: ComputeId,
-  pending: Option<Backend>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Admission {
-  Accepted,
-  Stale,
-}
-
-impl Completion {
-  fn new(id: ComputeId, backend: Backend) -> Result<Self, Never> {
-    Ok(Self {
-      id,
-      pending: Some(backend),
-    })
-  }
-
-  fn fallback(&mut self, backend: Backend) -> Result<(), Never> {
-    match (self.pending, backend) {
-      (Some(Backend::Vulkan), Backend::SerialCpu | Backend::Cpu) => {
-        self.pending = Some(backend);
-      }
-      (Some(_) | None, _) => {}
-    }
-
-    Ok(())
-  }
-
-  fn cancel(&mut self) -> Result<(), Never> {
-    self.pending = None;
-    Ok(())
-  }
-
-  fn accept(&mut self, id: ComputeId, backend: Backend) -> Result<Admission, Never> {
-    let current = id == self.id && self.pending == Some(backend);
-
-    Ok(match bool::then_some(current, ()) {
-      Some(()) => {
-        self.pending = None;
-        Admission::Accepted
-      }
-      None => Admission::Stale,
-    })
-  }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -199,9 +153,9 @@ enum Eligibility {
 
 impl From<bool> for Eligibility {
   fn from(ready: bool) -> Self {
-    match bool::then_some(ready, ()) {
-      Some(()) => Self::Ready,
-      None => Self::Deferred,
+    match ready {
+      true => Self::Ready,
+      false => Self::Deferred,
     }
   }
 }
@@ -411,7 +365,7 @@ impl<'a> Router<'a> {
     work: Workload,
     execute: impl FnMut(Target<'_>) -> io::Result<T>,
   ) -> io::Result<Routed<T>> {
-    self.drive(work, execute, None, Instant::now)
+    self.drive(work, execute, None, &SystemMonotonicClock)
   }
 
   pub fn verify<T>(
@@ -421,7 +375,7 @@ impl<'a> Router<'a> {
     mut equivalent: impl FnMut(&T, &T) -> bool,
   ) -> io::Result<Routed<T>> {
     Backend::Vulkan.target(self.gpu)?;
-    self.drive(work, execute, Some(&mut equivalent), Instant::now)
+    self.drive(work, execute, Some(&mut equivalent), &SystemMonotonicClock)
   }
 
   fn drive<T>(
@@ -429,7 +383,7 @@ impl<'a> Router<'a> {
     work: Workload,
     mut execute: impl FnMut(Target<'_>) -> io::Result<T>,
     mut compare: Option<&mut Comparison<'_, T>>,
-    now: impl Fn() -> Instant,
+    clock: &impl MonotonicClock<Instant = Instant>,
   ) -> io::Result<Routed<T>> {
     let id = self.start()?;
     let intent = match (compare.as_ref(), self.gpu) {
@@ -471,7 +425,7 @@ impl<'a> Router<'a> {
           }
         };
         let measured = match attempt.backend.target(self.gpu) {
-          Ok(target) => timed(&mut execute, target, &now),
+          Ok(target) => timed(&mut execute, target, clock),
           Err(unavailable) => Err(unavailable),
         };
         let result = match measured {
@@ -565,16 +519,13 @@ fn compare_measurement<T>(
 fn timed<T>(
   execute: &mut impl FnMut(Target<'_>) -> io::Result<T>,
   target: Target<'_>,
-  now: &impl Fn() -> Instant,
+  mut clock: &impl MonotonicClock<Instant = Instant>,
 ) -> io::Result<(T, Duration)> {
-  let started = now();
+  let Ok(started) = console_core_time::Effect::run(monotonic_time(), &mut clock);
   let value = execute(target)?;
-  Ok((value, now().saturating_duration_since(started)))
+  let Ok(finished) = console_core_time::Effect::run(monotonic_time(), &mut clock);
+  Ok((value, finished.saturating_duration_since(started)))
 }
-
-#[cfg(kani)]
-#[path = "../../../proofs/compute_completion.rs"]
-mod proofs;
 
 #[cfg(test)]
 mod tests {

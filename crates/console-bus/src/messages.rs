@@ -493,9 +493,9 @@ fn past(shape: &mut Walk, open: &mut Vec<Opening>) -> Result<Finished, Error> {
         ),
       );
 
-      match ::core::primitive::bool::then_some(open.is_empty(), ()) {
-        ::core::option::Option::Some(()) => return Ok(Finished::Whole),
-        ::core::option::Option::None => {}
+      match open.len() {
+        0 => return Ok(Finished::Whole),
+        1.. => {}
       }
     }
   }
@@ -699,13 +699,13 @@ impl<'a> Reading<'a> {
         std::cmp::Ordering::Greater => Err(Error::Short),
       },
       ReadFrame::Variant { .. } => {
-        match ::core::primitive::bool::then_some(top.held.is_empty(), ()) {
-          ::core::option::Option::Some(()) => {
+        match top.held.len() {
+          0 => {
             let head = top.walking.head()?;
 
             self.one(head, &mut top.walking)
           }
-          ::core::option::Option::None => Ok(ReadStep::Closed),
+          1.. => Ok(ReadStep::Closed),
         }
       }
     }
@@ -1419,9 +1419,9 @@ impl Message {
       None => {}
     }
 
-    match ::core::primitive::bool::then_some(self.shape.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match self.shape.len() {
+      0 => {}
+      1.. => {
         let Ok(code) = Field::Shape.code();
         let Ok(held) = Value::variant("g", Value::Shape(self.shape.clone()));
 

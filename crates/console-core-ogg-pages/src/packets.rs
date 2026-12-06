@@ -80,9 +80,9 @@ enum Request {
 
 impl From<bool> for Request {
   fn from(complete: bool) -> Self {
-    match bool::then_some(complete, ()) {
-      Some(()) => Self::Read,
-      None => Self::Wanted,
+    match complete {
+      true => Self::Read,
+      false => Self::Wanted,
     }
   }
 }

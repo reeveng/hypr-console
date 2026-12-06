@@ -133,14 +133,14 @@ impl Step {
 
         Step::Trigger { which, amount }
       }
-      "tap" => match ::core::primitive::bool::then_some(rest.is_empty(), ()) {
-        ::core::option::Option::Some(()) => Step::Tap {
+      "tap" => match rest.len() {
+        0 => Step::Tap {
           at: Point {
             x: MIDDLE,
             y: MIDDLE,
           },
         },
-        ::core::option::Option::None => {
+        1.. => {
           let across = word(rest, 0, "x")?;
           let down = word(rest, 1, "y")?;
           let x = whole(&across)?;
@@ -206,9 +206,9 @@ impl Step {
         Ok(())
       }
       Step::Release(buttons) => {
-        match ::core::primitive::bool::then_some(buttons.is_empty(), ()) {
-          ::core::option::Option::Some(()) => go.release_all(),
-          ::core::option::Option::None => {
+        match buttons.len() {
+          0 => go.release_all(),
+          1.. => {
             for button in buttons {
               go.release(button)?;
             }

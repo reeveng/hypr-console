@@ -13,7 +13,7 @@ let
       let
         relative = lib.removePrefix "${toString src}/" path;
         top = builtins.head (lib.splitString "/" relative);
-      in builtins.elem top [ ".cargo" "Cargo.toml" "Cargo.lock" "crates" "forks" ];
+      in builtins.elem top [ ".cargo" "Cargo.toml" "Cargo.lock" "crates" "forks" "generated" ];
   };
   calculatorSource = src + "/crates/console-application-calculator";
   calculator = pkgs.runCommand "console-native-calculator" {

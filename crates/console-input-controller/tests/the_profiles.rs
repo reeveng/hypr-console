@@ -72,7 +72,9 @@ fn every_profile_the_switcher_names_is_one_of_these() -> Result<(), Box<dyn Erro
       "{path}"
     );
     let held = root.join("files").join(relative);
-    let metadata = std::fs::metadata(held)?;
+    let metadata = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(held),
+    )?;
 
     assert!(
       metadata.is_file(),

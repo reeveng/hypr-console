@@ -20,10 +20,10 @@
 //!
 //! ## Where these tables came from
 //!
-//! `layout.mobintl.h`, converted rather than retyped. The arrangements are
-//! wvkbd's work and this desktop's Thai layer on top of them; what the
-//! conversion dropped is the eight keymaps that used to sit beside them, which
-//! are `keymap`'s job now.
+//! The tables in `data/layouts.rs` come from `layout.mobintl.h`, converted rather
+//! than retyped. The arrangements are wvkbd's work and this desktop's Thai
+//! layer on top of them. The conversion dropped the eight keymaps that used
+//! to sit beside them, which are `keymap`'s job now.
 
 use crate::drawing::{LogicalPixels, Rectangle};
 use crate::keymap::Layer;
@@ -241,9 +241,9 @@ pub fn rows(layout: &Layout) -> Result<Vec<Vec<(u32, &'static Key)>>, Never> {
     let Ok(at_2) = fitted::<_, u32>(at);
 
     match key.kind {
-      Kind::EndRow => match ::core::primitive::bool::then_some(row.is_empty(), ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => out.push(std::mem::take(&mut row)),
+      Kind::EndRow => match row.len() {
+        0 => {}
+        1.. => out.push(std::mem::take(&mut row)),
       },
       Kind::Pad
       | Kind::Code { .. }
@@ -258,9 +258,9 @@ pub fn rows(layout: &Layout) -> Result<Vec<Vec<(u32, &'static Key)>>, Never> {
     }
   }
 
-  match ::core::primitive::bool::then_some(row.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => out.push(row),
+  match row.len() {
+    0 => {}
+    1.. => out.push(row),
   }
 
   Ok(out)
@@ -371,6 +371,7 @@ pub fn of(which: LayoutKind) -> Result<&'static Layout, Never> {
   tables::layout(which)
 }
 
+#[path = "../data/layouts.rs"]
 mod tables;
 pub use tables::LayoutKind;
 

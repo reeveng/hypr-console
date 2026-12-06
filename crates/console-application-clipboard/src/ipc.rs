@@ -6,13 +6,79 @@ use std::net::Shutdown;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use console_core_atomic_writes::{
+  LocalFiles,
+  filesystem::{self, FileSystem},
+};
 use console_core_bytes::Bytes;
-use console_operating_system_linux::unix_stream::{Within, connect};
+use console_core_places::{LocalPlaces, Locations};
+pub use console_operating_system_linux::Effect;
+use console_operating_system_linux::unix_stream::{
+  self, Connector, Listeners, LocalSocket, MonotonicClock, SystemMonotonicClock, Within, connect,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::history::{Capture, MAX_TEXT_BYTES, Preview};
+
+pub trait ClipboardServices {
+  type Places: Locations;
+  type Files: FileSystem;
+  type Sockets: Connector + Listeners;
+  type TimeSource: MonotonicClock<Instant = Instant>;
+
+  fn places(&mut self) -> &mut Self::Places;
+
+  fn files(&mut self) -> &mut Self::Files;
+
+  fn sockets(&mut self) -> &mut Self::Sockets;
+
+  fn clock(&self) -> &Self::TimeSource;
+}
+
+pub struct LocalClipboard {
+  places: LocalPlaces,
+  files: LocalFiles,
+  sockets: LocalSocket,
+  clock: SystemMonotonicClock,
+}
+
+impl LocalClipboard {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self {
+      places: LocalPlaces,
+      files: LocalFiles,
+      sockets: LocalSocket,
+      clock: SystemMonotonicClock,
+    })
+  }
+}
+
+impl ClipboardServices for LocalClipboard {
+  type Places = LocalPlaces;
+  type Files = LocalFiles;
+  type Sockets = LocalSocket;
+  type TimeSource = SystemMonotonicClock;
+
+  fn places(&mut self) -> &mut Self::Places {
+    &mut self.places
+  }
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.files
+  }
+
+  fn sockets(&mut self) -> &mut Self::Sockets {
+    &mut self.sockets
+  }
+
+  fn clock(&self) -> &Self::TimeSource {
+    &self.clock
+  }
+}
 
 const TIMEOUT: Duration = Duration::from_millis(250);
 const PNG_TIME: Duration = Duration::from_secs(2);
@@ -50,43 +116,52 @@ pub enum Reply {
   Unavailable,
 }
 
-fn path() -> io::Result<PathBuf> {
-  let Ok(runtime) = console_core_places::runtime();
+fn path(places: &mut impl Locations) -> io::Result<PathBuf> {
+  let Ok(runtime) = console_core_places::runtime().run(places);
   let directory = runtime.ok_or_else(|| io::Error::other("no session runtime directory"))?;
 
   Ok(directory.join("console-clipboard/history.sock"))
 }
 
-fn capture_path() -> io::Result<PathBuf> {
-  let socket = path()?;
+fn capture_path(places: &mut impl Locations) -> io::Result<PathBuf> {
+  let socket = path(places)?;
 
   Ok(socket.with_file_name("paused"))
 }
 
-pub fn capture() -> io::Result<Capture> {
-  let flag = capture_path()?;
+#[must_use]
+pub fn capture<Dependency: ClipboardServices>() -> impl Effect<Capture, io::Error, Dependency> {
+  |services: &mut Dependency| {
+    let flag = capture_path(services.places())?;
 
-  match std::fs::metadata(flag) {
-    Ok(_marker) => Ok(Capture::Paused),
-    Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => Ok(Capture::Recording),
-      None => Err(fault),
-    },
+    match filesystem::metadata(flag).run(services.files()) {
+      Ok(_marker) => Ok(Capture::Paused),
+      Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
+        Some(()) => Ok(Capture::Recording),
+        None => Err(fault),
+      },
+    }
   }
 }
 
-pub fn set_capture(capture: Capture) -> io::Result<()> {
-  let flag = capture_path()?;
+#[must_use]
+pub fn set_capture<Dependency: ClipboardServices>(
+  capture: Capture,
+) -> impl Effect<(), io::Error, Dependency> {
+  move |services: &mut Dependency| {
+    let flag = capture_path(services.places())?;
+    let files = services.files();
 
-  match capture {
-    Capture::Paused => create_pause_marker(&flag),
-    Capture::Recording => match std::fs::remove_file(flag) {
-      Ok(()) => Ok(()),
-      Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => Ok(()),
-        None => Err(fault),
+    match capture {
+      Capture::Paused => create_pause_marker(&flag, files),
+      Capture::Recording => match filesystem::remove_file(flag).run(files) {
+        Ok(()) => Ok(()),
+        Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
+          Some(()) => Ok(()),
+          None => Err(fault),
+        },
       },
-    },
+    }
   }
 }
 
@@ -94,55 +169,63 @@ pub fn set_capture(capture: Capture) -> io::Result<()> {
   dylint_lib = "explicit040_no_torn_write",
   expect(
     explicit040_no_torn_write,
-    reason = "the pause marker is an empty file and exclusive creation commits its entire state in one operation"
+    reason = "exclusive creation publishes an empty marker whose presence is the entire record"
   )
 )]
-fn create_pause_marker(flag: &Path) -> io::Result<()> {
-  let created = OpenOptions::new()
-    .write(true)
-    .create_new(true)
-    .mode(0o600)
-    .open(flag);
+fn create_pause_marker(flag: &Path, files: &mut impl FileSystem) -> io::Result<()> {
+  let created = filesystem::open(
+    flag,
+    OpenOptions::new().write(true).create_new(true).mode(0o600),
+  )
+  .run(files);
 
   match created {
     Ok(_marker) => Ok(()),
     Err(fault) => match (fault.kind() == io::ErrorKind::AlreadyExists).then_some(()) {
-      Some(()) => std::fs::metadata(flag).map(|_marker| ()),
+      Some(()) => filesystem::metadata(flag).run(files).map(|_marker| ()),
       None => Err(fault),
     },
   }
 }
 
-pub fn listen() -> io::Result<UnixListener> {
-  let socket = path()?;
-  let parent = socket
-    .parent()
-    .ok_or_else(|| io::Error::other("no clipboard socket directory"))?;
-  std::fs::create_dir_all(parent)?;
-  let listener = bind(&socket)?;
-  listener.set_nonblocking(true)?;
+#[must_use]
+pub fn listen<Dependency: ClipboardServices>() -> impl Effect<UnixListener, io::Error, Dependency> {
+  |services: &mut Dependency| {
+    let socket = path(services.places())?;
+    let parent = socket
+      .parent()
+      .ok_or_else(|| io::Error::other("no clipboard socket directory"))?;
+    filesystem::create_folders(parent).run(services.files())?;
+    let listener = bind(&socket, services)?;
+    unix_stream::listener_mode(&listener, unix_stream::Mode::Nonblocking)
+      .run(services.sockets())?;
 
-  Ok(listener)
+    Ok(listener)
+  }
 }
 
-fn bind(socket: &Path) -> io::Result<UnixListener> {
-  match UnixListener::bind(socket) {
+fn bind(socket: &Path, services: &mut impl ClipboardServices) -> io::Result<UnixListener> {
+  match unix_stream::bind(socket).run(services.sockets()) {
     Ok(listener) => Ok(listener),
     Err(fault) => match (fault.kind() == io::ErrorKind::AddrInUse).then_some(()) {
-      Some(()) => rebind_stale(socket, fault),
+      Some(()) => rebind_stale(socket, fault, services),
       None => Err(fault),
     },
   }
 }
 
-fn rebind_stale(socket: &Path, bind_fault: io::Error) -> io::Result<UnixListener> {
-  match connect(socket) {
+fn rebind_stale(
+  socket: &Path,
+  bind_fault: io::Error,
+  services: &mut impl ClipboardServices,
+) -> io::Result<UnixListener> {
+  match connect(socket).run(services.sockets()) {
     Ok(_active) => Err(bind_fault),
     Err(connect_fault) => {
       match (connect_fault.kind() == io::ErrorKind::ConnectionRefused).then_some(()) {
         Some(()) => {
-          std::fs::remove_file(socket)?;
-          UnixListener::bind(socket)
+          filesystem::remove_file(socket).run(services.files())?;
+          unix_stream::bind(socket).run(services.sockets())
         }
         None => Err(bind_fault),
       }
@@ -151,12 +234,13 @@ fn rebind_stale(socket: &Path, bind_fault: io::Error) -> io::Result<UnixListener
 }
 
 fn read<T: serde::de::DeserializeOwned>(input: impl Read, maximum: u32) -> io::Result<T> {
-  let bytes = console_core_bounded_reads::bytes(input, maximum)?;
+  let bytes = console_core_bounded_reads::run(input, console_core_bounded_reads::bytes(maximum))?;
   serde_json::from_slice(&bytes).map_err(io::Error::other)
 }
 
 fn read_png(input: impl Read) -> io::Result<Bytes> {
-  let bytes = console_core_bounded_reads::payload(input, MAX_PNG_REQUEST)?;
+  let bytes =
+    console_core_bounded_reads::run(input, console_core_bounded_reads::payload(MAX_PNG_REQUEST))?;
 
   png(bytes)
 }
@@ -188,21 +272,29 @@ fn finish_request(stream: &UnixStream, timed: Within<'_>) -> io::Result<Reply> {
   read(timed, MAX_REPLY)
 }
 
-pub fn ask(request: Request) -> io::Result<Reply> {
-  let socket = path()?;
-  let stream = connect(&socket)?;
-  let mut timed = Within::new(&stream, TIMEOUT)?;
-  write(&mut timed, &request)?;
-  finish_request(&stream, timed)
+#[must_use]
+pub fn ask<Dependency: ClipboardServices>(request: Request) -> impl Effect<Reply, io::Error, Dependency> {
+  move |services: &mut Dependency| {
+    let socket = path(services.places())?;
+    let stream = connect(&socket).run(services.sockets())?;
+    let mut timed = Within::new(&stream, TIMEOUT).run(&mut services.clock())?;
+    write(&mut timed, &request)?;
+    finish_request(&stream, timed)
+  }
 }
 
-pub fn copy_png(input: impl Read) -> io::Result<Reply> {
-  let png = read_png(input)?;
-  let socket = path()?;
-  let stream = connect(&socket)?;
-  let mut timed = Within::new(&stream, PNG_TIME)?;
-  timed.write_all(&png)?;
-  finish_request(&stream, timed)
+#[must_use]
+pub fn copy_png<Dependency: ClipboardServices>(
+  input: impl Read,
+) -> impl Effect<Reply, io::Error, Dependency> {
+  move |services: &mut Dependency| {
+    let png = read_png(input)?;
+    let socket = path(services.places())?;
+    let stream = connect(&socket).run(services.sockets())?;
+    let mut timed = Within::new(&stream, PNG_TIME).run(&mut services.clock())?;
+    timed.write_all(&png)?;
+    finish_request(&stream, timed)
+  }
 }
 
 mod transfer;

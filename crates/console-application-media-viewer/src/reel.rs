@@ -62,9 +62,9 @@ impl Reel {
       })
       .collect();
 
-    match ::core::primitive::bool::then_some(shots.is_empty(), ()) {
-      ::core::option::Option::Some(()) => return Ok(None),
-      ::core::option::Option::None => {}
+    match shots.len() {
+      0 => return Ok(None),
+      1.. => {}
     }
 
     let Ok(at) = match shots.iter().position(|shot| shot.name == opened) {

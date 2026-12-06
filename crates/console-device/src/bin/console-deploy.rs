@@ -13,13 +13,15 @@ use std::process::ExitCode;
 use std::{fmt, io};
 
 use console_core_arguments::read;
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::{Unread, Unwritten};
+use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_device::deploying::{
   self, Alive, Deploy, DeployingEffect, DeployingEvent, Deployment, Holder,
 };
-use console_device_name::device;
+use console_device_name::{LocalDeviceName, device};
 use console_operating_system_linux::program_runtime::{Clock, Interpreter};
 use console_program_contract::Event;
 
@@ -72,15 +74,14 @@ impl Locking {
       None => {}
     }
 
-    match std::fs::create_dir(at) {
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(at),
+    ) {
       Ok(()) => self.held = Some(at.to_path_buf()),
       Err(error) => {
-        return match ::core::primitive::bool::then_some(
-          error.kind() == io::ErrorKind::AlreadyExists,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => Ok(DeployingEvent::Busy),
-          ::core::option::Option::None => Err(LockError::Create(at.to_path_buf(), error)),
+        return match error.kind().cmp(&io::ErrorKind::AlreadyExists) {
+          ::core::cmp::Ordering::Equal => Ok(DeployingEvent::Busy),
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(LockError::Create(at.to_path_buf(), error)),
         };
       }
     }
@@ -146,12 +147,14 @@ impl Drop for Locking {
 }
 
 fn remove_lock(at: &Path) -> Result<(), LockError> {
-  match std::fs::remove_dir_all(at) {
+  match LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    at,
+  )) {
     Ok(()) => Ok(()),
     Err(error) => {
-      match ::core::primitive::bool::then_some(error.kind() == io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => Ok(()),
-        ::core::option::Option::None => Err(LockError::Remove(at.to_path_buf(), error)),
+      match error.kind().cmp(&io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => Ok(()),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(LockError::Remove(at.to_path_buf(), error)),
       }
     }
   }
@@ -184,8 +187,11 @@ fn wrote(at: &Path, line: Line<'_>) -> Result<(), LockError> {
   let Line { called, said } = line;
   let path = at.join(called);
 
-  console_core_atomic_writes::whole(&path, format!("{said}\n").as_bytes())
-    .map_err(LockError::Write)
+  LocalFiles::run(console_core_atomic_writes::whole(
+    &path,
+    format!("{said}\n").as_bytes(),
+  ))
+  .map_err(LockError::Write)
 }
 
 fn read_field(at: &Path, called: LockField) -> Result<String, LockError> {
@@ -193,7 +199,7 @@ fn read_field(at: &Path, called: LockField) -> Result<String, LockError> {
 }
 
 fn read_trimmed(at: &Path) -> Result<String, LockError> {
-  console_core_atomic_writes::text_or_empty(at)
+  LocalFiles::run(console_core_atomic_writes::text_or_empty(at))
     .map(|said| said.trim().to_string())
     .map_err(LockError::Read)
 }
@@ -206,7 +212,10 @@ fn read_holder(at: &Path) -> Result<Holder, LockError> {
 
   Ok(Holder {
     alive: match ::core::primitive::bool::then_some(
-      std::fs::metadata(format!("/proc/{pid}")).is_ok_and(|metadata| metadata.is_dir()),
+      console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::metadata(format!("/proc/{pid}")),
+      )
+      .is_ok_and(|metadata| metadata.is_dir()),
       (),
     ) {
       ::core::option::Option::Some(()) => Alive::Yes,
@@ -227,7 +236,7 @@ fn today() -> Result<String, Never> {
   let Ok(asking) = Program::Date.arguments(&[]);
 
   Ok(
-    match console_core_external_programs::capture_output(&asking) {
+    match LocalPrograms::run(console_core_external_programs::capture_output(&asking)) {
       Ok(said) => said.trim().to_string(),
       Err(_unprinted) => String::new(),
     },
@@ -242,7 +251,7 @@ fn today() -> Result<String, Never> {
   )
 )]
 fn main() -> ExitCode {
-  let host = match device() {
+  let host = match LocalDeviceName::run(device()) {
     Ok(host) => host,
     Err(fault) => {
       eprintln!("console-deploy: {fault}");
@@ -262,15 +271,17 @@ fn main() -> ExitCode {
   };
   let Ok(deployment) = Deployment::of(&host, &line);
 
-  match console_repository::root() {
-    Ok(root) => match std::env::set_current_dir(&root) {
-      Ok(()) => {}
-      Err(fault) => {
-        eprintln!("console-deploy: {}: {fault}", root.display());
+  match console_repository::LocalFiles::run(console_repository::root()) {
+    Ok(root) => {
+      match console_repository::LocalFiles::run(console_repository::change_directory(&root)) {
+        Ok(()) => {}
+        Err(fault) => {
+          eprintln!("console-deploy: {}: {fault}", root.display());
 
-        return ExitCode::FAILURE;
+          return ExitCode::FAILURE;
+        }
       }
-    },
+    }
     Err(fault) => {
       eprintln!("console-deploy: {fault}");
 
@@ -278,7 +289,10 @@ fn main() -> ExitCode {
     }
   }
 
-  let Ok(asked) = console_awake::taking_on(&host, console_awake::InhibitReason::FromDeploying);
+  let Ok(asked) = console_awake::LocalInhibitor::run(console_awake::taking_on(
+    &host,
+    console_awake::InhibitReason::FromDeploying,
+  ));
   let _kept_up = match asked {
     console_awake::InhibitResult::Acquired(staying) => Some(staying),
     console_awake::InhibitResult::Failed(said) => {
@@ -290,9 +304,11 @@ fn main() -> ExitCode {
 
   let mut locking = Locking { held: None };
 
-  let Ok(how) = console_operating_system_linux::program_runtime::run::<Deploy, Locking>(
-    "console-deploy",
-    &deployment,
+  let Ok(how) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::program_runtime::run::<Deploy, Locking>(
+      "console-deploy",
+      &deployment,
+    ),
     &mut locking,
   );
 

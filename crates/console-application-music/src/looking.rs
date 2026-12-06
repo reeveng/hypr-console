@@ -22,10 +22,14 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{MAX_TEXT_BYTES, Stored};
+use console_core_atomic_writes::filesystem::FileSystem;
+use console_core_atomic_writes::{
+  Effect, MAX_TEXT_BYTES, Reader, Stored, Writer, filesystem, open_lock_file,
+};
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
+use console_core_state_machine::portable::run_shared;
 
 use serde::de::{IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -66,19 +70,22 @@ pub struct FileRevision {
 }
 
 impl FileRevision {
-  pub fn of(path: &Path) -> Result<Option<Self>, Never> {
+  #[must_use]
+  pub fn of<Dependency: FileSystem>(path: &Path) -> impl Effect<Option<Self>, Never, Dependency> {
     use std::os::unix::fs::MetadataExt;
 
-    Ok(match path.metadata() {
-      Ok(info) => Some(Self {
-        device: info.dev(),
-        inode: info.ino(),
-        bytes: info.len(),
-        changed: info.ctime(),
-        nanos: info.ctime_nsec(),
-      }),
-      Err(_unavailable) => None,
-    })
+    move |files: &mut Dependency| {
+      Ok(match filesystem::metadata(path).run(files) {
+        Ok(info) => Some(Self {
+          device: info.dev(),
+          inode: info.ino(),
+          bytes: info.len(),
+          changed: info.ctime(),
+          nanos: info.ctime_nsec(),
+        }),
+        Err(_unavailable) => None,
+      })
+    }
   }
 
   pub fn file(self) -> Result<console_music_service::loudness::FileId, Never> {
@@ -133,17 +140,17 @@ impl Song {
 
   pub fn says(&self) -> Result<&str, Never> {
     Ok(
-      match ::core::primitive::bool::then_some(self.tags.title.is_empty(), ()) {
-        ::core::option::Option::Some(()) => &self.name,
-        ::core::option::Option::None => &self.tags.title,
+      match self.tags.title.len() {
+        0 => &self.name,
+        1.. => &self.tags.title,
       },
     )
   }
 
   pub fn aside(&self, folder: &Path) -> Result<String, Never> {
-    match ::core::primitive::bool::then_some(self.tags.artist.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(self.tags.artist.clone()),
+    match self.tags.artist.len() {
+      0 => {}
+      1.. => return Ok(self.tags.artist.clone()),
     }
 
     let within = self.path.parent().and_then(|at| {
@@ -195,10 +202,20 @@ pub fn under(
   })
 }
 
-pub fn songs(
+#[must_use]
+pub fn songs<'request, Dependency: FileSystem>(
+  folder: &'request Path,
+  read: &'request dyn Fn(&Path) -> Result<Vec<Thing>, Never>,
+  known: &'request [Song],
+) -> impl Effect<Vec<Song>, Never, Dependency> + 'request {
+  move |files: &mut Dependency| collect_songs(folder, read, known, files)
+}
+
+fn collect_songs(
   folder: &Path,
   read: &dyn Fn(&Path) -> Result<Vec<Thing>, Never>,
   known: &[Song],
+  files: &mut impl FileSystem,
 ) -> Result<Vec<Song>, Never> {
   let known_2: HashMap<&Path, &Song> = known
     .iter()
@@ -210,7 +227,7 @@ pub fn songs(
   let mut songs: Vec<Song> = Vec::new();
 
   for path in under {
-    let revision = FileRevision::of(&path)?;
+    let revision = FileRevision::of(&path).run(files)?;
     let song = match known_2
       .get(path.as_path())
       .filter(|song| song.revision() == Ok(revision))
@@ -251,16 +268,26 @@ pub fn at(cache: &Path) -> Result<PathBuf, Never> {
   Ok(cache.join("console").join("music").join(CATALOG_FILE))
 }
 
-pub fn lock_catalog(cache: &Path) -> std::io::Result<std::fs::File> {
-  std::fs::create_dir_all(cache)?;
-  let gate = console_core_atomic_writes::open_lock_file(&cache.join("catalog.lock"))?;
-  gate.lock()?;
+#[must_use]
+pub fn lock_catalog<Dependency: FileSystem + Writer>(
+  cache: &Path,
+) -> impl Effect<std::fs::File, std::io::Error, Dependency> {
+  move |files: &mut Dependency| {
+    filesystem::create_folders(cache).run(files)?;
+    let gate = open_lock_file(&cache.join("catalog.lock")).run(files)?;
+    run_shared(filesystem::lock(), &gate)?;
 
-  Ok(gate)
+    Ok(gate)
+  }
 }
 
-pub fn load(at: &Path) -> Result<Vec<Song>, Never> {
-  let held = console_core_atomic_writes::read(at)?;
+#[must_use]
+pub fn load<Dependency: Reader>(at: &Path) -> impl Effect<Vec<Song>, Never, Dependency> {
+  move |files: &mut Dependency| read_catalog(at, files)
+}
+
+fn read_catalog(at: &Path, files: &mut impl Reader) -> Result<Vec<Song>, Never> {
+  let Ok(held) = console_core_atomic_writes::read(at).run(files);
 
   match held {
     Stored::Text(text) => parse(&text),
@@ -691,7 +718,8 @@ mod tests {
     );
     let known_2 = vec![known];
 
-    let Ok(songs) = songs(Path::new("/music"), &tree, &known_2);
+    let Ok(songs) =
+      console_core_atomic_writes::LocalFiles::run(songs(Path::new("/music"), &tree, &known_2));
     let (first, second) = match songs.as_slice() {
       [first, second] => (first, second),
       _other => return Err("the tree holds two songs"),
@@ -868,7 +896,8 @@ mod tests {
 
   #[test]
   fn a_row_says_whose_the_song_is_or_where_it_is() -> Result<(), &'static str> {
-    let Ok(songs) = songs(Path::new("/music"), &tree, &[]);
+    let Ok(songs) =
+      console_core_atomic_writes::LocalFiles::run(songs(Path::new("/music"), &tree, &[]));
     let (loose, filed) = match songs.as_slice() {
       [loose, filed] => (loose, filed),
       _other => return Err("the tree holds two songs"),

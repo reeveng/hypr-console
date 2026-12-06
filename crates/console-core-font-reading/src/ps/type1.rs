@@ -111,11 +111,11 @@ impl Type1Font {
       Err(_invalid_private_dictionary) => return Ok(None),
     }
 
-    match ::core::primitive::bool::then_some(font.charstrings.index.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match font.charstrings.index.len() {
+      0 => {
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      1.. => {}
     }
 
     match encoding_offset {
@@ -547,9 +547,9 @@ impl Type1Font {
       None => {
         let Ok(numeric_id) = original_gid.to_u32();
 
-        match (u64::from(numeric_id) == stored_notdef).then_some(()) {
-          Some(()) => GlyphId::NOTDEF,
-          None => original_gid,
+        match ::core::cmp::Ord::cmp(&::core::convert::identity(u64::from(numeric_id)), &::core::convert::identity(stored_notdef)) {
+          ::core::cmp::Ordering::Equal => GlyphId::NOTDEF,
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => original_gid,
         }
       }
     }
@@ -1194,14 +1194,14 @@ impl Charstrings {
     for (idx, entry) in self.index.iter().enumerate() {
       let Ok(value_44) = console_core_number_conversion::indices(entry.name.clone());
 
-      match ::core::primitive::bool::then_some(self.names.get(value_44) == Some(name_2), ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(self.names.get(value_44)), &::core::convert::identity(Some(name_2))) {
+        ::core::cmp::Ordering::Equal => {
           return Ok(Some({
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(idx);
             migrated_value
           }));
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
       }
     }
 
@@ -1219,8 +1219,8 @@ impl Charstrings {
 
       let start = value_45;
 
-      match ::core::primitive::bool::then_some(len_iv >= 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(len_iv), &::core::convert::identity(0)) {
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
           let Ok(value_46) = console_core_number_conversion::index({
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(len_iv);
             migrated_value
@@ -1234,7 +1234,7 @@ impl Charstrings {
             .skip(value_46),
           );
         }
-        ::core::option::Option::None => {
+        ::core::cmp::Ordering::Less => {
           self.data.extend_from_slice(data);
         }
       }
@@ -1634,11 +1634,11 @@ impl<'a> Parser<'a> {
         b')' => {
           nest_depth = nest_depth.wrapping_sub(1);
 
-          match ::core::primitive::bool::then_some(nest_depth == 0, ()) {
-            ::core::option::Option::Some(()) => {
+          match nest_depth {
+            0 => {
               break;
             }
-            ::core::option::Option::None => {}
+            _ => {}
           }
         }
 
@@ -1653,11 +1653,11 @@ impl<'a> Parser<'a> {
       }
     }
 
-    match ::core::primitive::bool::then_some(nest_depth != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match nest_depth {
+      0 => {},
+      _ => {
         return Ok(None);
       }
-      ::core::option::Option::None => {}
     }
 
     let end = self.pos;
@@ -1712,11 +1712,11 @@ impl<'a> Parser<'a> {
     let Ok(value_59) =
       console_core_number_conversion::index(::core::primitive::u64::wrapping_sub(end, 1));
 
-    match ::core::primitive::bool::then_some(self.data.get(value_59) != Some(&b'>'), ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(self.data.get(value_59)), &::core::convert::identity(Some(&b'>'))) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Equal => {}
     }
 
     let Ok(value_60) = console_core_number_conversion::indices(
@@ -1864,17 +1864,17 @@ impl Parser<'_> {
     })
     .abs();
 
-    match ::core::primitive::bool::then_some(temp_scale == Fixed::ZERO, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(temp_scale), &::core::convert::identity(Fixed::ZERO)) {
+      ::core::cmp::Ordering::Equal => {
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
     }
 
     let mut upem = 1000;
 
-    match ::core::primitive::bool::then_some(temp_scale != Fixed::ONE, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(temp_scale), &::core::convert::identity(Fixed::ONE)) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         let Ok(value_8) = Fixed::from_bits(1000);
 
         let Ok(value_22) = (value_8 / temp_scale).to_bits();
@@ -1891,7 +1891,7 @@ impl Parser<'_> {
           core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => Fixed::ONE,
         };
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Equal => {}
     }
 
     for offset in components.iter_mut().skip(4) {
@@ -2027,25 +2027,22 @@ impl Parser<'_> {
       };
       let Ok(value_62) = console_core_number_conversion::fitted::<_, u64>(subrs.index.len());
 
-      match ::core::primitive::bool::then_some(
-        ({
+      match ::core::cmp::Ord::cmp(&::core::convert::identity({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(subr_num);
           migrated_value
-        }) != value_62,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+        }), &::core::convert::identity(value_62)) {
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           is_dense = false;
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Equal => {}
       }
 
       let Ok(value_63) = console_core_number_conversion::fitted::<_, u64>(subrs.data.len());
 
       let start = value_63;
 
-      match ::core::primitive::bool::then_some(len_iv >= 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(len_iv), &::core::convert::identity(0)) {
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
           let Ok(value_64) = console_core_number_conversion::index({
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(len_iv);
             migrated_value
@@ -2059,7 +2056,7 @@ impl Parser<'_> {
             .skip(value_64),
           );
         }
-        ::core::option::Option::None => {
+        ::core::cmp::Ordering::Less => {
           subrs.data.extend_from_slice(data);
         }
       }
@@ -2582,9 +2579,9 @@ fn decode_fixed(
     ::core::option::Option::Some(()) => {
       idx = ::core::primitive::u64::wrapping_add(idx, 1);
 
-      match ::core::primitive::bool::then_some(first == b'-', ()) {
-        ::core::option::Option::Some(()) => -1,
-        ::core::option::Option::None => 1,
+      match first {
+        b'-' => -1,
+        _ => 1,
       }
     }
     ::core::option::Option::None => 1,
@@ -2602,19 +2599,19 @@ fn decode_fixed(
     None => return Ok(None),
   };
 
-  match ::core::primitive::bool::then_some(*checked_value_2 != b'.', ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(*checked_value_2), &::core::convert::identity(b'.')) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
       let Ok(int_prefix) = decode_int_prefix(bytes, idx);
       let (int, end_idx) = match int_prefix {
         Some(explicit_value) => explicit_value,
         None => return Ok(None),
       };
 
-      match ::core::primitive::bool::then_some(int > 0x7FFF, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(int), &::core::convert::identity(0x7FFF)) {
+        ::core::cmp::Ordering::Greater => {
           return Ok(overflow());
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
       }
 
       integral = {
@@ -2629,7 +2626,7 @@ fn decode_fixed(
 
       idx = value_83;
     }
-    ::core::option::Option::None => {}
+    ::core::cmp::Ordering::Equal => {}
   }
 
   let mut decimal = 0i32;
@@ -2696,27 +2693,27 @@ fn decode_fixed(
   })
   .rev()
   {
-    match ::core::primitive::bool::then_some(integral >= LIMIT, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(integral), &::core::convert::identity(LIMIT)) {
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
         return Ok(overflow());
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Less => {}
     }
 
     integral = ::core::primitive::i32::wrapping_mul(integral, 10);
 
-    match ::core::primitive::bool::then_some(decimal >= LIMIT, ()) {
-      ::core::option::Option::Some(()) => {
-        match ::core::primitive::bool::then_some(divider == 1, ()) {
-          ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(decimal), &::core::convert::identity(LIMIT)) {
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
+        match divider {
+          1 => {
             return Ok(overflow());
           }
-          ::core::option::Option::None => {}
+          _ => {}
         }
 
         divider = ::core::primitive::i32::wrapping_div(divider, 10);
       }
-      ::core::option::Option::None => {
+      ::core::cmp::Ordering::Less => {
         decimal = ::core::primitive::i32::wrapping_mul(decimal, 10);
       }
     }
@@ -2730,11 +2727,11 @@ fn decode_fixed(
   }) {
     integral = ::core::primitive::i32::wrapping_div(integral, 10);
 
-    match ::core::primitive::bool::then_some(divider < LIMIT, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(divider), &::core::convert::identity(LIMIT)) {
+      ::core::cmp::Ordering::Less => {
         divider = ::core::primitive::i32::wrapping_mul(divider, 10);
       }
-      ::core::option::Option::None => {
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
         decimal = ::core::primitive::i32::wrapping_div(decimal, 10);
       }
     }
@@ -2749,8 +2746,9 @@ fn decode_fixed(
     power_ten = (::core::num::Wrapping(power_ten) + ::core::num::Wrapping(1)).0;
   }
 
-  match ::core::primitive::bool::then_some(decimal != 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match decimal {
+    0 => {},
+    _ => {
       let Ok(value_18) = Fixed::from_bits(decimal);
       let Ok(value_19) = Fixed::from_bits(divider);
 
@@ -2767,7 +2765,6 @@ fn decode_fixed(
         }
       };
     }
-    ::core::option::Option::None => {}
   }
 
   let Ok(value_20) = Fixed::from_bits(::core::primitive::i32::wrapping_mul(integral, sign));

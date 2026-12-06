@@ -1,14 +1,15 @@
 //! Read the recorder's state under explicit file and field size limits.
 
 use std::cmp::Ordering;
-use std::fs::File;
 use std::io;
 use std::path::Path;
 
+use console_core_atomic_writes::filesystem::{FileSystem, open_read_only};
 use console_core_number_conversion::index;
+use console_operating_system_linux::Effect;
 use serde::{Deserialize, Deserializer, de};
 
-use crate::Result;
+use crate::Failure;
 
 pub(crate) struct Text<const LIMIT: u32>(pub String);
 
@@ -26,14 +27,20 @@ impl<'de, const LIMIT: u32> Deserialize<'de> for Text<LIMIT> {
   }
 }
 
-pub(crate) fn read<T: de::DeserializeOwned>(path: &Path, limit: u32) -> Result<Option<T>> {
-  let file = match File::open(path) {
-    Ok(file) => file,
-    Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => return Ok(None),
-      None => return Err(Box::new(fault)),
-    },
-  };
-  let bytes = console_core_bounded_reads::bytes(file, limit)?;
-  serde_json::from_slice(&bytes).map(Some).map_err(Box::from)
+#[must_use]
+pub(crate) fn read<Value: de::DeserializeOwned, Dependency: FileSystem>(
+  path: &Path,
+  limit: u32,
+) -> impl Effect<Option<Value>, Failure, Dependency> {
+  move |files: &mut Dependency| {
+    let file = match open_read_only(path).run(files) {
+      Ok(file) => file,
+      Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
+        Some(()) => return Ok(None),
+        None => return Err(Box::from(fault)),
+      },
+    };
+    let bytes = console_core_bounded_reads::run(file, console_core_bounded_reads::bytes(limit))?;
+    serde_json::from_slice(&bytes).map(Some).map_err(Box::from)
+  }
 }

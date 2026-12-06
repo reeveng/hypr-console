@@ -1,6 +1,7 @@
 use std::io::ErrorKind;
 use std::sync::Arc;
 
+use console_core_atomic_writes::{Effect, LocalFiles, filesystem};
 use console_core_never::Never;
 
 use console_core_scalable_vector_graphics_values::{AspectRatio, Length};
@@ -92,16 +93,9 @@ impl ImageHrefResolver<'_> {
     ))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "The registered local image callback enters the document guard when the file contains SVG"
-    )
-  )]
   pub fn default_string_resolver() -> Result<ImageHrefStringResolverFn<'static>, Never> {
     Ok(Box::new(|href, options| {
-      let Ok(image) = read_local_image(href, options);
+      let Ok(image) = LocalFiles::run(read_local_image(href, options));
 
       image
     }))
@@ -116,39 +110,38 @@ impl ImageHrefResolver<'_> {
   )
 )]
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The file resolver uses the guarded SVG document parser for nested images"
-  )
-)]
-fn read_local_image(href: &str, options: &Options<'_>) -> Result<Option<ImageKind>, Never> {
-  let Ok(path) = options.get_abs_path(std::path::Path::new(href));
-  let data = match std::fs::read(&path) {
-    Ok(data) => data,
-    Err(problem) => {
-      match ::core::primitive::bool::then_some(problem.kind() == ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => {
-          console_core_logging::warn!("'{}' is not a path to an image.", href)
+fn read_local_image<Dependency: filesystem::FileSystem>(
+  href: &str,
+  options: &Options<'_>,
+) -> impl Effect<Option<ImageKind>, Never, Dependency> {
+  move |files: &mut Dependency| {
+    let Ok(path) = options.get_abs_path(std::path::Path::new(href));
+    let data = match filesystem::read(&path).run(files) {
+      Ok(data) => data,
+      Err(problem) => {
+        match problem.kind().cmp(&ErrorKind::NotFound) {
+          ::core::cmp::Ordering::Equal => {
+            console_core_logging::warn!("'{}' is not a path to an image.", href)
+          }
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+            console_core_logging::warn!("Failed to load '{}'. {}.", href, problem)
+          }
         }
-        ::core::option::Option::None => {
-          console_core_logging::warn!("Failed to load '{}'. {}.", href, problem)
-        }
-      }
 
-      return Ok(None);
-    }
-  };
-  let Ok(detected) = get_image_file_format(&path, &data);
-  let format = match detected {
-    Some(format) => format,
-    None => {
-      console_core_logging::warn!("'{}' is not a PNG, JPEG, GIF, WebP or SVG(Z) image.", href);
-      return Ok(None);
-    }
-  };
-  decode_image(format, Arc::new(data), options)
+        return Ok(None);
+      }
+    };
+    let Ok(detected) = get_image_file_format(&path, &data);
+    let format = match detected {
+      Some(format) => format,
+      None => {
+        console_core_logging::warn!("'{}' is not a PNG, JPEG, GIF, WebP or SVG(Z) image.", href);
+        return Ok(None);
+      }
+    };
+
+    decode_image(format, Arc::new(data), options)
+  }
 }
 
 #[cfg_attr(

@@ -89,9 +89,9 @@ pub enum TransformSize {
 
 impl From<bool> for TransformSize {
   fn from(eight: bool) -> Self {
-    match eight.then_some(()) {
-      Some(()) => Self::EightByEight,
-      None => Self::FourByFour,
+    match eight {
+      true => Self::EightByEight,
+      false => Self::FourByFour,
     }
   }
 }

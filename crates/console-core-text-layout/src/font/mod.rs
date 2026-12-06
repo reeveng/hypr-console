@@ -45,7 +45,9 @@ impl FontBytes {
       fontdb::Source::Binary(bytes) | fontdb::Source::SharedFile(_, bytes) => {
         Some(Self::Shared(Arc::clone(bytes)))
       }
-      fontdb::Source::File(path) => match std::fs::read(path) {
+      fontdb::Source::File(path) => match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(path),
+    ) {
         Ok(bytes) => Some(Self::Owned(Bytes::from(bytes))),
         Err(fault) => {
           console_core_logging::warn!("Cannot read font '{}': {fault}", path.display());
@@ -366,10 +368,10 @@ mod test {
       adapted
     };
 
-    (database).load_font_file(concat!(
+    fontdb::LocalFontSources::run(database.load_font_file(concat!(
       env!("CARGO_MANIFEST_DIR"),
       "/fonts/Inter-Regular.ttf"
-    ))?;
+    )))?;
 
     let face = ({
       let Ok(adapted) = (database).faces();

@@ -73,9 +73,9 @@ fn settle<'a>(
 ) -> Result<Palette, Short> {
   let settled = console_core_iteration::iterate((first, all), |(done, pending)| {
     Ok(
-      match ::core::primitive::bool::then_some(pending.is_empty(), ()) {
-        ::core::option::Option::Some(()) => Step::Halt(Ok(done)),
-        ::core::option::Option::None => match settled_round(declared, done, pending) {
+      match pending.len() {
+        0 => Step::Halt(Ok(done)),
+        1.. => match settled_round(declared, done, pending) {
           Ok(next) => Step::Again(next),
           Err(fault) => Step::Halt(Err(fault)),
         },
@@ -110,13 +110,13 @@ fn settled_round<'a>(
         None => true,
       });
 
-  match ::core::primitive::bool::then_some(ready.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match ready.len() {
+    0 => {
       let mut names: Vec<&str> = waiting.iter().map(|name| name.as_str()).collect();
       names.sort_unstable();
       return Err(Short(format!("these colors wait on each other: {names:?}")));
     }
-    ::core::option::Option::None => {}
+    1.. => {}
   }
 
   let settled = ready.into_iter().try_fold(done, |done_2, name| {
@@ -166,9 +166,9 @@ fn solve(color: &Color, known: &Palette) -> Result<String, Short> {
     .iter()
     .map(|name| known.must(name).map(str::to_owned))
     .collect::<Result<_, Short>>()?;
-  let read_against = match ::core::primitive::bool::then_some(grounds.is_empty(), ()) {
-    ::core::option::Option::Some(()) => color.lightness,
-    ::core::option::Option::None => {
+  let read_against = match grounds.len() {
+    0 => color.lightness,
+    1.. => {
       let floor = both(least.ratio, least.lightness_contrast, "it is read on")?;
       let Ok(from) = asked.at(0.0);
       let clearing = console_core_color::lightest_clearing(from, &grounds, floor)?;

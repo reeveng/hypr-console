@@ -42,6 +42,7 @@ impl From<serde_json::Error> for TestError {
   }
 }
 
+#[cfg(test)]
 fn read_as_written(path: &Path) -> Result<(), TestError> {
   let name = match path.file_name() {
     Some(name) => name,
@@ -50,9 +51,13 @@ fn read_as_written(path: &Path) -> Result<(), TestError> {
   let mut written = name.to_os_string();
   written.push(".json");
 
-  let text = std::fs::read_to_string(path)?;
+  let text = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(path),
+  )?;
   let parts = parse_config_parts(text.as_str())?;
-  let expected_text = std::fs::read_to_string(path.with_file_name(written))?;
+  let expected_text = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(path.with_file_name(written)),
+  )?;
   let expected: Vec<ConfigPart> = serde_json::from_str(&expected_text)?;
 
   assert_eq!(expected, parts, "{}", path.display());
@@ -69,7 +74,9 @@ fn the_whole_configuration_reads_as_it_was_written() -> Result<(), TestError> {
 fn every_included_file_reads_as_it_was_written() -> Result<(), TestError> {
   let mut confs = Vec::new();
 
-  let entries = std::fs::read_dir("./test-conf/conf.d")?;
+  let entries = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory("./test-conf/conf.d"),
+  )?;
 
   for entry in entries {
     let entry_2 = entry?;

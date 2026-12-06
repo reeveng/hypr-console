@@ -20,6 +20,14 @@
 //! can be given it at all. The files asked it of a new folder and a rename,
 //! and the notes ask it of a new note's title, so it is answered here once.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::format;
+use alloc::string::{String, ToString};
+
 use console_core_never::Never;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

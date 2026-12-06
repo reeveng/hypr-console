@@ -28,7 +28,8 @@ fn a_program_hears_what_the_machine_said_and_whoever_comes_late_hears_it_first()
   let at = socket("test")?;
   let handed = serve_at(&at)?;
 
-  let Ok(early) = connect_at(&at, &[EventGroup::Sound]);
+  let Ok(early) =
+    console_events::subscription::LocalSubscriptions::run(connect_at(&at, &[EventGroup::Sound]));
   let Ok(early_2) = early.received();
   let saying = handed
     .recv_timeout(BEFORE_LONG)
@@ -45,7 +46,8 @@ fn a_program_hears_what_the_machine_said_and_whoever_comes_late_hears_it_first()
     "a program that asked for an event group was told nothing when the machine said something"
   );
 
-  let Ok(late) = connect_at(&at, &[EventGroup::Sound]);
+  let Ok(late) =
+    console_events::subscription::LocalSubscriptions::run(connect_at(&at, &[EventGroup::Sound]));
   let Ok(late_2) = late.received();
 
   assert_eq!(
@@ -80,16 +82,24 @@ fn a_program_hears_what_the_machine_said_and_whoever_comes_late_hears_it_first()
 fn what_lands_anywhere_under_a_watched_folder_is_heard_and_a_program_cannot_speak_for_the_machine()
 -> Result<(), Failure> {
   let at = socket("folders")?;
-  let books = console_core_temporary_directories::fresh("events-books")?;
+  let books = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh("events-books"),
+  )?;
   let serving = at.clone();
   let Ok(()) = threads::let_go(std::thread::spawn(move || {
-    let _the_test_reads_whether_it_came_up = serving::serve(&serving, sources::hold);
+    let _the_test_reads_whether_it_came_up =
+      serving::LocalSocket::run(serving::serve(&serving, |group, say| {
+        sources::LocalSources::run(sources::hold(group, say))
+      }));
   }));
 
   up(&at)?;
 
   let watched = EventGroup::Path(books.clone());
-  let Ok(listening) = connect_at(&at, &[watched.clone(), EventGroup::Units]);
+  let Ok(listening) = console_events::subscription::LocalSubscriptions::run(connect_at(
+    &at,
+    &[watched.clone(), EventGroup::Units],
+  ));
   let Ok(heard) = listening.received();
 
   let Ok(got_in) = heard_before(heard, BEFORE_LONG, |received| match received {
@@ -99,39 +109,36 @@ fn what_lands_anywhere_under_a_watched_folder_is_heard_and_a_program_cannot_spea
 
   got_in.ok_or("never got in")?;
 
-  let mut telling = UnixStream::connect(&at)?;
-  let lying = Change {
-    event_group: EventGroup::Units,
-    text: "everything stopped".to_string(),
-  };
-  let Ok(spelled) = wire::encoded(&Message::Publish(lying));
-
-  telling.write_all(format!("{spelled}\n").as_bytes())?;
+  let _telling = try_speaking_for_the_machine(&at)?;
 
   let knock = books.join("knock");
   let mut seen: (Option<std::io::Error>, Option<Change>) = (None, None);
   let Ok(patience) = Schedule::asking_every(BEFORE_LONG, Duration::from_millis(1));
-  let Ok(knocked) = until_handed(patience, &mut seen, |(unwritten, spoken_for)| {
-    match std::fs::write(&knock, b"") {
-      Ok(()) => {}
-      Err(fault) => *unwritten = Some(fault),
-    }
+  let Ok(knocked) = console_waiting::clock::LiveClock::run(until_handed(
+    patience,
+    &mut seen,
+    |(unwritten, spoken_for)| {
+      match std::fs::write(&knock, b"") {
+        Ok(()) => {}
+        Err(fault) => *unwritten = Some(fault),
+      }
 
-    Ok(match heard.recv_timeout(Duration::from_millis(200)) {
-      Ok(Received::Event(change)) => {
-        match ::core::primitive::bool::then_some(change.event_group == watched, ()) {
-          ::core::option::Option::Some(()) => Ready::Yes,
-          ::core::option::Option::None => {
-            *spoken_for = Some(change);
+      Ok(match heard.recv_timeout(Duration::from_millis(200)) {
+        Ok(Received::Event(change)) => {
+          match ::core::primitive::bool::then_some(change.event_group == watched, ()) {
+            ::core::option::Option::Some(()) => Ready::Yes,
+            ::core::option::Option::None => {
+              *spoken_for = Some(change);
 
-            Ready::Yes
+              Ready::Yes
+            }
           }
         }
-      }
-      Ok(Received::Connected) => Ready::NotYet,
-      Err(_nothing_arrived_yet) => Ready::NotYet,
-    })
-  });
+        Ok(Received::Connected) => Ready::NotYet,
+        Err(_nothing_arrived_yet) => Ready::NotYet,
+      })
+    },
+  ));
   let (unwritten, spoken_for) = seen;
 
   match (unwritten, spoken_for, knocked) {
@@ -186,4 +193,17 @@ fn what_lands_anywhere_under_a_watched_folder_is_heard_and_a_program_cannot_spea
   std::fs::remove_file(&at)?;
 
   Ok(())
+}
+
+fn try_speaking_for_the_machine(at: &std::path::Path) -> Result<UnixStream, Failure> {
+  let mut telling = UnixStream::connect(at)?;
+  let lying = Change {
+    event_group: EventGroup::Units,
+    text: "everything stopped".to_string(),
+  };
+  let Ok(spelled) = wire::encoded(&Message::Publish(lying));
+
+  telling.write_all(format!("{spelled}\n").as_bytes())?;
+
+  Ok(telling)
 }

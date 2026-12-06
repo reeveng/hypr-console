@@ -1,6 +1,7 @@
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
 use std::sync::{Mutex, TryLockError};
 
+use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::{Installed, Program, installed};
 use console_core_never::Never;
 use console_panel_user_interface::page::{Aside, Handler, Row};
@@ -54,7 +55,7 @@ impl Enrollment {
   pub(super) fn row(&self) -> Result<Row, Never> {
     let Ok(name) = Program::FprintdEnroll.name();
 
-    match installed(name) {
+    match LocalPrograms::run(installed(name)) {
       Ok(Installed::Yes) => {}
       Ok(Installed::No) => return Row::text(ADD, Aside("Requires fprintd")),
     }

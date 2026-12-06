@@ -16,6 +16,8 @@
 //! and moved in one frame is one touch down where it ended up, and a frame
 //! with nothing but pressure in it is not a move.
 
+use alloc::vec::Vec;
+
 use console_core_geometry::Point;
 use console_core_never::Never;
 
@@ -178,6 +180,9 @@ fn along(value: i32, span: Span) -> Result<f64, Never> {
 
 #[cfg(test)]
 mod tests {
+  use alloc::boxed::Box;
+  use alloc::vec;
+
   use super::*;
 
   fn screen() -> Result<Touchscreen, Never> {
@@ -282,7 +287,7 @@ mod tests {
   }
 
   #[test]
-  fn a_frame_is_read_only_once_it_is_whole() -> Result<(), Box<dyn std::error::Error>> {
+  fn a_frame_is_read_only_once_it_is_whole() -> Result<(), Box<dyn core::error::Error>> {
     let Ok(mut screen) = screen();
     let Ok(whole) = finger_down(Point { x: 500, y: 500 });
     let (first, rest) = whole

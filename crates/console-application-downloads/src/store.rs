@@ -4,7 +4,9 @@
 //! its result back to the owning card, which keeps it here after accepting it.
 
 use console_core_arguments::{Flag, Takes};
+use console_core_atomic_writes::LocalFiles;
 use console_core_never::Never;
+use console_core_places::LocalPlaces;
 use console_core_words::Words;
 use console_repository::RelativePath;
 use std::path::{Path, PathBuf};
@@ -87,22 +89,26 @@ impl Kind {
 }
 
 pub fn cache() -> Result<Option<PathBuf>, Never> {
-  console_core_places::Base::Cache.user()
+  LocalPlaces::run(console_core_places::Base::Cache.user())
 }
 
 pub struct Scratch(PathBuf);
 
 impl Scratch {
   pub fn make(label: &str) -> std::io::Result<Self> {
-    console_core_temporary_directories::private(label)
-      .map(Scratch)
-      .map_err(std::io::Error::other)
+    console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private(label),
+    )
+    .map(Scratch)
+    .map_err(std::io::Error::other)
   }
 
   pub fn beside(root: &Path, label: &str) -> std::io::Result<Self> {
-    console_core_temporary_directories::private_under(root, label)
-      .map(Scratch)
-      .map_err(std::io::Error::other)
+    console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private_under(root, label),
+    )
+    .map(Scratch)
+    .map_err(std::io::Error::other)
   }
 
   pub fn path(&self) -> Result<&Path, Never> {
@@ -112,7 +118,9 @@ impl Scratch {
 
 impl Drop for Scratch {
   fn drop(&mut self) {
-    match std::fs::remove_dir_all(&self.0) {
+    match LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &self.0,
+    )) {
       Ok(()) => {}
       Err(fault) => {
         console_core_logging::warn!("downloads: clearing {}: {fault}", self.0.display())
@@ -122,12 +130,15 @@ impl Drop for Scratch {
 }
 
 pub fn remove_if_present(at: &Path) -> std::io::Result<()> {
-  std::fs::remove_file(at).or_else(|fault| {
-    match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(at),
+  )
+  .or_else(
+    |fault| match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
       Some(()) => Ok(()),
       None => Err(fault),
-    }
-  })
+    },
+  )
 }
 
 pub fn folder(cache: &Path) -> Result<PathBuf, Never> {
@@ -148,8 +159,11 @@ pub fn keep(cache: &Path, kind: Kind, looked: &crate::looking::Looked) -> std::i
   let Ok(at) = found_at(cache, kind);
   let said = crate::looking::serialize(looked).map_err(std::io::Error::other)?;
 
-  console_core_atomic_writes::whole_with_folders(&at, said.as_bytes())
-    .map_err(std::io::Error::other)
+  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+    &at,
+    said.as_bytes(),
+  ))
+  .map_err(std::io::Error::other)
 }
 
 pub fn pictures(cache: &Path) -> Result<PathBuf, Never> {

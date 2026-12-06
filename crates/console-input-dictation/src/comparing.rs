@@ -672,7 +672,10 @@ fn decide(
     (Step::WritingReport, Event::Written(answer)) => {
       let Ok(at) = state.at.report();
 
-      match (answer.path == at.as_ref(), &answer.result) {
+      match (
+        answer.path == console_program_contract::FilePath::from(at.as_ref()),
+        &answer.result,
+      ) {
         (false, _) => Transition::without_effects(state.clone()),
         (true, Err(fault)) => badly(
           state,
@@ -982,12 +985,12 @@ fn looked(
     Found::Runnable => {
       let Ok(recorded) = recorded(&state_2);
 
-      match ::core::primitive::bool::then_some(recorded.is_empty(), ()) {
-        ::core::option::Option::Some(()) => badly(
+      match recorded.len() {
+        0 => badly(
           &state_2,
           "Nothing has been recorded yet: cargo run --bin voice-compare -- --record",
         ),
-        ::core::option::Option::None => {
+        1.. => {
           let Ok(stepped) = with_step(&state_2, Step::DetectingBackend);
           let Ok(probe) = backend_probe(&state_2);
 
@@ -1061,13 +1064,13 @@ fn working(
         report,
         ..state.clone()
       };
-      let (step, next) = match ::core::primitive::bool::then_some(rest.is_empty(), ()) {
-        ::core::option::Option::None => {
+      let (step, next) = match rest.len() {
+        1.. => {
           let Ok(going) = next_effects(&state_2, &rest);
 
           (Step::Working(rest), going)
         }
-        ::core::option::Option::Some(()) => {
+        0 => {
           let Ok(written) = write_report(&state_2);
 
           (Step::WritingReport, vec![written])
@@ -1107,7 +1110,7 @@ fn write_report(state: &Comparing) -> Result<Effect<CompareEffect>, Never> {
   let Ok(at) = state.at.report();
 
   Ok(Effect::Write(FileWrite {
-    path: PathBuf::from(at),
+    path: console_program_contract::FilePath::from(at.as_ref()),
     contents: Bytes::from(format!("{}\n", state.report.join("\n"))),
   }))
 }
@@ -1593,7 +1596,7 @@ mod tests {
     let failed = decide(
       &writing,
       &Event::Written(WriteAnswer {
-        path: PathBuf::from(at.clone()),
+        path: console_program_contract::FilePath::from(at.as_ref()),
         result: Err(WriteFailure {
           stage: WriteStage::Fill,
           detail: "disk full".to_string(),
@@ -1610,7 +1613,7 @@ mod tests {
     let made = decide(
       &writing,
       &Event::Written(WriteAnswer {
-        path: PathBuf::from(at),
+        path: console_program_contract::FilePath::from(at.as_ref()),
         result: Ok(()),
       }),
     )?;

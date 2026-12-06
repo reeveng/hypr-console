@@ -40,8 +40,12 @@
 //! one left of it and the one above and to its right, so every one is drawn --
 //! but the loop filter leaves alone the macroblocks right of the part.
 
-use std::cmp::Ordering;
-use std::sync::{Mutex, TryLockError};
+#[cfg(not(any(feature = "std", test)))]
+use alloc::vec::Vec;
+
+use core::cmp::Ordering;
+#[cfg(feature = "std")]
+use std::sync::TryLockError;
 
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
@@ -62,8 +66,13 @@ const HELD: u32 = 20;
 const ABOVE_AN_EDGE: u32 = 4;
 
 pub struct Task<'a> {
-  work: Mutex<Work<'a>>,
+  work: TaskSlot<Work<'a>>,
 }
+
+#[cfg(feature = "std")]
+type TaskSlot<T> = std::sync::Mutex<T>;
+#[cfg(not(feature = "std"))]
+type TaskSlot<T> = core::cell::RefCell<T>;
 
 pub type Spread<'s> = &'s dyn Fn(&[Task<'_>]) -> Result<(), WebpError>;
 
@@ -108,12 +117,18 @@ enum Work<'a> {
 
 impl Task<'_> {
   pub fn done(&self) -> Result<(), WebpError> {
+    #[cfg(feature = "std")]
     let mut work = match self.work.try_lock() {
       Ok(work) => work,
       Err(TryLockError::WouldBlock | TryLockError::Poisoned(_)) => {
         return Err(WebpError::Corrupt);
       }
     };
+    #[cfg(not(feature = "std"))]
+    let mut work = self
+      .work
+      .try_borrow_mut()
+      .map_err(|_busy| WebpError::Corrupt)?;
 
     match &mut *work {
       Work::Read {
@@ -541,7 +556,7 @@ fn tasks<'a>(
     work
       .into_iter()
       .map(|work_2| Task {
-        work: Mutex::new(work_2),
+        work: TaskSlot::new(work_2),
       })
       .collect(),
   )

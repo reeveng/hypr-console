@@ -142,7 +142,7 @@ fn create(configuration: &str, kind: &[&str], what: Description<'_>) -> Result<S
     ])
     .collect();
 
-  let Ok(answered) = machine::run_captured(&arguments);
+  let Ok(answered) = machine::LocalCommands::run(machine::run_captured(&arguments));
 
   match answered.ran {
     Ran::Fine => {}
@@ -157,12 +157,12 @@ fn create(configuration: &str, kind: &[&str], what: Description<'_>) -> Result<S
   }
 
   Ok(
-    match ::core::primitive::bool::then_some(answered.out.trim().is_empty(), ()) {
-      ::core::option::Option::Some(()) => Snapshot::Not {
+    match answered.out.trim().as_bytes() {
+      [] => Snapshot::Not {
         configuration: configuration.to_string(),
         why: "snapper took it and would not say which one".to_string(),
       },
-      ::core::option::Option::None => Snapshot::Made {
+      [_, ..] => Snapshot::Made {
         configuration: configuration.to_string(),
         number: answered.out.trim().to_string(),
       },

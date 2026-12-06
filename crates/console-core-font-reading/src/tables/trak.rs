@@ -1,6 +1,6 @@
 //! The [tracking (trak)](https://developer.apple.com/fonts/TrueType-Reference-Manual/RM06/Chap6trak.html) table.
 
-include!("../../generated/generated_trak.rs");
+include!("../../../../generated/console-core-font-reading/generated_trak.rs");
 
 impl<'a> TrackData<'a> {
   pub fn size_table(

@@ -52,11 +52,16 @@ pub struct Architecture {
 }
 
 fn text(at: &Path) -> Result<String, Unread> {
-  std::fs::read_to_string(at).map_err(|fault| Unread::Read(at.to_path_buf(), fault))
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(at),
+  ).map_err(|fault| Unread::Read(at.to_path_buf(), fault))
 }
 
 fn unit_files(at: &Path) -> Result<Vec<Unit>, Unread> {
-  let listed = std::fs::read_dir(at).map_err(|fault| Unread::Read(at.to_path_buf(), fault))?;
+  let listed = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(at),
+  )
+  .map_err(|fault| Unread::Read(at.to_path_buf(), fault))?;
   let mut units = Vec::new();
 
   for found in listed {
@@ -65,10 +70,10 @@ fn unit_files(at: &Path) -> Result<Vec<Unit>, Unread> {
     let metadata = match path.metadata() {
       Ok(metadata) => metadata,
       Err(fault) => {
-        match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ())
+        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
         {
-          ::core::option::Option::Some(()) => continue,
-          ::core::option::Option::None => return Err(Unread::Read(path, fault)),
+          ::core::cmp::Ordering::Equal => continue,
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Unread::Read(path, fault)),
         }
       }
     };

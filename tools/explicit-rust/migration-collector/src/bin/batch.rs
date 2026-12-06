@@ -392,9 +392,13 @@ fn files(
     libraries: &[String],
 ) -> Outcome<BTreeSet<PathBuf>> {
     let mut files = BTreeSet::new();
-    for directory in packages.values() {
+    for (name, directory) in packages {
         batch::walk(directory, &mut files)?;
         files.insert(directory.join("Cargo.toml"));
+        let generated = root.join("generated").join(name);
+        if generated.is_dir() {
+            batch::walk(&generated, &mut files)?;
+        }
     }
     files.insert(root.join("Cargo.toml"));
     files.insert(root.join("Cargo.lock"));

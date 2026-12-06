@@ -10,8 +10,11 @@ use console_compositor::setup::{
   self, Mode, ModeMatch, Output, OutputRule, Outputs, WorkspaceLocations, workspace_selector,
 };
 use console_compositor::{DispatchResult, HyprctlError, Operation, Script};
+use console_core_internal_programs::LocalInternalPrograms;
 use console_core_internal_programs::{CONFIRM_DOES, InternalProgram};
+use console_program_lifetime::{Children, Effect, LocalChildren};
 use console_waiting::Schedule;
+use console_waiting::clock::{Clock, LiveClock};
 
 const APPLY_WAIT: Duration = Duration::from_secs(2);
 const KEEP_WAIT: Duration = Duration::from_secs(15);
@@ -64,20 +67,23 @@ impl fmt::Display for Fault {
 }
 
 pub(super) fn edit() -> Result<File, Fault> {
-  let edit = setup::try_edit().map_err(Fault::Edit)?;
+  let edit = console_compositor::LocalCompositor::run(setup::try_edit()).map_err(Fault::Edit)?;
   edit.ok_or(Fault::Editing)
 }
 
 pub(super) fn edit_for_restore() -> Result<File, Fault> {
   let deadline = KEEP_WAIT.saturating_add(APPLY_WAIT.saturating_mul(2));
   let Ok(schedule) = Schedule::asking_every(deadline, POLL);
-  let Ok(available) = console_waiting::until_some(schedule, || {
-    Ok(match setup::try_edit() {
-      Ok(Some(editing)) => Some(Ok(editing)),
-      Ok(None) => None,
-      Err(fault) => Some(Err(Fault::Edit(fault))),
-    })
-  });
+  let Ok(available) =
+    console_waiting::clock::LiveClock::run(console_waiting::until_some(schedule, || {
+      Ok(
+        match console_compositor::LocalCompositor::run(setup::try_edit()) {
+          Ok(Some(editing)) => Some(Ok(editing)),
+          Ok(None) => None,
+          Err(fault) => Some(Err(Fault::Edit(fault))),
+        },
+      )
+    }));
 
   match available {
     Some(result) => result,
@@ -121,7 +127,7 @@ fn expected(
 
 pub(super) fn apply(rule: OutputRule<'_>, id: i64) -> Result<(), Fault> {
   let Ok(script) = setup::configure_outputs(&[rule]);
-  let Ok(result) = script.run();
+  let Ok(result) = console_compositor::LocalCompositor::run(script.run());
 
   match result {
     DispatchResult::Success => {}
@@ -129,25 +135,27 @@ pub(super) fn apply(rule: OutputRule<'_>, id: i64) -> Result<(), Fault> {
   }
 
   let Ok(patience) = Schedule::asking_every(APPLY_WAIT, POLL);
-  let Ok(applied) = console_waiting::until_some(patience, || {
-    let outputs = match console_compositor::ask(Outputs) {
-      Ok(outputs) => outputs,
-      Err(fault) => return Ok(Some(Err(Fault::Compositor(fault)))),
-    };
+  let Ok(applied) =
+    console_waiting::clock::LiveClock::run(console_waiting::until_some(patience, || {
+      let outputs =
+        match console_compositor::LocalCompositor::run(console_compositor::ask(Outputs)) {
+          Ok(outputs) => outputs,
+          Err(fault) => return Ok(Some(Err(Fault::Compositor(fault)))),
+        };
 
-    let current = match outputs
-      .iter()
-      .find(|output| output.connector == rule.connector && output.id == id)
-    {
-      Some(current) => current,
-      None => return Ok(Some(Err(Fault::Disconnected))),
-    };
+      let current = match outputs
+        .iter()
+        .find(|output| output.connector == rule.connector && output.id == id)
+      {
+        Some(current) => current,
+        None => return Ok(Some(Err(Fault::Disconnected))),
+      };
 
-    Ok(match expected(rule, current, &outputs) {
-      Ok(Applied::Ready) => Some(Ok(())),
-      Ok(Applied::Pending) => None,
-    })
-  });
+      Ok(match expected(rule, current, &outputs) {
+        Ok(Applied::Ready) => Some(Ok(())),
+        Ok(Applied::Pending) => None,
+      })
+    }));
 
   match applied {
     Some(present) => present,
@@ -177,7 +185,8 @@ pub(super) fn restored(
 }
 
 fn restore(mut previous: OutputRule<'_>, wanted: OutputRule<'_>, id: i64) -> Result<(), Fault> {
-  let live = console_compositor::ask(Outputs).map_err(Fault::Compositor)?;
+  let live = console_compositor::LocalCompositor::run(console_compositor::ask(Outputs))
+    .map_err(Fault::Compositor)?;
 
   match {
     bool::then_some(
@@ -207,16 +216,24 @@ enum Confirmation {
   Revert,
 }
 
-fn keep() -> Result<Confirmation, Fault> {
-  let Ok(mut command) = InternalProgram::Confirm.command();
-  let mut dialog = command
+#[must_use]
+fn keep<TimeSource: Clock>(children: &mut impl Children)
+-> impl Effect<Confirmation, Fault, TimeSource> {
+  move |clock: &mut TimeSource| keep_with(children, clock)
+}
+
+fn keep_with(children: &mut impl Children, clock: &mut impl Clock) -> Result<Confirmation, Fault> {
+  let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Confirm.command());
+  command
     .env(CONFIRM_DOES, "Keep")
-    .arg("Keep these display settings? Reverting in 15 seconds.")
-    .spawn()
+    .arg("Keep these display settings? Reverting in 15 seconds.");
+  let mut dialog = console_program_lifetime::let_go()
+    .run(&mut command)
     .map_err(Fault::Confirmation)?;
   let Ok(patience) = Schedule::asking_every(KEEP_WAIT, POLL);
-  let Ok(answer) = console_waiting::until_some_handed(patience, &mut dialog, |dialog_2| {
-    Ok(match dialog_2.try_wait() {
+  let mut checking = (&mut dialog, &mut *children);
+  let Ok(answer) = console_waiting::until_some_handed(patience, &mut checking, |(dialog_2, children_2)| {
+    Ok(match dialog_2.try_wait().run(&mut **children_2) {
       Ok(Some(status)) => Some(match status.code() {
         Some(0) => Ok(Confirmation::Keep),
         Some(1) => Ok(Confirmation::Revert),
@@ -225,7 +242,8 @@ fn keep() -> Result<Confirmation, Fault> {
       Ok(None) => None,
       Err(fault) => Some(Err(Fault::Confirmation(fault))),
     })
-  });
+  })
+  .run(clock);
 
   let outcome = match answer {
     Some(Ok(confirmed)) => return Ok(confirmed),
@@ -233,7 +251,7 @@ fn keep() -> Result<Confirmation, Fault> {
     None => Ok(Confirmation::Revert),
   };
 
-  match dialog.kill() {
+  match dialog.kill().run(children) {
     Ok(()) => {}
     Err(fault) => match (fault.kind() == io::ErrorKind::InvalidInput).then_some(()) {
       Some(()) => {}
@@ -241,7 +259,7 @@ fn keep() -> Result<Confirmation, Fault> {
     },
   }
 
-  let _status = dialog.wait().map_err(Fault::Confirmation)?;
+  let _status = dialog.wait().run(children).map_err(Fault::Confirmation)?;
   outcome
 }
 
@@ -253,8 +271,10 @@ fn restore_workspaces(before: &[setup::WorkspaceLocation]) -> Result<(), Fault> 
     [_, ..] => {}
   }
 
-  let (after, outputs) =
-    console_compositor::ask_together(WorkspaceLocations, Outputs).map_err(Fault::Observation)?;
+  let (after, outputs) = console_compositor::LocalCompositor::run(
+    console_compositor::ask_together(WorkspaceLocations, Outputs),
+  )
+  .map_err(Fault::Observation)?;
   let connected: std::collections::HashSet<_> = outputs
     .iter()
     .filter(|output| output.mirror.is_none())
@@ -295,7 +315,7 @@ fn restore_workspaces(before: &[setup::WorkspaceLocation]) -> Result<(), Fault> 
     .map(|(workspace, output)| Operation::MoveWorkspaceToOutput { workspace, output })
     .collect();
   let Ok(script) = Script::operations(&operations);
-  let Ok(answer) = script.run();
+  let Ok(answer) = console_compositor::LocalCompositor::run(script.run());
 
   match answer {
     DispatchResult::Success => Ok(()),
@@ -436,7 +456,8 @@ impl fmt::Display for TrialFault {
 fn trial(arguments: &[String]) -> Result<ExitCode, TrialFault> {
   let (connector, arguments_2) = arguments.split_first().ok_or(Fault::MissingConnector)?;
   let _editing = edit()?;
-  let outputs = console_compositor::ask(Outputs).map_err(Fault::Compositor)?;
+  let outputs = console_compositor::LocalCompositor::run(console_compositor::ask(Outputs))
+    .map_err(Fault::Compositor)?;
   let Ok(chosen) = selected(&outputs, Some(connector));
   let display = chosen.ok_or(Fault::UnknownOutput)?;
   let change = change(display, &outputs, arguments_2)?;
@@ -447,10 +468,13 @@ fn trial(arguments: &[String]) -> Result<ExitCode, TrialFault> {
 
   let Ok(previous) = display.rule(&outputs);
   let workspaces = match bool::then_some(previous.mirror != wanted.mirror, ()) {
-    Some(()) => console_compositor::ask(WorkspaceLocations).map_err(Fault::Compositor)?,
+    Some(()) => {
+      console_compositor::LocalCompositor::run(console_compositor::ask(WorkspaceLocations))
+        .map_err(Fault::Compositor)?
+    }
     None => Vec::new(),
   };
-  let initial = match apply(wanted, display.id).and_then(|()| keep()) {
+  let initial = match apply(wanted, display.id).and_then(|()| LiveClock::run(keep(&mut LocalChildren))) {
     Ok(Confirmation::Keep) => return Ok(ExitCode::SUCCESS),
     Ok(Confirmation::Revert) => None,
     Err(fault) => Some(fault),

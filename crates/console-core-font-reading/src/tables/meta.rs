@@ -1,6 +1,6 @@
 //! The [meta (Metadata)](https://docs.microsoft.com/en-us/typography/opentype/spec/meta) table
 
-include!("../../generated/generated_meta.rs");
+include!("../../../../generated/console-core-font-reading/generated_meta.rs");
 
 pub const DLNG: Tag = {
   let Ok(value) = Tag::new(b"dlng");

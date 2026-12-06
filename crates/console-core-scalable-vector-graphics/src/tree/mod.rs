@@ -33,11 +33,11 @@ impl NonEmptyString {
   pub(crate) fn new(
     string: String,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    match ::core::primitive::bool::then_some(string.trim().is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match string.trim().as_bytes() {
+      [] => {
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      [_, ..] => {}
     }
 
     Ok(Some(NonEmptyString(string)))
@@ -111,9 +111,9 @@ pub(crate) enum Visibility {
 
 impl From<bool> for Visibility {
   fn from(visible: bool) -> Self {
-    match visible.then_some(()) {
-      Some(()) => Self::Visible,
-      None => Self::Hidden,
+    match visible {
+      true => Self::Visible,
+      false => Self::Hidden,
     }
   }
 }
@@ -1202,9 +1202,9 @@ impl Group {
 
   pub fn has_children(&self) -> core::result::Result<crate::Presence, console_core_never::Never> {
     Ok(
-      match ::core::primitive::bool::then_some(!self.children.is_empty(), ()) {
-        ::core::option::Option::Some(()) => crate::Presence::Present,
-        ::core::option::Option::None => crate::Presence::Absent,
+      match self.children.len() {
+        1.. => crate::Presence::Present,
+        0 => crate::Presence::Absent,
       },
     )
   }
@@ -1719,11 +1719,11 @@ impl Tree {
     &self,
     id: &str,
   ) -> core::result::Result<Option<&Node>, console_core_never::Never> {
-    match ::core::primitive::bool::then_some(id.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match id.len() {
+      0 => {
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      1.. => {}
     }
 
     let Ok(mut nodes) = TreeNodes::new(&self.root, TreeWalk::Children);

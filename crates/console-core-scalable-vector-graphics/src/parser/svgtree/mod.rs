@@ -271,9 +271,9 @@ enum DeclarationImportance {
 
 impl From<bool> for DeclarationImportance {
   fn from(important: bool) -> Self {
-    match important.then_some(()) {
-      Some(()) => Self::Important,
-      None => Self::Normal,
+    match important {
+      true => Self::Important,
+      false => Self::Normal,
     }
   }
 }

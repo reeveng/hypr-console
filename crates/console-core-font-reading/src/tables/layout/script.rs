@@ -212,12 +212,12 @@ impl ScriptTags {
     let Ok(myanmar) = Tag::new(b"mym2");
 
     match new_tag {
-      Some(tag) => match (tag == myanmar).then_some(()) {
-        Some(()) => Self {
+      Some(tag) => match ::core::cmp::Ord::cmp(&::core::convert::identity(tag), &::core::convert::identity(myanmar)) {
+        ::core::cmp::Ordering::Equal => Self {
           tags: [tag, old_tag, Tag::default()],
           len: 2,
         },
-        None => {
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           let Ok([script_a, script_b, script_c, _version]) = tag.to_be_bytes();
           let Ok(version_three) = Tag::new(&[script_a, script_b, script_c, b'3']);
           Self {

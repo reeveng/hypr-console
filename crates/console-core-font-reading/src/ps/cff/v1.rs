@@ -1,6 +1,6 @@
 //! CFF version 1.
 
-include!("../../../generated/generated_cff.rs");
+include!("../../../../../generated/console-core-font-reading/generated_cff.rs");
 
 use crate::ps::{
   cff::{charset::Charset, dict},

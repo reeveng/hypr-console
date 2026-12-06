@@ -7,7 +7,10 @@
 //! shape, because there is nothing to ask: a line with a space in it is not an
 //! address, and one ending in a dot and letters is nothing else.
 
+use console_core_atomic_writes::Effect;
 use console_core_never::Never;
+pub use console_defaults::LocalDefaults;
+use console_defaults::Store;
 
 pub struct Known {
   pub called: &'static str,
@@ -72,7 +75,8 @@ impl Engine {
 
 pub const UNLESS_TOLD: &str = "duckduckgo";
 
-pub fn current() -> Result<String, Never> {
+#[must_use]
+pub fn current<SettingsStore: Store>() -> impl Effect<String, Never, SettingsStore> {
   console_defaults::current_value(console_defaults::Choice {
     setting: "search",
     unless_told: UNLESS_TOLD,
@@ -84,7 +88,8 @@ pub fn one(key: &str) -> Result<Option<&'static Engine>, Never> {
   Ok(EVERY.iter().find(|engine| engine.key == key))
 }
 
-pub fn choose(key: &str) -> Result<(), Never> {
+#[must_use]
+pub fn choose<SettingsStore: Store>(key: &str) -> impl Effect<(), Never, SettingsStore> {
   console_defaults::set(console_defaults::Setting {
     key: "search",
     value: key,
@@ -94,9 +99,9 @@ pub fn choose(key: &str) -> Result<(), Never> {
 pub fn address(said: &str, engine: &Engine) -> Result<Option<String>, Never> {
   let said_2 = said.trim();
 
-  match ::core::primitive::bool::then_some(said_2.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Ok(None),
-    ::core::option::Option::None => {}
+  match said_2.len() {
+    0 => return Ok(None),
+    1.. => {}
   }
 
   let typed = a_site(said_2)?;

@@ -90,9 +90,9 @@ impl Notification {
 
   pub fn says(&self) -> Result<String, Never> {
     for said in [&self.summary, &self.body] {
-      match ::core::primitive::bool::then_some(said.trim().is_empty(), ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => return Ok(said.trim().to_string()),
+      match said.trim().as_bytes() {
+        [] => {}
+        [_, ..] => return Ok(said.trim().to_string()),
       }
     }
 

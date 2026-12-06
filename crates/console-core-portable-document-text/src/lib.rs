@@ -67,9 +67,9 @@ pub enum GlyphSpacing {
 
 impl From<bool> for GlyphSpacing {
   fn from(word_break: bool) -> Self {
-    match word_break.then_some(()) {
-      Some(()) => Self::WordBreak,
-      None => Self::Adjacent,
+    match word_break {
+      true => Self::WordBreak,
+      false => Self::Adjacent,
     }
   }
 }
@@ -425,9 +425,9 @@ enum GlyphBounds {
 
 impl From<bool> for GlyphBounds {
   fn from(plausible: bool) -> Self {
-    match plausible.then_some(()) {
-      Some(()) => Self::Plausible,
-      None => Self::Invalid,
+    match plausible {
+      true => Self::Plausible,
+      false => Self::Invalid,
     }
   }
 }
@@ -803,9 +803,9 @@ enum SegmentRelation {
 
 impl From<bool> for SegmentRelation {
   fn from(mergeable: bool) -> Self {
-    match mergeable.then_some(()) {
-      Some(()) => Self::Mergeable,
-      None => Self::Separate,
+    match mergeable {
+      true => Self::Mergeable,
+      false => Self::Separate,
     }
   }
 }

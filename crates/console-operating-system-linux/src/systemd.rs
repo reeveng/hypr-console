@@ -2,27 +2,51 @@
 
 mod user_installation;
 
+use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::{Installed, Program, installed};
 use console_core_never::Never;
+use console_core_places::LocalPlaces;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::PathBuf;
-use std::process::Command;
 use std::process::Stdio;
+use std::process::{Command, ExitStatus};
+use std::time::Duration;
 
 use rustix::process::Pid;
 
-pub use user_installation::install_user_service;
+use crate::Effect;
+use crate::program_runtime::commands::command_status;
 
-#[doc = "The stop socket for one service invocation, in its systemd runtime directory."]
-pub fn stop_socket_path(process: Pid) -> io::Result<PathBuf> {
-  let Ok(runtime) = console_core_places::application_runtime();
-  let directory = runtime.ok_or_else(|| {
-    io::Error::new(
-      io::ErrorKind::InvalidInput,
-      "missing absolute XDG_RUNTIME_DIR",
-    )
-  })?;
+pub use user_installation::{InstallationServices, UserSystemd, install_user_service};
+
+const USER_SYSTEMD_TIMEOUT: Duration = Duration::from_secs(120);
+
+pub trait Service {
+  fn runtime(&mut self) -> Result<Option<PathBuf>, Never>;
+
+  fn invocation(&mut self) -> io::Result<String>;
+
+  fn installed(&mut self, program: Program) -> Result<Installed, Never>;
+
+  fn status(&mut self, command: &mut Command) -> io::Result<ExitStatus>;
+}
+
+pub struct LocalSystemd;
+
+impl LocalSystemd {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl Service for LocalSystemd {
+  fn runtime(&mut self) -> Result<Option<PathBuf>, Never> {
+    LocalPlaces::run(console_core_places::application_runtime())
+  }
+
   #[cfg_attr(
     dylint_lib = "explicit026_env_read_once",
     expect(
@@ -30,8 +54,39 @@ pub fn stop_socket_path(process: Pid) -> io::Result<PathBuf> {
       reason = "each service command reads its systemd invocation ID once at startup"
     )
   )]
-  let invocation = std::env::var("INVOCATION_ID")
-    .map_err(|fault| io::Error::new(io::ErrorKind::InvalidInput, fault))?;
+  fn invocation(&mut self) -> io::Result<String> {
+    std::env::var("INVOCATION_ID")
+      .map_err(|fault| io::Error::new(io::ErrorKind::InvalidInput, fault))
+  }
+
+  fn installed(&mut self, program: Program) -> Result<Installed, Never> {
+    let Ok(name) = program.name();
+
+    LocalPrograms::run(installed(name))
+  }
+
+  fn status(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
+    command_status(USER_SYSTEMD_TIMEOUT).run(command)
+  }
+}
+
+#[doc = "The stop socket for one service invocation, in its systemd runtime directory."]
+#[must_use]
+pub fn stop_socket_path<ServiceProvider: Service>(
+  process: Pid,
+) -> impl Effect<PathBuf, io::Error, ServiceProvider> {
+  move |service: &mut ServiceProvider| stop_path(process, service)
+}
+
+fn stop_path<S: Service>(process: Pid, service: &mut S) -> io::Result<PathBuf> {
+  let Ok(runtime) = service.runtime();
+  let directory = runtime.ok_or_else(|| {
+    io::Error::new(
+      io::ErrorKind::InvalidInput,
+      "missing absolute XDG_RUNTIME_DIR",
+    )
+  })?;
+  let invocation = service.invocation()?;
   let valid = invocation.len() == 32 && invocation.bytes().all(|digit| digit.is_ascii_hexdigit());
 
   match valid.then_some(()) {
@@ -65,29 +120,44 @@ pub enum Wrapped {
   AsItWasHandedIn,
 }
 
-pub fn in_a_scope_of_its_own(
+#[must_use]
+pub fn in_a_scope_of_its_own<ServiceProvider: Service>(
   named: Option<&str>,
   arguments: &[String],
-) -> Result<(Wrapped, Vec<String>), Never> {
-  let Ok(scopes) = scopes();
+) -> impl Effect<(Wrapped, Vec<String>), Never, ServiceProvider> {
+  move |service: &mut ServiceProvider| {
+    let Ok(scopes) = scopes().run(service);
 
-  match scopes {
-    Scopes::Unavailable => return Ok((Wrapped::AsItWasHandedIn, arguments.to_vec())),
-    Scopes::Available => {}
+    match scopes {
+      Scopes::Unavailable => return Ok((Wrapped::AsItWasHandedIn, arguments.to_vec())),
+      Scopes::Available => {}
+    }
+
+    let Ok(words) = scope_words(named, arguments);
+
+    Ok((Wrapped::InAScope, words))
   }
-
-  let Ok(words) = scope_words(named, arguments);
-
-  Ok((Wrapped::InAScope, words))
 }
 
-pub fn command_in_a_scope_of_its_own(
+#[must_use]
+pub fn command_in_a_scope_of_its_own<ServiceProvider: Service>(
+  named: Option<&str>,
+  program: &OsStr,
+  arguments: &[String],
+) -> impl Effect<(Wrapped, Command), Never, ServiceProvider> {
+  move |service: &mut ServiceProvider| {
+    let Ok(available) = scopes().run(service);
+
+    scoped_command(available, named, program, arguments)
+  }
+}
+
+fn scoped_command(
+  available: Scopes,
   named: Option<&str>,
   program: &OsStr,
   arguments: &[String],
 ) -> Result<(Wrapped, Command), Never> {
-  let Ok(available) = scopes();
-
   match available {
     Scopes::Unavailable => {
       let mut command = Command::new(program);
@@ -126,8 +196,15 @@ where
   )
 }
 
-pub fn nothing_left_in(named: &str) -> Result<(), Never> {
-  let Ok(scopes) = scopes();
+#[must_use]
+pub fn nothing_left_in<ServiceProvider: Service>(
+  named: &str,
+) -> impl Effect<(), Never, ServiceProvider> {
+  move |service: &mut ServiceProvider| stop_scope(named, service)
+}
+
+fn stop_scope<S: Service>(named: &str, service: &mut S) -> Result<(), Never> {
+  let Ok(scopes) = scopes().run(service);
 
   match scopes {
     Scopes::Unavailable => return Ok(()),
@@ -136,11 +213,11 @@ pub fn nothing_left_in(named: &str) -> Result<(), Never> {
 
   let Ok(mut asking) = Program::Systemctl.command();
 
-  let _ended = asking
+  asking
     .args(["--user", "stop", "--no-block", &format!("{named}.scope")])
     .stdout(Stdio::null())
-    .stderr(Stdio::null())
-    .status();
+    .stderr(Stdio::null());
+  let _ended = service.status(&mut asking);
 
   Ok(())
 }
@@ -151,9 +228,13 @@ pub enum Scopes {
   Unavailable,
 }
 
-pub fn scopes() -> Result<Scopes, Never> {
-  let Ok(systemd_run) = Program::SystemdRun.name();
-  let Ok(found) = installed(systemd_run);
+#[must_use]
+pub fn scopes<ServiceProvider: Service>() -> impl Effect<Scopes, Never, ServiceProvider> {
+  available::<ServiceProvider>
+}
+
+fn available<S: Service>(service: &mut S) -> Result<Scopes, Never> {
+  let Ok(found) = service.installed(Program::SystemdRun);
 
   match found {
     Installed::No => return Ok(Scopes::Unavailable),
@@ -161,11 +242,11 @@ pub fn scopes() -> Result<Scopes, Never> {
   }
 
   let Ok(mut asking) = Program::Systemctl.command();
-  let answered = asking
+  asking
     .args(["--user", "show", "-p", "Version"])
     .stdout(Stdio::null())
-    .stderr(Stdio::null())
-    .status();
+    .stderr(Stdio::null());
+  let answered = service.status(&mut asking);
 
   Ok(match answered {
     Ok(how) => match ::core::primitive::bool::then_some(how.success(), ()) {
@@ -200,7 +281,7 @@ mod tests {
       "--new-window".to_string(),
       "https://example.com".to_string(),
     ];
-    let Ok((wrapped, made)) = in_a_scope_of_its_own(None, &arguments);
+    let Ok((wrapped, made)) = LocalSystemd::run(in_a_scope_of_its_own(None, &arguments));
 
     match wrapped {
       Wrapped::AsItWasHandedIn => {
@@ -229,7 +310,7 @@ mod tests {
   #[test]
   fn a_program_named_like_a_flag_is_kept_a_program() {
     let arguments = vec!["--something".to_string()];
-    let Ok((wrapped, made)) = in_a_scope_of_its_own(None, &arguments);
+    let Ok((wrapped, made)) = LocalSystemd::run(in_a_scope_of_its_own(None, &arguments));
 
     match wrapped {
       Wrapped::AsItWasHandedIn => return,
@@ -251,7 +332,8 @@ mod tests {
   #[test]
   fn a_scope_that_is_named_can_be_stopped_by_that_name() {
     let arguments = vec!["sleep".to_string()];
-    let Ok((wrapped, made)) = in_a_scope_of_its_own(Some("console-run-1"), &arguments);
+    let Ok((wrapped, made)) =
+      LocalSystemd::run(in_a_scope_of_its_own(Some("console-run-1"), &arguments));
 
     match wrapped {
       Wrapped::AsItWasHandedIn => return,

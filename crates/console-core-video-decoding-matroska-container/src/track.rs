@@ -9,7 +9,10 @@
 //! the MPEG-4 reader hands one out at, so the two containers' tables are asked
 //! the same way.
 
-use std::num::{FpCategory, NonZeroU64};
+#[cfg(not(any(feature = "std", test)))]
+use alloc::{string::String, vec::Vec};
+
+use core::num::{FpCategory, NonZeroU64};
 
 use console_core_matroska_blocks::elements::AudioTrackFields;
 use console_core_never::Never;

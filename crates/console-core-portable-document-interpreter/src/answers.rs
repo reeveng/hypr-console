@@ -99,9 +99,9 @@ pub enum Slant {
 
 impl From<bool> for Slant {
   fn from(italic: bool) -> Self {
-    match italic.then_some(()) {
-      Some(()) => Self::Italic,
-      None => Self::Upright,
+    match italic {
+      true => Self::Italic,
+      false => Self::Upright,
     }
   }
 }
@@ -114,9 +114,9 @@ pub enum Spacing {
 
 impl From<bool> for Spacing {
   fn from(monospace: bool) -> Self {
-    match monospace.then_some(()) {
-      Some(()) => Self::Monospace,
-      None => Self::Proportional,
+    match monospace {
+      true => Self::Monospace,
+      false => Self::Proportional,
     }
   }
 }
@@ -147,9 +147,9 @@ pub enum Visibility {
 
 impl From<bool> for Visibility {
   fn from(visible: bool) -> Self {
-    match visible.then_some(()) {
-      Some(()) => Self::Visible,
-      None => Self::Hidden,
+    match visible {
+      true => Self::Visible,
+      false => Self::Hidden,
     }
   }
 }
@@ -162,9 +162,9 @@ pub enum Weight {
 
 impl From<bool> for Weight {
   fn from(bold: bool) -> Self {
-    match bold.then_some(()) {
-      Some(()) => Self::Bold,
-      None => Self::Regular,
+    match bold {
+      true => Self::Bold,
+      false => Self::Regular,
     }
   }
 }

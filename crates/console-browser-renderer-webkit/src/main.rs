@@ -38,7 +38,11 @@ struct Session<'a> {
 impl Session<'_> {
   fn send(&self, event: Event) -> io::Result<()> {
     let Ok(line) = encoded_event(&event);
-    console_browser_renderer::send(self.socket, &line, None)
+    console_browser_renderer::LocalRenderer::run(console_browser_renderer::send(
+      self.socket,
+      &line,
+      None,
+    ))
   }
 
   fn frame(&self, size: Size<u32>, stride: u64, argb: &[u8]) -> io::Result<()> {
@@ -65,9 +69,15 @@ impl Session<'_> {
         return Ok(());
       }
     };
-    let memory = console_browser_renderer::sealed(&frames.pixels)?;
+    let memory = console_browser_renderer::LocalRenderer::run(console_browser_renderer::sealed(
+      &frames.pixels,
+    ))?;
     let Ok(line) = encoded_event(&Event::Frame(size));
-    console_browser_renderer::send(self.socket, &line, Some(&memory))?;
+    console_browser_renderer::LocalRenderer::run(console_browser_renderer::send(
+      self.socket,
+      &line,
+      Some(&memory),
+    ))?;
     frames.queue = FrameQueue::AwaitingRelease;
     Ok(())
   }
@@ -150,7 +160,9 @@ fn packed_rgba(
 }
 
 fn message(session: &Session<'_>) -> io::Result<Option<Request>> {
-  let packet = console_browser_renderer::receive(session.socket)?;
+  let packet = console_browser_renderer::LocalRenderer::run(console_browser_renderer::receive(
+    session.socket,
+  ))?;
 
   match packet.frame {
     Some(_) => return Err(invalid("a WebKit request carried frame memory")),

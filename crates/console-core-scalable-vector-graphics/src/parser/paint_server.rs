@@ -87,14 +87,14 @@ fn convert_linear(
     },
   );
 
-  match ::core::primitive::bool::then_some(stops.len() < 2, ()) {
-    ::core::option::Option::Some(()) => {
+  match stops.len().cmp(&2) {
+    ::core::cmp::Ordering::Less => {
       return Ok({
         let Ok(explicit_value) = stops_to_color(&stops);
         explicit_value
       });
     }
-    ::core::option::Option::None => {}
+    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
   }
 
   let Ok(units) = convert_units(node, AId::GradientUnits, Units::ObjectBoundingBox);
@@ -157,14 +157,14 @@ fn convert_radial(
     },
   );
 
-  match ::core::primitive::bool::then_some(stops.len() < 2, ()) {
-    ::core::option::Option::Some(()) => {
+  match stops.len().cmp(&2) {
+    ::core::cmp::Ordering::Less => {
       return Ok({
         let Ok(explicit_value) = stops_to_color(&stops);
         explicit_value
       });
     }
-    ::core::option::Option::None => {}
+    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
   }
 
   let Ok(units) = convert_units(node, AId::GradientUnits, Units::ObjectBoundingBox);

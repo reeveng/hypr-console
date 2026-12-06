@@ -156,8 +156,13 @@ fn unsafe_context(
 
 pub fn owned(path: &Path, packages: &[PathBuf], generated: bool) -> bool {
     packages.iter().any(|package| {
+        let generated_dir = package.join("generated");
         path.starts_with(package.join("src"))
-            || (generated && path.starts_with(package.join("generated")))
+            || (generated
+                && (path.starts_with(&generated_dir)
+                    || generated_dir
+                        .canonicalize()
+                        .is_ok_and(|directory| path.starts_with(directory))))
     })
 }
 

@@ -162,29 +162,34 @@ pub fn build(at: &Path) -> Result<PathBuf, Box<dyn Error>> {
   let modes: [&[&str]; 2] = [&[], &["--client"]];
 
   for flags in modes {
-    let generated = Command::new("hyprwire-scanner")
-      .args(flags)
-      .arg(&schema)
-      .arg(at)
-      .output()?;
+    let generated = console_program_lifetime::Effect::run(
+      console_program_lifetime::capture_output(),
+      Command::new("hyprwire-scanner")
+        .args(flags)
+        .arg(&schema)
+        .arg(at),
+    )?;
     checked(generated)?;
   }
 
-  let pkg = Command::new("pkg-config")
-    .args(["--cflags", "--libs", "hyprwire", "hyprutils"])
-    .output()?;
+  let pkg = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    Command::new("pkg-config").args(["--cflags", "--libs", "hyprwire", "hyprutils"]),
+  )?;
   let stdout = checked(pkg)?;
   let flags = String::from_utf8(stdout)?;
-  let compiled = Command::new("c++")
-    .args(["-std=c++23", "-O3", "-pthread", "-I"])
-    .arg(at)
-    .arg(source)
-    .arg(at.join("probe_v1-server.cpp"))
-    .arg(at.join("probe_v1-client.cpp"))
-    .args(flags.split_whitespace())
-    .arg("-o")
-    .arg(&binary)
-    .output()?;
+  let compiled = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    Command::new("c++")
+      .args(["-std=c++23", "-O3", "-pthread", "-I"])
+      .arg(at)
+      .arg(source)
+      .arg(at.join("probe_v1-server.cpp"))
+      .arg(at.join("probe_v1-client.cpp"))
+      .args(flags.split_whitespace())
+      .arg("-o")
+      .arg(&binary),
+  )?;
   checked(compiled)?;
 
   Ok(binary)
@@ -200,11 +205,13 @@ pub fn sample(
     Mode::Warm => "warm",
     Mode::Cold => "cold",
   };
-  let measured = Command::new(binary)
-    .args(["sample", &count.to_string()])
-    .arg(socket)
-    .arg(mode_2)
-    .output()?;
+  let measured = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    Command::new(binary)
+      .args(["sample", &count.to_string()])
+      .arg(socket)
+      .arg(mode_2),
+  )?;
   let bytes = checked(measured)?;
   let output = String::from_utf8(bytes)?;
   let mut words = output.split_whitespace();

@@ -55,7 +55,7 @@ fn main() -> ExitCode {
     }
   };
 
-  let mut surface = match Surface::connect() {
+  let mut surface = match Surface::run(Surface::connect()) {
     Ok(surface) => surface,
     Err(why) => {
       eprintln!("surface-spike: {why}");
@@ -64,7 +64,7 @@ fn main() -> ExitCode {
     }
   };
 
-  match surface.show(&wanted) {
+  match surface.perform(Surface::show(&wanted)) {
     Ok(()) => {}
     Err(why) => {
       eprintln!("surface-spike: {why}");
@@ -78,7 +78,7 @@ fn main() -> ExitCode {
   println!("{panel}");
 
   for _turn in 0..TURNS {
-    match surface.draw(paint) {
+    match surface.perform(Surface::draw(paint)) {
       Ok(()) => {}
       Err(why) => {
         eprintln!("surface-spike: {why}");
@@ -91,7 +91,7 @@ fn main() -> ExitCode {
 
     println!("{said}");
 
-    match surface.wait(&[], Some(Duration::from_millis(250))) {
+    match surface.perform(Surface::wait(&[], Some(Duration::from_millis(250)))) {
       Ok(()) => {}
       Err(why) => {
         eprintln!("surface-spike: {why}");
@@ -218,18 +218,20 @@ fn parse_anchor(said: &str) -> Result<Option<Anchor>, Never> {
 }
 
 fn describe_screen() -> Result<String, Never> {
-  Ok(match console_screen::here() {
-    Ok(Some(screen)) => {
-      let Ok(logical) = screen.logical();
+  Ok(
+    match console_screen::LocalCompositor::run(console_screen::here()) {
+      Ok(Some(screen)) => {
+        let Ok(logical) = screen.logical();
 
-      format!(
-        "the panel this machine is driving is {} by {} at {}, so {} by {} points",
-        screen.mode.width, screen.mode.height, screen.scale, logical.width, logical.height
-      )
-    }
-    Ok(None) => "this machine names no panel it is driving".to_string(),
-    Err(why) => format!("nothing could be asked about the panel: {why}"),
-  })
+        format!(
+          "the panel this machine is driving is {} by {} at {}, so {} by {} points",
+          screen.mode.width, screen.mode.height, screen.scale, logical.width, logical.height
+        )
+      }
+      Ok(None) => "this machine names no panel it is driving".to_string(),
+      Err(why) => format!("nothing could be asked about the panel: {why}"),
+    },
+  )
 }
 
 fn describe(surface: &Surface) -> Result<String, Never> {
@@ -257,9 +259,9 @@ fn paint(pixels: &mut [u8], device: Size<u32>, _scale: Scale) -> Result<(), Neve
   } = device;
   let Ok(stride) = index(wide.saturating_mul(4));
 
-  match ::core::primitive::bool::then_some(stride == 0, ()) {
-    ::core::option::Option::Some(()) => return Ok(()),
-    ::core::option::Option::None => {}
+  match stride {
+    0 => return Ok(()),
+    _ => {}
   }
 
   #[cfg_attr(

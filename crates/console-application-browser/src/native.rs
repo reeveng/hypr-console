@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_places::session::LocalSessions;
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs::File;
@@ -12,11 +13,16 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use console_browser_renderer::{MAX_SIDE, invalid, validate};
+use console_browser_renderer::{
+  Effect, LocalRenderer, MAX_SIDE, RendererChannel, invalid, validate,
+};
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes};
+use console_core_atomic_writes::LocalFiles;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_state_machine::Machine;
+use console_core_state_machine::portable::run_shared;
+use console_core_time::MonotonicClock;
 use console_core_web_engine::{DownloadState, Event, FrameLayout, Request, decoded_event};
 use console_default_applications::engines;
 use console_input_key_symbols::Keysym;
@@ -26,16 +32,17 @@ use console_panel_user_interface::ui::surface::retained::{Area, Patch};
 use console_panel_user_interface::ui::surface::{
   Closed, KeyPress, LayerSupport, Part, PointerEvent, Surface, Visible, Window,
 };
+use console_waiting::clock::SystemMonotonicClock;
 
-use crate::download_catalog::{self, FileAction, Scanner, WatchChange};
+use crate::download_catalog::{self, FileAction, LocalCatalogWorkers, Scanner, WatchChange};
 use crate::download_refresh::{self, DownloadRefresh};
 use crate::download_view::{self, FileProgress};
-use crate::downloads::{self, open_in_desktop};
+use crate::downloads::{self, LocalDownloadActions, open_in_desktop};
 use crate::engine_start::{self, EngineStart};
 use crate::file_picker::{self, Picker, VerticalOffset};
 use crate::presentation::{self, Backdrop, Presentation, Redraw};
 use crate::reader::{Article, Mode, Reader, ReaderText, ScrollPixels, TextSize};
-use crate::renderer::{PrivateChromium, Renderer, Worker};
+use crate::renderer::{PrivateChromium, Renderer, RendererProcesses, Worker};
 use crate::settings;
 use crate::toolbar::{
   self, Action, ButtonAvailability, Direction, DownloadsPanel, EntryMode, MAX_TABS, PageLoad,
@@ -214,19 +221,23 @@ struct RendererPrograms {
 }
 
 impl RendererPrograms {
-  fn start(&mut self, renderer: Renderer) -> io::Result<Worker> {
-    match renderer {
+  fn start<Services: RendererProcesses>(
+    &mut self,
+    renderer: Renderer,
+  ) -> impl Effect<Worker, io::Error, Services> {
+    move |services: &mut Services| match renderer {
       Renderer::Chromium => {
         let executable = self
           .chromium
           .as_deref()
           .ok_or_else(|| io::Error::other("Chromium worker is not configured"))?;
-        self.private.tab(executable)
+        self.private.tab(executable).run(services)
       }
-      Renderer::Servo | Renderer::WebKit => Worker::start({
-        let checked_value_2 = self.for_renderer(renderer)?;
-        checked_value_2
-      }),
+      Renderer::Servo | Renderer::WebKit => {
+        let worker = self.for_renderer(renderer)?;
+
+        Worker::start(worker).run(services)
+      }
     }
   }
 
@@ -351,7 +362,7 @@ fn resolve(typed: &str) -> Result<Option<String>, Never> {
     None => {}
   }
 
-  let Ok(current) = engines::current();
+  let Ok(current) = engines::LocalDefaults::run(engines::current());
   let Ok(engine) = engines::one(&current);
   let engine_3 = match engine {
     Some(engine_2) => engine_2,
@@ -437,25 +448,37 @@ impl Tab {
     })
   }
 
-  fn switch(
+  fn switch<Services: RendererProcesses>(
     &mut self,
     renderer: Renderer,
     programs: &mut RendererPrograms,
     viewport: Size<u32>,
+  ) -> impl Effect<(), io::Error, Services> {
+    move |services: &mut Services| self.switch_with(renderer, programs, viewport, services)
+  }
+
+  fn switch_with(
+    &mut self,
+    renderer: Renderer,
+    programs: &mut RendererPrograms,
+    viewport: Size<u32>,
+    services: &mut impl RendererProcesses,
   ) -> io::Result<()> {
-    let worker = programs.start(renderer)?;
+    let worker = programs.start(renderer).run(services)?;
     let Ok(content) = content_viewport(viewport);
-    worker.request(&Request::Resize(content))?;
+    worker.request(&Request::Resize(content)).run(services)?;
     let address = match &self.opener {
       Some(opener) => opener.clone(),
       None => self.address.clone(),
     };
-    worker.request(&Request::Open(address.clone()))?;
+    worker
+      .request(&Request::Open(address.clone()))
+      .run(services)?;
 
     match self.zoom {
       100 => {}
       _ => {
-        worker.request(&Request::Zoom(self.zoom))?;
+        worker.request(&Request::Zoom(self.zoom)).run(services)?;
       }
     }
 
@@ -473,9 +496,13 @@ impl Tab {
     Ok(())
   }
 
-  fn request(&self, request: Request) -> io::Result<()> {
-    match &self.worker {
-      Some(worker) => worker.request(&request),
+  #[must_use]
+  fn request<Channel: RendererChannel>(
+    &self,
+    request: Request,
+  ) -> impl Effect<(), io::Error, Channel> {
+    move |channel: &mut Channel| match &self.worker {
+      Some(worker) => worker.request(&request).run(channel),
       None => Ok(()),
     }
   }
@@ -540,7 +567,7 @@ impl Tab {
 
         match self.worker {
           Some(_) => {
-            self.request(Request::Read(self.reader_id))?;
+            LocalRenderer::run(self.request(Request::Read(self.reader_id)))?;
             self.page.reader = Reader::Pending {
               id: self.reader_id,
               mode,
@@ -609,13 +636,13 @@ impl Tab {
         Some(worker) => worker,
         None => break,
       };
-      let packet = match worker.receive() {
+      let packet = match LocalRenderer::run(worker.receive()) {
         Ok(packet) => packet,
         Err(error) => {
-          match ::core::primitive::bool::then_some(error.kind() == io::ErrorKind::WouldBlock, ())
+          match error.kind().cmp(&io::ErrorKind::WouldBlock)
           {
-            ::core::option::Option::Some(()) => break,
-            ::core::option::Option::None => return Err(error),
+            ::core::cmp::Ordering::Equal => break,
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(error),
           }
         }
       };
@@ -628,7 +655,7 @@ impl Tab {
             _ => self.page.receive(size, fd)?,
           }
 
-          worker.release_frame()?;
+          LocalRenderer::run(worker.release_frame())?;
         }
         (Some(Event::Address(address)), None) => {
           match (address != self.address).then_some(()) {
@@ -842,17 +869,24 @@ impl Browser {
   }
 
   fn switch(&mut self, renderer: Renderer) -> io::Result<()> {
-    self
-      .active
-      .switch(renderer, &mut self.programs, self.viewport)?;
+    LocalRenderer::run(
+      self
+        .active
+        .switch(renderer, &mut self.programs, self.viewport),
+    )?;
     let Ok(()) = interrupt_download(&mut self.download_notice, self.active.id);
     let Ok(()) = self.controls();
     Ok(())
   }
 
-  fn request(&mut self, request: Request) -> io::Result<()> {
-    let result = self.active.request(request);
-    self.handle_worker_result(result)
+  fn request<Channel: RendererChannel>(
+    &mut self,
+    request: Request,
+  ) -> impl Effect<(), io::Error, Channel> {
+    move |channel: &mut Channel| {
+      let result = self.active.request(request).run(channel);
+      self.handle_worker_result(result)
+    }
   }
 
   fn handle_worker_result(&mut self, result: io::Result<()>) -> io::Result<()> {
@@ -921,7 +955,7 @@ impl Browser {
           let Ok(()) = self.toolbar.blur(&self.active.address);
           let Ok(()) = self.dirty_toolbar();
 
-          match Picker::new(self.active.id, chooser) {
+          match downloads::LocalDownloads::run(Picker::new(self.active.id, chooser)) {
             Ok(picker) => self.file_picker = Some(picker),
             Err(fault) => {
               console_core_logging::debug!("opening file chooser: {fault}");
@@ -958,7 +992,7 @@ impl Browser {
       .checked_add(1)
       .ok_or_else(|| io::Error::other("tab numbers exhausted"))?;
     let Ok(mut tab) = Tab::new(self.next_tab, self.default_engine, BLANK.to_owned());
-    tab.switch(self.default_engine, &mut self.programs, self.viewport)?;
+    LocalRenderer::run(tab.switch(self.default_engine, &mut self.programs, self.viewport))?;
     self.next_tab = next;
     let previous = std::mem::replace(&mut self.active, tab);
     let Ok(()) = self.background_tab(previous);
@@ -972,7 +1006,7 @@ impl Browser {
     mut tab: Tab,
   ) -> core::result::Result<(), console_core_never::Never> {
     {
-      match tab.request(Request::Visible(false)) {
+      match LocalRenderer::run(tab.request(Request::Visible(false))) {
         Err(fault) => {
           let Ok(()) = tab.stopped(fault);
           let Ok(()) = interrupt_download(&mut self.download_notice, tab.id);
@@ -1015,12 +1049,11 @@ impl Browser {
       let ready = match { ::core::primitive::bool::then_some(tab.worker.is_some(), ()) } {
         ::core::option::Option::Some(()) => {
           let Ok(content) = content_viewport(self.viewport);
-          tab
-            .request(Request::Resize(content))
-            .and_then(|()| tab.request(Request::Visible(true)))
+          LocalRenderer::run(tab.request(Request::Resize(content)))
+            .and_then(|()| LocalRenderer::run(tab.request(Request::Visible(true))))
         }
         ::core::option::Option::None => {
-          tab.switch(tab.renderer, &mut self.programs, self.viewport)
+          LocalRenderer::run(tab.switch(tab.renderer, &mut self.programs, self.viewport))
         }
       };
 
@@ -1123,7 +1156,7 @@ impl Browser {
       Action::CloseTab => {
         match { ::core::primitive::bool::then_some(self.active.opener.is_some(), ()) } {
           ::core::option::Option::Some(()) => {
-            self.request(Request::ClosePopup)?;
+            LocalRenderer::run(self.request(Request::ClosePopup))?;
             return Ok(Closed::No);
           }
           ::core::option::Option::None => {}
@@ -1198,7 +1231,7 @@ impl Browser {
       }
       Action::Handled | Action::FocusPage | Action::Compose => {}
       Action::Back | Action::Forward | Action::Reload => self.navigate(action)?,
-      Action::Stop => self.request(Request::Stop)?,
+      Action::Stop => LocalRenderer::run(self.request(Request::Stop))?,
       Action::Switch(renderer) => {
         match (self.active.renderer == renderer)
           .then_some(self.active.worker.as_ref())
@@ -1241,9 +1274,9 @@ impl Browser {
     let Ok(()) = self.active.hide_reader();
 
     match (action, &self.active.worker) {
-      (Action::Back, _) => self.request(Request::Back),
-      (Action::Forward, _) => self.request(Request::Forward),
-      (Action::Reload, Some(_)) => self.request(Request::Reload),
+      (Action::Back, _) => LocalRenderer::run(self.request(Request::Back)),
+      (Action::Forward, _) => LocalRenderer::run(self.request(Request::Forward)),
+      (Action::Reload, Some(_)) => LocalRenderer::run(self.request(Request::Reload)),
       (Action::Reload, None) => {
         match self.switch(self.active.renderer) {
           Ok(()) => {}
@@ -1315,7 +1348,7 @@ impl Browser {
 
   fn start_download_scan(&mut self) -> Result<(), Never> {
     let result = match &self.download_scanner {
-      Some(scanner) => scanner.refresh(),
+      Some(scanner) => run_shared(Scanner::refresh(), scanner),
       None => match started_scanner() {
         Ok(scanner) => {
           self.download_scanner = Some(scanner);
@@ -1346,8 +1379,8 @@ impl Browser {
         Some(scanner) => scanner,
         None => return Ok(()),
       };
-      let Ok(changed) = scanner.changed();
-      let Ok(update) = scanner.result();
+      let Ok(changed) = Scanner::changed().run(scanner);
+      let Ok(update) = run_shared(Scanner::result(), scanner);
       let trashed = matches!(
         update,
         Some(download_catalog::Update::File {
@@ -1409,7 +1442,7 @@ impl Browser {
         .download_scanner
         .as_ref()
         .ok_or_else(|| io::Error::other("the download catalog is unavailable"))
-        .and_then(|scanner| scanner.file_action(id, action));
+        .and_then(|scanner| run_shared(Scanner::file_action(id, action), scanner));
 
       match result {
         Ok(()) => {
@@ -1449,7 +1482,9 @@ impl Browser {
         queue_file_action
       }
       download_view::Action::Folder => {
-        match downloads::folder().and_then(open_in_desktop) {
+        match downloads::LocalDownloads::run(downloads::folder())
+          .and_then(|path| LocalDownloadActions::run(open_in_desktop(path)))
+        {
           Err(fault) => {
             console_core_logging::warn!("could not open the downloads folder: {fault}");
             let Ok(()) = self
@@ -1460,17 +1495,18 @@ impl Browser {
         };
       }
       download_view::Action::Open(id) => {
-        match self.download_view.file(&id).and_then(open_in_desktop) {
+        match self
+          .download_view
+          .file(&id)
+          .and_then(|path| LocalDownloadActions::run(open_in_desktop(path)))
+        {
           Ok(()) => {}
           Err(fault) => {
             let Ok(id_text) = id.as_str();
             console_core_logging::warn!("opening download {id_text}: {fault}");
-            let message = match ::core::primitive::bool::then_some(
-              fault.kind() == io::ErrorKind::NotFound,
-              (),
-            ) {
-              ::core::option::Option::Some(()) => "The file or its default app is unavailable",
-              ::core::option::Option::None => "Couldn’t open this download",
+            let message = match fault.kind().cmp(&io::ErrorKind::NotFound) {
+              ::core::cmp::Ordering::Equal => "The file or its default app is unavailable",
+              ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => "Couldn’t open this download",
             };
             let Ok(()) = self.download_view.report(message);
           }
@@ -1492,7 +1528,7 @@ impl Browser {
         let Ok(()) = self.toolbar.blur(&self.active.address);
 
         match self.active.worker {
-          Some(_) => self.request(Request::Open(self.active.address.clone())),
+          Some(_) => LocalRenderer::run(self.request(Request::Open(self.active.address.clone()))),
           None => self.navigate(Action::Reload),
         }
       }
@@ -1552,7 +1588,7 @@ impl Browser {
     };
     let Ok(location) = console_core_file_uniform_resource_locators::url(&file);
     let Ok(()) = self.toolbar.blur(&self.active.address);
-    self.request(Request::Upload { chooser, location })
+    LocalRenderer::run(self.request(Request::Upload { chooser, location }))
   }
 
   fn upload_prompt(&mut self, tab: u32, chooser: u64) -> Result<(), Never> {
@@ -1595,10 +1631,10 @@ impl Browser {
           }
           file_picker::Choice::Selected(path) => {
             let Ok(location) = console_core_file_uniform_resource_locators::url(&path);
-            self.request(Request::Upload {
+            LocalRenderer::run(self.request(Request::Upload {
               chooser: request.chooser,
               location,
-            })?;
+            }))?;
           }
           file_picker::Choice::Waiting | file_picker::Choice::Cancelled => {}
         }
@@ -1611,10 +1647,10 @@ impl Browser {
   fn find(&mut self, direction: Direction) -> io::Result<()> {
     match { ::core::primitive::bool::then_some(!self.active.find.is_empty(), ()) } {
       ::core::option::Option::Some(()) => {
-        self.request(Request::Find {
+        LocalRenderer::run(self.request(Request::Find {
           text: self.active.find.clone(),
           backward: matches!(direction, Direction::Previous),
-        })?;
+        }))?;
       }
       ::core::option::Option::None => {}
     }
@@ -1662,7 +1698,9 @@ impl Browser {
           )
         } {
           ::core::option::Option::Some(()) => Ok(file_picker::Choice::PathEntry),
-          ::core::option::Option::None => picker.key(press.key, self.viewport.height),
+          ::core::option::Option::None => {
+            LocalFiles::run(picker.key(press.key, self.viewport.height))
+          }
         };
         return self.choose(choice);
       }
@@ -1804,7 +1842,7 @@ impl Browser {
           Keysym::equal => self.active.zoom.saturating_add(10).min(200),
           _ => 100,
         };
-        self.request(Request::Zoom(self.active.zoom))?;
+        LocalRenderer::run(self.request(Request::Zoom(self.active.zoom)))?;
       }
       _ => return Ok(Shortcut::Unclaimed),
     }
@@ -1839,7 +1877,7 @@ impl Browser {
     match (mods, key, self.active.renderer) {
       (crate::toolbar::CONTROL, Keysym::v, _) => {
         match crate::clipboard::paste() {
-          Ok(Some(text)) => self.request(Request::Paste(text))?,
+          Ok(Some(text)) => LocalRenderer::run(self.request(Request::Paste(text)))?,
           Ok(None) => {}
           Err(fault) => {
             console_core_logging::debug!("reading the system clipboard: {}", fault.kind());
@@ -1850,7 +1888,7 @@ impl Browser {
       }
       (crate::toolbar::CONTROL, Keysym::c, Renderer::Chromium) => {
         self.active.selection = ClipboardSelection::Waiting;
-        return self.request(Request::CopySelection);
+        return LocalRenderer::run(self.request(Request::CopySelection));
       }
       _ => {}
     }
@@ -1859,8 +1897,10 @@ impl Browser {
     let Ok(special) = page_key(key);
 
     match (page_mods, character, special) {
-      (0, Some(text), _) => self.request(Request::Text(text.to_string())),
-      (0, None, Some(known_key)) => self.request(Request::Key(known_key.to_owned())),
+      (0, Some(text), _) => LocalRenderer::run(self.request(Request::Text(text.to_string()))),
+      (0, None, Some(known_key)) => {
+        LocalRenderer::run(self.request(Request::Key(known_key.to_owned())))
+      }
       _ => Ok(()),
     }
   }
@@ -1937,7 +1977,9 @@ impl Browser {
             self.active.page.redraw = Redraw::Requested;
           }
           Reader::Pending { .. } => {}
-          Reader::Hidden => self.request(Request::Scroll(Point { x: 0.0, y: by }))?,
+          Reader::Hidden => {
+            LocalRenderer::run(self.request(Request::Scroll(Point { x: 0.0, y: by })))?
+          }
         }
 
         Ok(Closed::No)
@@ -1970,10 +2012,10 @@ impl Browser {
 
     match within.then_some(()) {
       Some(()) => {
-        self.request(Request::Click(Point {
+        LocalRenderer::run(self.request(Request::Click(Point {
           x: x * f64::from(content.width) / size.width,
           y: y * f64::from(content.height) / size.height,
-        }))?;
+        })))?;
       }
       None => {}
     }
@@ -2074,7 +2116,7 @@ impl Browser {
 
         match { ::core::primitive::bool::then_some(previous != content, ()) } {
           ::core::option::Option::Some(()) => {
-            self.request(Request::Resize(content))?;
+            LocalRenderer::run(self.request(Request::Resize(content)))?;
           }
           ::core::option::Option::None => {}
         }
@@ -2202,7 +2244,10 @@ impl Browser {
         draw_page_layer(&mut self.surface, &self.active.page, layout, colors)
       }
       presentation::Effect::PatchToolbar => match bar.changed.as_ref() {
-        Some(patch) => self.surface.draw_patch(patch).map_err(Into::into),
+        Some(patch) => self
+          .surface
+          .perform(Surface::draw_patch(patch))
+          .map_err(Into::into),
         None => Ok(Visible::Yes),
       },
       presentation::Effect::DrawCombined => {
@@ -2219,7 +2264,7 @@ impl Browser {
         Ok(Visible::Yes)
       }
       presentation::Effect::ClearPageLayer => {
-        let Ok(()) = self.surface.clear_layer();
+        let Ok(()) = self.surface.perform(Surface::clear_layer());
         Ok(Visible::Yes)
       }
     }
@@ -2251,9 +2296,9 @@ fn file_action_message(
 
 #[must_use]
 fn started_scanner() -> io::Result<Scanner> {
-  let folder = downloads::folder()?;
-  let scanner = Scanner::new(folder)?;
-  scanner.refresh()?;
+  let folder = downloads::LocalDownloads::run(downloads::folder())?;
+  let scanner = Scanner::new(folder).run(&mut LocalCatalogWorkers)?;
+  run_shared(Scanner::refresh(), &scanner)?;
   Ok(scanner)
 }
 
@@ -2273,8 +2318,7 @@ fn picker_pointer(
     PointerEvent::Down { at: (_, y) } => match (y >= origin).then_some(()) {
       Some(()) => {
         let Ok(row) = console_core_number_conversion::toward_zero_u32(y - origin);
-        picker
-          .click(VerticalOffset(row), viewport_height)
+        LocalFiles::run(picker.click(VerticalOffset(row), viewport_height))
           .map(PickerPointer::Interacted)
       }
       None => Ok(PickerPointer::Ignored),
@@ -2289,9 +2333,7 @@ fn picker_pointer(
           Some(()) => Keysym::Down,
           None => Keysym::Up,
         };
-        picker
-          .key(key, viewport_height)
-          .map(PickerPointer::Interacted)
+        LocalFiles::run(picker.key(key, viewport_height)).map(PickerPointer::Interacted)
       }
     },
     PointerEvent::Moved { .. }
@@ -2349,7 +2391,7 @@ impl PageFrame {
 
     let layout =
       FrameLayout::rgba(size).map_err(|_invalid_layout| invalid("invalid viewport frame"))?;
-    validate(&descriptor, layout)?;
+    console_browser_renderer::LocalRenderer::run(validate(&descriptor, layout))?;
     resize_pixels(&mut self.receiving, layout)?;
     File::from(descriptor).read_exact_at(&mut self.receiving, 0)?;
     let bytes = std::mem::take(&mut self.receiving);
@@ -2475,7 +2517,7 @@ fn draw_page_layer(
 
   let y = i32::try_from(layout.bar_height)?;
   let viewport = layout.viewport;
-  let shown = surface.draw_layer(
+  let shown = surface.perform(Surface::draw_layer(
     Part {
       at: Point { x: 0, y },
       size: viewport,
@@ -2490,7 +2532,7 @@ fn draw_page_layer(
         desktop_colors,
       )
     },
-  )?;
+  ))?;
   Ok(shown)
 }
 
@@ -2504,7 +2546,7 @@ fn draw_combined(
   downloads: &mut download_view::View,
   file_picker: Option<&Picker>,
 ) -> Result<(), Box<dyn Error>> {
-  surface.draw_with(
+  surface.perform(Surface::draw_with(
     &mut (toolbar, downloads),
     |(bar_controls, download_overlay), pixels, device, _| {
       let Ok(rest) = fill_toolbar(pixels, bar);
@@ -2567,7 +2609,7 @@ fn draw_combined(
         },
       )
     },
-  )?;
+  ))?;
   Ok(())
 }
 
@@ -3006,7 +3048,7 @@ impl WebKitCheck {
         *self = Self::Click;
       }
       (Self::Click, "Console browser input focused") => {
-        browser.request(Request::Text("z".to_owned()))?;
+        LocalRenderer::run(browser.request(Request::Text("z".to_owned())))?;
         *self = Self::Text;
       }
       (Self::Text, "Console browser input typed") => {
@@ -3050,10 +3092,10 @@ struct SmokeCheck {
 }
 
 impl SmokeCheck {
-  fn new(engine: Renderer) -> io::Result<Self> {
+  fn new(engine: Renderer, now: Instant) -> io::Result<Self> {
     let Ok(duration) = smoke_duration(engine);
     let Ok(trash_root) = smoke_trash_root();
-    let deadline = Instant::now()
+    let deadline = now
       .checked_add(duration)
       .ok_or_else(|| io::Error::other("browser check deadline is too far away"))?;
 
@@ -3132,8 +3174,8 @@ impl SmokeCheck {
     Ok(CheckProgress::Pending)
   }
 
-  fn remaining(&self, browser: &Browser) -> io::Result<Duration> {
-    let remaining = self.deadline.saturating_duration_since(Instant::now());
+  fn remaining(&self, browser: &Browser, now: Instant) -> io::Result<Duration> {
+    let remaining = self.deadline.saturating_duration_since(now);
 
     match remaining {
       Duration::ZERO => {
@@ -3263,14 +3305,15 @@ enum WaitPlan {
   Waiting(Option<Duration>),
 }
 
-struct WindowRun {
+struct WindowRun<'clock> {
+  clock: &'clock dyn MonotonicClock<Instant = Instant>,
   browser: Browser,
   check: Option<SmokeCheck>,
   closed: Closed,
   remembered: Option<String>,
 }
 
-impl WindowRun {
+impl WindowRun<'_> {
   fn step(&mut self) -> Result<Closed, Box<dyn Error>> {
     let Ok(closed) = self.browser.surface.closed();
 
@@ -3331,7 +3374,10 @@ impl WindowRun {
           }),
       )
       .collect();
-    self.browser.surface.wait(&channels, remaining)?;
+    self
+      .browser
+      .surface
+      .perform(Surface::wait(&channels, remaining))?;
 
     Ok(Closed::No)
   }
@@ -3383,7 +3429,10 @@ impl WindowRun {
         }
       }
 
-      match console_core_places::session::publish(env!("CARGO_BIN_NAME"), &arguments) {
+      match LocalSessions::run(console_core_places::session::publish(
+        env!("CARGO_BIN_NAME"),
+        &arguments,
+      )) {
         Ok(()) => self.remembered = Some(text),
         Err(fault) => {
           console_core_logging::warn!(
@@ -3404,7 +3453,8 @@ impl WindowRun {
         match progress {
           CheckProgress::Complete => Ok(WaitPlan::Finished),
           CheckProgress::Pending => {
-            let duration = check.remaining(&self.browser)?;
+            let Ok(now) = self.clock.now();
+            let duration = check.remaining(&self.browser, now)?;
 
             Ok(WaitPlan::Waiting(Some(duration)))
           }
@@ -3415,7 +3465,7 @@ impl WindowRun {
   }
 }
 
-impl Iterator for WindowRun {
+impl Iterator for WindowRun<'_> {
   type Item = Result<(), Box<dyn Error>>;
 
   fn next(&mut self) -> Option<Self::Item> {
@@ -3444,6 +3494,7 @@ fn show(
   mut browser: Browser,
   test: Option<Renderer>,
   retry_with: &'static [Renderer],
+  clock: &impl MonotonicClock<Instant = Instant>,
 ) -> Result<(), Box<dyn Error>> {
   let initial = browser.active.renderer;
   let launched = EngineStart::open(
@@ -3472,7 +3523,8 @@ fn show(
 
   let check = match test {
     Some(engine) => {
-      let started = SmokeCheck::new(engine)?;
+      let Ok(now) = clock.now();
+      let started = SmokeCheck::new(engine, now)?;
 
       Some(started)
     }
@@ -3480,6 +3532,7 @@ fn show(
   };
 
   for step in (WindowRun {
+    clock,
     browser,
     check,
     closed: Closed::No,
@@ -3660,7 +3713,7 @@ fn start_browser(
     _ => &[],
   };
 
-  show(browser, test, retry_with)
+  show(browser, test, retry_with, &SystemMonotonicClock)
 }
 
 fn open_window(
@@ -3675,14 +3728,14 @@ fn open_window(
   let Ok(available) = programs.available();
   let mut toolbar = Toolbar::with_renderers(available)?;
   let Ok(_) = toolbar.address(&active.address);
-  let mut surface = Surface::connect()?;
-  surface.show_window_sized(
+  let mut surface = Surface::run(Surface::connect())?;
+  surface.perform(Surface::show_window_sized(
     &Window {
       app_id: APP_ID.to_owned(),
       title: TITLE.to_owned(),
     },
     WINDOW,
-  )?;
+  ))?;
   let Ok(download_refresh) = DownloadRefresh::initial_transition(&(), None);
   let Ok(desktop_font) = crate::reader::desktop_font();
   Ok(Browser {
@@ -3782,7 +3835,7 @@ pub fn run(arguments: Vec<OsString>) -> Result<ExitCode, Never> {
       webkit: webkit_worker,
     },
   });
-  let Ok(()) = console_core_places::session::forget();
+  let Ok(()) = LocalSessions::run(console_core_places::session::forget());
   Ok(match result {
     Ok(()) => ExitCode::SUCCESS,
     Err(error) => {

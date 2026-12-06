@@ -15,6 +15,7 @@ use console_input_event_devices::AbsoluteAxisCode;
 use console_input_gamepad::capture::{Axis, Capabilities, Descriptor, ROLES};
 use console_input_gamepad::finding;
 use console_operating_system_linux::input::Device;
+use console_operating_system_linux::input::{LocalInput, run_shared};
 
 #[derive(Debug)]
 struct Unread(std::io::Error);
@@ -35,7 +36,7 @@ fn sorted(mut every: Vec<u16>) -> Result<Vec<u16>, Never> {
 
 fn describe(device: &Device) -> Result<Descriptor, Unread> {
   let id = device.id;
-  let axes = device.absolute().map_err(Unread)?;
+  let axes = run_shared(Device::absolute(), device).map_err(Unread)?;
   let mut absolute: Vec<Axis> = axes
     .into_iter()
     .map(|(AbsoluteAxisCode(code), information)| Axis {
@@ -103,7 +104,7 @@ fn describe(device: &Device) -> Result<Descriptor, Unread> {
 fn main() -> ExitCode {
   let mut found: BTreeMap<u32, Descriptor> = BTreeMap::new();
 
-  let Ok(every) = Device::every();
+  let Ok(every) = LocalInput::run(Device::every());
 
   for device in every {
     let Ok(name) = finding::device_name(&device);
@@ -138,9 +139,9 @@ fn main() -> ExitCode {
     .map(|(_, (name, _))| *name)
     .collect();
 
-  match ::core::primitive::bool::then_some(missing.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => eprintln!("not present: {}", missing.join(", ")),
+  match missing.len() {
+    0 => {}
+    1.. => eprintln!("not present: {}", missing.join(", ")),
   }
 
   let written: Vec<Descriptor> = found.into_values().collect();

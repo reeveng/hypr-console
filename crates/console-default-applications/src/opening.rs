@@ -6,10 +6,13 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use console_bus::connection::Bus;
+use console_bus::connection::{Bus, Connector};
+pub use console_bus::connection::{Effect, LocalBus};
 use console_bus::messages::{Kind, Message, Value, Whom};
-use console_core_external_programs::{Program, Unprinted, capture_output};
+pub use console_core_external_programs::LocalPrograms;
+use console_core_external_programs::{Program, Programs, Unprinted, capture_output};
 use console_core_never::Never;
+use console_core_time::MonotonicClock;
 
 pub fn command(target: &OsStr) -> Result<Command, Never> {
   let Ok(mut opening) = Program::XdgOpen.command();
@@ -42,13 +45,28 @@ fn show_item_call(path: &Path) -> ::core::result::Result<Message, ::console_core
   ::core::result::Result::Ok(call_2)
 }
 
-pub fn show_item(path: &Path, now: impl FnOnce() -> Instant) -> io::Result<()> {
+#[must_use]
+pub fn show_item<Dependency: Connector>(
+  path: &Path,
+  clock: &impl MonotonicClock<Instant = Instant>,
+) -> impl Effect<(), io::Error, Dependency> {
+  move |connector: &mut Dependency| show_item_with(path, clock, connector)
+}
+
+fn show_item_with(
+  path: &Path,
+  clock: &impl MonotonicClock<Instant = Instant>,
+  connector: &mut impl Connector,
+) -> io::Result<()> {
   let ::core::result::Result::Ok(call) = show_item_call(path);
-  let mut bus = Bus::session().map_err(io::Error::other)?;
-  let deadline = now()
+  let mut bus = Bus::session().run(connector).map_err(io::Error::other)?;
+  let Ok(now) = clock.now();
+  let deadline = now
     .checked_add(Duration::from_secs(3))
     .ok_or_else(|| io::Error::other("invalid file manager deadline"))?;
-  let reply = bus.call_before(&call, deadline).map_err(io::Error::other)?;
+  let reply = Bus::call_before(&call, deadline)
+    .run(&mut bus)
+    .map_err(io::Error::other)?;
 
   match reply.kind {
     Kind::Answer => Ok(()),
@@ -59,10 +77,17 @@ pub fn show_item(path: &Path, now: impl FnOnce() -> Instant) -> io::Result<()> {
   }
 }
 
-pub fn default_for(mime: &str) -> Result<String, Unprinted> {
-  let Ok(arguments) = Program::XdgMime.arguments(&["query", "default", mime]);
+#[must_use]
+pub fn default_for<Dependency: Programs>(
+  mime: &str,
+) -> impl Effect<String, Unprinted, Dependency> {
+  move |programs: &mut Dependency| {
+    let Ok(arguments) = Program::XdgMime.arguments(&["query", "default", mime]);
 
-  capture_output(&arguments).map(|said| said.trim().to_owned())
+    capture_output(&arguments)
+      .run(programs)
+      .map(|said| said.trim().to_owned())
+  }
 }
 
 pub struct Association<'a> {
@@ -70,10 +95,15 @@ pub struct Association<'a> {
   pub desktop: &'a str,
 }
 
-pub fn set_default(Association { mime, desktop }: Association<'_>) -> Result<(), Unprinted> {
-  let Ok(arguments) = Program::XdgMime.arguments(&["default", desktop, mime]);
+#[must_use]
+pub fn set_default<Dependency: Programs>(
+  Association { mime, desktop }: Association<'_>,
+) -> impl Effect<(), Unprinted, Dependency> {
+  move |programs: &mut Dependency| {
+    let Ok(arguments) = Program::XdgMime.arguments(&["default", desktop, mime]);
 
-  capture_output(&arguments).map(|_| ())
+    capture_output(&arguments).run(programs).map(|_| ())
+  }
 }
 
 #[cfg(test)]

@@ -66,16 +66,18 @@ fn owned(terminal: &File) -> Result<Owned, Never> {
 fn opened_in_a_session_of_its_own(how: &str) -> Result<Owned, io::Error> {
   let (_master, at) = pseudo()?;
   let this_test = std::env::current_exe()?;
-  let child = Command::new(this_test)
-    .args([
-      "--exact",
-      "a_session_leader_that_opens_the_console",
-      "--test-threads=1",
-      "--nocapture",
-    ])
-    .env(OPENING, how)
-    .env(TERMINAL, &at)
-    .status()?;
+  let child = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    Command::new(this_test)
+      .args([
+        "--exact",
+        "a_session_leader_that_opens_the_console",
+        "--test-threads=1",
+        "--nocapture",
+      ])
+      .env(OPENING, how)
+      .env(TERMINAL, &at),
+  )?;
 
   Ok(match child.code() {
     Some(0) => Owned::ByNobody,
@@ -109,7 +111,7 @@ fn a_session_leader_that_opens_the_console() -> Result<(), Box<dyn Error>> {
   let _new_session = rustix::process::setsid()?;
 
   let terminal_2 = match how.as_str() {
-    THE_WINDOW => system::console(&at)?,
+    THE_WINDOW => system::LocalLoginResources::run(system::console(&at))?,
     _ => OpenOptions::new().read(true).write(true).open(&at)?,
   };
   let Ok(owned) = owned(&terminal_2);

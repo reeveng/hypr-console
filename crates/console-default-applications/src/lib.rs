@@ -17,3 +17,56 @@ pub mod engines;
 pub mod keyboard;
 pub mod opening;
 pub mod policies;
+
+use console_applications::{DesktopFiles, LocalDesktopFiles};
+use console_core_atomic_writes::Effect;
+use console_core_external_programs::{LocalPrograms, Programs};
+use console_core_places::{LocalPlaces, Locations};
+
+pub trait DesktopPreferences {
+  type Programs: Programs;
+  type Places: Locations;
+  type Files: DesktopFiles;
+
+  fn programs(&mut self) -> &mut Self::Programs;
+
+  fn places(&mut self) -> &mut Self::Places;
+
+  fn desktop_files(&mut self) -> &mut Self::Files;
+}
+
+pub struct LocalDesktopPreferences {
+  programs: LocalPrograms,
+  places: LocalPlaces,
+  files: LocalDesktopFiles,
+}
+
+impl LocalDesktopPreferences {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self {
+      programs: LocalPrograms,
+      places: LocalPlaces,
+      files: LocalDesktopFiles::default(),
+    })
+  }
+}
+
+impl DesktopPreferences for LocalDesktopPreferences {
+  type Programs = LocalPrograms;
+  type Places = LocalPlaces;
+  type Files = LocalDesktopFiles;
+
+  fn programs(&mut self) -> &mut Self::Programs {
+    &mut self.programs
+  }
+
+  fn places(&mut self) -> &mut Self::Places {
+    &mut self.places
+  }
+
+  fn desktop_files(&mut self) -> &mut Self::Files {
+    &mut self.files
+  }
+}

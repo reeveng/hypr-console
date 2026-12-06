@@ -49,7 +49,8 @@
 //! difference between `[y/N]` and `[Y/n]` and is the only part of the prompt
 //! that decides anything.
 
-use std::path::PathBuf;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 
 use console_core_bytes::Bytes;
 use console_core_external_programs::Program;
@@ -57,6 +58,7 @@ use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Service};
 
+use crate::FilePath;
 use crate::event::Choice;
 use crate::subscription::Subscription;
 
@@ -245,7 +247,7 @@ impl Prompt {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileWrite {
-  pub path: PathBuf,
+  pub path: FilePath,
   pub contents: Bytes,
 }
 
@@ -276,7 +278,8 @@ fn to_strings(arguments: &[&str]) -> Result<Vec<String>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use std::time::Duration;
+  use alloc::vec;
+  use core::time::Duration;
 
   use console_core_state_machine::Transition;
 
@@ -305,8 +308,9 @@ mod tests {
         Effect::Subscribe(Subscription::Once(timer)),
         Effect::Unsubscribe(Subscription::Timer(timer)),
         Effect::Subscribe(Subscription::EventGroup(EventGroup::Compositor)),
+        #[cfg(feature = "std")]
         Effect::Write(FileWrite {
-          path: PathBuf::from("example"),
+          path: FilePath::from("example"),
           contents: Bytes::default(),
         }),
         Effect::Custom(Redraw),
@@ -321,6 +325,7 @@ mod tests {
         Service::Console,
         Service::Clock,
         Service::Events,
+        #[cfg(feature = "std")]
         Service::FileSystem,
         Service::Display,
       ]

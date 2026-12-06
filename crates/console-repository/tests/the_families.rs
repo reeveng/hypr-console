@@ -50,14 +50,16 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
-use console_repository::{RelativePath, root};
+use console_repository::{LocalFiles, RelativePath, root};
 
 const FAMILY: &str = "console-core-";
 
 fn manifests() -> Result<BTreeMap<String, String>, Box<dyn Error>> {
   let mut held = BTreeMap::new();
-  let root = root()?;
-  let crates = std::fs::read_dir(root.join("crates"))?;
+  let root = LocalFiles::run(root())?;
+  let crates = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(root.join("crates")),
+  )?;
 
   for at in crates.flatten().map(|entry| entry.path()) {
     let manifest = at.join("Cargo.toml");
@@ -66,7 +68,9 @@ fn manifests() -> Result<BTreeMap<String, String>, Box<dyn Error>> {
       None => continue,
     };
 
-    let said = match std::fs::read_to_string(&manifest) {
+    let said = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&manifest),
+    ) {
       Ok(said) => said,
       Err(_nothing_there) => continue,
     };
@@ -241,7 +245,7 @@ fn no_crate_is_named_for_the_mechanism_it_happens_to_be() -> Result<(), Box<dyn 
 
 const MACHINE: [&str; 3] = ["std::fs", "std::env", "std::process"];
 
-const EDGES: [(&str, &str); 23] = [
+const EDGES: [(&str, &str); 24] = [
   (
     "console-core-text-layout",
     "font discovery and glyph loading for text layout",
@@ -265,6 +269,10 @@ const EDGES: [(&str, &str); 23] = [
   (
     "console-core-external-programs",
     "the one list of programs this desktop did not write",
+  ),
+  (
+    "console-core-processes",
+    "process execution, pipe reads and deadline enforcement for host programs",
   ),
   (
     "console-core-internal-programs",
@@ -338,9 +346,9 @@ const EDGES: [(&str, &str); 23] = [
 
 fn crate_sources(root: &Path, name: &str) -> Result<Vec<PathBuf>, Never> {
   match RelativePath::new(Path::new(name)) {
-    Ok(relative) => {
-      console_repository::sources::under(&root.join("crates").join(relative).join("src"))
-    }
+    Ok(relative) => console_repository::sources::LocalSources::run(
+      console_repository::sources::under(&root.join("crates").join(relative).join("src")),
+    ),
     Err(_invalid_crate_path) => Ok(Vec::new()),
   }
 }
@@ -349,7 +357,7 @@ fn crate_sources(root: &Path, name: &str) -> Result<Vec<PathBuf>, Never> {
 fn a_core_crate_reaches_the_machine_only_where_it_is_the_edge() -> Result<(), Box<dyn Error>> {
   let allowed: BTreeSet<&str> = EDGES.iter().map(|(named, _why)| *named).collect();
   let held = manifests()?;
-  let root = root()?;
+  let root = LocalFiles::run(root())?;
 
   let reaching: Vec<String> = held
     .keys()
@@ -360,7 +368,9 @@ fn a_core_crate_reaches_the_machine_only_where_it_is_the_edge() -> Result<(), Bo
 
       files
         .into_iter()
-        .filter_map(|at| match std::fs::read_to_string(&at) {
+        .filter_map(|at| match console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::read_text(&at),
+        ) {
           Ok(said) => Some((at, said)),
           Err(_unreadable_is_not_reaching) => None,
         })
@@ -385,7 +395,7 @@ fn a_core_crate_reaches_the_machine_only_where_it_is_the_edge() -> Result<(), Bo
 #[test]
 fn every_edge_named_here_is_still_a_core_crate_that_reaches() -> Result<(), Box<dyn Error>> {
   let held = manifests()?;
-  let root = root()?;
+  let root = LocalFiles::run(root())?;
 
   let stale: Vec<String> = EDGES
     .iter()
@@ -395,7 +405,9 @@ fn every_edge_named_here_is_still_a_core_crate_that_reaches() -> Result<(), Box<
       let Ok(files) = crate_sources(&root, named);
       let quiet = files
         .into_iter()
-        .filter_map(|at| match std::fs::read_to_string(at) {
+        .filter_map(|at| match console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::read_text(at),
+        ) {
           Ok(said) => Some(said),
           Err(_unreadable_is_quiet) => None,
         })

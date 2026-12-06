@@ -99,9 +99,9 @@ pub fn join_quoted(arguments: &[String]) -> Result<String, Never> {
   let mut said = String::new();
 
   for word in arguments {
-    match ::core::primitive::bool::then_some(said.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => said.push(' '),
+    match said.len() {
+      0 => {}
+      1.. => said.push(' '),
     }
 
     let word_2 = quote(word)?;

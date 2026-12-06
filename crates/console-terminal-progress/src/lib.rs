@@ -76,9 +76,9 @@ pub enum Watched {
 
 impl From<bool> for Watched {
   fn from(terminal: bool) -> Self {
-    match bool::then_some(terminal, ()) {
-      Some(()) => Self::Screen,
-      None => Self::Not,
+    match terminal {
+      true => Self::Screen,
+      false => Self::Not,
     }
   }
 }

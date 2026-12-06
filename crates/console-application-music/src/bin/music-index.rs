@@ -1,5 +1,7 @@
 //! Catalog refresh and background audio analysis, run by the Music Library task driver.
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_places::LocalPlaces;
 use std::collections::VecDeque;
 use std::path::Path;
 use std::process::ExitCode;
@@ -11,7 +13,10 @@ use console_concurrency::{Cores, HostWorkers};
 use console_core_never::Never;
 use console_core_parallel_execution::Workers;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
-use console_music_service::{loudness, tags};
+use console_music_service::{
+  loudness::{self, LocalLoudness},
+  tags,
+};
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -147,7 +152,7 @@ fn measured(mut song: Song, cache: &Path, mode: Mode) -> Result<Measurement, Nev
     TagState::Cached(_) | TagState::LegacyCache => {}
     TagState::Unobserved | TagState::Unread(_) => {
       let Ok(metadata) = tags::of(&song.path);
-      let Ok(after) = FileRevision::of(&song.path);
+      let Ok(after) = LocalFiles::run(FileRevision::of(&song.path));
       let Ok(()) = song.record_tags(metadata, after);
     }
   }
@@ -155,14 +160,14 @@ fn measured(mut song: Song, cache: &Path, mode: Mode) -> Result<Measurement, Nev
   let audio = match mode {
     Mode::Tags => None,
     Mode::Audio => {
-      match loudness::index_in_background(&song.path) {
+      match LocalLoudness::run(loudness::index_in_background(&song.path)) {
         Ok(()) => {}
         Err(fault) => {
           console_core_logging::debug!("could not measure {}: {fault}", song.path.display());
         }
       }
 
-      review::audio_for(cache, &song)?
+      LocalFiles::run(review::audio_for(cache, &song))?
     }
   };
 
@@ -172,8 +177,11 @@ fn measured(mut song: Song, cache: &Path, mode: Mode) -> Result<Measurement, Nev
 fn wrote<'a>(at: &Path, songs: impl IntoIterator<Item = &'a Song>) -> std::io::Result<()> {
   let Ok(written) = looking::serialize_records(songs);
 
-  console_core_atomic_writes::whole_with_folders(at, written.as_bytes())
-    .map_err(std::io::Error::other)
+  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+    at,
+    written.as_bytes(),
+  ))
+  .map_err(std::io::Error::other)
 }
 
 fn publish(
@@ -188,10 +196,10 @@ fn publish(
   match pending.mode {
     Mode::Tags => {}
     Mode::Audio => {
-      loudness::prune_removed()?;
+      LocalLoudness::run(loudness::prune_removed())?;
       let Ok(findings) = review::compare(&pending.songs, &pending.audio);
-      review::save(cache, &findings)?;
-      let Ok(()) = suggestions::local(cache, &pending.songs, &pending.audio);
+      LocalFiles::run(review::save(cache, &findings))?;
+      let Ok(()) = LocalFiles::run(suggestions::local(cache, &pending.songs, &pending.audio));
       let Ok(albums) = albums::groups(&pending.songs);
 
       let Ok(()) = album_art::local(&albums);
@@ -203,17 +211,17 @@ fn publish(
 }
 
 fn index(mode: Mode) -> std::io::Result<()> {
-  let Ok(configured) = console_core_places::Base::Cache.user();
+  let Ok(configured) = LocalPlaces::run(console_core_places::Base::Cache.user());
   let root =
     configured.ok_or_else(|| std::io::Error::other("Music Library cache is unavailable"))?;
   let Ok(at) = looking::at(&root);
   let cache = at
     .parent()
     .ok_or_else(|| std::io::Error::other("Music Library cache has no parent"))?;
-  let _gate = looking::lock_catalog(cache)?;
-  let Ok(known) = looking::load(&at);
+  let _gate = LocalFiles::run(looking::lock_catalog(cache))?;
+  let Ok(known) = LocalFiles::run(looking::load(&at));
   let Ok(music) = library::folder();
-  let Ok(songs) = looking::songs(&music, &library::things, &known);
+  let Ok(songs) = LocalFiles::run(looking::songs(&music, &library::things, &known));
   let Ok(cleanup) = Reconciliation::observe(&known, &songs);
   let initial = (songs, mode);
   let Ok(start) = Index::initial_transition(&initial, None);
@@ -269,12 +277,12 @@ fn index(mode: Mode) -> std::io::Result<()> {
 }
 
 fn analyze() -> std::io::Result<ExitCode> {
-  let claim = scan::claim()?;
+  let claim = scan::LocalScan::run(scan::claim())?;
   let _scan = match claim {
     scan::Claim::Started(guard) => guard,
     scan::Claim::AlreadyRunning => return Ok(ExitCode::from(scan::BUSY_EXIT_CODE)),
   };
-  let _levels = loudness::BackgroundScan::start()?;
+  let _levels = LocalLoudness::run(loudness::BackgroundScan::start())?;
   index(Mode::Tags)?;
   index(Mode::Audio)?;
 
@@ -305,12 +313,18 @@ fn run(words: &[String]) -> std::io::Result<ExitCode> {
       "--suggest" => {
         let query = decode_argument(wanted)?;
 
-        return suggestions::search(&query, std::time::SystemTime::now)
-          .map(|()| ExitCode::SUCCESS);
+        return console_core_atomic_writes::Effect::run(
+          suggestions::search(&query, std::time::SystemTime::now),
+          &mut (LocalPlaces, LocalFiles, album_art::LocalArtworkProcesses),
+        )
+        .map(|()| ExitCode::SUCCESS);
       }
       "--cover" => {
         let album = decode_argument(wanted)?;
-        let cover = album_art::fetch(&album, std::time::SystemTime::now)?;
+        let cover = album_art::LocalArtworkProcesses::run(album_art::fetch(
+          &album,
+          std::time::SystemTime::now,
+        ))?;
 
         return Ok(match cover {
           album_art::Cover::Saved => ExitCode::SUCCESS,

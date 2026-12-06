@@ -14,6 +14,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::Effect;
+use console_core_atomic_writes::filesystem::{FileSystem, read_text};
 use console_core_finite_numbers::FiniteF64;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -49,9 +51,17 @@ pub struct Norm {
 }
 
 impl Norm {
-  pub fn read(at: &Path) -> Result<Norm, Unread> {
-    let said =
-      std::fs::read_to_string(at).map_err(|fault| Unread::Reading(at.to_path_buf(), fault))?;
+  #[must_use]
+  pub fn read<Dependency: FileSystem>(at: &Path) -> impl Effect<Norm, Unread, Dependency> {
+    move |files: &mut Dependency| {
+      let said = read_text(at)
+        .run(files)
+        .map_err(|fault| Unread::Reading(at.to_path_buf(), fault))?;
+      Self::parse(at, &said)
+    }
+  }
+
+  fn parse(at: &Path, said: &str) -> Result<Norm, Unread> {
     let mut held = BTreeMap::new();
 
     for line in said.lines().filter(|line| !line.starts_with(COMMENT)) {

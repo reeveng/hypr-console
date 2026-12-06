@@ -182,6 +182,7 @@ fn the_move_holds_wherever_a_person_goes() -> Result<(), Failure> {
   Ok(())
 }
 
+#[cfg(test)]
 fn in_a_picker(here: &mut Here) -> Result<(), Failure> {
   here.set_layers(screens::A_PICKER)?;
   let started = chorded(here)?;
@@ -218,6 +219,7 @@ fn in_a_picker(here: &mut Here) -> Result<(), Failure> {
   Ok(())
 }
 
+#[cfg(test)]
 fn on_the_home_screen(here: &mut Here) -> Result<(), Failure> {
   here.set_layers(screens::THE_HOME_SCREEN)?;
   let Ok(mode) = here.mode();
@@ -291,6 +293,7 @@ fn on_the_home_screen(here: &mut Here) -> Result<(), Failure> {
   Ok(())
 }
 
+#[cfg(test)]
 fn under_the_keyboard(here: &mut Here) -> Result<(), Failure> {
   here.set_layers(screens::THE_KEYBOARD)?;
   here.trigger("r2", TriggerTravel(1.0))?;

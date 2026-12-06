@@ -17,10 +17,12 @@
 //! share a name, and a changed password is a new picture rather than the old
 //! one read back.
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_places::LocalPlaces;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-use console_core_external_programs::Program;
+use console_core_external_programs::{Effect, LocalPrograms, Program, Programs};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_panel_user_interface::page::{Aside, Picture, Row};
@@ -74,7 +76,9 @@ pub fn put_away() -> Result<(), Never> {
   let Ok(folder) = folder();
 
   match folder {
-    Some(path) => match std::fs::remove_dir_all(&path) {
+    Some(path) => match LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&path),
+    ) {
       Ok(()) => {}
       Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
         Some(()) => {}
@@ -101,15 +105,25 @@ pub fn rows(network: &wifi::Network) -> Result<Vec<Row>, Never> {
 }
 
 fn folder() -> Result<Option<PathBuf>, Never> {
-  let runtime = console_core_places::application_runtime()?;
+  let runtime = LocalPlaces::run(console_core_places::application_runtime())?;
 
   Ok(runtime.map(|at| at.join(FOLDER)))
 }
 
-fn password(network: &wifi::Network) -> Result<String, Unshared> {
+#[must_use]
+fn password<Dependency: Programs>(
+  network: &wifi::Network,
+) -> impl Effect<String, Unshared, Dependency> {
+  move |programs: &mut Dependency| read_password(network, programs)
+}
+
+fn read_password(
+  network: &wifi::Network,
+  programs: &mut impl Programs,
+) -> Result<String, Unshared> {
   let Ok(mut asking) = Program::Nmcli.command();
 
-  let said = asking
+  asking
     .args([
       "--show-secrets",
       "--escape",
@@ -120,9 +134,8 @@ fn password(network: &wifi::Network) -> Result<String, Unshared> {
       "show",
       "id",
     ])
-    .arg(&network.name)
-    .output()
-    .map_err(Unshared::Query)?;
+    .arg(&network.name);
+  let said = programs.capture(&mut asking).map_err(Unshared::Query)?;
 
   let response = std::str::from_utf8(&said.stdout).map_err(Unshared::InvalidPasswordText)?;
   let Ok(password) = wifi::password(response);
@@ -152,7 +165,7 @@ fn file_name_for(said: &str) -> Result<CodeFileName, Never> {
 }
 
 fn write_qr_code(network: &wifi::Network) -> Result<PathBuf, Unshared> {
-  let password = password(network)?;
+  let password = LocalPrograms::run(password(network))?;
   let Ok(key) = console_core_quick_response_codes::Password::borrowed(&password);
   let configuration = console_core_quick_response_codes::Network {
     name: &network.name,
@@ -182,13 +195,15 @@ fn write_qr_code(network: &wifi::Network) -> Result<PathBuf, Unshared> {
     None => return Err(Unshared::Placeless),
   };
 
-  std::fs::create_dir_all(&folder_3)
-    .map_err(|fault| Unshared::Making(folder_3.clone(), fault))?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    &folder_3,
+  ))
+  .map_err(|fault| Unshared::Making(folder_3.clone(), fault))?;
 
   let Ok(name) = file_name_for(&said);
   let at = folder_3.join(name);
 
-  console_core_atomic_writes::whole(&at, &bytes).map_err(Unshared::Unwritten)?;
+  LocalFiles::run(console_core_atomic_writes::whole(&at, &bytes)).map_err(Unshared::Unwritten)?;
 
   Ok(at)
 }

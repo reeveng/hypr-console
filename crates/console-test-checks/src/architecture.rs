@@ -375,7 +375,7 @@ fn observe(stage: &mut Device) -> Result<Seen, Never> {
 }
 
 fn mapped(stage: &mut Device) -> CheckResult {
-  let architecture = match console_repository::root() {
+  let architecture = match console_repository::LocalFiles::run(console_repository::root()) {
     Ok(root) => match Architecture::read(&root) {
       Ok(architecture) => architecture,
       Err(fault) => return cannot(&format!("the map cannot be read: {fault}")),
@@ -384,20 +384,20 @@ fn mapped(stage: &mut Device) -> CheckResult {
   };
   let Ok(seen) = observe(stage);
 
-  match ::core::primitive::bool::then_some(seen.units.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match seen.units.len() {
+    0 => {
       return cannot(
         "the device named no running unit, so there is nothing to hold the map against",
       );
     }
-    ::core::option::Option::None => {}
+    1.. => {}
   }
 
   let Ok(differences) = compared(&architecture, &seen);
 
-  match ::core::primitive::bool::then_some(differences.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => failed(format!(
+  match differences.len() {
+    0 => Ok(()),
+    1.. => failed(format!(
       "the device and the map disagree:\n{}",
       differences
         .iter()

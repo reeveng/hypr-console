@@ -223,9 +223,9 @@ fn one(
     }
   };
 
-  match ::core::primitive::bool::then_some(label.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Ok(()),
-    ::core::option::Option::None => {}
+  match label.len() {
+    0 => return Ok(()),
+    1.. => {}
   }
 
   let ink_2 = match showing {

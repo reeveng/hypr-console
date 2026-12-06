@@ -138,20 +138,21 @@ impl<T: Send + 'static> Observer<T> {
     services: &'static [Service],
     mut observe: impl FnMut() -> Result<Option<T>, Never> + Send + 'static,
   ) -> io::Result<Self> {
-    let pipe = latch::pipe()?;
+    let pipe = latch::LocalWakeups::run(latch::pipe())?;
     let (replies, answers) = sync_channel(1);
-    let worker = Latest::start(name.to_owned(), move || {
-      let Ok(answer) = observe();
+    let worker =
+      console_concurrency::HostWorkers::run(Latest::start(name.to_owned(), move || {
+        let Ok(answer) = observe();
 
-      match deliver(answer, &replies, &pipe.saying) {
-        Ok(()) => {}
-        Err(fault) => {
-          console_core_logging::debug!("console-bar: {name} observation delivery: {fault}")
+        match deliver(answer, &replies, &pipe.saying) {
+          Ok(()) => {}
+          Err(fault) => {
+            console_core_logging::debug!("console-bar: {name} observation delivery: {fault}")
+          }
         }
-      }
 
-      Ok(())
-    })?;
+        Ok(())
+      }))?;
     let mut watcher = Self {
       state: ObservationState::Idle,
       worker,
@@ -182,7 +183,7 @@ impl<T: Send + 'static> Observer<T> {
       Some(wake) => wake,
       None => return Ok(None),
     };
-    let Ok(()) = latch::drain(wake);
+    let Ok(()) = latch::LocalWakeups::run(latch::drain(wake));
     let request = match self.answers.try_recv() {
       Ok(snapshot) => ObservationRequest::Answered(snapshot),
       Err(TryRecvError::Empty) => return Ok(None),
@@ -359,7 +360,10 @@ impl Direct {
       _signal: signal,
       _requests: asking.clone(),
     };
-    let running = Fiber::start(stop, move || serve(asked, replies, saying, stopped, work))?;
+    let running =
+      console_program_lifetime::threads::LocalThreads::run(Fiber::start(stop, move || {
+        serve(asked, replies, saying, stopped, work)
+      }))?;
     let waking = match workspace {
       Some(_) => WorkspaceWake::Feed,
       None => WorkspaceWake::Direct,
@@ -429,7 +433,7 @@ impl Worker {
       WorkspaceWake::Closed => return Ok(observed),
     }
 
-    let Ok(()) = latch::drain(waiting);
+    let Ok(()) = latch::LocalWakeups::run(latch::drain(waiting));
 
     for _ in 0..2 {
       let answer = match self.answers.try_recv() {
@@ -591,11 +595,13 @@ fn observe(
   match work {
     Work::Read => {}
     Work::Switch(id) => {
-      let Ok(result) = Action::MoveWorkspace {
-        target: WorkspaceTarget::Number(id),
-        carrying: Carrying::None,
-      }
-      .dispatch();
+      let Ok(result) = console_compositor::LocalCompositor::run(
+        Action::MoveWorkspace {
+          target: WorkspaceTarget::Number(id),
+          carrying: Carrying::None,
+        }
+        .dispatch(),
+      );
 
       match result {
         DispatchResult::Success => {}
@@ -633,14 +639,16 @@ fn deliver<T>(observation: T, replies: &SyncSender<T>, waking: &File) -> io::Res
 }
 
 fn reading<Q: console_compositor::Question>(question: Q) -> Result<Option<Q::Reply>, Never> {
-  Ok(match console_compositor::ask(question) {
-    Ok(answer) => Some(answer),
-    Err(fault) => {
-      console_core_logging::warn!("console-bar: {fault}");
+  Ok(
+    match console_compositor::LocalCompositor::run(console_compositor::ask(question)) {
+      Ok(answer) => Some(answer),
+      Err(fault) => {
+        console_core_logging::warn!("console-bar: {fault}");
 
-      None
-    }
-  })
+        None
+      }
+    },
+  )
 }
 
 #[cfg(test)]
@@ -668,13 +676,28 @@ mod tests {
     Ok(descriptor.revents())
   }
 
+  fn assert_both_startup_and_cleanup_failures(ended: Exit<(), Cannot>) -> Result<(), Never> {
+    assert!(matches!(
+      ended,
+      Exit::Failure(Cause::Sequential(startup, cleanup)) if matches!(
+        (startup.as_ref(), cleanup.as_ref()),
+        (Cause::Fail(Cannot::Screenless), Cause::Fail(Cannot::CompositorWorker(Cause::Fail(fault))))
+          if fault.to_string() == "compositor cleanup failed"
+      )
+    ));
+
+    Ok(())
+  }
+
   #[test]
   fn startup_failure_joins_workers_in_reverse_order_and_keeps_cleanup_failure()
   -> Result<(), Box<dyn std::error::Error>> {
-    let directory = console_core_temporary_directories::fresh("bar-workspace-feed")?;
+    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("bar-workspace-feed"),
+    )?;
     let socket = directory.join("absent");
-    let feed = latch::pipe()?;
-    let direct = latch::pipe()?;
+    let feed = latch::LocalWakeups::run(latch::pipe())?;
+    let direct = latch::LocalWakeups::run(latch::pipe())?;
     let feed_during_close = feed.waiting.try_clone()?;
     let clock = TestClock::default();
     let mut opened = 0_u32;
@@ -682,12 +705,12 @@ mod tests {
       &mut opened,
       |acquisitions| {
         *acquisitions = acquisitions.saturating_add(1);
-        Watch::at_with_runtime(
+        console_events::ipc::LocalEvents::run(Watch::at_with_runtime(
           &socket,
           feed.saying,
           console_events::ipc::Trace::Quiet,
           Runtime::with_test_clock(clock),
-        )
+        ))
       },
       |context| {
         let Ok(workspace) = context.service();
@@ -730,14 +753,7 @@ mod tests {
 
     assert_eq!(opened, 1);
 
-    assert!(matches!(
-      ended,
-      Exit::Failure(Cause::Sequential(startup, cleanup)) if matches!(
-        (startup.as_ref(), cleanup.as_ref()),
-        (Cause::Fail(Cannot::Screenless), Cause::Fail(Cannot::CompositorWorker(Cause::Fail(fault))))
-          if fault.to_string() == "compositor cleanup failed"
-      )
-    ));
+    let Ok(()) = assert_both_startup_and_cleanup_failures(ended);
     let direct_closed = wake_flags(&direct.waiting, &Timespec::default())?;
     let feed_closed = wake_flags(&feed.waiting, &Timespec::default())?;
     assert!(direct_closed.contains(PollFlags::HUP));
@@ -749,7 +765,7 @@ mod tests {
   #[test]
   fn closing_the_direct_worker_discards_a_queued_switch() -> Result<(), Box<dyn std::error::Error>>
   {
-    let pipe = latch::pipe()?;
+    let pipe = latch::LocalWakeups::run(latch::pipe())?;
     let (started, ready) = sync_channel(1);
     let mut direct = Direct::start_with(pipe.saying, None, move |work, _, _, stopped| {
       assert_eq!(work, Work::Read);
@@ -857,7 +873,7 @@ mod tests {
 
   #[test]
   fn an_older_reply_cannot_overwrite_the_latest_tap() -> Result<(), Box<dyn std::error::Error>> {
-    let pipe = latch::pipe()?;
+    let pipe = latch::LocalWakeups::run(latch::pipe())?;
     let (asking, jobs) = sync_channel(1);
     let (replies, answers) = sync_channel(2);
     let mut worker = Worker {

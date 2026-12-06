@@ -9,9 +9,9 @@ pub enum CoordinateMode {
 
 impl From<bool> for CoordinateMode {
   fn from(flag: bool) -> Self {
-    match flag.then_some(()) {
-      Some(()) => Self::Absolute,
-      None => Self::Relative,
+    match flag {
+      true => Self::Absolute,
+      false => Self::Relative,
     }
   }
 }
@@ -24,9 +24,9 @@ pub enum ArcSize {
 
 impl From<bool> for ArcSize {
   fn from(flag: bool) -> Self {
-    match flag.then_some(()) {
-      Some(()) => Self::Large,
-      None => Self::Small,
+    match flag {
+      true => Self::Large,
+      false => Self::Small,
     }
   }
 }
@@ -39,9 +39,9 @@ pub enum ArcSweep {
 
 impl From<bool> for ArcSweep {
   fn from(flag: bool) -> Self {
-    match flag.then_some(()) {
-      Some(()) => Self::Positive,
-      None => Self::Negative,
+    match flag {
+      true => Self::Positive,
+      false => Self::Negative,
     }
   }
 }

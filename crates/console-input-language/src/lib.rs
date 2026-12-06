@@ -30,17 +30,69 @@
 use console_core_arguments::{
   Command, CommandLine, Flag, NoSubcommand, Operands, Presence, Reason, Takes, ValidationError,
 };
+use console_core_atomic_writes::{Effect, LocalFiles};
 use console_core_never::Never;
 use console_core_number_conversion::index;
+use console_core_places::LocalPlaces;
 use console_core_walking::{Ring, Step};
+use console_defaults::LocalDefaults;
 use console_input_alphabets::{Alphabet, keyboard_socket, wearing};
+use std::path::{Path, PathBuf};
 
-pub fn active() -> Result<&'static Alphabet, Never> {
-  let Ok(home) = console_core_places::home();
+pub trait LanguageServices {
+  fn home(&mut self) -> Result<Option<PathBuf>, Never>;
 
-  match home {
-    Some(home_2) => wearing::read(&home_2, wearing::SCREEN),
-    None => console_input_alphabets::latin(),
+  fn active(&mut self, home: &Path) -> Result<&'static Alphabet, Never>;
+
+  fn select(&mut self, home: &Path, alphabet: &Alphabet) -> Result<(), wearing::Unselected>;
+
+  fn reload(&mut self) -> std::io::Result<()>;
+}
+
+pub struct LocalLanguage;
+
+impl LocalLanguage {
+  pub fn run<Value, Failure>(effect: impl Effect<Value, Failure, Self>) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl LanguageServices for LocalLanguage {
+  fn home(&mut self) -> Result<Option<PathBuf>, Never> {
+    LocalPlaces::run(console_core_places::home())
+  }
+
+  fn active(&mut self, home: &Path) -> Result<&'static Alphabet, Never> {
+    LocalFiles::run(wearing::read(home, wearing::SCREEN, &mut LocalDefaults))
+  }
+
+  fn select(&mut self, home: &Path, alphabet: &Alphabet) -> Result<(), wearing::Unselected> {
+    LocalFiles::run(wearing::select(home, alphabet, |devices| {
+      let Ok(applied) = console_compositor::LocalCompositor::run(
+        console_compositor::set_default_layout(alphabet.xkb, devices),
+      );
+
+      match applied {
+        console_compositor::DispatchResult::Success => Ok(()),
+        console_compositor::DispatchResult::Failure(why) => Err(why),
+      }
+    }))
+  }
+
+  fn reload(&mut self) -> std::io::Result<()> {
+    keyboard_socket::LocalKeyboardSocket::run(keyboard_socket::reload())
+  }
+}
+
+#[must_use]
+pub fn active<Dependency: LanguageServices>() -> impl Effect<&'static Alphabet, Never, Dependency> {
+  |services: &mut Dependency| {
+    let Ok(home) = services.home();
+
+    match home {
+      Some(directory) => services.active(&directory),
+      None => console_input_alphabets::latin(),
+    }
   }
 }
 
@@ -61,26 +113,24 @@ impl std::fmt::Display for SelectError {
 
 impl std::error::Error for SelectError {}
 
-pub fn select(alphabet: &Alphabet) -> Result<(), SelectError> {
-  let Ok(home) = console_core_places::home();
-  let home_2 = home.ok_or(SelectError::MissingHome)?;
-  wearing::select(&home_2, alphabet, |devices| {
-    let Ok(applied) = console_compositor::set_default_layout(alphabet.xkb, devices);
+#[must_use]
+pub fn select<Dependency: LanguageServices>(
+  alphabet: &Alphabet,
+) -> impl Effect<(), SelectError, Dependency> {
+  move |services: &mut Dependency| {
+    let Ok(home) = services.home();
+    let directory = home.ok_or(SelectError::MissingHome)?;
+    services.select(&directory, alphabet).map_err(SelectError::Layout)?;
 
-    match applied {
-      console_compositor::DispatchResult::Success => Ok(()),
-      console_compositor::DispatchResult::Failure(why) => Err(why),
-    }
-  })
-  .map_err(SelectError::Layout)?;
+    let Ok(()) = reload_screen().run(services);
 
-  let Ok(()) = reload_screen();
-
-  Ok(())
+    Ok(())
+  }
 }
 
-pub fn reload_screen() -> Result<(), Never> {
-  match keyboard_socket::reload() {
+#[must_use]
+pub fn reload_screen<Dependency: LanguageServices>() -> impl Effect<(), Never, Dependency> {
+  |services: &mut Dependency| match services.reload() {
     Ok(()) => Ok(()),
     Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
       Some(()) => Ok(()),

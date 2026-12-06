@@ -61,7 +61,6 @@ const PROCESS_LAUNCH: &[&str] = &[
   "console-device",
   "console-device-name",
   "console-events",
-  "console-gio",
   "console-input-controller",
   "console-input-dictation",
   "console-input-gamepad",
@@ -150,7 +149,7 @@ fn grant(dependency: &Dependency) -> Result<Option<&'static [&'static str]>, Nev
 
 #[test]
 fn workspace_dependencies_follow_tiers_and_privileged_grants() -> Result<(), Failure> {
-  let root = console_repository::root()?;
+  let root = console_repository::LocalFiles::run(console_repository::root())?;
   let workspace = MetadataCommand::new().current_dir(root).no_deps().exec()?;
   let tiers: BTreeMap<_, _> = workspace
     .workspace_packages()

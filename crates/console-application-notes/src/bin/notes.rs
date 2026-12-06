@@ -31,6 +31,8 @@
 //! one-line questions: a panel's question is one line long, and that was the
 //! only text a panel could take.
 
+use console_core_places::LocalPlaces;
+use console_core_places::session::LocalSessions;
 use std::cmp::Ordering;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -42,18 +44,22 @@ use console_application_books::pages::Style;
 use console_application_notes::diagrams::{self, DiagramError};
 use console_application_notes::folder::{self, Destination, Leave, Note, OnDisk, Record};
 use console_application_notes::pages;
+use console_applications::service;
 use console_core_arguments::{
   Command, CommandLine, Flag, NoSubcommand, Operands, Presence, Takes, read,
 };
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::read_text;
 use console_core_color::Oklch;
+use console_core_color::palette::LocalPalette;
 use console_core_color::palette::{Wearing, WearingError};
 use console_core_fonts::{EM, LETTERS};
 use console_core_geometry::{Containment, Point, Size};
-use console_core_internal_programs::{InternalProgram, KEYBOARD_AUTOMATIC_SHOW};
-use console_core_iteration::{Endless, Step, iterate};
+use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, toward_zero_i32, whole_u32};
+use console_core_time::monotonic_time;
+use console_input_keyboard::remote::{self, AutomaticAction};
 use console_input_text::area::row_at;
 use console_panel_user_interface::keys::{Driving, Meaning, meaning};
 use console_panel_user_interface::ui::canvas::{
@@ -66,14 +72,15 @@ use console_panel_user_interface::ui::painting::Run;
 use console_panel_user_interface::ui::shapes::{
   Edge, Font, Panel, Picture, Pixels, Round, Shape, Text, Weight,
 };
-use console_panel_user_interface::ui::surface::standing::{
-  Closed, PointerEvent, SurfaceError, Window,
-};
+use console_panel_user_interface::ui::surface::standing::{PointerEvent, SurfaceError, Window};
 use console_panel_user_interface::ui::surface::{
   Activation, KeyPress, KeyPressKind, Keysym, Surface,
 };
 use console_panel_user_interface::ui::{list, marks, strip, theme};
-use console_panel_user_interface::window::{self, Responder, Update, handle_input, merge};
+use console_panel_user_interface::window::{
+  self, Responder, Update, handle_input, logical_size, merge,
+};
+use console_waiting::clock::SystemMonotonicClock;
 
 const TITLE: &str = "Notes";
 
@@ -244,6 +251,11 @@ impl Preview {
   }
 }
 
+enum RenamedNote {
+  Handled,
+  Missing,
+}
+
 enum View {
   List(List),
   Page(Box<OpenNote>),
@@ -257,6 +269,7 @@ struct App {
   clipboard: clipboard::Clipboard,
   edit_menu: menu::Menu,
   selection: gesture::Gesture,
+  keyboard: fn(AutomaticAction) -> Result<(), Never>,
 }
 
 #[derive(Debug)]
@@ -281,15 +294,15 @@ impl std::error::Error for NotesError {}
 fn main() -> ExitCode {
   let arguments: Vec<String> = std::env::args().skip(1).collect();
   let Ok(code) = window::open(&arguments, InternalProgram::Notes, &COMMAND, run);
-  let Ok(()) = console_core_places::session::forget();
+  let Ok(()) = LocalSessions::run(console_core_places::session::forget());
 
   code
 }
 
 fn run(arguments: &[String]) -> Result<(), NotesError> {
-  let Ok(home) = console_core_places::home();
+  let Ok(home) = LocalPlaces::run(console_core_places::home());
   let home_2 = home.ok_or(NotesError::NoHome)?;
-  let wearing = Wearing::worn().map_err(NotesError::Palette)?;
+  let wearing = LocalPalette::run(Wearing::worn()).map_err(NotesError::Palette)?;
   let Ok(appearance) = Appearance::current();
   let folder = home_2.join(folder::FOLDER);
   let Ok(list) = List::of(&folder, None);
@@ -301,6 +314,7 @@ fn run(arguments: &[String]) -> Result<(), NotesError> {
     clipboard: clipboard::Clipboard::default(),
     edit_menu: menu::Menu::default(),
     selection: gesture::Gesture::default(),
+    keyboard: |action| remote::LocalKeyboard::run(remote::apply_automatic(action)),
   };
 
   match read(&COMMAND, arguments) {
@@ -310,7 +324,7 @@ fn run(arguments: &[String]) -> Result<(), NotesError> {
     Err(fault) => console_core_logging::warn!("notes: restoring launch arguments: {fault}"),
   }
 
-  let mut surface = Surface::connect().map_err(NotesError::Surface)?;
+  let mut surface = Surface::run(Surface::connect()).map_err(NotesError::Surface)?;
   let Ok(()) = surface.accept_context_presses();
   let Ok(named) = InternalProgram::Notes.name();
   let window = Window {
@@ -318,7 +332,9 @@ fn run(arguments: &[String]) -> Result<(), NotesError> {
     title: TITLE.to_string(),
   };
 
-  surface.show_window(&window).map_err(NotesError::Surface)?;
+  surface
+    .perform(Surface::show_window(&window))
+    .map_err(NotesError::Surface)?;
 
   let ended = event_loop(&mut app, &mut surface);
   let Ok(_left) = app.leave_page();
@@ -350,89 +366,46 @@ fn session_path(path: &Path) -> Result<Option<String>, Never> {
 }
 
 fn event_loop(app: &mut App, surface: &mut Surface) -> Result<(), NotesError> {
-  let looked = iterate(
-    (app, surface, Update::Redraw, None::<Size<u32>>, None),
-    |(app_2, surface_2, update, drawn_at, mut reported)| {
-      let Ok(location) = app_2.location();
+  let mut reported = None;
+
+  window::drive(
+    app,
+    surface,
+    move |editor, drawing, update| {
+      let Ok(location) = editor.location();
       let arguments = match location {
-        ::core::option::Option::Some(present) => present,
-        ::core::option::Option::None => ::std::vec::Vec::new(),
+        Some(present) => present,
+        None => Vec::new(),
       };
 
-      match { ::core::primitive::bool::then_some(reported.as_ref() != Some(&arguments), ()) } {
-        ::core::option::Option::Some(()) => {
-          let words: Vec<_> = arguments.iter().map(String::as_str).collect();
-
-          match console_core_places::session::publish(COMMAND.name, &words) {
-            Ok(()) => reported = Some(arguments),
-            Err(fault) => console_core_logging::warn!("notes: saving the open document: {fault}"),
-          }
-        }
-        ::core::option::Option::None => {}
-      }
-
-      let drawn_at_2 = match update {
-        Update::Redraw => {
-          let Ok(()) = draw(app_2, surface_2);
-          let Ok(room) = logical_size(surface_2);
-
-          Some(room)
-        }
-        Update::None => drawn_at,
-        Update::Exit => return Ok(Step::Halt(Ok(()))),
-      };
-
-      let Ok(clipboard) = app_2.clipboard.descriptor();
-
-      match surface_2.wait(clipboard.as_slice(), None) {
+      match window::report_session(COMMAND.name, &mut reported, arguments) {
         Ok(()) => {}
-        Err(fault) => return Ok(Step::Halt(Err(NotesError::Surface(fault)))),
+        Err(fault) => console_core_logging::warn!("notes: saving the open document: {fault}"),
       }
 
-      let Ok(closed) = surface_2.closed();
-
-      match closed {
-        Closed::Yes => return Ok(Step::Halt(Ok(()))),
-        Closed::No => {}
+      match update {
+        Update::Redraw => draw(editor, drawing),
+        Update::None | Update::Exit => Ok(()),
       }
-
-      let Ok(room) = logical_size(surface_2);
-      let Ok(input) = handle_input(app_2, surface_2, room);
-      let Ok(context) = app_2.context_presses(surface_2, room);
-      let Ok(with_context) = merge(input, context);
-      let Ok(focus) = surface_2.keyboard_focus();
-      let Ok(pasted) = app_2.clipboard_replied(focus);
-      let Ok(with_clipboard) = merge(with_context, pasted);
-
-      let resized = match ::core::primitive::bool::then_some(drawn_at_2 == Some(room), ()) {
-        ::core::option::Option::Some(()) => Update::None,
-        ::core::option::Option::None => Update::Redraw,
+    },
+    |editor, drawing| {
+      let Ok(clipboard) = editor.clipboard.descriptor();
+      let available = window::wait(drawing, clipboard.as_slice(), None)?;
+      let room = match available {
+        Some(size) => size,
+        None => return Ok(None),
       };
+      let Ok(input) = handle_input(editor, drawing, room);
+      let Ok(context) = editor.context_presses(drawing, room);
+      let Ok(with_context) = merge(input, context);
+      let Ok(focus) = drawing.keyboard_focus();
+      let Ok(pasted) = editor.clipboard_replied(focus);
+      let Ok(next) = merge(with_context, pasted);
 
-      let Ok(update_2) = merge(with_clipboard, resized);
-
-      Ok(Step::Again((
-        app_2, surface_2, update_2, drawn_at_2, reported,
-      )))
+      Ok(Some(next))
     },
-  );
-
-  match looked {
-    Ok(looked_2) => looked_2,
-    Err(Endless) => Ok(()),
-  }
-}
-
-fn logical_size(surface: &Surface) -> Result<Size<u32>, Never> {
-  let Ok(logical) = surface.logical();
-
-  Ok(match logical {
-    Some(logical_2) => logical_2,
-    None => Size {
-      width: 1280,
-      height: 800,
-    },
-  })
+  )
+  .map_err(NotesError::Surface)
 }
 
 fn point_of(at: (f64, f64)) -> Result<Point<i32>, Never> {
@@ -440,37 +413,6 @@ fn point_of(at: (f64, f64)) -> Result<Point<i32>, Never> {
   let Ok(down) = toward_zero_i32(at.1);
 
   Ok(Point { x: across, y: down })
-}
-
-fn show_keyboard() -> Result<(), Never> {
-  let Ok(mut command) = InternalProgram::KeyboardShow.command();
-
-  command
-    .arg(KEYBOARD_AUTOMATIC_SHOW.spelling)
-    .stdout(std::process::Stdio::null());
-
-  match console_program_lifetime::let_go(&mut command) {
-    Ok(_let_go) => {}
-    Err(fault) => eprintln!("notes: the keyboard would not come up: {fault}"),
-  }
-
-  Ok(())
-}
-
-fn hide_keyboard() -> Result<(), Never> {
-  use console_input_keyboard::remote::{self, Answer, Command};
-
-  let Ok(answer) = remote::send(Command::Hide);
-
-  match answer {
-    Answer::Received | Answer::Sessionless => {}
-    Answer::Failed { at, why } => eprintln!(
-      "notes: the keyboard could not be hidden at {}: {why}",
-      at.display()
-    ),
-  }
-
-  Ok(())
 }
 
 impl App {
@@ -635,7 +577,8 @@ impl App {
 
     match diagram {
       Some(position) => {
-        let Ok(_previewed) = page.toggle_diagrams();
+        let Ok(request) = page.toggle_diagrams();
+        let Ok(()) = (self.keyboard)(request);
 
         match &mut page.mode {
           PageMode::Diagrams(preview) => {
@@ -658,26 +601,20 @@ impl App {
     renamed: Option<PathBuf>,
     caret: Option<u32>,
   ) -> Result<(), Never> {
-    let fault = match read_text(&at) {
+    let fault = match LocalFiles::run(read_text(&at)) {
       Ok(file) => return self.show_note(Some(at), file),
       Err(cause) => cause,
     };
 
     match (fault.kind(), renamed) {
-      (io::ErrorKind::NotFound, Some(candidate)) => match read_text(&candidate) {
-        Ok(file) => return self.show_note(Some(candidate), file),
-        Err(read_fault) => {
-          let absent = matches!(
-            read_fault.kind(),
-            io::ErrorKind::NotFound | io::ErrorKind::IsADirectory
-          );
+      (io::ErrorKind::NotFound, Some(candidate)) => {
+        let Ok(attempt) = self.restore_renamed(candidate);
 
-          match absent.then_some(()) {
-            Some(()) => {}
-            None => return report_open_error(&candidate, &read_fault),
-          }
+        match attempt {
+          RenamedNote::Handled => return Ok(()),
+          RenamedNote::Missing => {}
         }
-      },
+      }
       _ => {}
     }
 
@@ -685,6 +622,29 @@ impl App {
       (io::ErrorKind::NotFound, None) => self.show_note(Some(at), String::new()),
       (io::ErrorKind::NotFound | io::ErrorKind::IsADirectory, Some(_)) => Ok(()),
       _ => report_open_error(&at, &fault),
+    }
+  }
+
+  fn restore_renamed(&mut self, candidate: PathBuf) -> Result<RenamedNote, Never> {
+    let fault = match LocalFiles::run(read_text(&candidate)) {
+      Ok(file) => {
+        let Ok(()) = self.show_note(Some(candidate), file);
+
+        return Ok(RenamedNote::Handled);
+      }
+      Err(fault) => fault,
+    };
+    let kind = fault.kind();
+    let missing = kind.cmp(&io::ErrorKind::NotFound);
+    let directory = kind.cmp(&io::ErrorKind::IsADirectory);
+
+    match (missing, directory) {
+      (std::cmp::Ordering::Equal, _) | (_, std::cmp::Ordering::Equal) => Ok(RenamedNote::Missing),
+      (_, _) => {
+        let Ok(()) = report_open_error(&candidate, &fault);
+
+        Ok(RenamedNote::Handled)
+      }
     }
   }
 
@@ -747,7 +707,9 @@ impl App {
       None => return Ok(None),
     };
 
-    match std::fs::symlink_metadata(&renamed) {
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::link_metadata(&renamed),
+    ) {
       Ok(_) => Ok(None),
       Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
         Some(()) => Ok(Some(candidate.to_owned())),
@@ -761,7 +723,7 @@ impl App {
 
   fn open(&mut self, at: Option<PathBuf>) -> Result<Update, Never> {
     let file = match at.as_deref() {
-      Some(path) => match read_text(path) {
+      Some(path) => match LocalFiles::run(read_text(path)) {
         Ok(file) => file,
         Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
           Some(()) => String::new(),
@@ -804,7 +766,7 @@ impl App {
       list_position,
     }));
 
-    show_keyboard()
+    (self.keyboard)(AutomaticAction::Open)
   }
 
   fn page_key(&mut self, original: KeyPress, room: Size<u32>) -> Result<Update, Never> {
@@ -853,7 +815,7 @@ impl App {
           let Ok(()) = writing.focus(area::Focus::Reading);
           let Ok(()) = self.clipboard.cancel();
           let Ok(()) = self.selection.cancel();
-          let Ok(()) = hide_keyboard();
+          let Ok(()) = (self.keyboard)(AutomaticAction::Close);
           return Ok(Update::Redraw);
         }
         PageMode::Writing(area::Focus::Reading) => {
@@ -886,6 +848,7 @@ impl App {
       PageMode::Writing(area::Focus::Reading) => match key {
         Keysym::Return | Keysym::KP_Enter | Keysym::Tab => {
           let Ok(()) = writing.focus(area::Focus::Editing);
+          let Ok(()) = (self.keyboard)(AutomaticAction::Open);
           return Ok(Update::Redraw);
         }
         _ => return Ok(Update::None),
@@ -915,7 +878,8 @@ impl App {
     match event {
       PointerEvent::Moved { at } => return self.drag_text(at, room),
       PointerEvent::Up => {
-        let Ok(held) = self.selection.release_now();
+        let Ok(when) = SystemMonotonicClock::run(monotonic_time());
+        let Ok(held) = self.selection.released(when);
 
         match held {
           Some(point) => {
@@ -998,9 +962,10 @@ impl App {
     }
 
     let Ok(caret) = caret_at(&writing.area, at_2, appearance, room);
-    let Ok(select) = self.selection.press_now(at_2);
+    let Ok(when) = SystemMonotonicClock::run(monotonic_time());
+    let Ok(select) = self.selection.pressed(at_2, when);
     let Ok(_moved) = Editor::Area(&mut writing.area).select(caret, select);
-    let Ok(()) = show_keyboard();
+    let Ok(()) = (self.keyboard)(AutomaticAction::Open);
 
     Ok(Update::Redraw)
   }
@@ -1047,10 +1012,16 @@ impl App {
   }
 
   fn toggle_diagrams(&mut self) -> Result<Update, Never> {
-    match &mut self.view {
-      View::Page(writing) => writing.toggle_diagrams(),
-      View::List(_) => Ok(Update::None),
-    }
+    let request = match &mut self.view {
+      View::Page(writing) => {
+        let Ok(request) = writing.toggle_diagrams();
+        request
+      }
+      View::List(_) => return Ok(Update::None),
+    };
+    let Ok(()) = (self.keyboard)(request);
+
+    Ok(Update::Redraw)
   }
 
   fn back(&mut self) -> Result<Update, Never> {
@@ -1082,7 +1053,7 @@ impl App {
 
     match writing.mode {
       PageMode::Writing(area::Focus::Editing) => {
-        let Ok(()) = hide_keyboard();
+        let Ok(()) = (self.keyboard)(AutomaticAction::Close);
       }
       PageMode::Writing(area::Focus::Reading) | PageMode::Diagrams(_) => {}
     }
@@ -1099,16 +1070,18 @@ impl App {
       known: &writing.known,
     };
 
-    Ok(match folder::leave(&self.folder, written, text) {
-      Ok(Leave::Retain) => Some(at),
-      Ok(Leave::Rename(to)) => Some(to),
-      Ok(Leave::Remove) => None,
-      Err(fault) => {
-        eprintln!("notes: {fault}");
+    Ok(
+      match LocalFiles::run(folder::leave(&self.folder, written, text)) {
+        Ok(Leave::Retain) => Some(at),
+        Ok(Leave::Rename(to)) => Some(to),
+        Ok(Leave::Remove) => None,
+        Err(fault) => {
+          eprintln!("notes: {fault}");
 
-        Some(at)
-      }
-    })
+          Some(at)
+        }
+      },
+    )
   }
 }
 
@@ -1168,23 +1141,22 @@ impl OpenNote {
     }
   }
 
-  fn toggle_diagrams(&mut self) -> Result<Update, Never> {
-    self.mode = match self.mode {
+  fn toggle_diagrams(&mut self) -> Result<AutomaticAction, Never> {
+    let (mode, keyboard) = match self.mode {
       PageMode::Writing(_) => {
         let Ok(text) = self.area.text();
         let Ok(preview) = Preview::of(text);
-        let Ok(()) = hide_keyboard();
 
-        PageMode::Diagrams(preview)
+        (PageMode::Diagrams(preview), AutomaticAction::Close)
       }
-      PageMode::Diagrams(_) => {
-        let Ok(()) = show_keyboard();
-
-        PageMode::Writing(area::Focus::Editing)
-      }
+      PageMode::Diagrams(_) => (
+        PageMode::Writing(area::Focus::Editing),
+        AutomaticAction::Open,
+      ),
     };
+    self.mode = mode;
 
-    Ok(Update::Redraw)
+    Ok(keyboard)
   }
 
   fn kept(&mut self, folder: &Path) -> Result<(), Never> {
@@ -1200,7 +1172,7 @@ impl OpenNote {
       known: &self.known,
     };
 
-    match folder::save(folder, written, text) {
+    match LocalFiles::run(folder::save(folder, written, text)) {
       Ok(Record {
         at,
         known,
@@ -1212,11 +1184,12 @@ impl OpenNote {
               "This note changed somewhere else. Your copy was saved as {}.",
               at.display()
             );
-            let Ok(()) = console_notifications::notify(
-              console_notifications::Application("Notes"),
-              "Saved a copy of the note",
-              Some(&message),
-            );
+            let Ok(()) =
+              console_notifications::LocalNotifications::run(console_notifications::notify(
+                console_notifications::Application("Notes"),
+                "Saved a copy of the note",
+                Some(&message),
+              ));
           }
           Destination::Original => {}
         }
@@ -1225,11 +1198,12 @@ impl OpenNote {
         self.known = known;
       }
       Err(fault) => {
-        let Ok(()) = console_notifications::notify(
-          console_notifications::Application("Notes"),
-          "Could not save note",
-          Some(&fault.to_string()),
-        );
+        let Ok(()) =
+          console_notifications::LocalNotifications::run(console_notifications::notify(
+            console_notifications::Application("Notes"),
+            "Could not save note",
+            Some(&fault.to_string()),
+          ));
       }
     }
 
@@ -1238,23 +1212,24 @@ impl OpenNote {
 }
 
 fn report_open_error(at: &Path, fault: &io::Error) -> Result<(), Never> {
-  console_notifications::notify(
+  console_notifications::LocalNotifications::run(console_notifications::notify(
     console_notifications::Application("Notes"),
     "Could not open note",
     Some(&format!("{}: {fault}", at.display())),
-  )
+  ))
 }
 
 impl List {
   fn of(folder: &Path, standing: Option<&Path>) -> Result<List, Never> {
-    let notes = match folder::listed(folder) {
+    let notes = match LocalFiles::run(folder::listed(folder)) {
       Ok(notes) => notes,
       Err(fault) => {
-        let Ok(()) = console_notifications::notify(
-          console_notifications::Application("Notes"),
-          "Could not list notes",
-          Some(&fault.to_string()),
-        );
+        let Ok(()) =
+          console_notifications::LocalNotifications::run(console_notifications::notify(
+            console_notifications::Application("Notes"),
+            "Could not list notes",
+            Some(&fault.to_string()),
+          ));
 
         Vec::new()
       }
@@ -1448,14 +1423,15 @@ impl List {
       None => return Ok(()),
     };
 
-    match console_gio::trash(at) {
+    match console_operating_system_linux::gio::Gio::run(service::trash(at.as_path())) {
       Ok(()) => {}
       Err(fault) => {
-        let Ok(()) = console_notifications::notify(
-          console_notifications::Application("Notes"),
-          "Could not trash note",
-          Some(&fault.to_string()),
-        );
+        let Ok(()) =
+          console_notifications::LocalNotifications::run(console_notifications::notify(
+            console_notifications::Application("Notes"),
+            "Could not trash note",
+            Some(&fault.to_string()),
+          ));
       }
     }
 
@@ -1494,6 +1470,7 @@ mod navigation_tests {
       clipboard: clipboard::Clipboard::default(),
       edit_menu: menu::Menu::default(),
       selection: gesture::Gesture::default(),
+      keyboard: |_| Ok(()),
       view,
     })
   }
@@ -1501,7 +1478,9 @@ mod navigation_tests {
   #[test]
   fn toolbar_buttons_work_in_the_list_editor_and_preview()
   -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::fresh("notes-toolbar")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("notes-toolbar"),
+    )?;
     let Ok(list) = List::of(&folder, None);
     let mut app = app_in(folder, View::List(list))?;
     let y = f64::from(strip::WINDOW_TOP.saturating_add(strip::HEIGHT.saturating_div(2)));
@@ -1530,11 +1509,16 @@ mod navigation_tests {
   #[test]
   fn escape_leaves_the_note_editor_before_restoring_the_list_viewport()
   -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::fresh("notes-scroll")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("notes-scroll"),
+    )?;
 
     for row in 0_u32..8 {
       let Ok(at) = console_application_notes::folder::path(&folder, &format!("Note {row}"));
-      console_core_atomic_writes::whole(&at, format!("# Note {row}\n").as_bytes())?;
+      LocalFiles::run(console_core_atomic_writes::whole(
+        &at,
+        format!("# Note {row}\n").as_bytes(),
+      ))?;
     }
 
     let Ok(area) = TextArea::holding("");
@@ -1971,7 +1955,7 @@ fn draw(app: &App, surface: &mut Surface) -> Result<(), Never> {
 
   let Ok(painting) = console_panel_user_interface::ui::painting::painter(room, &shapes, "notes");
 
-  match surface.redraw(painting) {
+  match surface.perform(Surface::redraw(painting)) {
     Ok(()) => {}
     Err(fault) => eprintln!("notes: {fault}"),
   }
@@ -2198,11 +2182,11 @@ fn diagram_shapes(
       shapes.push(Shape::Picture(picture));
     }
     Err(fault) => {
-      let said = match ::core::primitive::bool::then_some(preview.sources.is_empty(), ()) {
-        ::core::option::Option::Some(()) => {
+      let said = match preview.sources.len() {
+        0 => {
           "Add a fenced Mermaid block to the note to preview it here.".to_string()
         }
-        ::core::option::Option::None => fault.to_string(),
+        1.. => fault.to_string(),
       };
       let Ok(message) = words(
         &said,

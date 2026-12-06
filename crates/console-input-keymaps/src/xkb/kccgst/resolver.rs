@@ -280,9 +280,9 @@ impl Iterator for Aliasing<'_> {
         ResolvedKeyKind::Alias(a, _, _) => resolved.contains_key(&a.val),
       }));
 
-    match ::core::primitive::bool::then_some(self.ready.is_empty(), ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => {
+    match self.ready.len() {
+      0 => None,
+      1.. => {
         for (name, key) in self.ready.drain(..) {
           let Ok(aliased) = aliased(self.resolved, key);
 
@@ -822,9 +822,9 @@ fn filter_fits(
   };
   let Ok(reach) = interp.interp.reach();
   let held = match reach {
-    Reachability::LevelOne => match ::core::primitive::bool::then_some(level_at != 0, ()) {
-      ::core::option::Option::Some(()) => 0,
-      ::core::option::Option::None => modmap.0,
+    Reachability::LevelOne => match level_at {
+      0 => modmap.0,
+      _ => 0,
     },
     Reachability::EveryLevel => modmap.0,
   };
@@ -2838,9 +2838,9 @@ fn merge_level_field<T>(
 ) -> Result<Merged, Never> {
   let Ok(redefinition) = merging.redefines(old.first().map(|earlier| earlier.span));
 
-  match ::core::primitive::bool::then_some(new.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Ok(Merged::Retained),
-    ::core::option::Option::None => match redefinition {
+  match new.len() {
+    0 => Ok(Merged::Retained),
+    1.. => match redefinition {
       Redefinition::Ignored => {
         let Ok(()) = ignored_key_field(r, span);
 

@@ -2,6 +2,7 @@
 
 use std::future::pending;
 use std::io;
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, TryRecvError};
@@ -18,6 +19,65 @@ type Fault = &'static str;
 
 fn quiet<A: Send + 'static>() -> Result<Effect<A, Fault>, Never> {
   Ok(Effect::from_async(|_| pending()))
+}
+
+#[test]
+fn a_later_failure_drains_an_earlier_pending_effect() -> io::Result<()> {
+  let (released, cleanup) = mpsc::sync_channel(1);
+  let Ok(pending) = quiet::<()>();
+  let first = pending.on_exit(move |exit| {
+    assert!(matches!(exit, Exit::Failure(Cause::Interrupt)));
+    let cleanup_notice = released.clone();
+    async move {
+      cleanup_notice
+        .try_send(())
+        .map_err(|_| "cleanup receiver closed")
+    }
+  });
+  let second = Effect::from_async(|_| async { Err("second failed") });
+  let run = Effect::collect_bounded(vec![first, second], NonZeroU32::MIN.saturating_add(1));
+  let exit = Runtime::default().run(run.timeout(LIMIT, || "timed out"), ());
+  assert!(matches!(exit, Exit::Failure(Cause::Fail("second failed"))));
+  cleanup.try_recv().map_err(io::Error::other)
+}
+
+#[test]
+fn bounded_waves_return_submission_order_after_out_of_order_replies() -> io::Result<()> {
+  let (release, first_gate) = deferred();
+  let waiting = Mutex::new(Some(first_gate));
+  let (mark, marked) = mpsc::sync_channel(1);
+  let first = Effect::from_async(move |_| {
+    let pending = waiting.lock().take();
+    let mark_done = mark.clone();
+    async move {
+      let gate = pending.ok_or("first effect started twice")?;
+      gate.await.ok_or("first effect was not released")?;
+      mark_done.try_send(()).map_err(|_| "first reply lost")?;
+      Ok(1)
+    }
+  });
+  let (notify, finished) = mpsc::sync_channel(1);
+  let second = Effect::from_async(move |_| {
+    let done = notify.try_send(()).map_err(|_| "second reply lost");
+    async move { done.map(|()| 2) }
+  });
+  let first_finished = Mutex::new(marked);
+  let third = Effect::from_async(move |_| {
+    let after_wave = first_finished
+      .lock()
+      .try_recv()
+      .map_err(|_| "next wave started early");
+    async move { after_wave.map(|()| 3) }
+  });
+  let effects = Effect::collect_bounded(
+    vec![first, second, third],
+    NonZeroU32::MIN.saturating_add(1),
+  );
+  let running = Runtime::default().start(effects.timeout(LIMIT, || "timed out"), ())?;
+  finished.recv_timeout(LIMIT).map_err(io::Error::other)?;
+  release.complete(());
+  assert!(matches!(running.wait(), Exit::Success(values) if values == [1, 2, 3]));
+  Ok(())
 }
 
 #[test]

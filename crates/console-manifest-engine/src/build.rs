@@ -8,6 +8,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::{Effect, filesystem};
 use console_core_internal_programs::EXECUTABLE_DIRECTORY;
 use console_core_never::Never;
 use console_core_words::Words;
@@ -53,39 +54,53 @@ pub fn live(name: BuildName<'_>) -> Result<String, Never> {
   Ok(format!("{EXECUTABLE_DIRECTORY}/{text}"))
 }
 
-pub fn verify_prebuilt<'a>(
+#[must_use]
+pub fn verify_prebuilt<'name, Dependency: filesystem::FileSystem>(
   root: &Path,
-  names: impl IntoIterator<Item = BuildName<'a>>,
-) -> Result<(), Unapplied> {
-  for name in names {
-    let Ok(path) = built_path(root, name);
-    let checked =
-      std::fs::symlink_metadata(&path).map_err(|fault| Unapplied::Read(path.clone(), fault))?;
+  names: impl IntoIterator<Item = BuildName<'name>>,
+) -> impl Effect<(), Unapplied, Dependency> {
+  move |files: &mut Dependency| {
+    for name in names {
+      let Ok(path) = built_path(root, name);
+      let checked = filesystem::link_metadata(&path)
+        .run(files)
+        .map_err(|fault| Unapplied::Read(path.clone(), fault))?;
 
-    match ::core::primitive::bool::then_some(
-      checked.is_file() && checked.permissions().mode() & 0o111 != 0,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Err(Unapplied::NotAnExecutable(path)),
+      match ::core::primitive::bool::then_some(
+        checked.is_file() && checked.permissions().mode() & 0o111 != 0,
+        (),
+      ) {
+        ::core::option::Option::Some(()) => {}
+        ::core::option::Option::None => return Err(Unapplied::NotAnExecutable(path)),
+      }
     }
-  }
 
-  Ok(())
+    Ok(())
+  }
 }
 
-pub fn state(root: &Path, name: BuildName<'_>) -> Result<State, Never> {
-  let Ok(made) = built_path(root, name);
-  let Ok(live) = live(name);
+#[must_use]
+pub fn state<Dependency: filesystem::FileSystem>(
+  root: &Path,
+  name: BuildName<'_>,
+) -> impl Effect<State, Never, Dependency> {
+  move |files: &mut Dependency| {
+    let Ok(made) = built_path(root, name);
+    let Ok(installed) = live(name);
+    let built = filesystem::read(made).run(files);
+    let current = filesystem::read(installed).run(files);
 
-  Ok(match (std::fs::read(made), std::fs::read(live)) {
-    (Err(_not_built), _) => State::Unbuilt,
-    (Ok(_), Err(_not_installed)) => State::NotFound,
-    (Ok(built), Ok(there)) => match ::core::primitive::bool::then_some(built == there, ()) {
-      ::core::option::Option::Some(()) => State::Ok,
-      ::core::option::Option::None => State::Differs,
-    },
-  })
+    Ok(match (built, current) {
+      (Err(_not_built), _) => State::Unbuilt,
+      (Ok(_), Err(_not_installed)) => State::NotFound,
+      (Ok(compiled), Ok(there)) => {
+        match ::core::primitive::bool::then_some(compiled == there, ()) {
+          ::core::option::Option::Some(()) => State::Ok,
+          ::core::option::Option::None => State::Differs,
+        }
+      }
+    })
+  }
 }
 
 pub fn how<'a>(names: impl IntoIterator<Item = BuildName<'a>>) -> Result<Vec<String>, Never> {
@@ -157,7 +172,10 @@ mod tests {
     let nowhere = Path::new("/nonexistent-tree");
     let program = BuildName::parse("console-panel")?;
 
-    assert_eq!(state(nowhere, program), Ok(State::Unbuilt));
+    assert_eq!(
+      console_core_atomic_writes::LocalFiles::run(state(nowhere, program)),
+      Ok(State::Unbuilt)
+    );
 
     Ok(())
   }

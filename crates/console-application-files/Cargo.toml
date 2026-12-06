@@ -28,7 +28,6 @@ path = "src/bin/console-screenshot.rs"
 [dependencies]
 console-core-bytes = { workspace = true, features = ["alloc"] }
 console-notifications.workspace = true
-console-application-camera.workspace = true
 console-core-internal-programs.workspace = true
 console-core-file-names.workspace = true
 console-core-file-uniform-resource-locators.workspace = true
@@ -36,7 +35,6 @@ console-core-atomic-writes.workspace = true
 console-applications.workspace = true
 console-content-types.workspace = true
 console-default-applications.workspace = true
-console-gio.workspace = true
 console-core-checksums.workspace = true
 console-concurrency.workspace = true
 console-film-decoding.workspace = true
@@ -51,6 +49,7 @@ console-core-places.workspace = true
 console-core-words.workspace = true
 console-program-contract.workspace = true
 console-core-external-programs.workspace = true
+console-program-lifetime.workspace = true
 console-core-number-conversion.workspace = true
 console-panel-user-interface.workspace = true
 console-operating-system-linux.workspace = true

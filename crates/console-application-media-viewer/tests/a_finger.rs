@@ -42,6 +42,7 @@
 //! second of them puts the film one folder further in than the one the panel is
 //! handed, and asks for it by name.
 
+use console_core_atomic_writes::LocalFiles;
 use std::error::Error;
 use std::path::PathBuf;
 
@@ -54,7 +55,9 @@ use console_test_stages::panels::{
 type Rule = fn(&Description) -> Result<(), console_test_stages::Error>;
 
 fn a_picture(named: &str) -> Result<PathBuf, Box<dyn Error>> {
-  let here = console_core_temporary_directories::fresh(&format!("viewer-a-finger-{named}"))?;
+  let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh(&format!("viewer-a-finger-{named}")),
+  )?;
   let at = here.join("beach.png");
   let bytes = [
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
@@ -64,7 +67,7 @@ fn a_picture(named: &str) -> Result<PathBuf, Box<dyn Error>> {
     0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
   ];
 
-  console_core_atomic_writes::whole(&at, &bytes)?;
+  LocalFiles::run(console_core_atomic_writes::whole(&at, &bytes))?;
 
   Ok(at)
 }
@@ -249,7 +252,9 @@ fn right_off_a_row_stands_on_what_else_it_offers() -> Result<(), Box<dyn Error>>
 #[test]
 #[ignore = "run just test e2e-panels in a disposable NixOS VM"]
 fn a_folder_with_nothing_to_show_opens_and_says_so() -> Result<(), Box<dyn Error>> {
-  let here = console_core_temporary_directories::fresh("viewer-nothing")?;
+  let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh("viewer-nothing"),
+  )?;
   let path = argument(&here)?;
   let every = describe(&[path])?;
 
@@ -274,12 +279,14 @@ fn a_folder_with_nothing_to_show_opens_and_says_so() -> Result<(), Box<dyn Error
 }
 
 fn a_folder_with_the_film_further_in() -> Result<PathBuf, Box<dyn Error>> {
-  let here = console_core_temporary_directories::fresh("viewer-further")?;
+  let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh("viewer-further"),
+  )?;
 
-  console_core_atomic_writes::whole_with_folders(
+  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
     &here.join("last summer").join("holiday.mkv"),
     &[],
-  )?;
+  ))?;
 
   Ok(here)
 }

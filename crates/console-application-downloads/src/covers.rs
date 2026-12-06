@@ -12,13 +12,19 @@
 //! started once per result for a picture a hundred and twenty-eight pixels
 //! wide.
 
+use std::io;
 use std::path::Path;
+use std::process::{Command, ExitStatus};
 
+use console_concurrency::Cores;
+use console_core_atomic_writes::{LocalFiles, Unwritten};
 use console_core_external_programs::Program;
 use console_core_geometry::Size;
 use console_core_joint_photographic_experts_group_files::{JpegError, Quality};
 use console_core_never::Never;
-use console_pictures::PictureError;
+use console_operating_system_linux::cpu::{LocalTopology, cores};
+use console_pictures::{LocalPictureSources, PictureError, PictureSources};
+use console_program_lifetime::{Effect, wait_for_exit};
 
 pub const SIDE: u32 = 128;
 
@@ -30,10 +36,68 @@ pub enum Fetched {
   Failed,
 }
 
-pub fn fetched(from: &str, into: &Path) -> Result<Fetched, Never> {
+pub trait CoverServices {
+  type Pictures: PictureSources;
+
+  fn wait(&mut self, command: &mut Command) -> io::Result<ExitStatus>;
+
+  fn remove_if_present(&mut self, at: &Path) -> io::Result<()>;
+
+  fn cores(&mut self) -> Result<Cores, Never>;
+
+  fn pictures(&mut self) -> &mut Self::Pictures;
+
+  fn write(&mut self, at: &Path, bytes: &[u8]) -> Result<(), Unwritten>;
+}
+
+pub struct LocalCovers(LocalPictureSources);
+
+impl LocalCovers {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self(LocalPictureSources))
+  }
+}
+
+impl CoverServices for LocalCovers {
+  type Pictures = LocalPictureSources;
+
+  fn wait(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
+    wait_for_exit().run(command)
+  }
+
+  fn remove_if_present(&mut self, at: &Path) -> io::Result<()> {
+    crate::store::remove_if_present(at)
+  }
+
+  fn cores(&mut self) -> Result<Cores, Never> {
+    cores().run(&mut LocalTopology)
+  }
+
+  fn pictures(&mut self) -> &mut Self::Pictures {
+    &mut self.0
+  }
+
+  fn write(&mut self, at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
+    LocalFiles::run(console_core_atomic_writes::whole(at, bytes))
+  }
+}
+
+#[must_use]
+pub fn fetched<'a, Dependency: CoverServices>(
+  from: &'a str,
+  into: &'a Path,
+) -> impl Effect<Fetched, Never, Dependency> + 'a {
+  move |services: &mut Dependency| fetch_with(from, into, services)
+}
+
+fn fetch_with(
+  from: &str,
+  into: &Path,
+  services: &mut impl CoverServices,
+) -> Result<Fetched, Never> {
   let Ok(mut curl) = Program::Curl.command();
 
-  let done = curl
+  curl
     .args([
       "--silent",
       "--fail",
@@ -44,8 +108,8 @@ pub fn fetched(from: &str, into: &Path) -> Result<Fetched, Never> {
     ])
     .arg(into)
     .arg("--")
-    .arg(from)
-    .status();
+    .arg(from);
+  let done = services.wait(&mut curl);
 
   match done.map(|status| status.code()) {
     Ok(Some(0)) => return Ok(Fetched::Arrived),
@@ -53,7 +117,7 @@ pub fn fetched(from: &str, into: &Path) -> Result<Fetched, Never> {
     Err(fault) => console_core_logging::warn!("downloads: starting the cover command: {fault}"),
   }
 
-  match crate::store::remove_if_present(into) {
+  match services.remove_if_present(into) {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!("downloads: clearing {}: {fault}", into.display());
@@ -84,8 +148,20 @@ impl std::fmt::Display for Unshrunk {
 
 impl std::error::Error for Unshrunk {}
 
-pub fn shrunk(from: &Path, to: &Path) -> Result<(), Unshrunk> {
-  let Ok(cores) = console_operating_system_linux::cpu::cores();
+#[must_use]
+pub fn shrunk<'a, Dependency: CoverServices>(
+  from: &'a Path,
+  to: &'a Path,
+) -> impl Effect<(), Unshrunk, Dependency> + 'a {
+  move |services: &mut Dependency| shrink_with(from, to, services)
+}
+
+fn shrink_with(
+  from: &Path,
+  to: &Path,
+  services: &mut impl CoverServices,
+) -> Result<(), Unshrunk> {
+  let Ok(cores) = services.cores();
   let read = console_pictures::decoded(
     cores,
     from,
@@ -94,6 +170,7 @@ pub fn shrunk(from: &Path, to: &Path) -> Result<(), Unshrunk> {
       height: SIDE,
     },
   )
+  .run(services.pictures())
   .map_err(Unshrunk::Unread)?;
   let pixels = read.ok_or(Unshrunk::NotAPicture)?;
   let Ok(size) = pixels.size();
@@ -105,7 +182,7 @@ pub fn shrunk(from: &Path, to: &Path) -> Result<(), Unshrunk> {
   let jpeg = console_core_joint_photographic_experts_group_files::encoded(&picture, quality)
     .map_err(Unshrunk::Unwritable)?;
 
-  console_core_atomic_writes::whole(to, &jpeg).map_err(Unshrunk::Unwritten)
+  services.write(to, &jpeg).map_err(Unshrunk::Unwritten)
 }
 
 #[cfg(test)]
@@ -115,7 +192,9 @@ mod tests {
   #[test]
   fn a_wide_picture_is_kept_as_a_jpeg_no_wider_than_a_row_and_as_wide_as_it_was()
   -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::fresh("downloads-covers")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("downloads-covers"),
+    )?;
     let from = folder.join("cover.part");
     let to = folder.join("cover.jpg");
     let size = Size {
@@ -127,10 +206,12 @@ mod tests {
       &console_core_portable_network_graphics_files::Picture { size, bytes: rgba },
     )?;
 
-    console_core_atomic_writes::whole(&from, &png)?;
-    shrunk(&from, &to)?;
+    LocalFiles::run(console_core_atomic_writes::whole(&from, &png))?;
+    LocalCovers::run(shrunk(&from, &to))?;
 
-    let jpeg = std::fs::read(&to)?;
+    let jpeg = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(&to),
+    )?;
     let measured = console_core_joint_photographic_experts_group_files::measured(&jpeg)?;
 
     assert_eq!(
@@ -147,15 +228,25 @@ mod tests {
   #[test]
   fn what_is_not_a_picture_is_said_so_and_nothing_is_written()
   -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::fresh("downloads-covers-not")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("downloads-covers-not"),
+    )?;
     let from = folder.join("cover.part");
     let to = folder.join("cover.jpg");
 
-    console_core_atomic_writes::whole(&from, b"<html>not found</html>")?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &from,
+      b"<html>not found</html>",
+    ))?;
 
-    assert!(matches!(shrunk(&from, &to), Err(Unshrunk::NotAPicture)));
+    assert!(matches!(
+      LocalCovers::run(shrunk(&from, &to)),
+      Err(Unshrunk::NotAPicture)
+    ));
 
-    match std::fs::read(&to) {
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(&to),
+    ) {
       Ok(_) => return Err(Box::from("the invalid picture was written")),
       Err(fault) => assert_eq!(fault.kind(), std::io::ErrorKind::NotFound),
     }

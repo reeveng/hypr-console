@@ -79,5 +79,29 @@ LL |     buf.resize_with(header.declared, u8::default);
    |
    = help: refuse a declared length over a `const` that says what the most is, or pass it through `min` beside one, and let the buffer grow as the bytes really arrive. Where the number was bounded before it was handed in, allow this rule here and let the reason say where
 
-warning: 10 warnings emitted
+warning: `Read::take` is handed a length nothing here wrote, measured or put a ceiling on
+  --> $DIR/main.rs:106:13
+   |
+LL |     let _ = read.take(declared);
+   |             ^^^^^^^^^^^^^^^^^^^
+   |
+   = help: refuse a declared length over a `const` that says what the most is, or pass it through `min` beside one, and let the buffer grow as the bytes really arrive. Where the number was bounded before it was handed in, allow this rule here and let the reason say where
+
+warning: `Read::take` is handed a length nothing here wrote, measured or put a ceiling on
+  --> $DIR/main.rs:108:13
+   |
+LL |     let _ = std::io::Read::take(std::io::empty(), declared);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: refuse a declared length over a `const` that says what the most is, or pass it through `min` beside one, and let the buffer grow as the bytes really arrive. Where the number was bounded before it was handed in, allow this rule here and let the reason say where
+
+warning: `Take::set_limit` is handed a length nothing here wrote, measured or put a ceiling on
+  --> $DIR/main.rs:112:5
+   |
+LL |     bounded.set_limit(declared);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: refuse a declared length over a `const` that says what the most is, or pass it through `min` beside one, and let the buffer grow as the bytes really arrive. Where the number was bounded before it was handed in, allow this rule here and let the reason say where
+
+warning: 13 warnings emitted
 

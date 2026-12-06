@@ -21,6 +21,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::Effect;
+use console_core_atomic_writes::filesystem::{FileSystem, read_directory};
 use console_core_external_programs::{EVERY, Origin};
 use console_core_never::Never;
 
@@ -64,9 +66,18 @@ pub struct Elsewhere {
 }
 
 impl Elsewhere {
-  pub fn read(root: &Path) -> Result<Elsewhere, Unlisted> {
+  #[must_use]
+  pub fn read<Dependency: FileSystem>(
+    root: &Path,
+  ) -> impl Effect<Elsewhere, Unlisted, Dependency> {
+    move |files: &mut Dependency| Self::discover(root, files)
+  }
+
+  fn discover(root: &Path, files: &mut impl FileSystem) -> Result<Elsewhere, Unlisted> {
     let at = root.join(CRATES);
-    let held = std::fs::read_dir(&at).map_err(|fault| Unlisted::Listing(at, fault))?;
+    let held = read_directory(&at)
+      .run(files)
+      .map_err(|fault| Unlisted::Listing(at, fault))?;
     let mut named = BTreeMap::new();
 
     for entry in held.flatten() {

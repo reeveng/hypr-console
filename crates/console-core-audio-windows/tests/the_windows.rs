@@ -1,34 +1,58 @@
 use console_core_audio_windows::{
   Extent, Gain, KaiserAlpha, WindowType, generate_window, vorbis_half,
 };
-use console_core_never::Never;
 use console_core_number_conversion::index;
 
-fn assert_complementary(window: &[f32]) -> Result<(), Never> {
+#[derive(Debug)]
+enum WindowMismatch {
+  Coefficient { value: f32 },
+  Complement { left: f32, right: f32 },
+  Descending,
+}
+
+impl std::fmt::Display for WindowMismatch {
+  fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::Coefficient { value } => write!(out, "coefficient {value} is outside 0 through 1"),
+      Self::Complement { left, right } => write!(out, "{left} and {right} are not complementary"),
+      Self::Descending => out.write_str("the window coefficients decreased"),
+    }
+  }
+}
+
+fn check_complementary(window: &[f32]) -> Result<(), WindowMismatch> {
   for (&left, &right) in window.iter().zip(window.iter().rev()) {
-    assert!(left.is_finite() && (0.0..=1.0).contains(&left));
-    assert!((left * left + right * right - 1.0).abs() < 2e-6);
+    (left.is_finite() && (0.0..=1.0).contains(&left))
+      .then_some(())
+      .ok_or(WindowMismatch::Coefficient { value: left })?;
+    ((left * left + right * right - 1.0).abs() < 2e-6)
+      .then_some(())
+      .ok_or(WindowMismatch::Complement { left, right })?;
   }
 
-  assert!(window.windows(2).all(|pair| pair.first() <= pair.get(1)));
+  window
+    .windows(2)
+    .all(|pair| pair.first() <= pair.get(1))
+    .then_some(())
+    .ok_or(WindowMismatch::Descending)
+}
+
+#[test]
+fn vorbis_and_celt_windows_allow_alias_cancellation() -> Result<(), WindowMismatch> {
+  for size in [32, 64, 120, 128, 256, 512, 1024, 2048, 4096] {
+    let mut window = vec![0.0; size.min(4096)];
+
+    let Ok(()) = vorbis_half(&mut window);
+    check_complementary(&window)?;
+  }
+
+  let Ok(()) = vorbis_half(&mut []);
 
   Ok(())
 }
 
 #[test]
-fn vorbis_and_celt_windows_allow_alias_cancellation() {
-  for size in [32, 64, 120, 128, 256, 512, 1024, 2048, 4096] {
-    let mut window = vec![0.0; size.min(4096)];
-
-    let Ok(()) = vorbis_half(&mut window);
-    let Ok(()) = assert_complementary(&window);
-  }
-
-  let Ok(()) = vorbis_half(&mut []);
-}
-
-#[test]
-fn aac_windows_allow_alias_cancellation() {
+fn aac_windows_allow_alias_cancellation() -> Result<(), WindowMismatch> {
   for size in [128, 1024] {
     for kind in [
       WindowType::Sine,
@@ -39,9 +63,11 @@ fn aac_windows_allow_alias_cancellation() {
       let mut window = vec![0.0; length.min(1024)];
 
       let Ok(()) = generate_window(kind, Gain(1.0), size, Extent::Half, &mut window);
-      let Ok(()) = assert_complementary(&window);
+      check_complementary(&window)?;
     }
   }
+
+  Ok(())
 }
 
 #[test]

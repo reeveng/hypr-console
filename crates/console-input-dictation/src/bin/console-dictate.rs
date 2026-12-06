@@ -26,19 +26,22 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
-use console_audio_streams::{finish_recording, record_wav};
+use console_audio_streams::{LocalAudio, finish_recording, record_wav};
 use console_core_arguments::{Presence, Reason, ValidationError};
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
 use console_core_external_programs::Program;
 use console_core_internal_programs::InternalProgram;
+use console_core_internal_programs::LocalInternalPrograms;
 use console_core_never::Never;
 use console_input_dictation::{
   BUILD, COMMAND, FETCH, Note, RECORDING_FORMAT, VoiceActivity, cloning, compiling, configuring,
   detect_speech, fetching, languages, making, model, recording_path, serialize_note, taking,
   tidy, told_by, typing, whisper, whisper_arguments, whisper_binary,
 };
+use console_operating_system_linux::program_runtime::commands::{COMMAND_BUDGET, capture_stdout};
 use console_program_lifetime::let_go;
-use console_response_times::{Wait, Waiting};
+use console_response_times::{LocalTiming, Wait, Waiting};
 use rustix::fs::{FileType, FlockOperation, Mode, OFlags, flock, fstat, open};
 use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
@@ -176,15 +179,15 @@ fn microphone() -> io::Result<Option<Recorded>> {
 
   match active {
     Some(recorder) => {
-      let Ok(mut waited) = Waiting::on(Wait {
+      let Ok(mut waited) = LocalTiming::run(Waiting::on(Wait {
         who: "console-dictate",
         what: "writing it down",
-      });
+      }));
 
       stop(&recorder.process)?;
       remove_file(&note)?;
 
-      let Ok(()) = waited.mark("stopped");
+      let Ok(()) = LocalTiming::run(waited.mark("stopped"));
       let Ok(at) = recording_path(recorder.press);
 
       Ok(Some(Recorded { at, waited }))
@@ -198,7 +201,7 @@ fn microphone() -> io::Result<Option<Recorded>> {
 }
 
 fn holder(at: &Path) -> io::Result<Option<Recorder>> {
-  let Ok(held) = console_core_atomic_writes::read(at);
+  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(at));
   let note = match held {
     Stored::Text(note) => note,
     Stored::Absent => return Ok(None),
@@ -239,22 +242,22 @@ fn recorder_from_note(note: &str) -> io::Result<Option<Recorder>> {
 }
 
 fn listen(note_at: &Path) -> io::Result<()> {
-  let Ok(mut waiting) = Waiting::on(Wait {
+  let Ok(mut waiting) = LocalTiming::run(Waiting::on(Wait {
     who: "console-dictate",
     what: "listening",
-  });
+  }));
   let press = std::process::id();
   let Ok(into) = recording_path(press);
 
-  let mut child = record_wav(RECORDING_FORMAT, &into)?;
+  let mut child = LocalAudio::run(record_wav(RECORDING_FORMAT, &into))?;
   let Ok(recorder) = child.id();
   let saved = save_recorder(Note { recorder, press }, note_at);
 
   match saved {
     Ok(()) => {}
     Err(fault) => {
-      match child.kill() {
-        Ok(()) => match child.wait() {
+      match console_program_lifetime::LocalChildren::run(child.kill()) {
+        Ok(()) => match console_program_lifetime::LocalChildren::run(child.wait()) {
           Ok(_ended) => {}
           Err(why) => eprintln!("console-dictate: reaping the unregistered recorder: {why}"),
         },
@@ -265,10 +268,10 @@ fn listen(note_at: &Path) -> io::Result<()> {
     }
   }
 
-  let Ok(()) = waiting.mark("microphone");
+  let Ok(()) = LocalTiming::run(waiting.mark("microphone"));
   let Ok(()) = notify("Listening", UNTIL_IT_CHANGES);
-  let Ok(()) = waiting.finish();
-  let Ok(()) = console_response_times::flush();
+  let Ok(()) = LocalTiming::run(waiting.finish());
+  let Ok(()) = console_response_times::LocalJournal::run(console_response_times::flush());
 
   Ok(())
 }
@@ -282,7 +285,8 @@ fn save_recorder(note: Note, at: &Path) -> io::Result<()> {
   let Ok(record) = serialize_note(note);
   let identified = format!("{record} {}", named.st_ino);
 
-  console_core_atomic_writes::whole(at, identified.as_bytes()).map_err(io::Error::other)
+  LocalFiles::run(console_core_atomic_writes::whole(at, identified.as_bytes()))
+    .map_err(io::Error::other)
 }
 
 fn wrote_down(Recorded { at, mut waited }: Recorded) -> Result<(), Never> {
@@ -290,8 +294,8 @@ fn wrote_down(Recorded { at, mut waited }: Recorded) -> Result<(), Never> {
 
   let Ok(()) = clean_file(&at);
 
-  let Ok(()) = waited.finish();
-  let Ok(()) = console_response_times::flush();
+  let Ok(()) = LocalTiming::run(waited.finish());
+  let Ok(()) = console_response_times::LocalJournal::run(console_response_times::flush());
 
   Ok(())
 }
@@ -312,7 +316,7 @@ fn read_out(recorded: &Path, waiting: &mut Waiting) -> Result<(), Never> {
     }
   }
 
-  let Ok(()) = waiting.mark("model");
+  let Ok(()) = LocalTiming::run(waiting.mark("model"));
   let Ok(()) = notify("Transcribing…", UNTIL_IT_CHANGES);
 
   match transcribe(recorded) {
@@ -326,17 +330,17 @@ fn read_out(recorded: &Path, waiting: &mut Waiting) -> Result<(), Never> {
         },
       );
     }
-    Ok(words) => match ::core::primitive::bool::then_some(words.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
-        let Ok(()) = waiting.mark("heard");
+    Ok(words) => match words.len() {
+      0 => {
+        let Ok(()) = LocalTiming::run(waiting.mark("heard"));
         let Ok(()) = notify("No speech detected", BRIEFLY);
       }
-      ::core::option::Option::None => {
-        let Ok(()) = waiting.mark("heard");
+      1.. => {
+        let Ok(()) = LocalTiming::run(waiting.mark("heard"));
         let Ok(letters) = console_core_number_conversion::fitted::<_, u64>(words.chars().count());
         let Ok(()) = waiting.counted("letters", letters);
         let Ok(()) = write(&words);
-        let Ok(()) = waiting.mark("typed");
+        let Ok(()) = LocalTiming::run(waiting.mark("typed"));
         let Ok(()) = notify(&words, BRIEFLY);
       }
     },
@@ -346,17 +350,17 @@ fn read_out(recorded: &Path, waiting: &mut Waiting) -> Result<(), Never> {
 }
 
 fn stop(process: &OwnedFd) -> io::Result<()> {
-  finish_recording(
+  LocalAudio::run(finish_recording(
     process.as_fd(),
     console_input_dictation::RECORDING_STOP_TIMEOUT,
-  )
+  ))
   .map_err(|error| {
-    match ::core::primitive::bool::then_some(error.kind() == io::ErrorKind::TimedOut, ()) {
-      ::core::option::Option::Some(()) => io::Error::new(
+    match error.kind().cmp(&io::ErrorKind::TimedOut) {
+      ::core::cmp::Ordering::Equal => io::Error::new(
         io::ErrorKind::TimedOut,
         "the microphone has not finished saving the recording",
       ),
-      ::core::option::Option::None => error,
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => error,
     }
   })
 }
@@ -387,7 +391,10 @@ impl std::fmt::Display for DictationError {
 impl std::error::Error for DictationError {}
 
 fn transcribe(recorded: &Path) -> Result<String, DictationError> {
-  let wav = std::fs::read(recorded).map_err(DictationError::Machine)?;
+  let wav = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read(recorded),
+  )
+  .map_err(DictationError::Machine)?;
 
   let Ok(heard) = detect_speech(&wav);
 
@@ -412,15 +419,15 @@ fn transcribe(recorded: &Path) -> Result<String, DictationError> {
     None => return Err(DictationError::NoProgram("hear")),
   };
 
-  let answered = Command::new(program)
-    .args(rest)
-    .stderr(Stdio::null())
-    .output()
-    .map_err(DictationError::Machine)?;
+  let answered = console_program_lifetime::Effect::run(
+    capture_stdout(COMMAND_BUDGET),
+    Command::new(program).args(rest).stdin(Stdio::null()),
+  )
+  .map_err(DictationError::Machine)?;
 
-  match ::core::primitive::bool::then_some(answered.status.success(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match answered.status.code() {
+    Some(0) => {}
+    Some(_) | None => {
       return Err(DictationError::CommandFailed(
         "whisper-cli",
         answered.status,
@@ -452,7 +459,10 @@ fn write(words: &str) -> Result<(), Never> {
     }
   };
 
-  match Command::new(program).args(rest).status() {
+  match console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    Command::new(program).args(rest),
+  ) {
     Err(why) => {
       let Ok(()) = report(
         "typing",
@@ -491,7 +501,7 @@ fn engine() -> Result<PathBuf, Never> {
     None => {}
   }
 
-  let Ok(mut building) = InternalProgram::Dictate.command();
+  let Ok(mut building) = LocalInternalPrograms::run(InternalProgram::Dictate.command());
   building
     .arg(BUILD.spelling)
     .stdin(Stdio::null())
@@ -529,7 +539,7 @@ fn artifact(at: &Path) -> io::Result<Artifact> {
 }
 
 fn lock_directory(at: &Path) -> io::Result<Option<OwnedFd>> {
-  std::fs::create_dir_all(at)?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(at))?;
 
   let directory = open(
     at,
@@ -552,11 +562,17 @@ fn missing_is_gone(fault: io::Error) -> io::Result<()> {
 }
 
 fn remove_file(at: &Path) -> io::Result<()> {
-  std::fs::remove_file(at).or_else(missing_is_gone)
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(at),
+  )
+  .or_else(missing_is_gone)
 }
 
 fn remove_tree(at: &Path) -> io::Result<()> {
-  std::fs::remove_dir_all(at).or_else(missing_is_gone)
+  LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    at,
+  ))
+  .or_else(missing_is_gone)
 }
 
 fn clean_file(at: &Path) -> Result<(), Never> {
@@ -635,7 +651,10 @@ fn build(ours: &Path) -> Result<(), BuildError> {
   remove_tree(&at).map_err(BuildError::Machine)?;
 
   match at.parent() {
-    Some(parent) => std::fs::create_dir_all(parent).map_err(BuildError::Machine)?,
+    Some(parent) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      parent,
+    ))
+    .map_err(BuildError::Machine)?,
     None => {}
   }
 
@@ -665,12 +684,14 @@ fn prepare_engine(at: &Path, ours: &Path) -> Result<(), BuildError> {
       None => return Err(BuildError::NoStep),
     };
 
-    let answered = Command::new(program)
-      .args(rest)
-      .stdin(Stdio::null())
-      .stdout(Stdio::null())
-      .status()
-      .map_err(|why| BuildError::NoProgram(program.clone(), why))?;
+    let answered = console_program_lifetime::Effect::run(
+      console_program_lifetime::wait_for_exit(),
+      Command::new(program)
+        .args(rest)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null()),
+    )
+    .map_err(|why| BuildError::NoProgram(program.clone(), why))?;
 
     match ::core::primitive::bool::then_some(answered.success(), ()) {
       ::core::option::Option::Some(()) => {}
@@ -682,8 +703,12 @@ fn prepare_engine(at: &Path, ours: &Path) -> Result<(), BuildError> {
 
   let coming = ours.with_extension("coming");
   let Ok(made) = whisper_binary(at);
-  let stage =
-    std::fs::copy(made, &coming).and_then(|_copied_bytes| std::fs::rename(&coming, ours));
+  let stage = LocalFiles::run(console_core_atomic_writes::filesystem::copy(made, &coming))
+    .and_then(|_copied_bytes| {
+      LocalFiles::run(console_core_atomic_writes::filesystem::rename(
+        &coming, ours,
+      ))
+    });
 
   match stage {
     Ok(()) => Ok(()),
@@ -753,10 +778,11 @@ fn download(model: &Path, coming: &Path) -> Result<(), DictationError> {
     None => return Err(DictationError::NoProgram("fetch the words")),
   };
 
-  let answered = Command::new(program)
-    .args(rest)
-    .status()
-    .map_err(DictationError::Machine)?;
+  let answered = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    Command::new(program).args(rest),
+  )
+  .map_err(DictationError::Machine)?;
 
   match ::core::primitive::bool::then_some(answered.success(), ()) {
     ::core::option::Option::Some(()) => {}
@@ -765,7 +791,10 @@ fn download(model: &Path, coming: &Path) -> Result<(), DictationError> {
     }
   }
 
-  std::fs::rename(coming, model).map_err(DictationError::Machine)
+  LocalFiles::run(console_core_atomic_writes::filesystem::rename(
+    coming, model,
+  ))
+  .map_err(DictationError::Machine)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -795,7 +824,7 @@ fn notify(what: &str, until: Until) -> Result<(), Never> {
 }
 
 fn background(command: &mut Command, doing: &str) -> Result<(), Never> {
-  match let_go(command) {
+  match console_program_lifetime::Effect::run(let_go(), command) {
     Ok(_runs_after_this_press) => {}
     Err(fault) => eprintln!("console-dictate: {doing}: {fault}"),
   }
@@ -814,11 +843,11 @@ fn report(kind: &str, fault: Failure<'_>) -> Result<(), Never> {
 
   eprintln!("console-dictate: {summary}: {body}");
 
-  console_notifications::saying::report(
+  console_notifications::LocalNotifications::run(console_notifications::saying::report(
     console_notifications::Application("Dictation"),
     kind,
     console_notifications::saying::Content { summary, body },
-  )
+  ))
 }
 
 #[cfg(test)]

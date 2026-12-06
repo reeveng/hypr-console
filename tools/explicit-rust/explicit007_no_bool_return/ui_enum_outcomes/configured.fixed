@@ -7,12 +7,18 @@ mod bytes {
         Data,
     }
 
+    impl From<bool> for ByteClass {
+        fn from(control: bool) -> Self {
+            match control {
+                true => Self::Control,
+                false => Self::Data,
+            }
+        }
+    }
+
     fn classify(byte: u8) -> self::ByteClass {
         // Both values have the same classification.
-        match ::core::primitive::bool::then_some(::core::matches!(byte, 0 | 27), ()) {
-            ::core::option::Option::Some(()) => self::ByteClass::Control,
-            ::core::option::Option::None => self::ByteClass::Data,
-        }
+        <self::ByteClass as ::core::convert::From<::core::primitive::bool>>::from(::core::matches!(byte, 0 | 27))
     }
 
     pub fn count(bytes: &[u8]) -> usize {

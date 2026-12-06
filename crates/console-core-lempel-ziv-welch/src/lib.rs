@@ -169,9 +169,9 @@ enum WidthUpdate {
 
 impl From<bool> for WidthUpdate {
   fn from(at_growth_point: bool) -> Self {
-    match bool::then_some(at_growth_point, ()) {
-      Some(()) => Self::Widen,
-      None => Self::Retain,
+    match at_growth_point {
+      true => Self::Widen,
+      false => Self::Retain,
     }
   }
 }
@@ -349,7 +349,7 @@ mod tests {
           bit_order: BitOrder::MostSignificantFirst,
           literal_width: 8,
           width_growth,
-          output_limit: None,
+          output_limit: Some(255),
         },
       )?;
 

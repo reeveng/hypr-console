@@ -25,8 +25,8 @@ use console_core_bytes::Bytes;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_portable_network_graphics_files::{Picture, PngError, Text, encoded_with_text};
-use console_film_decoding::{FilmError, open};
-use console_pictures::{PictureError, decoded, fit_within};
+use console_film_decoding::{FilmError, LocalFilmFiles, open};
+use console_pictures::{LocalPictureSources, PictureError, decoded, fit_within};
 
 use console_core_checksums::md5;
 
@@ -108,7 +108,8 @@ pub fn drawn(
   let picture = match into_it_2 {
     Some(picture) => Some(picture),
     None => {
-      let read = decoded(cores, thing, within).map_err(ThumbnailError::Unread)?;
+      let read = LocalPictureSources::run(decoded(cores, thing, within))
+        .map_err(ThumbnailError::Unread)?;
 
       read.map(|pixels| {
         let Ok(size) = pixels.size();
@@ -148,7 +149,7 @@ fn into_a_film(
   thing: &Path,
   within: Size<u32>,
 ) -> Result<Option<Picture>, FilmError> {
-  let opened = open(thing)?;
+  let opened = LocalFilmFiles::run(open(thing))?;
 
   let film = match opened {
     Some(film) => film,
@@ -162,7 +163,10 @@ fn into_a_film(
     None => return Ok(None),
   };
 
-  let shown = pictures_3.next_picture()?;
+  let shown = console_film_decoding::Effect::run(
+    console_film_decoding::Pictures::next_picture(),
+    &mut pictures_3,
+  )?;
 
   let shown_3 = match shown {
     Some(shown_2) => shown_2,
@@ -366,7 +370,7 @@ mod tests {
     ))?;
     let at =
       fixture("console-core-joint-photographic-experts-group-files/tests/pictures/full.jpg")?;
-    let measured = console_pictures::measure(&at)?;
+    let measured = LocalPictureSources::run(console_pictures::measure(&at))?;
     let had = measured.ok_or("the photograph has no size")?;
     let Ok(fitted) = fit_within(
       had,

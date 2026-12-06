@@ -12,17 +12,18 @@ use clippy_utils::{is_refutable, peel_hir_pat_refs, sym};
 use rustc_hir::def::CtorKind;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{
-    Arm, BindingMode, Expr, ExprKind, HirId, ItemKind, MatchSource, Node, Pat, PatExpr,
+    Arm, Expr, ExprKind, HirId, ItemKind, MatchSource, Node, Pat, PatExpr,
     PatExprKind, PatKind, QPath, TyKind,
 };
 use rustc_lexer::{FrontmatterAllowed, TokenKind, tokenize};
 use rustc_lint::{LateContext, LateLintPass, LintContext};
 use rustc_middle::ty::{self, AdtDef};
-use rustc_span::Span;
 use std::collections::HashMap;
 
 #[path = "../../shared/macro_input.rs"]
 mod macro_input;
+#[path = "../../shared/option_presence.rs"]
+mod option_presence;
 
 dylint_linting::declare_late_lint! {
     /// EXPLICIT016: a `match` over an enum may not have a wildcard arm. `_ =>`
@@ -35,11 +36,8 @@ dylint_linting::declare_late_lint! {
     /// compiler demands a catch-all over one and a rule cannot ask for what
     /// will not compile. It asks for something else instead: do not match on
     /// that enum. The question a catch-all over `io::ErrorKind` is really
-    /// asking is whether the kind is one particular kind, and that is an
-    /// answer with two named outcomes -- `match bool::then_some(fault.kind() == NotFound, ())
-    /// { Some(()) => …, None => … }`. What is left unwritable is a wide reading
-    /// of somebody else's open enum, which is the thing that quietly votes on
-    /// a variant added next year.
+    /// asking is whether the kind is one particular kind. Convert that
+    /// predicate to an enum that names its outcomes, then match on that enum.
     ///
     /// A guarded arm was left alone here once, on the argument that the
     /// unguarded arm it falls through to answers for the rest. EXPLICIT019 now
@@ -47,83 +45,6 @@ dylint_linting::declare_late_lint! {
     pub EXPLICIT016_NO_WILDCARD_ARM,
     Deny,
     "a wildcard arm on an enum decides future variants by omission; name every variant"
-}
-
-fn error_kind_query<'tcx>(
-    cx: &LateContext<'tcx>,
-    expression: &Expr<'tcx>,
-    scrutinee: &Expr<'tcx>,
-    adt: AdtDef<'tcx>,
-    arms: &[Arm<'tcx>],
-) -> Option<Vec<(Span, String)>> {
-    let [wanted, fallback] = arms else {
-        return None;
-    };
-    let definition = adt.did();
-    if cx.tcx.crate_name(definition.krate).as_str() != "core"
-        || cx.tcx.def_path_str(definition) != "std::io::ErrorKind"
-        || !matches!(
-            scrutinee.kind,
-            ExprKind::MethodCall(..)
-                | ExprKind::Call(..)
-                | ExprKind::Path(..)
-                | ExprKind::Field(..)
-        )
-        || !cx.sess().edition().at_least_rust_2018()
-        || cx.typeck_results().expr_ty(scrutinee).is_ref()
-        || wanted.guard.is_some()
-        || fallback.guard.is_some()
-    {
-        return None;
-    }
-    let PatKind::Expr(PatExpr {
-        kind: PatExprKind::Path(path),
-        hir_id,
-        ..
-    }) = wanted.pat.kind
-    else {
-        return None;
-    };
-    let kind = cx.qpath_res(path, *hir_id).opt_def_id()?;
-    if !adt
-        .variants()
-        .iter()
-        .any(|variant| variant.def_id == kind || variant.ctor_def_id() == Some(kind))
-    {
-        return None;
-    }
-    let map = cx.sess().source_map();
-    if map.span_to_snippet(expression.span).ok()?.contains('#') {
-        return None;
-    }
-    match fallback.pat.kind {
-        PatKind::Wild => {}
-        PatKind::Binding(BindingMode::NONE, binding, ident, None)
-            if !clippy_utils::visitors::is_local_used(cx, fallback.body, binding)
-                && !map
-                    .span_to_snippet(fallback.body.span)
-                    .ok()?
-                    .contains(ident.as_str()) => {}
-        _ => return None,
-    }
-    let written = |span: Span| {
-        if span.from_expansion() {
-            return None;
-        }
-        let text = map.span_to_snippet(span).ok()?;
-        (!text.contains("/*") && !text.contains("//")).then_some(text)
-    };
-    let value = written(scrutinee.span)?;
-    let wanted_variant = written(wanted.pat.span)?;
-    written(fallback.pat.span)?;
-    Some(vec![
-        (
-            scrutinee.span,
-            format!("::core::primitive::bool::then_some({value} == {wanted_variant}, ())"),
-        ),
-        (wanted.pat.span, "::core::option::Option::Some(())".into()),
-        (fallback.pat.span, "::core::option::Option::None".into()),
-    ])
 }
 
 // A pattern that matches every variant without naming one: `_`, a bare
@@ -569,15 +490,12 @@ impl<'tcx> LateLintPass<'tcx> for Explicit016NoWildcardArm {
                     arm.pat.span,
                     "this arm matches every variant of the enum without naming one",
                     |diagnostic| {
-                        if position == 1
-                            && let Some(edits) = error_kind_query(cx, expr, scrutinee, *adt, arms)
-                            && macro_input::outside_macro_input(cx, expr.span)
+                        if adt.is_variant_list_non_exhaustive() && !adt.did().is_local() {
+                            diagnostic.help("ask about the variant you need and match on a domain enum that names the outcomes");
+                        } else if cx.tcx.is_diagnostic_item(sym::Option, adt.did())
+                            && option_presence::is_presence_match(cx, arms)
                         {
-                            diagnostic.multipart_suggestion(
-                                "ask whether the I/O error has the selected kind",
-                                edits,
-                                rustc_errors::Applicability::MachineApplicable,
-                            );
+                            diagnostic.help("match on an enum that names what presence and absence mean here");
                         } else if position + 1 == arms.len()
                             && let Some(pattern) = name_fallback(cx, expr, *adt, arms)
                             && macro_input::outside_macro_input(cx, expr.span)
@@ -589,7 +507,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit016NoWildcardArm {
                                 rustc_errors::Applicability::MachineApplicable,
                             );
                         } else {
-                            diagnostic.help("name every variant, so a variant added later is a compile error here rather than a silent vote -- and over somebody else's open enum, ask the question instead: `match bool::then_some(value == Wanted, ()) { Some(()) => …, None => … }`");
+                            diagnostic.help("name every variant so that adding a variant requires handling it here");
                         }
                     },
                 );

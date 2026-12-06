@@ -6,7 +6,9 @@ fn main() -> Result<(), Error> {
   match named {
     Some(path) => {
       let mut config = FontConfig::default();
-      config.merge_config(path.as_str(), &Bases::default())?;
+      console_core_atomic_writes::LocalFiles::run(
+        config.merge_config(path.as_str(), &Bases::default()),
+      )?;
 
       println!("{config:#?}");
     }

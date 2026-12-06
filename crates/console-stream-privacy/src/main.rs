@@ -3,10 +3,12 @@
 mod holds;
 mod obs;
 
+use console_core_places::LocalPlaces;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
 
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::{gone, whole_with_folders};
 use console_core_external_programs::Program;
 use console_core_state_machine::Never;
@@ -16,10 +18,10 @@ use console_program_contract::Event;
 use console_stream_privacy::{DesktopEffect, Obs, Output, StreamPrivacy};
 
 use holds::{Holds, Protection};
-use obs::Logs;
+use obs::{LocalLogFiles, Logs};
 
 fn main() -> ExitCode {
-  let Ok(runtime) = console_core_places::application_runtime();
+  let Ok(runtime) = LocalPlaces::run(console_core_places::application_runtime());
 
   let runtime_dir = match runtime {
     Some(dir) => dir,
@@ -40,7 +42,10 @@ fn main() -> ExitCode {
     screen_error: None,
     publishing_error: None,
   };
-  let Ok(code) = program_runtime::run::<StreamPrivacy, _>("stream-privacy", &(), &mut desktop);
+  let Ok(code) = console_operating_system_linux::Effect::run(
+    program_runtime::run::<StreamPrivacy, _>("stream-privacy", &()),
+    &mut desktop,
+  );
 
   code
 }
@@ -65,7 +70,7 @@ impl Interpreter for Desktop {
   fn interpret(&mut self, effect: &DesktopEffect, _: &Clock) -> Result<Vec<Event<Obs>>, Never> {
     match *effect {
       DesktopEffect::Observe => {
-        let observed = self.logs.read(Path::new("/proc"), self.uid);
+        let observed = LocalLogFiles::run(self.logs.read(Path::new("/proc"), self.uid));
         let Ok(()) = report("read OBS state", &mut self.observing_error, &observed);
         let obs = match observed {
           Ok(obs) => obs,
@@ -135,8 +140,9 @@ impl Desktop {
     }
 
     let result = match state {
-      "" => gone(&self.path).map_err(|fault| fault.to_string()),
-      _ => whole_with_folders(&self.path, state.as_bytes()).map_err(|fault| fault.to_string()),
+      "" => LocalFiles::run(gone(&self.path)).map_err(|fault| fault.to_string()),
+      _ => LocalFiles::run(whole_with_folders(&self.path, state.as_bytes()))
+        .map_err(|fault| fault.to_string()),
     };
     let Ok(()) = report("publish OBS status", &mut self.publishing_error, &result);
 
@@ -151,20 +157,23 @@ impl Desktop {
 }
 
 fn open_private_window() -> io::Result<()> {
-  let arguments = browsers::private_window()?;
+  let arguments =
+    console_default_applications::LocalDesktopPreferences::run(browsers::private_window())?;
   let Ok(mut service) = Program::SystemdRun.command();
-  let status = service
-    .args([
-      "--user",
-      "--quiet",
-      "--collect",
-      "--expand-environment=no",
-      "--service-type=exec",
-      "--",
-    ])
-    .args(arguments)
-    .stdin(Stdio::null())
-    .status()?;
+  let status = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    service
+      .args([
+        "--user",
+        "--quiet",
+        "--collect",
+        "--expand-environment=no",
+        "--service-type=exec",
+        "--",
+      ])
+      .args(arguments)
+      .stdin(Stdio::null()),
+  )?;
 
   match status.success().then_some(()) {
     Some(()) => Ok(()),

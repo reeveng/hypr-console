@@ -9,9 +9,13 @@ license.workspace = true
 name = "console_core_arguments"
 path = "src/lib.rs"
 
+[features]
+default = ["std"]
+std = []
+
 [dependencies]
 console-core-never.workspace = true
-console-core-number-conversion.workspace = true
+console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
 
 [dev-dependencies]
 console-core-words.workspace = true

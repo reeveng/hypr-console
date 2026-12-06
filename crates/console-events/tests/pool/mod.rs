@@ -24,7 +24,9 @@ pub const BEFORE_LONG: Duration = Duration::from_secs(5);
 const EVERY_SO_OFTEN: Duration = Duration::from_millis(5);
 
 pub fn socket(named: &str) -> Result<PathBuf, Failure> {
-  let folder = console_core_temporary_directories::fresh(&format!("events-{named}"))?;
+  let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh(&format!("events-{named}")),
+  )?;
 
   Ok(folder.join("pool.sock"))
 }
@@ -34,9 +36,10 @@ pub fn serve_at(at: &Path) -> Result<Receiver<serving::Publisher>, Failure> {
 
   let serving = at.to_path_buf();
   let Ok(()) = threads::let_go(std::thread::spawn(move || {
-    let _the_test_reads_whether_it_came_up = serving::serve(&serving, |event_group, say| {
-      console_events::sources::handed_to(Some(&handing), &EventGroup::Sound, event_group, say)
-    });
+    let _the_test_reads_whether_it_came_up =
+      serving::LocalSocket::run(serving::serve(&serving, |event_group, say| {
+        console_events::sources::handed_to(Some(&handing), &EventGroup::Sound, event_group, say)
+      }));
   }));
 
   up(at)?;
@@ -46,17 +49,18 @@ pub fn serve_at(at: &Path) -> Result<Receiver<serving::Publisher>, Failure> {
 
 pub fn up(at: &Path) -> Result<(), Failure> {
   let Ok(patience) = Schedule::asking_every(BEFORE_LONG, EVERY_SO_OFTEN);
-  let Ok(came_up) = console_waiting::until(patience, || {
-    Ok(match std::fs::symlink_metadata(at) {
-      Ok(details) => {
-        match ::core::primitive::bool::then_some(details.file_type().is_socket(), ()) {
-          ::core::option::Option::Some(()) => Ready::Yes,
-          ::core::option::Option::None => Ready::NotYet,
+  let Ok(came_up) =
+    console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
+      Ok(match std::fs::symlink_metadata(at) {
+        Ok(details) => {
+          match ::core::primitive::bool::then_some(details.file_type().is_socket(), ()) {
+            ::core::option::Option::Some(()) => Ready::Yes,
+            ::core::option::Option::None => Ready::NotYet,
+          }
         }
-      }
-      Err(_not_ready) => Ready::NotYet,
-    })
-  });
+        Err(_not_ready) => Ready::NotYet,
+      })
+    }));
 
   match came_up {
     Outcome::Happened => Ok(()),

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*"]
+members = ["crates/*", "forks/console-core-networking"]
 exclude = ["tools", "forks", "crates/console-browser-renderer-servo", "crates/console-browser-renderer-webkit"]
 resolver = "3"
 
@@ -9,6 +9,7 @@ rust-version = "1.98"
 license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
+console-core-randomness = { path = "crates/console-core-randomness" }
 console-core-tracing = { path = "crates/console-core-tracing" }
 console-core-interprocess-communication = { path = "crates/console-core-interprocess-communication" }
 console-core-failures = { path = "crates/console-core-failures" }
@@ -69,10 +70,9 @@ console-core-portable-document-text = { path = "crates/console-core-portable-doc
 console-core-scalable-vector-graphics = { path = "crates/console-core-scalable-vector-graphics", default-features = false }
 console-core-scalable-vector-graphics-rasterizer = { path = "crates/console-core-scalable-vector-graphics-rasterizer", default-features = false, features = ["svgz"] }
 console-core-path-rasterizer = { path = "crates/console-core-path-rasterizer" }
-rustix = { version = "1.1", features = ["process", "fs", "mm", "event", "pipe", "time", "param", "stdio", "thread", "rand", "linux_4_11"] }
+rustix = { version = "1.1", features = ["process", "fs", "mm", "event", "pipe", "time", "param", "stdio", "thread", "linux_4_11"] }
 libm = "0.2.16"
 console-applications = { path = "crates/console-applications" }
-console-gio = { path = "crates/console-gio" }
 console-input-mapping = { path = "crates/console-input-mapping" }
 console-program-lifetime = { path = "crates/console-program-lifetime" }
 console-awake = { path = "crates/console-awake" }
@@ -89,6 +89,7 @@ console-application-notes = { path = "crates/console-application-notes" }
 console-core-graphics-interchange-format-files = { path = "crates/console-core-graphics-interchange-format-files" }
 console-core-joint-photographic-experts-group-files = { path = "crates/console-core-joint-photographic-experts-group-files" }
 console-core-portable-network-graphics-files = { path = "crates/console-core-portable-network-graphics-files" }
+console-core-portable-pixmap-files = { path = "crates/console-core-portable-pixmap-files" }
 console-core-subtitle-files = { path = "crates/console-core-subtitle-files" }
 console-core-picture-scaling = { path = "crates/console-core-picture-scaling" }
 console-core-single-instruction-multiple-data = { path = "crates/console-core-single-instruction-multiple-data", default-features = false }
@@ -119,6 +120,7 @@ console-application-downloads = { path = "crates/console-application-downloads" 
 console-events = { path = "crates/console-events" }
 console-events-wire = { path = "crates/console-events-wire" }
 console-core-external-programs = { path = "crates/console-core-external-programs" }
+console-core-processes = { path = "crates/console-core-processes" }
 console-test-checks = { path = "crates/console-test-checks" }
 console-core-atomic-writes = { path = "crates/console-core-atomic-writes" }
 console-application-files = { path = "crates/console-application-files" }
@@ -192,6 +194,7 @@ console-panel-user-interface = { path = "crates/console-panel-user-interface" }
 console-panel-service = { path = "crates/console-panel-service" }
 console-core-quick-response-codes = { path = "crates/console-core-quick-response-codes" }
 console-core-places = { path = "crates/console-core-places" }
+console-core-time = { path = "crates/console-core-time" }
 console-program-contract = { path = "crates/console-program-contract" }
 console-program-runtime = { path = "crates/console-program-runtime" }
 console-operating-system-linux = { path = "crates/console-operating-system-linux" }
@@ -225,7 +228,7 @@ console-wallpaper = { path = "crates/console-wallpaper" }
 console-weather-client = { path = "crates/console-weather-client" }
 console-core-bitmap-font = { path = "forks/console-core-bitmap-font", default-features = false }
 console-kernel-handles = { path = "crates/console-kernel-handles" }
-console-kernel-heap = { path = "crates/console-kernel-heap" }
+console-kernel-paravirtual-devices = { path = "crates/console-kernel-paravirtual-devices" }
 console-kernel-scheduling = { path = "crates/console-kernel-scheduling" }
 console-kernel-files = { path = "crates/console-kernel-files" }
 console-kernel-software = { path = "crates/console-kernel-software" }

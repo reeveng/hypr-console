@@ -29,6 +29,13 @@
 //! of eight wherever a run starts on a byte, which is what both the PDF's JBIG2 filter and the
 //! reader's CCITT filter already implement.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::vec::Vec;
+
 mod arithmetic;
 mod bitmap;
 mod error;

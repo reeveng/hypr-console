@@ -19,6 +19,9 @@
 //! revision changes what some characters answer, so it is a change of its own
 //! with the file it was made from, not a side effect of this one.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
 use console_core_never::Never;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -26,6 +26,7 @@
 //! When someone chooses a layout in Settings, the screen and all remembered
 //! keyboards use it. The compositor also uses that choice for new keyboards.
 
+use console_core_atomic_writes::{Effect, Reader, Writer, filesystem};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -81,22 +82,29 @@ pub fn serialize(every: &BTreeMap<String, String>) -> Result<String, Never> {
   Ok(text)
 }
 
-pub fn every(home: &Path) -> Result<BTreeMap<String, String>, Never> {
-  let Ok(at) = path_in(home);
+#[must_use]
+pub fn every<Dependency: Reader>(home: &Path)
+-> impl Effect<BTreeMap<String, String>, Never, Dependency> {
+  move |files: &mut Dependency| {
+    let Ok(at) = path_in(home);
+    let Ok(held) = console_core_atomic_writes::read(&at).run(files);
+    let Ok(text) = held.text();
 
-  let Ok(held) = console_core_atomic_writes::read(&at);
-  let Ok(text) = held.text();
-
-  match text {
-    Some(text_2) => of(&text_2),
-    None => Ok(BTreeMap::new()),
+    match text {
+      Some(text_2) => of(&text_2),
+      None => Ok(BTreeMap::new()),
+    }
   }
 }
 
-pub fn physical_layout(home: &Path) -> Result<Option<String>, Never> {
-  let Ok(mut layouts) = every(home);
+#[must_use]
+pub fn physical_layout<Dependency: Reader>(home: &Path)
+-> impl Effect<Option<String>, Never, Dependency> {
+  move |files: &mut Dependency| {
+    let Ok(mut layouts) = every(home).run(files);
 
-  Ok(layouts.remove(PHYSICAL_LAYOUT))
+    Ok(layouts.remove(PHYSICAL_LAYOUT))
+  }
 }
 
 pub fn among(
@@ -125,11 +133,18 @@ pub fn among(
   }
 }
 
-pub fn read(home: &Path, whose: &str) -> Result<&'static Alphabet, Never> {
-  let Ok(every) = every(home);
-  let Ok(walk) = crate::current();
+#[must_use]
+pub fn read<Dependency: Reader>(
+  home: &Path,
+  whose: &str,
+  settings: &mut impl console_defaults::Store,
+) -> impl Effect<&'static Alphabet, Never, Dependency> {
+  move |files: &mut Dependency| {
+    let Ok(worn) = every(home).run(files);
+    let Ok(walk) = crate::current().run(settings);
 
-  among(&every, whose, &walk)
+    among(&worn, whose, &walk)
+  }
 }
 
 #[derive(Debug)]
@@ -157,10 +172,19 @@ impl From<console_core_atomic_writes::Unwritten> for Unremembered {
   }
 }
 
-pub fn remember(home: &Path, whose: &str, alphabet: &Alphabet) -> Result<(), Unremembered> {
-  change(home, |every| {
-    let _ = every.insert(whose.to_string(), alphabet.key.to_string());
-  })
+#[must_use]
+pub fn remember<Dependency: Reader + Writer + filesystem::FileSystem>(
+  home: &Path,
+  whose: &str,
+  alphabet: &Alphabet,
+) -> impl Effect<(), Unremembered, Dependency> {
+  move |files: &mut Dependency| {
+    let (at, _directory) = lock(home, files)?;
+    let Ok(mut worn) = every(home).run(files);
+    let _ = worn.insert(whose.to_string(), alphabet.key.to_string());
+
+    save(&at, &worn, files)
+  }
 }
 
 #[derive(Debug)]
@@ -190,13 +214,23 @@ impl fmt::Display for Unselected {
 
 impl std::error::Error for Unselected {}
 
-pub fn select(
+#[must_use]
+pub fn select<Dependency: Reader + Writer + filesystem::FileSystem>(
   home: &Path,
   alphabet: &Alphabet,
   apply: impl FnOnce(&[&str]) -> Result<(), String>,
+) -> impl Effect<(), Unselected, Dependency> {
+  move |files: &mut Dependency| select_with(home, alphabet, apply, files)
+}
+
+fn select_with(
+  home: &Path,
+  alphabet: &Alphabet,
+  apply: impl FnOnce(&[&str]) -> Result<(), String>,
+  files: &mut (impl Reader + Writer + filesystem::FileSystem),
 ) -> Result<(), Unselected> {
-  let (at, _directory) = lock(home).map_err(Unselected::Store)?;
-  let Ok(previous) = every(home);
+  let (at, _directory) = lock(home, files).map_err(Unselected::Store)?;
+  let Ok(previous) = every(home).run(files);
   let mut selected = previous.clone();
   let devices: Vec<&str> = previous
     .keys()
@@ -212,11 +246,11 @@ pub fn select(
   let _ = selected.insert(SCREEN.to_string(), alphabet.key.to_string());
   let _ = selected.insert(PHYSICAL_LAYOUT.to_string(), alphabet.xkb.to_string());
 
-  save(&at, &selected).map_err(Unselected::Store)?;
+  save(&at, &selected, files).map_err(Unselected::Store)?;
 
   match apply(&devices) {
     Ok(()) => Ok(()),
-    Err(apply_fault) => match save(&at, &previous) {
+    Err(apply_fault) => match save(&at, &previous, files) {
       Ok(()) => Err(Unselected::Apply(apply_fault)),
       Err(restore) => Err(Unselected::Rollback {
         apply: apply_fault,
@@ -226,18 +260,10 @@ pub fn select(
   }
 }
 
-fn change(
+fn lock(
   home: &Path,
-  update: impl FnOnce(&mut BTreeMap<String, String>),
-) -> Result<(), Unremembered> {
-  let (at, _directory) = lock(home)?;
-  let Ok(mut every) = every(home);
-  update(&mut every);
-
-  save(&at, &every)
-}
-
-fn lock(home: &Path) -> Result<(PathBuf, std::fs::File), Unremembered> {
+  files: &mut impl filesystem::FileSystem,
+) -> Result<(PathBuf, std::fs::File), Unremembered> {
   let Ok(at) = path_in(home);
 
   let under = match at.parent() {
@@ -245,27 +271,36 @@ fn lock(home: &Path) -> Result<(PathBuf, std::fs::File), Unremembered> {
     None => return Err(Unremembered::Rootless),
   };
 
-  std::fs::create_dir_all(under)
+  filesystem::create_folders(under)
+    .run(files)
     .map_err(|fault| Unremembered::Holding(under.to_path_buf(), fault))?;
 
-  let directory = std::fs::File::open(under)
+  let directory = filesystem::open_read_only(under)
+    .run(files)
     .map_err(|fault| Unremembered::Holding(under.to_path_buf(), fault))?;
-  directory
-    .lock()
+  filesystem::lock()
+    .run(&mut &directory)
     .map_err(|fault| Unremembered::Holding(under.to_path_buf(), fault))?;
 
   Ok((at, directory))
 }
 
-fn save(at: &Path, every: &BTreeMap<String, String>) -> Result<(), Unremembered> {
+fn save(
+  at: &Path,
+  every: &BTreeMap<String, String>,
+  files: &mut impl Writer,
+) -> Result<(), Unremembered> {
   let Ok(text) = serialize(every);
 
-  console_core_atomic_writes::whole(at, text.as_bytes()).map_err(Unremembered::Writing)
+  console_core_atomic_writes::whole(at, text.as_bytes())
+    .run(files)
+    .map_err(Unremembered::Writing)
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_atomic_writes::LocalFiles;
   use std::error::Error;
 
   use crate::LATIN;
@@ -350,15 +385,17 @@ mod tests {
 
   #[test]
   fn what_is_remembered_is_what_comes_back() -> Result<(), Box<dyn Error>> {
-    let home = console_core_temporary_directories::fresh(
-      "alphabets-what_is_remembered_is_what_comes_back",
+    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(
+        "alphabets-what_is_remembered_is_what_comes_back",
+      ),
     )?;
     let Ok(greek) = crate::one("greek");
     let alphabet = greek.ok_or("greek is not an alphabet")?;
 
-    remember(&home, "Logitech K380", alphabet)?;
+    LocalFiles::run(remember(&home, "Logitech K380", alphabet))?;
 
-    let Ok(every) = every(&home);
+    let Ok(every) = LocalFiles::run(every(&home));
     let Ok(walk) = crate::read("latin,greek");
     let Ok(worn) = among(&every, "Logitech K380", &walk);
 
@@ -370,28 +407,30 @@ mod tests {
   #[test]
   fn selecting_a_layout_updates_the_default_for_new_keyboards_and_can_be_retried()
   -> Result<(), Box<dyn Error>> {
-    let home = console_core_temporary_directories::fresh("selected-layout")?;
+    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("selected-layout"),
+    )?;
     let Ok(walk) = crate::read("greek,thai");
     let Ok(thai) = crate::one("thai");
     let thai_2 = thai.ok_or("Thai is missing")?;
-    remember(&home, "desk-keyboard", thai_2)?;
-    let Ok(before) = every(&home);
+    LocalFiles::run(remember(&home, "desk-keyboard", thai_2))?;
+    let Ok(before) = LocalFiles::run(every(&home));
     let Ok(found) = crate::one("greek");
     let greek = found.ok_or("Greek is missing")?;
 
     assert!(matches!(
-      select(&home, greek, |_| Err(String::from(
+      LocalFiles::run(select(&home, greek, |_| Err(String::from(
         "compositor unavailable"
-      ))),
+      )))),
       Err(Unselected::Apply(_message))
     ));
-    assert_eq!(every(&home), Ok(before));
-    select(&home, greek, |devices| {
+    assert_eq!(LocalFiles::run(every(&home)), Ok(before));
+    LocalFiles::run(select(&home, greek, |devices| {
       assert_eq!(devices, ["desk-keyboard"]);
       Ok(())
-    })?;
+    }))?;
 
-    let Ok(current) = every(&home);
+    let Ok(current) = LocalFiles::run(every(&home));
 
     for device in [SCREEN, "desk-keyboard", "new-keyboard"] {
       let Ok(active) = among(&current, device, &walk);

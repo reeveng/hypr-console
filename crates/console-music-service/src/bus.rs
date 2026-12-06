@@ -45,19 +45,21 @@
 //! needs beyond what a daemon needed is properties and introspection, which
 //! are two more members rather than another library.
 
-use console_bus::connection::{ConnectionError, Sender};
+use console_bus::connection::{ConnectionError, Effect, Sender};
 use console_bus::messages::{Message, Signal, Truth, ValidationError, Value};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_response_times::{Wait, Waiting};
+use console_core_randomness::{Randomness, SystemRandomness};
+use console_response_times::{LocalTiming, Wait, Waiting};
 use std::path::{Path, PathBuf};
 
 use crate::answers::{self, Reply, Song, Status};
 use crate::bookmark::{self, Bookmark, QueueSaved};
 use crate::library;
+use crate::loudness::{self, LocalLoudness};
 use crate::playlist::{Context, Moved, Order, Playlist, SavedQueue};
 use crate::queue;
-use crate::sounding::{Sounding, Wanted};
+use crate::sounding::{LocalPlayback, Sounding, Wanted};
 use crate::{art, tags};
 use console_core_state_machine::Machine;
 
@@ -207,7 +209,7 @@ impl PlayerState {
   }
 
   fn remembered(&mut self) -> Result<(), Never> {
-    let Ok(kept) = bookmark::read();
+    let Ok(kept) = bookmark::LocalBookmarks::run(bookmark::read());
 
     let kept_3 = match kept {
       Some(kept_2) => kept_2,
@@ -221,7 +223,9 @@ impl PlayerState {
       Restored::No => {}
     }
 
-    let checked = match std::fs::metadata(&kept_3.song) {
+    let checked = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&kept_3.song),
+    ) {
       Ok(checked) => checked,
       Err(fault) => {
         console_core_logging::debug!("could not restore {}: {fault}", kept_3.song.display());
@@ -243,29 +247,29 @@ impl PlayerState {
       },
     };
 
-    let Ok(mut waiting) = Waiting::here(Wait {
+    let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
       who: "music-player",
       what: "remembered",
-    });
+    }));
     let Ok(songs) = library::songs_under(&under);
 
-    let Ok(()) = waiting.mark("walked");
+    let Ok(()) = LocalTiming::run(waiting.mark("walked"));
     let Ok(many) = fitted::<_, u64>(songs.len());
     let Ok(seed) = seed();
     let Ok(list) = self.list.open_library(songs, &kept_3.song, seed);
 
     self.list = list;
 
-    let Ok(()) = waiting.mark("listed");
+    let Ok(()) = LocalTiming::run(waiting.mark("listed"));
     let Ok(()) = self.describing(&kept_3.song, &mut waiting);
     let Ok(()) = waiting.counted("songs", many);
-    let Ok(()) = waiting.done_if_felt();
+    let Ok(()) = LocalTiming::run(waiting.done_if_felt());
 
-    self.sounding.ready(&kept_3.song, kept_3.at)
+    LocalPlayback::run(self.sounding.ready(&kept_3.song, kept_3.at))
   }
 
   fn restore_queue(&mut self, kept: &Bookmark) -> Result<Restored, Never> {
-    let Ok(saved) = bookmark::read_queue();
+    let Ok(saved) = bookmark::LocalBookmarks::run(bookmark::read_queue());
     let queue = match saved {
       Some(queue) => queue,
       None => return Ok(Restored::No),
@@ -287,7 +291,7 @@ impl PlayerState {
     self.album = match context {
       Context::Library | Context::OrderedTracks => None,
       Context::Album => {
-        let Ok(gain) = crate::loudness::album_gain(&checkpoint.songs);
+        let Ok(gain) = LocalLoudness::run(loudness::album_gain(&checkpoint.songs));
 
         gain
       }
@@ -297,13 +301,13 @@ impl PlayerState {
       Some(()) => kept.at,
       None => crate::Seconds(0.0),
     };
-    let Ok(mut waiting) = Waiting::here(Wait {
+    let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
       who: "music-player",
       what: "remembered",
-    });
+    }));
     let Ok(()) = self.describing(&path, &mut waiting);
     let Ok(gain) = self.gain();
-    let Ok(()) = self.sounding.ready_with_gain(&path, at, gain);
+    let Ok(()) = LocalPlayback::run(self.sounding.ready_with_gain(&path, at, gain));
 
     Ok(Restored::Yes)
   }
@@ -314,7 +318,7 @@ impl PlayerState {
 
     match (self.saved_queue.as_ref() != Some(&queue)).then_some(()) {
       Some(()) => {
-        let Ok(saved) = bookmark::write_queue(&queue);
+        let Ok(saved) = bookmark::LocalBookmarks::run(bookmark::write_queue(&queue));
 
         match saved {
           QueueSaved::Yes => self.saved_queue = Some(queue),
@@ -356,7 +360,7 @@ impl PlayerState {
 
     let Ok(at) = self.sounding.position();
 
-    bookmark::write(&song_3, crate::Seconds(at))
+    bookmark::LocalBookmarks::run(bookmark::write(&song_3, crate::Seconds(at)))
   }
 
   pub fn opened_album(&mut self, argument: &str) -> Result<(), Never> {
@@ -388,7 +392,7 @@ impl PlayerState {
     let gain = match context {
       Context::Library | Context::OrderedTracks => None,
       Context::Album => {
-        let Ok(gain) = crate::loudness::album_gain(&tracks);
+        let Ok(gain) = LocalLoudness::run(loudness::album_gain(&tracks));
 
         gain
       }
@@ -407,10 +411,10 @@ impl PlayerState {
       Err(_unrooted) => return Ok(()),
     };
 
-    let Ok(mut waiting) = Waiting::here(Wait {
+    let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
       who: "music-player",
       what: "library",
-    });
+    }));
     let under = match &self.folder {
       Some(folder) => folder.clone(),
       None => match at_2.parent() {
@@ -437,16 +441,16 @@ impl PlayerState {
       None => {}
     }
 
-    let Ok(()) = waiting.mark("walked");
+    let Ok(()) = LocalTiming::run(waiting.mark("walked"));
     let Ok(many) = fitted::<_, u64>(songs.len());
     let Ok(seed) = seed();
     let Ok(list) = self.list.open_library(songs, &at_2, seed);
 
     self.list = list;
 
-    let Ok(()) = waiting.mark("listed");
+    let Ok(()) = LocalTiming::run(waiting.mark("listed"));
     let Ok(()) = waiting.counted("songs", many);
-    let Ok(()) = waiting.done_if_felt();
+    let Ok(()) = LocalTiming::run(waiting.done_if_felt());
 
     self.started()
   }
@@ -459,18 +463,20 @@ impl PlayerState {
       None => return Ok(()),
     };
 
-    let Ok(mut waiting) = Waiting::here(Wait {
+    let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
       who: "music-player",
       what: "song",
-    });
+    }));
     let Ok(()) = self.describing(&song_3, &mut waiting);
-    let Ok(()) = waiting.done_if_felt();
+    let Ok(()) = LocalTiming::run(waiting.done_if_felt());
 
     let Ok(gain) = self.gain();
 
-    self
-      .sounding
-      .play_album_track(&song_3, crate::Seconds(0.0), gain)
+    LocalPlayback::run(
+      self
+        .sounding
+        .play_album_track(&song_3, crate::Seconds(0.0), gain),
+    )
   }
 
   fn gain(&self) -> Result<Option<crate::loudness::AlbumGain>, Never> {
@@ -486,7 +492,7 @@ impl PlayerState {
     self.turn = self.turn.saturating_add(1);
 
     let Ok(Described { said, art }) = described(song, self.turn);
-    let Ok(()) = waiting.mark("described");
+    let Ok(()) = LocalTiming::run(waiting.mark("described"));
     let Ok(title) = title_or_filename(song, &said.title);
 
     self.playing = Song {
@@ -521,7 +527,7 @@ impl PlayerState {
   fn moved(&mut self, moved: Moved) -> Result<(), Never> {
     match moved {
       Moved::Yes => self.started(),
-      Moved::No => self.sounding.wanting(Wanted::Stopped),
+      Moved::No => LocalPlayback::run(self.sounding.wanting(Wanted::Stopped)),
     }
   }
 
@@ -529,8 +535,8 @@ impl PlayerState {
     let Ok(wanted) = self.sounding.desired();
 
     match wanted {
-      Wanted::Playing => self.sounding.wanting(Wanted::Paused),
-      Wanted::Paused => self.sounding.wanting(Wanted::Playing),
+      Wanted::Playing => LocalPlayback::run(self.sounding.wanting(Wanted::Paused)),
+      Wanted::Paused => LocalPlayback::run(self.sounding.wanting(Wanted::Playing)),
       Wanted::Stopped => self.started(),
     }
   }
@@ -547,9 +553,9 @@ impl PlayerState {
 }
 
 fn title_or_filename(song: &Path, title: &str) -> Result<String, Never> {
-  match ::core::primitive::bool::then_some(title.is_empty(), ()) {
-    ::core::option::Option::None => return Ok(title.to_string()),
-    ::core::option::Option::Some(()) => {}
+  match title.len() {
+    1.. => return Ok(title.to_string()),
+    0 => {}
   }
 
   match song.file_stem() {
@@ -760,27 +766,16 @@ fn shuffling(value: &Value) -> Result<Order, Never> {
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit039_no_reading_the_clock",
-  allow(
-    explicit039_no_reading_the_clock,
-    reason = "a shuffle asked for twice in one run is meant to answer differently, and the nanoseconds are the only thing on this machine that differ between the two askings; `shuffling` itself takes the seed, so the decision is still one a test can press"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit077_no_ambient_randomness",
-  allow(
-    explicit077_no_ambient_randomness,
-    reason = "a shuffle asked for twice in one run is meant to answer differently, and the clock is the seed `shuffling` is handed"
-  )
-)]
 fn seed() -> Result<u64, Never> {
-  Ok(
-    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-      Ok(since) => u64::from(since.subsec_nanos()),
-      Err(_the_clock_is_before_the_epoch) => 1,
-    },
-  )
+  let mut bytes = [0; size_of::<u64>()];
+
+  Ok(match SystemRandomness.fill(&mut bytes) {
+    Ok(()) => u64::from_le_bytes(bytes),
+    Err(fault) => {
+      console_core_logging::warn!("could not read a music player seed: {fault}");
+      1
+    }
+  })
 }
 
 fn handle_call(held: &mut PlayerState, method: &str, values: &[Value]) -> Result<(), Never> {
@@ -794,13 +789,13 @@ fn doing(held: &mut PlayerState, method: &str, values: &[Value]) -> Result<(), N
     "Next" => held.onward(),
     "Previous" => held.back(),
     "PlayPause" => held.play_pause(),
-    "Pause" => held.sounding.wanting(Wanted::Paused),
-    "Stop" => held.sounding.wanting(Wanted::Stopped),
+    "Pause" => LocalPlayback::run(held.sounding.wanting(Wanted::Paused)),
+    "Stop" => LocalPlayback::run(held.sounding.wanting(Wanted::Stopped)),
     "Play" => {
       let Ok(wanted) = held.sounding.desired();
 
       match wanted {
-        Wanted::Paused => held.sounding.wanting(Wanted::Playing),
+        Wanted::Paused => LocalPlayback::run(held.sounding.wanting(Wanted::Playing)),
         Wanted::Playing => Ok(()),
         Wanted::Stopped => held.started(),
       }
@@ -825,14 +820,14 @@ fn doing(held: &mut PlayerState, method: &str, values: &[Value]) -> Result<(), N
       let Ok(micros) = long(values, 1);
       let Ok(seconds) = answers::seconds(micros);
 
-      held.sounding.seek(seconds)
+      LocalPlayback::run(held.sounding.seek(seconds))
     }
     "Seek" => {
       let Ok(micros) = long(values, 0);
       let Ok(by) = answers::seconds(micros);
       let Ok(at) = held.sounding.position();
 
-      held.sounding.seek(at + by.0)
+      LocalPlayback::run(held.sounding.seek(at + by.0))
     }
     _nothing_else_is_offered => Ok(()),
   }
@@ -1148,10 +1143,10 @@ pub fn changing(held: &PlayerState) -> Result<Message, Never> {
   )
 }
 
-pub fn changed(saying: &Sender, held: &PlayerState) -> Result<(), Never> {
+pub fn changed(mut saying: &Sender, held: &PlayerState) -> Result<(), Never> {
   let Ok(signal) = changing(held);
 
-  match saying.say(&signal) {
+  match Sender::say(&signal).run(&mut saying) {
     Ok(_serial) => {}
     Err(fault) => {
       let Ok(()) = said_nothing(fault);
@@ -1161,14 +1156,14 @@ pub fn changed(saying: &Sender, held: &PlayerState) -> Result<(), Never> {
   Ok(())
 }
 
-pub fn moved(saying: &Sender) -> Result<(), Never> {
+pub fn moved(mut saying: &Sender) -> Result<(), Never> {
   let Ok(signal) = Message::signal(&Signal {
     at: answers::OBJECT,
     on: answers::APPLICATION,
     name: answers::POSITION_CHANGED,
   });
 
-  match saying.say(&signal) {
+  match Sender::say(&signal).run(&mut saying) {
     Ok(_serial) => {}
     Err(fault) => {
       let Ok(()) = said_nothing(fault);

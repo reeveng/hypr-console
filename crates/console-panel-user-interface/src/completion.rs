@@ -9,10 +9,13 @@
 //! sending the request. Stand-ins can instead set CONSOLE_PANEL_COMPLETION
 //! to a fresh path for this request and observe one milestone per line there.
 
-use std::io::Write;
+use std::io;
 use std::path::{Path, PathBuf};
 
+pub use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::{Effect, Writer, filesystem, publish};
 use console_core_never::Never;
+use console_core_places::Locations;
 
 pub const ENVIRONMENT: &str = "CONSOLE_PANEL_COMPLETION";
 
@@ -55,39 +58,39 @@ impl Progress {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "the panel completion protocol owns the optional per-request observation file"
-  )
-)]
-pub fn where_to() -> Result<Option<PathBuf>, Never> {
-  Ok(
-    std::env::var_os(ENVIRONMENT)
-      .filter(|value| !value.is_empty())
-      .map(PathBuf::from),
-  )
+#[must_use]
+pub fn where_to<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
+  |places: &mut Dependency| {
+    let configured = places.variable(ENVIRONMENT)?;
+
+    Ok(configured.filter(|value| !value.is_empty()).map(PathBuf::from))
+  }
 }
 
-pub fn record(at: Option<&Path>, progress: Progress) -> std::io::Result<()> {
-  let destination = match at {
-    Some(path) => path,
-    None => return Ok(()),
-  };
-  let Ok(word) = progress.word();
+#[must_use]
+pub fn record<Dependency: filesystem::FileSystem + Writer>(
+  at: Option<&Path>,
+  progress: Progress,
+) -> impl Effect<(), io::Error, Dependency> {
+  move |files: &mut Dependency| {
+    let destination = match at {
+      Some(path) => path,
+      None => return Ok(()),
+    };
+    let Ok(word) = progress.word();
 
-  #[cfg_attr(
-    dylint_lib = "explicit040_no_torn_write",
-    allow(
-      explicit040_no_torn_write,
-      reason = "milestones are appended by one requester after their events arrive; replacing the file would erase earlier milestones"
-    )
-  )]
-  let mut file = std::fs::OpenOptions::new()
-    .create(true)
-    .append(true)
-    .open(destination)?;
+    let mut milestones = match filesystem::read_text(destination).run(files) {
+      Ok(text) => text,
+      Err(fault) => match ::core::cmp::Ord::cmp(&::core::convert::identity(fault.kind()), &::core::convert::identity(io::ErrorKind::NotFound)) {
+        ::core::cmp::Ordering::Equal => String::new(),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
+      },
+    };
+    milestones.push_str(word);
+    milestones.push('\n');
 
-  file.write_all(format!("{word}\n").as_bytes())
+    publish(destination, milestones.as_bytes())
+      .run(files)
+      .map_err(io::Error::other)
+  }
 }

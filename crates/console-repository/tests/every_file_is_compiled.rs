@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::whole;
 use console_core_iteration::Step;
 use console_core_never::Never;
@@ -35,7 +36,9 @@ fn declared_path(base: &Path, name: &str) -> Result<PathBuf, Never> {
 fn roots(at: &Path) -> Result<Vec<PathBuf>, Never> {
   let mut found = vec![at.join("src/lib.rs"), at.join("src/main.rs")];
 
-  let bins = match std::fs::read_dir(at.join("src/bin")) {
+  let bins = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(at.join("src/bin")),
+  ) {
     Ok(bins) => bins.flatten().map(|entry| entry.path()).collect(),
     Err(_no_programs) => Vec::new(),
   };
@@ -50,7 +53,9 @@ fn roots(at: &Path) -> Result<Vec<PathBuf>, Never> {
     }
   }
 
-  let manifest = match std::fs::read_to_string(at.join("Cargo.toml")) {
+  let manifest = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(at.join("Cargo.toml")),
+  ) {
     Ok(manifest) => manifest,
     Err(_no_manifest) => String::new(),
   };
@@ -127,7 +132,9 @@ fn beneath(file: &Path, roots: &[PathBuf]) -> Result<PathBuf, Never> {
 }
 
 fn children(file: &Path, roots: &[PathBuf]) -> Result<Vec<PathBuf>, Never> {
-  let said = match std::fs::read_to_string(file) {
+  let said = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(file),
+  ) {
     Ok(said) => said,
     Err(_unread) => return Ok(Vec::new()),
   };
@@ -223,13 +230,17 @@ fn compiled(at: &Path) -> Result<BTreeSet<PathBuf>, Never> {
 
 #[test]
 fn every_source_file_is_one_a_module_names() -> Result<(), Box<dyn Error>> {
-  let root = root()?;
-  let crates = std::fs::read_dir(root.join("crates"))?;
+  let root = LocalFiles::run(root())?;
+  let crates = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(root.join("crates")),
+  )?;
   let mut unnamed: Vec<String> = Vec::new();
 
   for at in crates.flatten().map(|entry| entry.path()) {
     let Ok(reached) = compiled(&at);
-    let Ok(found) = console_repository::sources::under(&at.join("src"));
+    let Ok(found) = console_repository::sources::LocalSources::run(
+      console_repository::sources::under(&at.join("src")),
+    );
 
     for file in found {
       match (reached.contains(&file), file.strip_prefix(&root)) {
@@ -252,21 +263,25 @@ fn every_source_file_is_one_a_module_names() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn the_walk_finds_a_file_nothing_names() -> Result<(), Box<dyn Error>> {
-  let here = console_core_temporary_directories::fresh("every-file")?;
+  let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh("every-file"),
+  )?;
   std::fs::create_dir_all(here.join("src"))?;
-  whole(
+  LocalFiles::run(whole(
     &here.join("src/lib.rs"),
     b"pub mod named;\n#[path = \"moved/away.rs\"]\nmod away;\n",
-  )?;
-  whole(&here.join("src/named.rs"), b"mod nested;\n")?;
+  ))?;
+  LocalFiles::run(whole(&here.join("src/named.rs"), b"mod nested;\n"))?;
   std::fs::create_dir_all(here.join("src/named"))?;
-  whole(&here.join("src/named/nested.rs"), b"")?;
+  LocalFiles::run(whole(&here.join("src/named/nested.rs"), b""))?;
   std::fs::create_dir_all(here.join("src/moved"))?;
-  whole(&here.join("src/moved/away.rs"), b"")?;
-  whole(&here.join("src/forgotten.rs"), b"")?;
+  LocalFiles::run(whole(&here.join("src/moved/away.rs"), b""))?;
+  LocalFiles::run(whole(&here.join("src/forgotten.rs"), b""))?;
 
   let Ok(reached) = compiled(&here);
-  let Ok(found) = console_repository::sources::under(&here.join("src"));
+  let Ok(found) = console_repository::sources::LocalSources::run(
+    console_repository::sources::under(&here.join("src")),
+  );
   let missing: Vec<PathBuf> = found
     .into_iter()
     .filter(|file| !reached.contains(file))

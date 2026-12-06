@@ -28,6 +28,27 @@
 //! [`Vulkan::dispatch`] to require the device during parity checks or [`run`]
 //! to run the CPU implementation if a device attempt fails.
 //! [`Vulkan::export`] produces a dedicated linear DMA-BUF for the requested output.
+//!
+//! # Worker security laws
+//!
+//! Callers across a trust boundary may supply data only. The interpreter owns
+//! shader selection and dispatch bounds. This path-based worker protocol is
+//! private to the trusted interpreter.
+//!
+//! Every dispatch starts with its own input followed by zeroes and binds only
+//! its declared arena extent. Caching a larger allocation cannot increase
+//! the shader-visible extent or carry previous data into the next request.
+//! A partial input may write into private mapped memory, but it must never
+//! reach the queue or produce a successful reply.
+//! Only the validated output range may leave the worker. DMA-BUF export
+//! copies that range into a dedicated allocation and publishes it after GPU
+//! completion. An exported allocation cannot become scratch space for a
+//! subsequent request.
+//!
+//! A submission retains its resources until GPU completion. On timeout, the
+//! worker stops serving requests and leaves teardown to process exit and the
+//! driver. Callers must also wait for consumer release before pooling any
+//! exported buffer, and scrub it before reassignment across trust boundaries.
 
 use std::io::{self, Write};
 use std::ops::Range;
@@ -41,6 +62,7 @@ use console_waiting::{Schedule, until_some_handed};
 
 pub mod effect;
 mod iteration;
+pub mod machine;
 mod partition;
 mod portable;
 mod routing;
@@ -153,7 +175,10 @@ impl Vulkan {
 
     let Ok(schedule) =
       Schedule::asking_every(worker::WORKER_IO_TIMEOUT, Duration::from_millis(10));
-    let Ok(claimed) = until_some_handed(schedule, &mut (), |()| self.available_session());
+    let Ok(claimed) =
+      console_waiting::clock::LiveClock::run(until_some_handed(schedule, &mut (), |()| {
+        self.available_session()
+      }));
 
     claimed.ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "Vulkan session is still busy"))
   }

@@ -24,11 +24,13 @@ fn every_call_the_card_cannot_read_comes_back_unasked() -> Result<(), std::io::E
   ];
 
   for (asked, does) in calls {
-    let ran = Command::new(CARD)
-      .args(asked)
-      .env_clear()
-      .env(CONFIRM_DOES, does)
-      .output()?;
+    let ran = console_program_lifetime::Effect::run(
+      console_program_lifetime::capture_output(),
+      Command::new(CARD)
+        .args(asked)
+        .env_clear()
+        .env(CONFIRM_DOES, does),
+    )?;
 
     assert_eq!(
       ran.status.code(),

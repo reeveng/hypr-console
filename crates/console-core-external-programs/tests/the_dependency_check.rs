@@ -23,7 +23,9 @@ type Failure = Box<dyn std::error::Error>;
   )
 )]
 fn the_check_reports_all_results_without_starting_the_executables() -> Result<(), Failure> {
-  let root = console_core_temporary_directories::fresh("dependency-check")?;
+  let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh("dependency-check"),
+  )?;
   let directory = root.join(OsString::from_vec(b"bin-\xff".to_vec()));
   std::fs::create_dir(&directory)?;
   let executable = directory.join("present-tool");
@@ -33,10 +35,12 @@ fn the_check_reports_all_results_without_starting_the_executables() -> Result<()
     .mode(0o755)
     .open(&executable)?;
 
-  let answer = Command::new(env!("CARGO_BIN_EXE_console-dependencies"))
-    .args(["executable", "absent-tool", "present-tool"])
-    .env("PATH", &directory)
-    .output()?;
+  let answer = console_core_processes::Effect::run(
+    console_core_processes::capture_output(),
+    Command::new(env!("CARGO_BIN_EXE_console-dependencies"))
+      .args(["executable", "absent-tool", "present-tool"])
+      .env("PATH", &directory),
+  )?;
   let report = String::from_utf8(answer.stdout)?;
 
   assert_eq!(answer.status.code(), Some(1));
@@ -48,10 +52,12 @@ fn the_check_reports_all_results_without_starting_the_executables() -> Result<()
     )
   );
 
-  let reported = Command::new(env!("CARGO_BIN_EXE_console-dependencies"))
-    .args(["--report-only", "executable", "absent-tool", "present-tool"])
-    .env("PATH", &directory)
-    .output()?;
+  let reported = console_core_processes::Effect::run(
+    console_core_processes::capture_output(),
+    Command::new(env!("CARGO_BIN_EXE_console-dependencies"))
+      .args(["--report-only", "executable", "absent-tool", "present-tool"])
+      .env("PATH", &directory),
+  )?;
   let reported_text = String::from_utf8(reported.stdout)?;
 
   assert!(reported.status.success());

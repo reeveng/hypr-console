@@ -2,6 +2,7 @@
 
 use console_core_never::Never;
 use console_program_contract::{Command, Executable, ExitStatus};
+use console_program_runtime::Effect;
 use console_program_runtime::commands::{
   self, Completion, Launch, Platform, Report, Reporter, Streams,
 };
@@ -131,9 +132,9 @@ fn captured_attached_and_detached_execution_use_the_same_resolver_and_literal_ar
     arguments: command.arguments.clone(),
   };
 
-  let captured = commands::run(&mut platform, &command, Streams::COLLECT)?;
-  let attached = commands::run(&mut platform, &command, Streams::INHERIT)?;
-  commands::spawn(&mut platform, &command, Streams::QUIET, Launch::Application)?;
+  let captured = commands::run(&command, Streams::COLLECT).run(&mut platform)?;
+  let attached = commands::run(&command, Streams::INHERIT).run(&mut platform)?;
+  commands::spawn(&command, Streams::QUIET, Launch::Application).run(&mut platform)?;
 
   assert_eq!(captured, attached);
   assert_eq!(captured.command, command);
@@ -156,12 +157,9 @@ fn progress_and_final_output_are_both_delivered() -> Result<(), PlatformError> {
   let Ok(mut platform) = platform();
   let Ok(command) = command();
   let mut recording = Recording(Vec::new());
-  let answer = commands::run_reporting(
-    &mut platform,
-    &command,
-    Streams::COLLECT,
-    Some(&mut recording),
-  )?;
+  let effect = commands::run_reporting(&command, Streams::COLLECT, Some(&mut recording));
+  assert!(platform.operations.is_empty());
+  let answer = effect.run(&mut platform)?;
 
   assert_eq!(recording.0, vec!["pairing code\n"]);
   assert_eq!(answer.output, "pairing code\n");
@@ -176,11 +174,11 @@ fn failures_remain_failures_and_an_unresolved_program_is_never_started() {
   platform.failure = Some(PlatformError::Resolution);
 
   assert_eq!(
-    commands::run(&mut platform, &command, Streams::COLLECT),
+    commands::run(&command, Streams::COLLECT).run(&mut platform),
     Err(PlatformError::Resolution)
   );
   assert_eq!(
-    commands::spawn(&mut platform, &command, Streams::QUIET, Launch::Application),
+    commands::spawn(&command, Streams::QUIET, Launch::Application).run(&mut platform),
     Err(PlatformError::Resolution)
   );
   assert!(platform.operations.is_empty());
@@ -188,7 +186,7 @@ fn failures_remain_failures_and_an_unresolved_program_is_never_started() {
   platform.failure = Some(PlatformError::Execution);
 
   assert_eq!(
-    commands::run(&mut platform, &command, Streams::COLLECT),
+    commands::run(&command, Streams::COLLECT).run(&mut platform),
     Err(PlatformError::Execution)
   );
 }

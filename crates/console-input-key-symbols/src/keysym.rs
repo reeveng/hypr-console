@@ -1,7 +1,9 @@
 use console_core_never::Never;
+#[path = "../../../generated/console-input-key-symbols/tables.rs"]
 #[rustfmt::skip]
 #[allow(clippy::identity_op, reason = "the generated tables write every offset the generator computed, zero included")]
 pub(crate) mod generated;
+#[path = "../../../generated/console-input-key-symbols/constants.rs"]
 mod constants;
 
 use crate::keysym::generated::CHAR_TO_BESPOKE_IDX;
@@ -19,10 +21,10 @@ use console_core_number_conversion::FromBytes;
 use console_core_number_conversion::fitted;
 use console_core_number_conversion::index;
 use console_core_perfect_hash::{Hash, Map};
+use core::fmt::Debug;
+use core::fmt::Display;
+use core::fmt::Formatter;
 use generated::NAME_TO_IDX;
-use std::fmt::Debug;
-use std::fmt::Display;
-use std::fmt::Formatter;
 
 pub(crate) mod hidden {
   #[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Default)]
@@ -96,9 +98,9 @@ impl KeysymData {
 
   fn definitive(&'static self) -> Result<Option<&'static KeysymData>, Never> {
     Ok(
-      match ::core::primitive::bool::then_some(self.flags & IS_SECONDARY_IDX != 0, ()) {
-        ::core::option::Option::None => Some(self),
-        ::core::option::Option::Some(()) => {
+      match self.flags & IS_SECONDARY_IDX {
+        0 => Some(self),
+        _ => {
           let Ok(at) = index(self.keysym_or_definitive_idx);
 
           DATAS.get(at)
@@ -251,15 +253,15 @@ impl Keysym {
     let low = self.0 & 0xff;
 
     Ok(
-      match ::core::primitive::bool::then_some(self.0.wrapping_shr(8) == 0xff, ()) {
-        ::core::option::Option::None => None,
-        ::core::option::Option::Some(()) => match low {
+      match self.0.wrapping_shr(8) {
+        0xff => match low {
           0x80 => Some(' '),
           0x08..=0x0b | 0x0d | 0x1b | 0x89 | 0x8d | 0xaa..=0xb9 | 0xbd | 0xff => {
             char::from_u32(low & 0x7f)
           }
           _ => None,
         },
+        _ => None,
       },
     )
   }
@@ -338,9 +340,9 @@ impl Keysym {
 
   fn encoding(self) -> Result<Encoding, Never> {
     Ok(
-      match ::core::primitive::bool::then_some(self.0.wrapping_shr(24) == 0x01, ()) {
-        ::core::option::Option::Some(()) => Encoding::Unicode,
-        ::core::option::Option::None => Encoding::Legacy,
+      match self.0.wrapping_shr(24) {
+        0x01 => Encoding::Unicode,
+        _ => Encoding::Legacy,
       },
     )
   }
@@ -529,7 +531,7 @@ fn keysym_from_cp(cp: u32) -> Result<Option<Keysym>, Never> {
 }
 
 impl Debug for Keysym {
-  fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+  fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
     let Ok(named) = self.name();
 
     match named {
@@ -553,7 +555,7 @@ impl Debug for Keysym {
 }
 
 impl Display for Keysym {
-  fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+  fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
     let Ok(named) = self.name();
 
     match named {

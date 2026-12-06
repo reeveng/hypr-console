@@ -1,11 +1,13 @@
 use std::ffi::OsString;
-use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Write};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_external_programs::Program;
+use console_program_lifetime::{Effect, LocalChildren, let_go};
 
 use super::{
   cargo, checked, child_exited, command, install, parent, prefixed, require_file, status,
@@ -20,7 +22,11 @@ const OVMF: &str = "/usr/share/edk2/x64/OVMF.4m.fd";
 pub(super) fn run(name: &str, arguments: &[String]) -> io::Result<()> {
   match (name, arguments) {
     ("kernel-image", []) => kernel_image(),
-    ("kernel", [cpu, memory]) => kernel(cpu, memory),
+    ("kernel", [cpu, memory]) => kernel(cpu, memory, Path::new(ESP), Check::Boot),
+    ("kernel-storage", []) => kernel_storage(),
+    ("kernel-storage-recovery", []) => kernel_storage_recovery(),
+    ("kernel-task-scheduling", []) => kernel_task_scheduling(),
+    ("kernel-ipc-benchmark", [acceleration]) => kernel_ipc_benchmark(acceleration),
     ("kernel-input", []) => kernel_usb(Path::new(ESP), &[], Lockfile::Default),
     ("kernel-input", [mode]) => kernel_usb(Path::new(ESP), &[mode], Lockfile::Default),
     ("kernel-browser", []) => kernel_usb(Path::new(ESP), &["browser"], Lockfile::Pinned),
@@ -39,7 +45,10 @@ pub(super) fn run(name: &str, arguments: &[String]) -> io::Result<()> {
 }
 
 fn kernel_image() -> io::Result<()> {
-  let target = target_dir();
+  stage_kernel(Path::new(ESP), &target_dir(), &[])
+}
+
+fn stage_kernel(esp: &Path, target: &Path, features: &[&str]) -> io::Result<()> {
   checked(
     cargo(&[
       "build",
@@ -51,26 +60,123 @@ fn kernel_image() -> io::Result<()> {
       FIRMWARE,
       "--target-dir",
     ])
-    .arg(&target),
+    .arg(target)
+    .args(features),
   )?;
   install(
     &target.join(FIRMWARE).join("release/console-kernel.efi"),
-    &Path::new(ESP).join(EFI),
+    &esp.join(EFI),
   )
+}
+
+fn kernel_storage() -> io::Result<()> {
+  let directory = Path::new("target/kernel/storage");
+  let esp = directory.join("esp");
+  let target = target_dir().join("kernel-storage");
+  stage_kernel(
+    &esp,
+    &target,
+    &["--locked", "--features", "virtio-block-smoke"],
+  )?;
+  let fixture = directory.join("read-only.raw");
+  let mut disk = File::create(&fixture)?;
+  disk.write_all(&[0x5a_u8; 512])?;
+  disk.write_all(&[0xa5_u8; 512])?;
+  disk.set_len(1_048_576)?;
+  drop(disk);
+
+  kernel("qemu64", "256M", &esp, Check::Storage(&fixture))
+}
+
+fn kernel_storage_recovery() -> io::Result<()> {
+  let directory = Path::new("target/kernel/storage-recovery");
+  let esp = directory.join("esp");
+  stage_kernel(
+    &esp,
+    &target_dir().join("kernel-storage-recovery"),
+    &["--locked", "--features", "virtio-block-recovery"],
+  )?;
+  let fixture = temporary_dir().join(format!(
+    "console-storage-recovery-{}.raw", std::process::id()
+  ));
+  let disk = File::create_new(&fixture)?;
+  let checked = check_storage_recovery(&esp, &fixture, disk);
+  let removed = LocalFiles::run(filesystem::remove_file(fixture));
+  checked.and(removed)
+}
+
+fn check_storage_recovery(esp: &Path, fixture: &Path, mut disk: File) -> io::Result<()> {
+  disk.write_all(b"CONS-VM1")?;
+  disk.set_len(1_048_576)?;
+  drop(disk);
+
+  kernel("qemu64", "256M", esp, Check::StorageRecovery(fixture, Recovery::Publish))?;
+  kernel("qemu64", "256M", esp, Check::StorageRecovery(fixture, Recovery::Reopen))?;
+
+  let mut disk = File::options().write(true).open(fixture)?;
+  let payload = 8_u64.saturating_mul(512).saturating_add(16);
+  let _at = disk.seek(SeekFrom::Start(payload))?;
+  disk.write_all(&[0xff])?;
+  drop(disk);
+  kernel("qemu64", "256M", esp, Check::StorageRecovery(fixture, Recovery::RejectCorruption))
+}
+
+fn kernel_task_scheduling() -> io::Result<()> {
+  let esp = Path::new("target/kernel/task-scheduling/esp");
+  let target = target_dir().join("kernel-task-scheduling");
+  stage_kernel(esp, &target, &["--locked", "--features", "native-task-scheduling"])?;
+
+  kernel("qemu64", "256M", esp, Check::TaskScheduling)
+}
+
+fn kernel_ipc_benchmark(acceleration: &str) -> io::Result<()> {
+  let (cpu, accelerator) = match acceleration {
+    "kvm" => ("host", "kvm"),
+    "tcg" => ("Nehalem,+fsgsbase,+pdpe1gb", "tcg,thread=single"),
+    _ => return Err(io::Error::other("expected kvm or tcg for the IPC benchmark")),
+  };
+  let esp = Path::new("target/kernel/ipc-benchmark/esp");
+  let target = target_dir().join("kernel-ipc-benchmark");
+  stage_kernel(esp, &target, &["--locked", "--features", "native-ipc-benchmark"])?;
+
+  kernel(cpu, "1024M", esp, Check::IpcBenchmark { accelerator })
 }
 
 fn qemu_arguments<'a>(cpu: &'a str, memory: &'a str) -> [&'a str; 8] {
   ["-machine", "q35", "-cpu", cpu, "-m", memory, "-bios", OVMF]
 }
 
-fn kernel(cpu: &str, memory: &str) -> io::Result<()> {
+enum Check<'a> {
+  Boot,
+  Storage(&'a Path),
+  StorageRecovery(&'a Path, Recovery),
+  TaskScheduling,
+  IpcBenchmark { accelerator: &'a str },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Recovery {
+  Publish,
+  Reopen,
+  RejectCorruption,
+}
+
+fn kernel(cpu: &str, memory: &str, esp: &Path, check: Check<'_>) -> io::Result<()> {
   let Ok(qemu) = Program::QemuX86_64.name();
-  let mut running = command(Program::Timeout)
-    .args(["60", qemu])
+  let boot_drive = format!(
+    "if=none,id=preview,format=raw,file=fat:{},readonly=on",
+    esp.display()
+  );
+  let deadline = match check {
+    Check::IpcBenchmark { .. } => "180",
+    Check::Boot | Check::Storage(_) | Check::StorageRecovery(..) | Check::TaskScheduling => "60",
+  };
+  let mut guest = command(Program::Timeout);
+  guest
+    .args([deadline, qemu])
     .args(qemu_arguments(cpu, memory))
+    .args(["-drive", &boot_drive])
     .args([
-      "-drive",
-      "if=none,id=preview,format=raw,file=fat:target/kernel/esp,readonly=on",
       "-device",
       "qemu-xhci",
       "-device",
@@ -84,16 +190,48 @@ fn kernel(cpu: &str, memory: &str) -> io::Result<()> {
       "-device",
       "isa-debug-exit,iobase=0xf4,iosize=0x04",
       "-no-reboot",
-    ])
-    .stdout(Stdio::piped())
-    .spawn()?;
-  let serial = running
-    .stdout
-    .take()
+    ]);
+
+  let storage = match check {
+    Check::Storage(fixture) => Some((fixture, "readonly=on,iops_rd=16")),
+    Check::StorageRecovery(fixture, _) => Some((fixture, "cache=writeback")),
+    Check::Boot | Check::TaskScheduling | Check::IpcBenchmark { .. } => None,
+  };
+  if let Some((fixture, media)) = storage {
+    let drive = format!(
+      "if=none,id=blk,format=raw,file={},{media}", fixture.display()
+    );
+    guest.args([
+      "-drive",
+      &drive,
+      "-device",
+      "virtio-blk-pci,drive=blk,disable-modern=on,disable-legacy=off,queue-size=8,num-queues=1,request-merging=off",
+    ]);
+  }
+
+  if let Check::IpcBenchmark { accelerator } = check {
+    guest.args(["-accel", accelerator, "-smp", "1"]);
+  }
+
+  guest.stdout(Stdio::piped());
+  let mut running = let_go().run(&mut guest)?;
+  let Ok(serial) = running.take_stdout();
+  let serial = serial
     .ok_or_else(|| io::Error::other("QEMU has no serial pipe"))?;
   let milestones = read_serial(BufReader::new(serial));
-  let exit = running.wait()?;
+  let exit = LocalChildren::run(running.wait())?;
   let milestones = milestones?;
+
+  if let Check::StorageRecovery(_, wanted) = check {
+    return match (exit.code(), wanted, milestones.recovery) {
+      (Some(1), Recovery::Publish, Some(Recovery::Publish))
+      | (Some(1), Recovery::Reopen, Some(Recovery::Reopen))
+      | (Some(3), Recovery::RejectCorruption, Some(Recovery::RejectCorruption)) => Ok(()),
+      (status, _, _) => Err(io::Error::other(format!(
+        "storage recovery: QEMU exited {status:?} without the expected milestone"
+      ))),
+    };
+  }
 
   match (exit.code(), milestones) {
     (
@@ -101,8 +239,18 @@ fn kernel(cpu: &str, memory: &str) -> io::Result<()> {
       Milestones {
         finished: true,
         displayed: true,
+        read_storage,
+        completed_task_scheduling,
+        completed_ipc_benchmark,
+        recovery: _,
       },
-    ) => Ok(()),
+    ) if match check {
+      Check::Boot => true,
+      Check::Storage(_) => read_storage,
+      Check::StorageRecovery(..) => false,
+      Check::TaskScheduling => completed_task_scheduling,
+      Check::IpcBenchmark { .. } => completed_task_scheduling && completed_ipc_benchmark,
+    } => Ok(()),
     (status, _) => Err(io::Error::other(format!(
       "kernel: QEMU exited {status:?}, and a complete transcript is required"
     ))),
@@ -113,6 +261,10 @@ fn kernel(cpu: &str, memory: &str) -> io::Result<()> {
 struct Milestones {
   finished: bool,
   displayed: bool,
+  read_storage: bool,
+  completed_task_scheduling: bool,
+  completed_ipc_benchmark: bool,
+  recovery: Option<Recovery>,
 }
 
 fn read_serial(serial: impl BufRead) -> io::Result<Milestones> {
@@ -134,6 +286,22 @@ fn read_serial(serial: impl BufRead) -> io::Result<Milestones> {
     match plain.as_slice() {
       b"console-kernel: every step held" => milestones.finished = true,
       b"console-kernel: the browser page is on the panel" => milestones.displayed = true,
+      b"console-kernel: both VirtIO block reads matched" => milestones.read_storage = true,
+      b"console-kernel: document 9001 and receipt revision 1 flushed" => {
+        milestones.recovery = Some(Recovery::Publish);
+      }
+      b"console-kernel: reboot recovered document 9001 and receipt revision 1" => {
+        milestones.recovery = Some(Recovery::Reopen);
+      }
+      b"console-kernel: durable document check failed: the durable document record is corrupt or conflicts with the retry" => {
+        milestones.recovery = Some(Recovery::RejectCorruption);
+      }
+      b"console-kernel: native task scheduling and interprocess communication settled six requests, refunded six credits and published one document" => {
+        milestones.completed_task_scheduling = true;
+      }
+      b"console-kernel: IPC benchmark completed all trials" => {
+        milestones.completed_ipc_benchmark = true;
+      }
       _other => {}
     }
   }
@@ -201,7 +369,7 @@ fn kernel_usb(esp: &Path, extras: &[&str], lockfile: Lockfile) -> io::Result<()>
 }
 
 fn native_build(generation: &Path) -> io::Result<()> {
-  fs::create_dir_all(parent(generation))?;
+  LocalFiles::run(filesystem::create_folders(parent(generation)))?;
   checked(
     command(Program::Nix)
       .args([
@@ -248,7 +416,7 @@ fn native_boot(generation: &str, previous: &str) -> io::Result<()> {
 }
 
 fn add_drive(run: &mut Command, generation: &str, id: &str, index: u8) -> io::Result<()> {
-  let esp = fs::canonicalize(Path::new(generation).join("esp"))?;
+  let esp = LocalFiles::run(filesystem::canonicalize(Path::new(generation).join("esp")))?;
   require_file(&esp.join(EFI))?;
   let mut escaped = Vec::new();
   for byte in esp.as_os_str().as_bytes() {
@@ -277,7 +445,7 @@ fn compute_dir() -> PathBuf {
 
 fn compute_worker() -> io::Result<()> {
   let build = compute_dir();
-  fs::create_dir_all(&build)?;
+  LocalFiles::run(filesystem::create_folders(&build))?;
   checked(
     command(Program::Cc)
       .args([

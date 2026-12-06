@@ -1,30 +1,34 @@
 //! The files connecting Habits to the application launcher, systemd and browser extensions.
 
-use std::env;
-use std::fs::{self, Permissions};
+use std::fs::Permissions;
 use std::num::NonZeroU32;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use console_concurrency::Cores;
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::whole_with_folders_and_permissions;
-use console_operating_system_linux::systemd;
+use console_operating_system_linux::{Effect, systemd};
 
-use super::quoted;
-use crate::{APP_ID, Paths, Result, browser, private_directory, xdg};
+use super::{LocalLauncher, executable, quoted};
+use crate::{APP_ID, LocalPrivateDirectories, Paths, Result, browser, private_directory, xdg};
 
 const UNIT: &str = "habits.service";
 
 fn write(paths: &Paths) -> Result<()> {
-  let exe = env::current_exe()?;
+  let exe = executable().run(&mut LocalLauncher)?;
   let packaged = Path::new("usr/local/bin").join(env!("CARGO_BIN_NAME"));
   let local;
   let installed = match exe.ends_with(packaged).then_some(()) {
     Some(()) => &exe,
     None => {
       local = paths.home.join(".local/bin").join(env!("CARGO_BIN_NAME"));
-      let read = fs::read(&exe)?;
-      whole_with_folders_and_permissions(&local, &read, Permissions::from_mode(0o755))?;
+      let read = LocalFiles::run(console_core_atomic_writes::filesystem::read(&exe))?;
+      LocalFiles::run(whole_with_folders_and_permissions(
+        &local,
+        &read,
+        Permissions::from_mode(0o755),
+      ))?;
 
       &local
     }
@@ -43,7 +47,11 @@ fn write(paths: &Paths) -> Result<()> {
   ];
   let Ok(cores) = Cores::limited(NonZeroU32::MIN.saturating_add(1));
   let written = console_concurrency::for_each(cores, &files, |(at, contents)| {
-    whole_with_folders_and_permissions(at, contents.as_bytes(), Permissions::from_mode(0o644))
+    LocalFiles::run(whole_with_folders_and_permissions(
+      at,
+      contents.as_bytes(),
+      Permissions::from_mode(0o644),
+    ))
   })?;
 
   for outcome in written {
@@ -54,8 +62,9 @@ fn write(paths: &Paths) -> Result<()> {
 }
 
 pub fn install(paths: &Paths) -> Result<()> {
-  private_directory(&paths.runtime)?;
-  systemd::install_user_service(UNIT, &paths.runtime.join("install.lock"), || write(paths))?;
+  private_directory(&paths.runtime).run(&mut LocalPrivateDirectories)?;
+  let lock = paths.runtime.join("install.lock");
+  systemd::install_user_service(UNIT, &lock, || write(paths)).run(&mut systemd::UserSystemd)?;
   println!("Habits is recording. Open Console Habits from the launcher.");
 
   Ok(())

@@ -12,9 +12,13 @@
 
 use std::path::{Path, PathBuf};
 
+pub use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::filesystem::FileSystem;
+use console_core_atomic_writes::{Effect, Reader, Writer, filesystem};
 use console_core_never::Never;
-use console_core_places::Base;
-use console_repository::NotFound;
+pub use console_core_places::LocalPlaces;
+use console_core_places::{Base, Locations};
+use console_repository::{NotFound, WorkingDirectory};
 
 pub const CAME_WITH: &str = "/usr/share/backgrounds/console";
 
@@ -52,92 +56,169 @@ pub enum FileStatus {
   Other,
 }
 
-pub fn file_status(path: &Path) -> Result<FileStatus, Never> {
-  let metadata = match path.metadata() {
-    Ok(metadata) => metadata,
-    Err(_unavailable) => return Ok(FileStatus::Other),
-  };
-
-  Ok(match metadata.is_file().then_some(()) {
-    Some(()) => FileStatus::File,
-    None => FileStatus::Other,
-  })
-}
-
-pub fn tree() -> Result<PathBuf, Never> {
-  let installed = || {
-    let Ok(root) = console_repository::installed_root();
-
-    root.to_path_buf()
-  };
-
-  Ok(match console_repository::root() {
-    Ok(root) => root,
-    Err(NotFound::Outside(_)) => installed(),
-    Err(fault @ NotFound::Nowhere(_)) => {
-      console_core_logging::warn!("{fault}");
-
-      installed()
+impl From<bool> for FileStatus {
+  fn from(file: bool) -> Self {
+    match file {
+      true => Self::File,
+      false => Self::Other,
     }
-  })
+  }
 }
 
-pub fn table() -> Result<PathBuf, Never> {
-  let tree = tree()?;
+pub trait WallpaperFiles {
+  type Places: Locations;
+  type Files: FileSystem + Reader + Writer;
 
-  Ok(tree.join("theme/sky.toml"))
+  fn places(&mut self) -> &mut Self::Places;
+
+  fn files(&mut self) -> &mut Self::Files;
 }
 
-pub fn user() -> Result<Option<PathBuf>, Never> {
-  let ours = Base::Share.ours()?;
-
-  Ok(ours.map(|at| at.join("sky")))
+pub struct LocalWallpaperFiles {
+  places: LocalPlaces,
+  files: LocalFiles,
 }
 
-pub fn dropped() -> Result<Option<PathBuf>, Never> {
-  let home = console_core_places::home()?;
+impl LocalWallpaperFiles {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self {
+      places: LocalPlaces,
+      files: LocalFiles,
+    })
+  }
+}
 
-  Ok(home.map(|at| at.join("Pictures/Wallpapers")))
+impl WallpaperFiles for LocalWallpaperFiles {
+  type Places = LocalPlaces;
+  type Files = LocalFiles;
+
+  fn places(&mut self) -> &mut Self::Places {
+    &mut self.places
+  }
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.files
+  }
+}
+
+#[must_use]
+pub fn file_status<Dependency: FileSystem>(
+  path: &Path,
+) -> impl Effect<FileStatus, Never, Dependency> {
+  move |files: &mut Dependency| {
+    let metadata = match filesystem::metadata(path).run(files) {
+      Ok(metadata) => metadata,
+      Err(_unavailable) => return Ok(FileStatus::Other),
+    };
+
+    Ok(FileStatus::from(metadata.is_file()))
+  }
+}
+
+#[must_use]
+pub fn tree<Dependency: WorkingDirectory>() -> impl Effect<PathBuf, Never, Dependency> {
+  |files: &mut Dependency| {
+    match console_repository::root().run(files) {
+      Ok(root) => return Ok(root),
+      Err(NotFound::Outside(path)) => {
+        console_core_logging::debug!(
+          "{} is outside the source tree, using installed wallpaper files",
+          path.display()
+        );
+      }
+      Err(fault @ NotFound::Nowhere(_)) => {
+        console_core_logging::warn!("{fault}");
+      }
+    }
+
+    let Ok(installed) = console_repository::installed_root().run(files);
+    Ok(installed.to_path_buf())
+  }
+}
+
+#[must_use]
+pub fn table<Dependency: WorkingDirectory>() -> impl Effect<PathBuf, Never, Dependency> {
+  |files: &mut Dependency| {
+    let Ok(tree) = tree().run(files);
+    Ok(tree.join("theme/sky.toml"))
+  }
+}
+
+#[must_use]
+pub fn user<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
+  |places: &mut Dependency| {
+    let Ok(ours) = Base::Share.ours().run(places);
+    Ok(ours.map(|at| at.join("sky")))
+  }
+}
+
+#[must_use]
+pub fn dropped<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
+  |places: &mut Dependency| {
+    let Ok(home) = console_core_places::home().run(places);
+    Ok(home.map(|at| at.join("Pictures/Wallpapers")))
+  }
 }
 
 pub(crate) const SELECTION: &str = "sky.toml";
 
-pub fn config_path() -> Result<Option<PathBuf>, Never> {
-  let ours = Base::Configuration.ours()?;
-
-  Ok(ours.map(|at| at.join(SELECTION)))
+#[must_use]
+pub fn config_path<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
+  |places: &mut Dependency| {
+    let Ok(ours) = Base::Configuration.ours().run(places);
+    Ok(ours.map(|at| at.join(SELECTION)))
+  }
 }
 
-pub fn picture(name: &str) -> Result<Option<(PathBuf, PathBuf)>, Never> {
+#[must_use]
+pub fn picture<Dependency: WallpaperFiles>(
+  name: &str,
+) -> impl Effect<Option<(PathBuf, PathBuf)>, Never, Dependency> {
+  move |wallpapers: &mut Dependency| find_picture(name, wallpapers)
+}
+
+fn find_picture(
+  name: &str,
+  wallpapers: &mut impl WallpaperFiles,
+) -> Result<Option<(PathBuf, PathBuf)>, Never> {
   let checked = match Name::new(name) {
     Ok(checked) => checked,
     Err(InvalidName) => return Ok(None),
   };
-  let hers = user()?;
+  let Ok(hers) = user().run(wallpapers.places());
   let mine = hers.map(|at| at.join(&checked));
   let theirs = Path::new(CAME_WITH).join(checked);
 
-  Ok(
-    [mine.as_deref(), Some(&theirs)]
-      .into_iter()
-      .flatten()
-      .map(|at| (at.with_extension("webp"), at.with_extension("still.webp")))
-      .find(|(moving, _)| file_status(moving) == Ok(FileStatus::File)),
-  )
+  for at in [mine.as_deref(), Some(&theirs)].into_iter().flatten() {
+    let moving = at.with_extension("webp");
+
+    match file_status(&moving).run(wallpapers.files()) {
+      Ok(FileStatus::File) => return Ok(Some((moving, at.with_extension("still.webp")))),
+      Ok(FileStatus::Other) => {}
+      Err(_candidate_unavailable) => continue,
+    }
+  }
+
+  Ok(None)
 }
 
-pub fn every() -> Result<Vec<String>, Never> {
-  let hers = user()?;
+#[must_use]
+pub fn every<Dependency: WallpaperFiles>() -> impl Effect<Vec<String>, Never, Dependency> {
+  |wallpapers: &mut Dependency| list_wallpapers(wallpapers)
+}
+
+fn list_wallpapers(wallpapers: &mut impl WallpaperFiles) -> Result<Vec<String>, Never> {
+  let Ok(hers) = user().run(wallpapers.places());
   let mut names: Vec<String> = Vec::new();
 
   for at in [hers, Some(PathBuf::from(CAME_WITH))].into_iter().flatten() {
-    let found = match std::fs::read_dir(&at) {
+    let found = match filesystem::read_directory(&at).run(wallpapers.files()) {
       Ok(found) => found,
       Err(fault) => {
-        match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ())
+        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
         {
-          ::core::option::Option::Some(()) => continue,
-          ::core::option::Option::None => {
+          ::core::cmp::Ordering::Equal => continue,
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
             console_core_logging::warn!("{}: {fault}", at.display());
 
             continue;
@@ -159,12 +240,12 @@ pub fn every() -> Result<Vec<String>, Never> {
         }
       };
 
-      match ::core::primitive::bool::then_some(
-        path.extension().is_some_and(|kind| kind == "webp"),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => continue 'over_entries,
+      match path.extension() {
+        Some(extension) => match extension.cmp(std::ffi::OsStr::new("webp")) {
+          std::cmp::Ordering::Equal => {}
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => continue 'over_entries,
+        },
+        None => continue 'over_entries,
       }
 
       let name = match path.file_name().and_then(|name| name.to_str()) {
@@ -177,9 +258,9 @@ pub fn every() -> Result<Vec<String>, Never> {
         None => continue 'over_entries,
       };
 
-      match ::core::primitive::bool::then_some(name_3.ends_with(".still"), ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => names.push(name_3.to_string()),
+      match name_3.as_bytes() {
+        [.., b'.', b's', b't', b'i', b'l', b'l'] => {}
+        _animated => names.push(name_3.to_string()),
       }
     }
   }
@@ -258,7 +339,7 @@ mod tests {
 
   #[test]
   fn hers_is_looked_in_before_the_set_the_machine_came_with() {
-    let Ok(found) = picture("nothing-is-called-this");
+    let Ok(found) = LocalWallpaperFiles::run(picture("nothing-is-called-this"));
 
     assert!(found.is_none());
   }

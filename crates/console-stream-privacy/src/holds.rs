@@ -2,6 +2,7 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use console_bus::connection::{BUS, BUS_PATH, Bus};
+use console_bus::connection::{Effect, LocalBus};
 use console_bus::messages::{Kind, Message, Value, Whom};
 use console_core_state_machine::Never;
 use console_notifications::serving;
@@ -64,7 +65,9 @@ fn acquire(
   let (mut bus, previous) = match held.take() {
     Some(Hold { bus, owner }) => (bus, Some(owner)),
     None => {
-      let bus = Bus::session().map_err(io::Error::other)?;
+      let bus = Bus::session()
+        .run(&mut LocalBus)
+        .map_err(io::Error::other)?;
 
       (bus, None)
     }
@@ -113,8 +116,8 @@ fn call(bus: &mut Bus, request: &Message) -> io::Result<Message> {
   let deadline = Instant::now()
     .checked_add(TIMEOUT)
     .ok_or_else(|| io::Error::other("D-Bus deadline exceeds the clock range"))?;
-  let reply = bus
-    .call_before(request, deadline)
+  let reply = Bus::call_before(request, deadline)
+    .run(bus)
     .map_err(io::Error::other)?;
 
   match reply.kind {

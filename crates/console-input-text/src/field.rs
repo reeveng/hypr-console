@@ -11,12 +11,17 @@
 //! A deletion that splits a UTF-8 character is skipped. Committed characters
 //! can still be inserted at a valid caret.
 
-use std::collections::VecDeque;
+use alloc::borrow::ToOwned;
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec::Vec;
+
+use alloc::collections::VecDeque;
 
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index, indices};
 use console_core_text_boundaries::{next_word_end, previous_word_start};
-use console_draw_surface::{KeyPress, Keysym};
+use console_input_key_symbols::{KeyPress, Keysym};
 
 use crate::boundaries;
 use crate::input_range::{DeletionError, InputDeletion, deletion};
@@ -111,7 +116,7 @@ impl TextField {
     })
   }
 
-  pub fn selection(&self) -> Result<Option<std::ops::Range<u32>>, Never> {
+  pub fn selection(&self) -> Result<Option<core::ops::Range<u32>>, Never> {
     Ok(
       self
         .anchor
@@ -131,7 +136,7 @@ impl TextField {
     })
   }
 
-  fn selection_bytes(&self) -> Result<Option<std::ops::Range<u64>>, Never> {
+  fn selection_bytes(&self) -> Result<Option<core::ops::Range<u64>>, Never> {
     let Ok(selection) = self.selection();
 
     Ok(selection.map(|range| {
@@ -389,7 +394,7 @@ impl TextField {
     )
   }
 
-  fn remove(&mut self, range: std::ops::Range<u32>) -> Result<Typed, Never> {
+  fn remove(&mut self, range: core::ops::Range<u32>) -> Result<Typed, Never> {
     let Ok(from) = boundaries::byte(&self.text, range.start);
     let Ok(through) = boundaries::byte(&self.text, range.end);
 
@@ -398,7 +403,7 @@ impl TextField {
 
   fn replace_bytes(
     &mut self,
-    range: std::ops::Range<u64>,
+    range: core::ops::Range<u64>,
     inserted: &str,
   ) -> Result<Typed, Never> {
     let Ok(inserted_bytes) = fixed_index(inserted.len());
@@ -473,6 +478,7 @@ impl History {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use alloc::{format, vec};
 
   #[test]
   fn shortcuts_select_graphemes_and_typing_replaces_the_selection() {

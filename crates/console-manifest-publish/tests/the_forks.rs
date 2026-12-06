@@ -28,12 +28,14 @@ enum Checkout {
 }
 
 fn checkout() -> Result<Checkout, std::io::Error> {
-  match std::fs::File::open(Path::new(ROOT).join("docs/forks.md")) {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::open_read_only(Path::new(ROOT).join("docs/forks.md")),
+  ) {
     Ok(_marker) => Ok(Checkout::Published),
     Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => Ok(Checkout::Private),
-        ::core::option::Option::None => Err(fault),
+      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => Ok(Checkout::Private),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(fault),
       }
     }
   }
@@ -64,12 +66,18 @@ fn as_tracked(path: &Path) -> Result<String, std::io::Error> {
 
 #[test]
 fn every_compiled_program_in_the_tree_is_a_fork_the_list_names() -> Result<(), Box<dyn Error>> {
-  let Ok(under) = console_core_directory_listing::files(&Path::new(ROOT).join("files"));
+  let Ok(under) = console_core_directory_listing::LocalDirectories::run(
+    console_core_directory_listing::files(&Path::new(ROOT).join("files")),
+  );
   let programs: Vec<PathBuf> = under
     .into_iter()
-    .filter(|path| match std::fs::read(path) {
-      Ok(held) => held.starts_with(b"\x7fELF"),
-      Err(_unread) => false,
+    .filter(|path| {
+      match console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::read(path),
+      ) {
+        Ok(held) => held.starts_with(b"\x7fELF"),
+        Err(_unread) => false,
+      }
     })
     .collect();
 
@@ -116,7 +124,9 @@ fn every_fork_the_list_names_is_a_file_that_is_there() -> Result<(), Box<dyn Err
 
   for fork in FORKS {
     let at = in_the_tree(fork)?;
-    let opened = std::fs::File::open(&at);
+    let opened = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::open_read_only(&at),
+    );
 
     match checkout {
       Checkout::Published => assert_eq!(
@@ -144,7 +154,9 @@ fn every_vendored_crate_the_list_names_is_a_directory_with_something_in_it()
   for source in VENDORED {
     let relative = RelativePath::new(Path::new(source))?;
     let at = Path::new(ROOT).join(relative);
-    let mut under = std::fs::read_dir(&at)?;
+    let mut under = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_directory(&at),
+    )?;
     let first = under.next().transpose()?;
 
     assert!(
@@ -173,7 +185,9 @@ fn a_vendored_fork_keeps_the_licence_it_came_with() -> Result<(), Box<dyn Error>
       .join("docs/third-party")
       .join(crate_name)
       .with_extension("txt");
-    let terms = std::fs::read_to_string(&license)?;
+    let terms = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&license),
+    )?;
 
     assert!(!terms.trim().is_empty(), "{} is empty", license.display());
   }
@@ -184,7 +198,9 @@ fn a_vendored_fork_keeps_the_licence_it_came_with() -> Result<(), Box<dyn Error>
 #[test]
 fn the_real_manifest_names_every_fork_in_a_form_the_filter_recognises()
 -> Result<(), Box<dyn Error>> {
-  let held = std::fs::read_to_string(Path::new(ROOT).join("desktop.conf"))?;
+  let held = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(Path::new(ROOT).join("desktop.conf")),
+  )?;
   let checkout = checkout()?;
 
   match checkout {
@@ -245,7 +261,9 @@ fn nothing_a_fork_owns_survives_being_carried() -> Result<(), Box<dyn Error>> {
     Checkout::Private => {}
   }
 
-  let paths = console_repository::tracked::tracked(Path::new(ROOT))?;
+  let paths = console_repository::tracked::LocalPrograms::run(
+    console_repository::tracked::tracked(Path::new(ROOT)),
+  )?;
   let tracked: Vec<String> = paths
     .iter()
     .map(|file| {

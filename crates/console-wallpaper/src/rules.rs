@@ -4,13 +4,14 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::{Effect, Reader, filesystem};
 use console_core_never::Never;
-use console_core_places::Base;
+use console_core_places::{Base, Locations};
 use console_weather_client::conditions::Weather;
 
 use crate::choose::{self, Outside, Picture, Turn};
 use crate::moon::Moon;
-use crate::place::{self, Name};
+use crate::place::{self, Name, WallpaperFiles};
 use crate::sun::{Season, Sky};
 
 #[derive(Debug, Clone, Copy)]
@@ -63,6 +64,34 @@ pub struct Rule {
   moon: Tags,
 }
 
+pub enum RuleMode {
+  Automatic,
+  Manual,
+}
+
+impl From<bool> for RuleMode {
+  fn from(automatic: bool) -> Self {
+    match automatic {
+      true => Self::Automatic,
+      false => Self::Manual,
+    }
+  }
+}
+
+enum ConditionsLimit {
+  WithinLimit,
+  Exceeded,
+}
+
+impl From<bool> for ConditionsLimit {
+  fn from(exceeded: bool) -> Self {
+    match exceeded {
+      true => Self::Exceeded,
+      false => Self::WithinLimit,
+    }
+  }
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(transparent)]
 struct Tags(Vec<String>);
@@ -103,11 +132,11 @@ impl<'de> serde::de::Visitor<'de> for ReadTags {
 
     let excess = reader.next_element::<serde::de::IgnoredAny>()?;
 
-    match excess {
-      Some(_) => Err(serde::de::Error::custom(
+    match ConditionsLimit::from(excess.is_some()) {
+      ConditionsLimit::Exceeded => Err(serde::de::Error::custom(
         "wallpaper rule has more than 64 conditions in a category",
       )),
-      None => Ok(Tags(tags)),
+      ConditionsLimit::WithinLimit => Ok(Tags(tags)),
     }
   }
 }
@@ -155,27 +184,45 @@ impl Rule {
   }
 
   fn specificity(&self, outside: &Outside) -> Result<Option<u32>, Never> {
-    match bool::then_some(self.automatic, ()) {
-      None => Ok(None),
-      Some(()) => choose::specificity(
+    let Ok(mode) = self.mode();
+
+    match mode {
+      RuleMode::Manual => Ok(None),
+      RuleMode::Automatic => choose::specificity(
         [&self.sky.0, &self.weather.0, &self.season.0, &self.moon.0],
         outside,
       ),
     }
   }
+
+  pub fn mode(&self) -> Result<RuleMode, Never> {
+    Ok(RuleMode::from(self.automatic))
+  }
+
+  pub fn toggle_mode(&mut self) -> Result<(), Never> {
+    let Ok(mode) = self.mode();
+    self.automatic = match mode {
+      RuleMode::Automatic => false,
+      RuleMode::Manual => true,
+    };
+
+    Ok(())
+  }
 }
 
 pub type Rules = BTreeMap<String, Rule>;
 
-pub fn directory() -> Result<Option<PathBuf>, Never> {
-  let Ok(at) = Base::Configuration.ours();
-
-  Ok(at.map(|at_2| at_2.join("wallpaper-rules")))
+#[must_use]
+pub fn directory<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
+  |places: &mut Dependency| {
+    let Ok(at) = Base::Configuration.ours().run(places);
+    Ok(at.map(|path| path.join("wallpaper-rules")))
+  }
 }
 
-fn path(name: &str) -> io::Result<PathBuf> {
+fn path(name: &str, places: &mut impl Locations) -> io::Result<PathBuf> {
   let checked = Name::new(name).map_err(io::Error::other)?;
-  let Ok(at) = directory();
+  let Ok(at) = directory().run(places);
   let directory =
     at.ok_or_else(|| io::Error::other("Console's configuration directory is unavailable"))?;
 
@@ -186,8 +233,9 @@ fn path(name: &str) -> io::Result<PathBuf> {
 
 const MAX_RULE_BYTES: u32 = 16 * 1024;
 
-fn parse(at: &Path) -> io::Result<Rule> {
-  let bytes = console_core_atomic_writes::read_prefix(at, MAX_RULE_BYTES.saturating_add(1))?;
+fn parse(at: &Path, files: &mut impl Reader) -> io::Result<Rule> {
+  let bytes =
+    console_core_atomic_writes::read_prefix(at, MAX_RULE_BYTES.saturating_add(1)).run(files)?;
   let Ok(length) = console_core_number_conversion::fitted::<_, u32>(bytes.len());
 
   match length.cmp(&MAX_RULE_BYTES) {
@@ -204,12 +252,12 @@ fn parse(at: &Path) -> io::Result<Rule> {
   toml::from_str(&text).map_err(io::Error::other)
 }
 
-fn read(at: &Path) -> Result<Option<Rule>, Never> {
-  Ok(match parse(at) {
+fn read(at: &Path, files: &mut impl Reader) -> Result<Option<Rule>, Never> {
+  Ok(match parse(at, files) {
     Ok(rule) => Some(rule),
-    Err(fault) => match bool::then_some(fault.kind() == io::ErrorKind::NotFound, ()) {
-      Some(()) => None,
-      None => {
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      std::cmp::Ordering::Equal => None,
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
         console_core_logging::warn!("reading {}: {fault}", at.display());
         None
       }
@@ -217,9 +265,12 @@ fn read(at: &Path) -> Result<Option<Rule>, Never> {
   })
 }
 
-pub fn load(name: &str) -> Result<Option<Rule>, Never> {
-  match path(name) {
-    Ok(at) => read(&at),
+#[must_use]
+pub fn load<Dependency: WallpaperFiles>(
+  name: &str,
+) -> impl Effect<Option<Rule>, Never, Dependency> {
+  move |wallpapers: &mut Dependency| match path(name, wallpapers.places()) {
+    Ok(at) => read(&at, wallpapers.files()),
     Err(fault) => {
       console_core_logging::warn!("could not locate wallpaper rule for {name}: {fault}");
       Ok(None)
@@ -227,28 +278,45 @@ pub fn load(name: &str) -> Result<Option<Rule>, Never> {
   }
 }
 
-pub fn save(name: &str, rule: &Rule) -> io::Result<()> {
-  let at = path(name)?;
-  let written = toml::to_string(rule).map_err(io::Error::other)?;
+#[must_use]
+pub fn save<'rule, Dependency: WallpaperFiles>(
+  name: &'rule str,
+  rule: &'rule Rule,
+) -> impl Effect<(), io::Error, Dependency> + 'rule {
+  move |wallpapers: &mut Dependency| {
+    let at = path(name, wallpapers.places())?;
+    let written = toml::to_string(rule).map_err(io::Error::other)?;
 
-  console_core_atomic_writes::whole_with_folders(&at, written.as_bytes())
-    .map_err(io::Error::other)
+    console_core_atomic_writes::whole_with_folders(&at, written.as_bytes())
+      .run(wallpapers.files())
+      .map_err(io::Error::other)
+  }
 }
 
-pub fn reset(name: &str) -> io::Result<()> {
-  let at = path(name)?;
+#[must_use]
+pub fn reset<Dependency: WallpaperFiles>(name: &str) -> impl Effect<(), io::Error, Dependency> {
+  move |wallpapers: &mut Dependency| remove_rule(name, wallpapers)
+}
 
-  match std::fs::remove_file(at) {
+fn remove_rule(name: &str, wallpapers: &mut impl WallpaperFiles) -> io::Result<()> {
+  let at = path(name, wallpapers.places())?;
+
+  match filesystem::remove_file(at).run(wallpapers.files()) {
     Ok(()) => Ok(()),
-    Err(fault) => match bool::then_some(fault.kind() == io::ErrorKind::NotFound, ()) {
-      Some(()) => Ok(()),
-      None => Err(fault),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      std::cmp::Ordering::Equal => Ok(()),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(fault),
     },
   }
 }
 
-pub fn installed() -> Result<Rules, Never> {
-  let Ok(directory) = directory();
+#[must_use]
+pub fn installed<Dependency: WallpaperFiles>() -> impl Effect<Rules, Never, Dependency> {
+  |wallpapers: &mut Dependency| list_rules(wallpapers)
+}
+
+fn list_rules(wallpapers: &mut impl WallpaperFiles) -> Result<Rules, Never> {
+  let Ok(directory) = directory().run(wallpapers.places());
   let mut rules = Rules::new();
 
   let here = match directory {
@@ -256,12 +324,14 @@ pub fn installed() -> Result<Rules, Never> {
     ::core::option::Option::None => return Ok(rules),
   };
 
-  let entries = match std::fs::read_dir(&here) {
+  let entries = match filesystem::read_directory(&here).run(wallpapers.files()) {
     Ok(entries) => entries,
     Err(fault) => {
-      match bool::then_some(fault.kind() == io::ErrorKind::NotFound, ()) {
-        Some(()) => {}
-        None => console_core_logging::warn!("reading {}: {fault}", here.display()),
+      match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        std::cmp::Ordering::Equal => {}
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+          console_core_logging::warn!("reading {}: {fault}", here.display());
+        }
       }
 
       return Ok(rules);
@@ -289,11 +359,11 @@ pub fn installed() -> Result<Rules, Never> {
       }
     };
 
-    let Ok(picture) = place::picture(name);
+    let Ok(picture) = place::picture(name).run(wallpapers);
 
-    match picture {
-      ::core::option::Option::Some(_) => {
-        let Ok(rule) = read(&entry_3.path());
+    match place::FileStatus::from(picture.is_some()) {
+      place::FileStatus::File => {
+        let Ok(rule) = read(&entry_3.path(), wallpapers.files());
 
         match rule {
           Some(rule_2) => {
@@ -302,7 +372,7 @@ pub fn installed() -> Result<Rules, Never> {
           ::core::option::Option::None => {}
         }
       }
-      ::core::option::Option::None => {}
+      place::FileStatus::Other => {}
     }
   }
 
@@ -407,7 +477,9 @@ mod tests {
 
     let restored = toml::from_str::<Rule>(&held)?;
     assert_eq!(restored, rule);
-    assert!(matches!(path("../pictures"), Err(fault) if fault.kind() == io::ErrorKind::Other));
+    assert!(
+      matches!(path("../pictures", &mut place::LocalPlaces), Err(fault) if fault.kind() == io::ErrorKind::Other)
+    );
 
     Ok(())
   }

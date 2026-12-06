@@ -40,9 +40,9 @@ enum TransformSelection {
 
 impl From<bool> for TransformSelection {
   fn from(read: bool) -> Self {
-    match read.then_some(()) {
-      Some(()) => Self::Read,
-      None => Self::Infer,
+    match read {
+      true => Self::Read,
+      false => Self::Infer,
     }
   }
 }
@@ -55,9 +55,9 @@ enum ReferenceScale {
 
 impl From<bool> for ReferenceScale {
   fn from(scaled: bool) -> Self {
-    match scaled.then_some(()) {
-      Some(()) => Self::Scaled,
-      None => Self::Unscaled,
+    match scaled {
+      true => Self::Scaled,
+      false => Self::Unscaled,
     }
   }
 }
@@ -342,9 +342,9 @@ enum BlockPrediction {
 
 impl From<bool> for BlockPrediction {
   fn from(inter: bool) -> Self {
-    match inter.then_some(()) {
-      Some(()) => Self::Inter,
-      None => Self::Intra,
+    match inter {
+      true => Self::Inter,
+      false => Self::Intra,
     }
   }
 }

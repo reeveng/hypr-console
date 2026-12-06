@@ -5,12 +5,11 @@
 pub mod applications;
 
 use std::ffi::OsString;
-use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use console_core_external_programs::Program;
+use console_core_external_programs::{Effect, LocalPrograms, Program, Programs};
 
 pub enum Operation<'a> {
   Status,
@@ -20,29 +19,79 @@ pub enum Operation<'a> {
   Run(&'a [OsString]),
 }
 
-pub fn command(project: &Path, operation: Operation<'_>) -> io::Result<Command> {
-  let parent = project.parent().ok_or(io::ErrorKind::InvalidInput)?;
-  let _config = fs::metadata(project.join("mise.toml"))?;
-  let mut mise = Program::Mise.provide()?;
+pub trait ToolService {
+  type Programs: Programs;
 
-  mise
-    .current_dir(project)
-    .env("MISE_CEILING_PATHS", parent)
-    .env("MISE_GLOBAL_CONFIG_FILE", "/dev/null/console-mise.toml")
-    .env("MISE_SYSTEM_CONFIG_FILE", "/dev/null/console-mise.toml")
-    .env("MISE_SYSTEM_DEPS", "warn")
-    .env("MISE_LOCKED_REQUIRE_CHECKSUM", "1")
-    .env("MISE_AUTO_INSTALL", "0")
-    .env("MISE_SELF_UPDATE_AUTO", "0")
-    .env("MISE_YES", "0");
+  fn programs(&mut self) -> &mut Self::Programs;
 
-  match operation {
-    Operation::Status => mise.args(["ls", "--project"]),
-    Operation::Install => mise.args(["install", "--locked"]),
-    Operation::PreviewUpdate => mise.args(["lock", "--bump", "--dry-run"]),
-    Operation::UpdateLock => mise.args(["lock", "--bump"]),
-    Operation::Run(arguments) => mise.args(["exec", "--locked", "--"]).args(arguments),
-  };
+  fn home(&mut self) -> io::Result<PathBuf>;
 
-  Ok(mise)
+  fn check_configuration(&mut self, at: &Path) -> io::Result<()>;
+}
+
+pub struct LocalTools(LocalPrograms);
+
+impl Default for LocalTools {
+  fn default() -> Self {
+    Self(LocalPrograms)
+  }
+}
+
+impl LocalTools {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self::default())
+  }
+}
+
+impl ToolService for LocalTools {
+  type Programs = LocalPrograms;
+
+  fn programs(&mut self) -> &mut Self::Programs {
+    &mut self.0
+  }
+
+  fn home(&mut self) -> io::Result<PathBuf> {
+    let Ok(home) = console_core_places::LocalPlaces::run(console_core_places::home());
+
+    home.ok_or_else(|| io::Error::other("Home directory is unavailable"))
+  }
+
+  fn check_configuration(&mut self, at: &Path) -> io::Result<()> {
+    std::fs::metadata(at).map(drop)
+  }
+}
+
+#[must_use]
+pub fn command<Tools: ToolService>(
+  project: &Path,
+  operation: Operation<'_>,
+) -> impl Effect<Command, io::Error, Tools> {
+  move |tools: &mut Tools| {
+    let parent = project.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    tools.check_configuration(&project.join("mise.toml"))?;
+    let mut mise = Program::Mise.provide().run(tools.programs())?;
+
+    mise
+      .current_dir(project)
+      .env("MISE_CEILING_PATHS", parent)
+      .env("MISE_GLOBAL_CONFIG_FILE", "/dev/null/console-mise.toml")
+      .env("MISE_SYSTEM_CONFIG_FILE", "/dev/null/console-mise.toml")
+      .env("MISE_SYSTEM_DEPS", "warn")
+      .env("MISE_LOCKED_REQUIRE_CHECKSUM", "1")
+      .env("MISE_AUTO_INSTALL", "0")
+      .env("MISE_SELF_UPDATE_AUTO", "0")
+      .env("MISE_YES", "0");
+
+    match operation {
+      Operation::Status => mise.args(["ls", "--project"]),
+      Operation::Install => mise.args(["install", "--locked"]),
+      Operation::PreviewUpdate => mise.args(["lock", "--bump", "--dry-run"]),
+      Operation::UpdateLock => mise.args(["lock", "--bump"]),
+      Operation::Run(arguments) => mise.args(["exec", "--locked", "--"]).args(arguments),
+    };
+
+    Ok(mise)
+  }
 }

@@ -82,7 +82,7 @@ impl Preparing {
     } = frame;
     let mut prepared = Some(stored);
     let mut painted = Painted::No;
-    let visible = surface.draw_prepared_layer(
+    let visible = surface.perform(Surface::draw_prepared_layer(
       part,
       finished,
       (&mut prepared, &mut painted),
@@ -91,7 +91,7 @@ impl Preparing {
 
         paint_region(pixels, raster_size, (part, &shapes))
       },
-    )?;
+    ))?;
 
     match visible {
       Visible::Yes => {
@@ -161,7 +161,7 @@ impl Preparing {
         .any(|shape| matches!(shape, Shape::Picture(_) | Shape::Cropped(_))))
     .then_some(())
     {
-      None => return surface.draw_layer_on_backdrop(part, finished, paint),
+      None => return surface.perform(Surface::draw_layer_on_backdrop(part, finished, paint)),
       Some(()) => {}
     }
 
@@ -169,7 +169,7 @@ impl Preparing {
       held.part == part && held.shapes == panel.shapes && held.pixels.size() == Ok(device)
     });
     let Ok(mut saved) = Reusable::from_previous(matching);
-    let visible = surface.draw_prepared_layer(
+    let visible = surface.perform(Surface::draw_prepared_layer(
       part,
       finished,
       (&mut saved.pixels, &mut painted),
@@ -178,7 +178,7 @@ impl Preparing {
 
         paint(pixels, raster_size, raster_scale)
       },
-    )?;
+    ))?;
 
     match (visible, painted) {
       (Visible::Yes, Painted::No) => {

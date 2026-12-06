@@ -8,6 +8,7 @@ use core::fmt::{self, Write};
 use core::panic::PanicInfo;
 
 use console_core_never::Never;
+use console_core_state_machine::portable::Effect;
 use console_kernel::interrupts::Address;
 use console_kernel::memory::{Frames, Heap, MEBIBYTE, MemoryMap};
 use console_kernel::screen::Presentation;
@@ -20,9 +21,9 @@ use crate::exceptions::{self, Breakpoint};
 use crate::firmware::{self, Status, SystemTable};
 use crate::generation;
 use crate::input;
-use crate::serial::{self, Serial};
+use crate::serial::{self, PrimarySerialPort, Serial};
 use crate::timer;
-use crate::userspace::{self, Reserved};
+use crate::userspace::{self, BootstrapProcessor, IdentityMappedFrames, Reserved};
 use crate::xhci::Machine;
 
 const EXIT_PORT: u16 = 0xf4;
@@ -45,10 +46,11 @@ pub const FAILURE: u32 = 1;
   )
 )]
 pub extern "efiapi" fn efi_main(image: *const c_void, system: *const SystemTable) -> Status {
-  let Ok(serial) = serial::open();
-  let Ok(()) = firmware::borrow(system);
-  let Ok(graphics) = firmware::graphics(system);
-  let Ok(opened) = display::open(graphics);
+  let Ok(serial) = PrimarySerialPort::run(serial::open());
+  let Ok(mut firmware) = firmware::LiveBootFirmware::from_entry(system);
+  let Ok(()) = firmware::publish().run(&mut firmware);
+  let Ok(graphics) = firmware::graphics().run(&mut firmware);
+  let Ok(opened) = display::FirmwareDisplay::run(display::open(graphics));
   let Ok(()) = say(&serial, format_args!("console-kernel: booted"));
 
   let Ok(()) = match opened {
@@ -72,10 +74,10 @@ pub extern "efiapi" fn efi_main(image: *const c_void, system: *const SystemTable
   };
 
   let before_handover = alloc::vec![0x5a_u8; 64];
-  let Ok(acpi_root) = firmware::acpi_root(system);
-  let Ok(calculator_configuration) = firmware::configuration::calculator(system);
+  let Ok(acpi_root) = firmware::hardware_description().run(&mut firmware);
+  let Ok(calculator_configuration) = firmware::calculator_configuration().run(&mut firmware);
 
-  match firmware::exit_boot_services(image) {
+  match firmware::exit_boot_services(image).run(&mut firmware) {
     Ok(map) => own(
       &serial,
       map,
@@ -106,10 +108,14 @@ fn own(
 
   let usable = map.usable_bytes();
   let Ok(mut frames) = Frames::new(map);
-  // SAFETY: boot services have exited and the kernel owns the identity-mapped conventional frames. The reservation is removed from the cursor before the heap receives it.
-  let reserved = match unsafe { Reserved::take(&mut frames) } {
-    Ok(reserved) => reserved,
-    Err(error) => stop(format_args!("could not reserve user pages: {error}")),
+  let reserved = {
+    // SAFETY: boot services have exited and the kernel owns the identity-mapped conventional frames. The reservation is removed from the cursor before the heap receives it.
+    let Ok(mut identity_mapped_frames) = unsafe { IdentityMappedFrames::borrow(&mut frames) };
+
+    match Reserved::take().run(&mut identity_mapped_frames) {
+      Ok(reserved) => reserved,
+      Err(error) => stop(format_args!("could not reserve user pages: {error}")),
+    }
   };
   let trap_stack = match reserved.trap_stack() {
     Ok(stack) => stack,
@@ -164,9 +170,15 @@ fn own(
 
   let Ok(()) = count_ticks(serial);
 
+  #[cfg(feature = "virtio-block-recovery")]
+  match generation::CALCULATOR {
+    None => storage_recovery(serial),
+    Some(_) => {}
+  }
+
   match generation::CALCULATOR {
     Some(calculator) => {
-      match reserved.prepare() {
+      match BootstrapProcessor::run(reserved.prepare()) {
         Ok(()) => {}
         Err(error) => stop(format_args!("could not prepare user memory: {error}")),
       }
@@ -188,11 +200,102 @@ fn own(
     None => {}
   }
 
-  match userspace::check(reserved, trap_stack) {
-    Ok(()) => {}
-    Err(error) => stop(format_args!("user tasks failed: {error}")),
-  };
+  let Ok(()) = boot_userspace(serial, reserved, trap_stack);
 
+  #[cfg(feature = "native-task-scheduling")]
+  match userspace::scheduled::check(trap_stack).run(reserved) {
+    Ok(()) => {}
+    Err(error) => stop(format_args!(
+      "native task scheduling and interprocess communication check failed: {error}"
+    )),
+  }
+
+  #[cfg(feature = "native-ipc-benchmark")]
+  match userspace::scheduled::benchmark::check(trap_stack, acpi_root).run(reserved) {
+    Ok(()) => {}
+    Err(error) => stop(format_args!("could not run the IPC benchmark: {error}")),
+  }
+
+  run(serial, ByteCount(owned), reserved, trap_stack, acpi_root)
+}
+
+#[cfg(feature = "virtio-block-recovery")]
+fn storage_recovery(serial: &Serial) -> ! {
+  use crate::virtio_block::recovery::{Outcome, check};
+
+  match machine() {
+    Ok(Machine::Physical) => stop(format_args!("the storage recovery fixture requires QEMU")),
+    Ok(Machine::Virtual) => {}
+  }
+
+  let line = match crate::virtio_block::LocalBlockStorage::run(check()) {
+    Ok(Outcome::Published) => "console-kernel: document 9001 and receipt revision 1 flushed",
+    Ok(Outcome::Recovered) => {
+      "console-kernel: reboot recovered document 9001 and receipt revision 1"
+    }
+    Err(error) => stop(format_args!("durable document check failed: {error}")),
+  };
+  let Ok(()) = say(serial, format_args!("{line}"));
+  exit(SUCCESS)
+}
+
+fn boot_userspace(
+  serial: &Serial,
+  reserved: &mut Reserved,
+  trap_stack: Address,
+) -> Result<(), Never> {
+  #[cfg(feature = "virtio-block-smoke")]
+  match machine() {
+    Ok(Machine::Virtual) => {
+      let checked = crate::virtio_block::LocalBlockStorage::run(crate::virtio_block::run_during(
+        reserved,
+        |memory| check_userspace(serial, memory, trap_stack),
+      ));
+
+      return match checked {
+        Ok(()) => {
+          let Ok(()) = say(
+            serial,
+            format_args!(
+              "console-kernel: VirtIO latched an early interrupt and resumed after another task ran"
+            ),
+          );
+          let Ok(()) = say(
+            serial,
+            format_args!(
+              "console-kernel: VirtIO reset retired outstanding DMA before the queue pages were reused"
+            ),
+          );
+          say(
+            serial,
+            format_args!("console-kernel: both VirtIO block reads matched"),
+          )
+        }
+        Err(error) => stop(format_args!("VirtIO storage check failed: {error}")),
+      };
+    }
+    Ok(Machine::Physical) => {}
+  }
+
+  match check_userspace(serial, reserved, trap_stack) {
+    Ok(()) => Ok(()),
+    Err(error) => stop(format_args!("user tasks failed: {error}")),
+  }
+}
+
+fn check_userspace(
+  serial: &Serial,
+  reserved: &mut Reserved,
+  trap_stack: Address,
+) -> Result<(), userspace::Error> {
+  let () = BootstrapProcessor::run(userspace::check(reserved, trap_stack))?;
+
+  let Ok(()) = say(
+    serial,
+    format_args!(
+      "console-kernel: ring 3 syscalls and page faults preserved kernel R12 and XMM15"
+    ),
+  );
   let Ok(()) = say(
     serial,
     format_args!(
@@ -224,18 +327,20 @@ fn own(
     ),
   );
 
-  run(serial, ByteCount(owned), reserved, trap_stack, acpi_root)
+  Ok(())
 }
 
 fn say(_serial: &Serial, line: fmt::Arguments<'_>) -> Result<(), Never> {
-  let Ok(()) = display::print(line);
+  let Ok(()) = display::FirmwareDisplay::run(display::print(line));
   let _written = write!(Serial, "{line}\r\n");
 
   Ok(())
 }
 
 fn stop(why: core::fmt::Arguments<'_>) -> ! {
-  let Ok(()) = display::write_without_waiting(format_args!("console-kernel: {why}\n"));
+  let Ok(()) = display::FirmwareDisplay::run(display::write_without_waiting(format_args!(
+    "console-kernel: {why}\n"
+  )));
   let _written = write!(Serial, "console-kernel: {why}\r\n");
 
   exit(FAILURE)
@@ -265,7 +370,7 @@ fn own_exceptions(serial: &Serial, trap_stack: Address) -> Result<(), Never> {
   match taken {
     Breakpoint::TakenOnce => say(
       serial,
-      format_args!("console-kernel: a breakpoint was taken and returned from"),
+      format_args!("console-kernel: the breakpoint returned with RAX and XMM15 preserved"),
     ),
     Breakpoint::Miscounted => {
       let Ok(()) = say(
@@ -277,11 +382,14 @@ fn own_exceptions(serial: &Serial, trap_stack: Address) -> Result<(), Never> {
 
       exit(FAILURE)
     }
+    Breakpoint::RegistersChanged => stop(format_args!(
+      "the breakpoint returned with a changed RAX or XMM15"
+    )),
   }
 }
 
 fn count_ticks(serial: &Serial) -> Result<(), Never> {
-  match timer::count(TICKS) {
+  match timer::LocalInterruptTimer::run(timer::count(TICKS)) {
     Ok(counted) => say(
       serial,
       format_args!(
@@ -353,7 +461,7 @@ fn run(
       let _sent_to_serial = write!(Serial, "console-kernel: {line}\r\n");
     },
     |size, pixels| {
-      let Ok(shown) = display::draw_monochrome_frame(size, pixels);
+      let Ok(shown) = display::FirmwareDisplay::run(display::draw_monochrome_frame(size, pixels));
       page_shown.set(shown);
     },
   );
@@ -364,19 +472,16 @@ fn run(
 
       let Ok(pixels) = reserved.frame.pixels();
       let Ok(()) = report_presentation(
-        serial,
         page_shown.get(),
         pixels.as_chunks::<{ userspace::FRAME_WIDTH }>().0,
       );
       let Ok(machine) = machine();
-      let Ok(preview) = userspace::document::Preview::new(reserved, trap_stack);
+      let Ok(preview) =
+        BootstrapProcessor::run(userspace::document::Preview::new(reserved, trap_stack));
 
-      match input::run(
-        acpi_root,
-        machine,
-        preview,
-        userspace::document::Preview::turn,
-      ) {
+      match input::run(acpi_root, machine, preview, |active_preview, turn| {
+        BootstrapProcessor::run(active_preview.turn(turn))
+      }) {
         Ok(()) => {}
         Err(error) => stop(format_args!("USB keyboard stopped: {error}")),
       }
@@ -394,19 +499,20 @@ fn run(
 }
 
 fn report_presentation(
-  serial: &Serial,
   shown: Presentation,
   frame: &[[u32; userspace::FRAME_WIDTH]],
 ) -> Result<(), Never> {
   match shown {
-    Presentation::Presented => serial.print("console-kernel: the browser page is on the panel"),
+    Presentation::Presented => PrimarySerialPort::run(serial::print(
+      "console-kernel: the browser page is on the panel",
+    )),
     Presentation::Skipped => {
-      let Ok(fallback) = display::draw_frame(frame);
+      let Ok(fallback) = display::FirmwareDisplay::run(display::draw_frame(frame));
 
       match fallback {
-        Presentation::Presented => {
-          serial.print("console-kernel: the shared test frame is on the panel")
-        }
+        Presentation::Presented => PrimarySerialPort::run(serial::print(
+          "console-kernel: the shared test frame is on the panel",
+        )),
         Presentation::Skipped => Ok(()),
       }
     }
@@ -466,7 +572,9 @@ fn halt() -> ! {
 fn panic(info: &PanicInfo) -> ! {
   let mut serial = Serial;
 
-  let Ok(()) = display::write_without_waiting(format_args!("console-kernel: panicked: {info}\n"));
+  let Ok(()) = display::FirmwareDisplay::run(display::write_without_waiting(format_args!(
+    "console-kernel: panicked: {info}\n"
+  )));
   let Ok(()) = match write!(serial, "console-kernel: panicked: {info}\r\n") {
     Ok(()) | Err(core::fmt::Error) => Ok::<(), Never>(()),
   };

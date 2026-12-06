@@ -128,10 +128,9 @@
 //! at by accident. A square that has something on it is unchanged either way:
 //! a tap opens it, which is what a tap on a thing has always meant.
 //!
-//! A hold is a hold here too, and nothing else on the loop is waiting on a
-//! clock: a finger that has been down [`HELD`] long and has not travelled is
-//! the lift, and the wait for it is the only thing that ever gives the loop a
-//! deadline instead of letting it sleep until something happens.
+//! A finger that has been down long enough without travelling lifts the tile.
+//! The event loop also schedules a retry if the picture cache is still building
+//! icons for the current page.
 //!
 //! ## And what it is carrying is said out loud
 //!
@@ -142,7 +141,13 @@
 //! machine can be asked whether someone is holding an application instead of
 //! being photographed to find out.
 
+use console_core_places::LocalPlaces;
+use console_operating_system_linux::{
+  run_shared,
+  unix_datagram::{self, LocalDatagrams},
+};
 use std::collections::BTreeMap;
+use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixDatagram;
 use std::path::Path;
@@ -150,20 +155,22 @@ use std::sync::mpsc::{self, Receiver, TryRecvError, TrySendError};
 use std::time::{Duration, Instant};
 
 use console_applications::entry::Application;
-use console_applications::found;
+use console_applications::found::{self, LocalDiscovery};
 use console_compositor::events::CompositorEvent;
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
+use console_core_color::palette::LocalPalette;
 use console_core_color::palette::{self, PaletteError, WearingError};
 use console_core_color::{Ansi, Ground, Oklch, Rgba, over};
 use console_core_geometry::{Point, Size};
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32};
-use console_core_shapes::{Edge, Font, Panel, Picture, Pixels, Round, Shape, Text, Weight};
-use console_draw_painting::{Rendered, Run, painter};
+use console_core_shapes::{Edge, Font, Panel, Picture, Round, Shape, Text, Weight};
+use console_draw_painting::{Frame, Run, painter};
 use console_draw_surface::{
-  Activation, Anchor, Closed, Keyboard, Margin, PointerCursor, PointerEvent, Room, Surface,
-  Under, Wanted,
+  Activation, Anchor, Closed, Keyboard, LayerSupport, Margin, Part, PointerCursor, PointerEvent,
+  Room, Scale, Surface, SurfaceError, Under, Visible, Wanted,
 };
 use console_events::again::Worth;
 use console_home_screen::shape::{self, Layout};
@@ -174,14 +181,11 @@ use console_home_screen::{
 use console_onscreen::{Hand, Over, PadInput, WakeState, over_the_desktop};
 use console_panel_user_interface::pictures::Side;
 use console_program_contract::EventGroup;
-use console_status_bar::preferences::{self, Placement, Preferences};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 const NAMESPACE: &str = "console-home";
 
 const FONT: &str = "Noto Sans";
-
-const A_DOT: &str = "\u{25cf}";
 
 const AND_SO_ON: char = '\u{2026}';
 
@@ -202,7 +206,7 @@ const A_MOUTHFUL: [u8; 1024] = [0; 1024];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Showing {
-  Yes(Placement),
+  Yes,
   No,
 }
 
@@ -237,9 +241,9 @@ enum Shows {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Standing {
-  Yes,
-  No,
+enum Holding {
+  Application,
+  Empty,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,7 +284,8 @@ struct Screen {
   settled: Option<Showing>,
   grid: shape::Shape,
   finger: Option<TouchState>,
-  labels: BTreeMap<(String, u32), MeasuredText>,
+  labels: BTreeMap<(String, u32, u32), MeasuredText>,
+  content_revision: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -291,7 +296,6 @@ struct MeasuredText {
 
 struct Wears {
   plate: Oklch,
-  standing: Oklch,
   bare: Oklch,
   edge: Oklch,
   carried: Oklch,
@@ -303,14 +307,19 @@ struct Wears {
 
 struct Drawing {
   shapes: Vec<Shape>,
-  touching: Vec<(Spot, Panel)>,
+  touching: Vec<Tile>,
   waiting: Waiting,
 }
 
-impl Screen {
-  fn new() -> Result<Screen, Never> {
-    let grid = asked_shape()?;
+struct Tile {
+  spot: Spot,
+  plate: Panel,
+  holding: Holding,
+  carried: Carried,
+}
 
+impl Screen {
+  fn new(grid: shape::Shape) -> Result<Screen, Never> {
     Ok(Screen {
       here: Spot::FIRST,
       home: HomeScreen::default(),
@@ -323,6 +332,7 @@ impl Screen {
       grid,
       finger: None,
       labels: BTreeMap::new(),
+      content_revision: 0,
     })
   }
 
@@ -418,16 +428,22 @@ impl Screen {
   }
 
   fn pointed(&mut self, spot: Spot, at: (f64, f64)) -> Result<(), Never> {
-    let (was, from) = match self.seen.replace((spot, at)) {
+    let (was, from) = match self.seen {
       Some((was, from)) => (was, from),
-      None => return Ok(()),
+      None => {
+        self.seen = Some((spot, at));
+        return self.stands_on(spot);
+      }
     };
 
     let nudged = nudged(from, at)?;
 
     match (was == spot, nudged) {
       (true, Moved::NotAtAll) => Ok(()),
-      (true, Moved::Somewhere) | (false, _) => self.stands_on(spot),
+      (true, Moved::Somewhere) | (false, _) => {
+        self.seen = Some((spot, at));
+        self.stands_on(spot)
+      }
     }
   }
 
@@ -546,11 +562,13 @@ impl Screen {
       Some(application_2) => {
         self.hands_over()?;
 
-        let command = found::command(&application_2)?;
+        let command = LocalDiscovery::run(found::command(&application_2))?;
 
         match command {
           Some(arguments) => {
-            let Ok(()) = console_panel_user_interface::running::left_running(&arguments);
+            let Ok(()) = console_panel_user_interface::running::pressed(
+              console_panel_user_interface::running::left_running(&arguments),
+            );
           }
           None => {}
         }
@@ -599,6 +617,7 @@ impl Screen {
     let here = self.here;
     let there = self.name_at(here)?;
 
+    self.content_revision = self.content_revision.wrapping_add(1);
     self.home.remove(from)?;
 
     self.home.place(here, &name)?;
@@ -639,7 +658,9 @@ impl Screen {
 
     self.hands_over()?;
 
-    console_panel_user_interface::running::left_running(&["home-square".to_string(), name_3])
+    console_panel_user_interface::running::pressed(
+      console_panel_user_interface::running::left_running(&["home-square".to_string(), name_3]),
+    )
   }
 
   fn place(&mut self) -> Result<(), Never> {
@@ -647,16 +668,19 @@ impl Screen {
 
     let said = self.here.serialize()?;
 
-    console_panel_user_interface::running::left_running(&[
-      "launcher".to_string(),
-      "--place".to_string(),
-      said,
-    ])
+    console_panel_user_interface::running::pressed(
+      console_panel_user_interface::running::left_running(&[
+        "launcher".to_string(),
+        "--place".to_string(),
+        said,
+      ]),
+    )
   }
 
   fn take_off(&mut self) -> Result<(), Never> {
     let here = self.here;
 
+    self.content_revision = self.content_revision.wrapping_add(1);
     self.home.remove(here)?;
 
     self.keep()
@@ -690,7 +714,7 @@ impl Screen {
   }
 
   fn reread(&mut self) -> Result<(), Never> {
-    let Ok(home) = console_core_places::home();
+    let Ok(home) = LocalPlaces::run(console_core_places::home());
 
     let hers = match home {
       Some(hers) => hers,
@@ -719,13 +743,14 @@ impl Screen {
     }
 
     self.home = home_2;
+    self.content_revision = self.content_revision.wrapping_add(1);
 
     self.keep()
   }
 
   fn first(&self) -> Result<HomeScreen, Never> {
     let names: Vec<String> = self.applications.keys().cloned().collect();
-    let counted = found::load_counts()?;
+    let counted = LocalDiscovery::run(found::load_counts())?;
 
     let order = console_applications::counts::order(&names, &counted)?;
 
@@ -733,7 +758,7 @@ impl Screen {
   }
 
   fn keep(&self) -> Result<(), Never> {
-    let Ok(home) = console_core_places::home();
+    let Ok(home) = LocalPlaces::run(console_core_places::home());
 
     let hers = match home {
       Some(hers) => hers,
@@ -752,7 +777,7 @@ impl Screen {
     match every.next() {
       Some(_) => {}
       None => {
-        let Ok(existing) = console_core_atomic_writes::read(&at);
+        let Ok(existing) = LocalFiles::run(console_core_atomic_writes::read(&at));
 
         match existing {
           Stored::Absent => return Ok(()),
@@ -769,16 +794,12 @@ impl Screen {
     Ok(())
   }
 
-  fn settle(&mut self, surface: &mut Surface, drew: &mut Rendered) -> Result<(), Never> {
+  fn settle(&mut self, surface: &mut Surface, drew: &mut Option<Presented>) -> Result<(), Never> {
     let Ok((holds, over)) = see_desktop();
 
     let showing = match holds {
       Holds::AWindow => Showing::No,
-      Holds::None => {
-        let Ok(placement) = bar_placement(self.settled);
-
-        Showing::Yes(placement)
-      }
+      Holds::None => Showing::Yes,
     };
 
     match ::core::primitive::bool::then_some(self.settled.replace(showing) == Some(showing), ()) {
@@ -789,7 +810,7 @@ impl Screen {
     }
 
     match (showing, over) {
-      (Showing::Yes(_), Over::None) => {}
+      (Showing::Yes, Over::None) => {}
       _ => {
         self.nothing_pointed()?;
 
@@ -804,18 +825,18 @@ impl Screen {
     &mut self,
     showing: Showing,
     surface: &mut Surface,
-    drew: &mut Rendered,
+    drew: &mut Option<Presented>,
   ) -> Result<(), Never> {
-    let Ok(()) = surface.hide();
-    let Ok(()) = drew.forget();
+    let Ok(()) = surface.perform(Surface::hide());
+    *drew = None;
     self.finger = None;
     self.nothing_pointed()?;
 
     match showing {
-      Showing::Yes(placement) => {
-        let Ok(wanted) = covering(placement);
+      Showing::Yes => {
+        let Ok(wanted) = covering();
 
-        match surface.show(&wanted) {
+        match surface.perform(Surface::show(&wanted)) {
           Ok(()) => {}
           Err(fault) => eprintln!("console-home: no surface to draw on: {fault}"),
         }
@@ -827,49 +848,14 @@ impl Screen {
   }
 }
 
-fn bar_placement(placed: Option<Showing>) -> Result<Placement, Never> {
-  let Ok(at) = preferences::path();
-
-  let at_2 = match at {
-    Some(matched_at) => matched_at,
-    ::core::option::Option::None => return Ok(Placement::default()),
-  };
-
-  Ok(match Preferences::load(&at_2) {
-    Ok(preferences) => preferences.placement,
-    Err(fault) => {
-      eprintln!("console-home: {}: {fault}", at_2.display());
-
-      match placed {
-        Some(Showing::Yes(placement)) => placement,
-        Some(Showing::No) | None => Placement::default(),
-      }
-    }
-  })
-}
-
-fn covering(placement: Placement) -> Result<Wanted, Never> {
-  let Ok(bar) = console_status_bar::showing::Fitting::of_em();
-  let Ok(height) = bar.height();
-  let Ok(width) = bar.sidebar_width();
-  let Ok(height_2) = out(height);
-  let Ok(width_2) = out(width);
-  let mut margin = Margin::default();
-
-  match placement {
-    Placement::Top => margin.top = height_2,
-    Placement::Bottom => margin.bottom = height_2,
-    Placement::Left => margin.left = width_2,
-    Placement::Right => margin.right = width_2,
-  }
-
+fn covering() -> Result<Wanted, Never> {
   Ok(Wanted {
     namespace: NAMESPACE.to_string(),
     anchor: Anchor::Whole,
     size: WHATEVER_THE_SCREEN_IS,
-    margin,
+    margin: Margin::default(),
     keyboard: Keyboard::Declines,
-    room: Room::Over,
+    room: Room::Around,
     under: Under::AWindow,
   })
 }
@@ -908,51 +894,31 @@ fn plate(laid: &Layout, rounding: i32) -> Result<Panel, Never> {
   })
 }
 
-fn dressed(
-  holding: Option<&str>,
-  carried: Carried,
-  standing: Standing,
-  wears: &Wears,
-) -> Result<Option<(Oklch, Edge)>, Never> {
+fn edged(plate: Panel, fill: Oklch, color: Oklch) -> Result<Panel, Never> {
   let Ok(wide) = up(shape::BORDER);
 
-  Ok(match (holding.is_some(), carried, standing) {
-    (_, Carried::Yes, _) => Some((
-      wears.carried,
-      Edge::Of {
-        wide,
-        color: wears.held,
-      },
-    )),
-    (true, Carried::No, Standing::Yes) => Some((
-      wears.standing,
-      Edge::Of {
-        wide,
-        color: wears.edge,
-      },
-    )),
-    (true, Carried::No, Standing::No) => Some((wears.plate, Edge::None)),
-    (false, Carried::No, Standing::Yes) => Some((
-      wears.bare,
-      Edge::Of {
-        wide,
-        color: wears.edge,
-      },
-    )),
-    (false, Carried::No, Standing::No) => None,
+  Ok(Panel {
+    fill,
+    edge: Edge::Of { wide, color },
+    ..plate
   })
 }
 
-fn icon(at: &str, side: Side, wanted: &mut Vec<String>) -> Result<Option<Pixels>, Never> {
-  match ::core::primitive::bool::then_some(at.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Ok(None),
-    ::core::option::Option::None => {}
+fn icon(at: &str, icon: &shape::Plate, wanted: &mut Vec<String>) -> Result<Option<Shape>, Never> {
+  match at.len() {
+    0 => return Ok(None),
+    1.. => {}
   }
 
-  let Ok(held) = console_panel_user_interface::pictures::pixels_at(Path::new(at), side);
+  let Ok(held) =
+    console_panel_user_interface::pictures::pixels_at(Path::new(at), Side(icon.size.width));
 
   Ok(match held {
-    Some(held_2) => Some(held_2),
+    Some(held_2) => {
+      let Ok(picture) = Picture::rectangular(icon.at, icon.size, held_2);
+
+      Some(Shape::Picture(picture))
+    }
     None => {
       wanted.push(at.to_string());
 
@@ -1016,7 +982,7 @@ fn words(said: &str, wide: u32, font: &Font) -> Result<MeasuredText, Never> {
 }
 
 fn label(screen: &mut Screen, said: &str, wide: u32, font: &Font) -> Result<MeasuredText, Never> {
-  let asked = (said.to_string(), wide);
+  let asked = (said.to_string(), wide, font.height);
 
   match screen.labels.get(&asked) {
     Some(found) => return Ok(found.clone()),
@@ -1047,18 +1013,14 @@ fn drawing(screen: &mut Screen, wears: &Wears, room: (i32, i32)) -> Result<Drawi
   }
 
   let here = screen.here;
-  let shows = screen.shows()?;
-  let inset = square
-    .padding
-    .saturating_add(shape::BORDER)
-    .saturating_mul(2);
+  let inset = square.padding.saturating_mul(2);
   let Ok(label_inset) = up(inset);
   let mut shapes: Vec<Shape> = Vec::new();
-  let mut touching: Vec<(Spot, Panel)> = Vec::new();
+  let mut touching: Vec<Tile> = Vec::new();
   let mut wanted: Vec<String> = Vec::new();
 
   for row in 0..grid.rows {
-    'over_columns: for column in 0..grid.columns {
+    for column in 0..grid.columns {
       let spot = Spot {
         pane: here.pane,
         row,
@@ -1067,60 +1029,47 @@ fn drawing(screen: &mut Screen, wears: &Wears, room: (i32, i32)) -> Result<Drawi
       let laid = shape::layout(room, grid, spot)?;
       let plate = plate(&laid, square.rounding)?;
 
-      touching.push((spot, plate));
-
-      let standing = match (shows, spot == here) {
-        (Shows::AHighlight, true) => Standing::Yes,
-        (Shows::AHighlight, false) | (Shows::None, _) => Standing::No,
-      };
       let (holding, carried) = screen.on(spot)?;
-      let dressed = dressed(holding.as_deref(), carried, standing, wears)?;
+      let holding_2 = match holding {
+        Some(name) => {
+          let Ok(back) = match carried {
+            Carried::Yes => edged(plate, wears.carried, wears.held),
+            Carried::No => Ok(Panel {
+              fill: wears.plate,
+              ..plate
+            }),
+          };
+          shapes.push(Shape::Panel(back));
+          let at = screen.applications.get(&name).map(|(_, at)| at.as_str());
+          let picture = match (at, side) {
+            (Some(at_2), 1..) => icon(at_2, &laid.icon, &mut wanted)?,
+            (None, _) | (_, 0) => None,
+          };
+          let caption = app_label(screen, &name, &laid, label_inset, &font, wears.text)?;
 
-      match dressed {
-        Some((fill, edge)) => shapes.push(Shape::Panel(Panel {
-          fill,
-          edge,
-          ..plate
-        })),
-        None => {}
-      }
-
-      let holding_3 = match holding {
-        Some(holding_2) => holding_2,
-        None => continue 'over_columns,
-      };
-
-      let at = screen
-        .applications
-        .get(&holding_3)
-        .map(|(_, at)| at.clone());
-
-      let pixels = match at {
-        Some(at_2) => icon(&at_2, Side(side), &mut wanted)?,
-        None => None,
-      };
-
-      match pixels {
-        Some(pixels_2) => {
-          let Ok(picture) = Picture::rectangular(laid.icon.at, laid.icon.size, pixels_2);
-          shapes.push(Shape::Picture(picture));
+          shapes.extend(picture);
+          shapes.extend(caption);
+          Holding::Application
         }
-        None => {}
-      }
+        None => Holding::Empty,
+      };
 
-      let caption = app_label(screen, &holding_3, &laid, label_inset, &font, wears.text)?;
-
-      shapes.push(Shape::Text(caption));
+      touching.push(Tile {
+        spot,
+        plate,
+        holding: holding_2,
+        carried,
+      });
     }
   }
 
-  let dots = dots(screen, room, panes, &font, wears)?;
+  let dots = dots(screen, room, panes, wears)?;
 
   shapes.extend(dots);
 
-  let waiting = match ::core::primitive::bool::then_some(wanted.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Waiting::None,
-    ::core::option::Option::None => {
+  let waiting = match wanted.len() {
+    0 => Waiting::None,
+    1.. => {
       let Ok(()) = console_panel_user_interface::pictures::make_at(&wanted, Side(side));
 
       Waiting::ForAPicture
@@ -1141,16 +1090,25 @@ fn app_label(
   inset: u32,
   font: &Font,
   ink: Oklch,
-) -> Result<Text, Never> {
+) -> Result<Option<Shape>, Never> {
+  match font.height {
+    0 => return Ok(None),
+    1.. => {}
+  }
+
   let label_width = laid.plate.size.width.saturating_sub(inset);
-  let words = label(screen, name, label_width, font)?;
+  let one_line = match name.split_once(['\r', '\n']) {
+    Some((first, _)) => first,
+    None => name,
+  };
+  let words = label(screen, one_line, label_width, font)?;
   let Ok(inside) = middle(Centred {
     room: laid.plate.size.width,
     thing: words.width,
   });
   let across = laid.plate.at.x.saturating_add(inside);
 
-  Ok(Text {
+  Ok(Some(Shape::Text(Text {
     at: Point {
       x: across,
       y: laid.named.y,
@@ -1160,61 +1118,68 @@ fn app_label(
     weight: Weight::Plain,
     font: font.clone(),
     ink,
-  })
+  })))
 }
 
 fn dots(
-  screen: &mut Screen,
+  screen: &Screen,
   room: (i32, i32),
   panes: u32,
-  font: &Font,
   wears: &Wears,
 ) -> Result<Vec<Shape>, Never> {
-  match ::core::primitive::bool::then_some(panes < 2, ()) {
-    ::core::option::Option::Some(()) => return Ok(Vec::new()),
-    ::core::option::Option::None => {}
-  }
+  let Ok(at) = shape::dotted(room);
+  let Ok(width) = up(room.0);
+  let Ok(available) = up(room.1.saturating_sub(at.y));
+  let diameter = 8_u32.min(available).min(width);
+  let gap = diameter;
+  let step = diameter.saturating_add(gap);
 
-  let one = label(screen, A_DOT, WIDE_ENOUGH, font)?;
-  let Ok(many) = fitted::<_, u32>(panes);
-  let Ok(between) = up(shape::BETWEEN);
-  let whole = one
-    .width
-    .saturating_mul(many)
-    .saturating_add(between.saturating_mul(many.saturating_sub(1)));
-  let at = shape::dotted(room)?;
-  let Ok(half) = middle(Centred {
-    room: whole,
-    thing: 0,
-  });
-  let mut across = at.x.saturating_sub(half);
-  let mut drawn: Vec<Shape> = Vec::new();
+  let visible = match (panes, diameter) {
+    (0..=1, _) | (_, 0) => return Ok(Vec::new()),
+    (2.., 1..) => panes.min(width.saturating_add(gap).saturating_div(step)),
+  };
+  let here = screen.here.pane;
+  let first = here
+    .saturating_sub(visible.saturating_div(2))
+    .min(panes.saturating_sub(visible));
+  let Ok(half) = out(
+    visible
+      .saturating_mul(step)
+      .saturating_sub(gap)
+      .saturating_div(2),
+  );
+  let Ok(centred) = out(available.saturating_sub(diameter).saturating_div(2));
+  let Ok(step_2) = out(step);
+  let mut x = at.x.saturating_sub(half);
+  let mut drawn = Vec::new();
 
-  for pane in 0..panes {
-    let ink = match ::core::primitive::bool::then_some(pane == screen.here.pane, ()) {
-      ::core::option::Option::Some(()) => wears.here,
-      ::core::option::Option::None => wears.dot,
+  for pane in first..first.saturating_add(visible) {
+    let fill = match (pane == here).then_some(()) {
+      Some(()) => wears.here,
+      None => wears.dot,
     };
 
-    drawn.push(Shape::Text(Text {
-      at: Point { x: across, y: at.y },
-      width: WIDE_ENOUGH,
-      said: A_DOT.to_string(),
-      weight: Weight::Plain,
-      font: font.clone(),
-      ink,
+    drawn.push(Shape::Panel(Panel {
+      at: Point {
+        x,
+        y: at.y.saturating_add(centred),
+      },
+      size: Size {
+        width: diameter,
+        height: diameter,
+      },
+      round: Round(diameter),
+      fill,
+      edge: Edge::None,
     }));
-
-    let Ok(step) = out(one.width.saturating_add(between));
-
-    across = across.saturating_add(step);
+    x = x.saturating_add(step_2);
   }
 
   Ok(drawn)
 }
 
 fn dressing() -> Result<Wears, WearingError> {
-  let spent = palette::spent()?;
+  let spent = LocalPalette::run(palette::spent())?;
   let wears = wears(&spent)?;
 
   Ok(wears)
@@ -1224,7 +1189,6 @@ fn wears(spent: &BTreeMap<String, String>) -> Result<Wears, PaletteError> {
   let ground = hex(spent, "ground")?;
 
   let plate = washed(spent, "night", Ground(ground), Opacity(0.34))?;
-  let standing = palette::find_color(spent, "panel")?;
   let bare = washed(spent, "panel", Ground(ground), Opacity(0.55))?;
   let edge = palette::find_color(spent, "mint")?;
   let carried = washed(spent, "pink", Ground(ground), Opacity(0.22))?;
@@ -1235,7 +1199,6 @@ fn wears(spent: &BTreeMap<String, String>) -> Result<Wears, PaletteError> {
 
   Ok(Wears {
     plate,
-    standing,
     bare,
     edge,
     carried,
@@ -1304,20 +1267,25 @@ fn bind_socket() -> Result<Option<UnixDatagram>, Never> {
 
 fn open_home_socket(at: &Path) -> Result<UnixDatagram, std::io::Error> {
   match at.parent() {
-    Some(above) => std::fs::create_dir_all(above)?,
+    Some(above) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      above,
+    ))?,
     None => {}
   }
 
-  let cleared = std::fs::remove_file(at).or_else(|fault| {
-    match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
+  let cleared = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(at),
+  )
+  .or_else(
+    |fault| match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
       Some(()) => Ok(()),
       None => Err(fault),
-    }
-  });
+    },
+  );
   cleared?;
 
-  let socket = UnixDatagram::bind(at)?;
-  socket.set_nonblocking(true)?;
+  let socket = LocalDatagrams::run(unix_datagram::bind(at))?;
+  run_shared(unix_datagram::nonblocking(), &socket)?;
 
   Ok(socket)
 }
@@ -1325,7 +1293,7 @@ fn open_home_socket(at: &Path) -> Result<UnixDatagram, std::io::Error> {
 fn listened(socket: &UnixDatagram) -> Result<Option<PadInput>, Never> {
   let mut said = SAID_AT_ONCE;
 
-  let heard = match socket.recv(&mut said) {
+  let heard = match run_shared(unix_datagram::receive(&mut said), socket) {
     Ok(got) => said.get(..got),
     Err(fault) => {
       let interrupted = matches!(
@@ -1364,7 +1332,13 @@ fn listened(socket: &UnixDatagram) -> Result<Option<PadInput>, Never> {
   }
 }
 
-fn stirring() -> Result<Option<OwnedFd>, Never> {
+struct CompositorChanges {
+  reading: OwnedFd,
+  _subscription: console_events::subscription::Subscriptions,
+}
+
+fn stirring() -> Result<Option<CompositorChanges>, Never> {
+  use console_events::subscription::Delivery;
   let flags = rustix::pipe::PipeFlags::CLOEXEC | rustix::pipe::PipeFlags::NONBLOCK;
   let (hear, tell) = match rustix::pipe::pipe_with(flags) {
     Ok(ends) => ends,
@@ -1375,38 +1349,22 @@ fn stirring() -> Result<Option<OwnedFd>, Never> {
     }
   };
 
-  let (say, heard) = mpsc::sync_channel(1);
-  let Ok(()) = console_events::again::about(&EventGroup::Compositor, worth_asking_after, say);
-
-  let Ok(()) = console_program_lifetime::threads::let_go(std::thread::spawn(move || {
-    let Ok(()) = relay_stirs(heard, tell);
-  }));
-
-  Ok(Some(hear))
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit055_no_unbounded_loop",
-  expect(
-    explicit055_no_unbounded_loop,
-    reason = "this relay lives for the home surface. It exits on subscription closure or when the surface drops the reading end of the nonblocking pipe"
-  )
-)]
-fn relay_stirs(stirs: Receiver<()>, wake: OwnedFd) -> Result<(), Never> {
-  for () in stirs.iter() {
-    match rustix::io::write(&wake, &[1]) {
-      Ok(_) => {}
-      Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => continue,
-      Err(rustix::io::Errno::PIPE) => return Ok(()),
-      Err(fault) => {
-        eprintln!("console-home: waking for a compositor event: {fault}");
-
-        return Ok(());
+  let Ok(subscription) =
+    console_events::again::about_with(&EventGroup::Compositor, worth_asking_after, move || {
+      match rustix::io::write(&tell, &[1]) {
+        Ok(_) | Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => Delivery::Sent,
+        Err(rustix::io::Errno::PIPE) => Delivery::Closed,
+        Err(fault) => {
+          eprintln!("console-home: waking for a compositor event: {fault}");
+          Delivery::Closed
+        }
       }
-    }
-  }
+    });
 
-  Ok(())
+  Ok(Some(CompositorChanges {
+    reading: hear,
+    _subscription: subscription,
+  }))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1429,60 +1387,104 @@ fn stirred(hear: &OwnedFd) -> Result<Stirring, Never> {
   })
 }
 
-const SEARCHES: [fn() -> Result<found::Found, Never>; 2] = [found::quickly, found::machine];
+enum Discovery {
+  Quick,
+  Complete,
+}
+
+const SEARCHES: [Discovery; 2] = [Discovery::Quick, Discovery::Complete];
 
 struct AppSearch {
   wake: OwnedFd,
   found: Receiver<found::Found>,
+  worker: console_concurrency::Worker,
 }
 
-fn searching() -> Result<Option<AppSearch>, Never> {
-  let flags = rustix::pipe::PipeFlags::CLOEXEC | rustix::pipe::PipeFlags::NONBLOCK;
-  let (hear, tell) = match rustix::pipe::pipe_with(flags) {
-    Ok(ends) => ends,
-    Err(fault) => {
-      eprintln!("console-home: nothing to hear the search on: {fault}");
-
-      return Ok(None);
-    }
-  };
-
-  let (publish, found) = mpsc::sync_channel(SEARCHES.len());
-
-  let Ok(()) = console_program_lifetime::threads::let_go(std::thread::spawn(move || {
-    for look in SEARCHES {
-      let Ok(discovered) = look();
-
-      match publish.try_send(discovered) {
-        Ok(()) => {}
-        Err(TrySendError::Disconnected(_)) => return,
-        Err(TrySendError::Full(_)) => {
-          eprintln!("console-home: no room for an application search result");
-
-          return;
-        }
-      }
-
-      match rustix::io::write(&tell, &[1]) {
-        Ok(_) => {}
-        Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => continue,
-        Err(rustix::io::Errno::PIPE) => return,
-        Err(fault) => {
-          eprintln!("console-home: waking for an application search result: {fault}");
-
-          return;
-        }
+impl AppSearch {
+  fn finished(self) -> Result<(), Never> {
+    match console_concurrency::Workers::join(&console_concurrency::HostWorkers, self.worker) {
+      Ok(()) => {}
+      Err(fault) => {
+        console_core_logging::warn!("console-home: the application search stopped: {fault:?}")
       }
     }
-  }));
 
-  Ok(Some(AppSearch { wake: hear, found }))
+    Ok(())
+  }
+}
+
+#[must_use]
+fn searching<Dependency: console_concurrency::Workers<StartError = io::Error>>()
+-> impl console_concurrency::Effect<AppSearch, io::Error, Dependency> {
+  |workers: &mut Dependency| {
+    use console_operating_system_linux::latch::{self, Latch, LocalWakeups};
+
+    let Latch { waiting, saying } = LocalWakeups::run(latch::pipe())?;
+    let (publish, found) = mpsc::sync_channel(SEARCHES.len());
+    let worker = workers.start("home screen application search".to_owned(), move || {
+      let Ok(()) = discover(publish, saying);
+    })?;
+
+    Ok(AppSearch {
+      wake: waiting,
+      found,
+      worker,
+    })
+  }
+}
+
+fn discover(publish: mpsc::SyncSender<found::Found>, tell: std::fs::File) -> Result<(), Never> {
+  for look in SEARCHES {
+    let Ok(discovered) = match look {
+      Discovery::Quick => LocalDiscovery::run(found::quickly()),
+      Discovery::Complete => LocalDiscovery::run(found::machine()),
+    };
+
+    match publish.try_send(discovered) {
+      Ok(()) => {}
+      Err(TrySendError::Disconnected(_)) => return Ok(()),
+      Err(TrySendError::Full(_)) => {
+        eprintln!("console-home: no room for an application search result");
+
+        return Ok(());
+      }
+    }
+
+    match rustix::io::write(&tell, &[1]) {
+      Ok(_) => {}
+      Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => continue,
+      Err(rustix::io::Errno::PIPE) => return Ok(()),
+      Err(fault) => {
+        eprintln!("console-home: waking for an application search result: {fault}");
+
+        return Ok(());
+      }
+    }
+  }
+
+  Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Search {
   Going,
   Finished,
+  Failed,
+}
+
+fn apply_search_outcome(searching: &mut Option<AppSearch>, outcome: Search) -> Result<(), Never> {
+  match outcome {
+    Search::Finished => match searching.take() {
+      Some(search_2) => {
+        let Ok(()) = search_2.finished();
+      }
+      None => {}
+    },
+    Search::Failed => *searching = None,
+    Search::Going => {}
+  }
+
+  Ok(())
 }
 
 fn read_search(hear: &OwnedFd) -> Result<Search, Never> {
@@ -1494,7 +1496,7 @@ fn read_search(hear: &OwnedFd) -> Result<Search, Never> {
     Err(fault) => {
       eprintln!("console-home: reading application search wakeups: {fault}");
 
-      Search::Finished
+      Search::Failed
     }
   })
 }
@@ -1510,6 +1512,7 @@ fn found_more(screen: &mut Screen, searching: &AppSearch) -> Result<Search, Neve
     let applications = applications_with_icons(found)?;
 
     screen.applications = applications;
+    screen.content_revision = screen.content_revision.wrapping_add(1);
 
     screen.reread()?;
   }
@@ -1553,13 +1556,18 @@ fn least(soonest: Option<Duration>, asked: Duration) -> Result<Option<Duration>,
   })
 }
 
-fn until(screen: &Screen, waiting: Waiting) -> Result<Option<Duration>, Never> {
+fn until(
+  screen: &Screen,
+  retry: Option<Instant>,
+  now: Instant,
+) -> Result<Option<Duration>, Never> {
   let mut soonest: Option<Duration> = None;
 
   match screen.finger.as_ref() {
     Some(finger) => match finger.held {
       LongPress::NotYet => {
-        let left = console_home_screen::HELD.saturating_sub(finger.since.elapsed());
+        let held = now.saturating_duration_since(finger.since);
+        let left = console_home_screen::HELD.saturating_sub(held);
 
         let Ok(sooner) = least(soonest, left.max(A_MOMENT));
 
@@ -1570,22 +1578,18 @@ fn until(screen: &Screen, waiting: Waiting) -> Result<Option<Duration>, Never> {
     None => {}
   }
 
-  match waiting {
-    Waiting::ForAPicture => least(soonest, SOON),
-    Waiting::None => Ok(soonest),
+  match retry {
+    Some(retry_2) => least(soonest, retry_2.saturating_duration_since(now)),
+    None => Ok(soonest),
   }
 }
 
-fn under(touching: &[(Spot, Panel)], at: (f64, f64)) -> Result<Option<Spot>, Never> {
-  let Ok(across) = toward_zero_i32(at.0);
-  let Ok(down) = toward_zero_i32(at.1);
-  let point = Point { x: across, y: down };
-
-  for (spot, panel) in touching {
-    let covers = panel.covers(point)?;
+fn under(touching: &[Tile], at: Point<i32>) -> Result<Option<&Tile>, Never> {
+  for tile in touching {
+    let covers = tile.plate.covers(at)?;
 
     match covers {
-      console_core_shapes::Covers::Yes => return Ok(Some(*spot)),
+      console_core_shapes::Covers::Yes => return Ok(Some(tile)),
       console_core_shapes::Covers::No => {}
     }
   }
@@ -1593,31 +1597,31 @@ fn under(touching: &[(Spot, Panel)], at: (f64, f64)) -> Result<Option<Spot>, Nev
   Ok(None)
 }
 
-fn wandered(
-  screen: &mut Screen,
-  touching: &[(Spot, Panel)],
-  room: (i32, i32),
-  at: (f64, f64),
-) -> Result<(), Never> {
+fn hit(touching: &[Tile], at: (f64, f64)) -> Result<Option<Spot>, Never> {
+  let Ok(across) = toward_zero_i32(at.0.floor());
+  let Ok(down) = toward_zero_i32(at.1.floor());
+  let Ok(tile) = under(touching, Point { x: across, y: down });
+
+  Ok(tile.map(|tile_2| tile_2.spot))
+}
+
+fn wandered(screen: &mut Screen, touching: &[Tile], at: (f64, f64)) -> Result<(), Never> {
   match screen.finger.as_mut() {
     Some(finger) => finger.at = at,
     None => {}
   }
 
-  let on = under(touching, at)?;
+  let Ok(pointed) = hit(touching, at);
 
-  match on {
-    Some(spot) => return screen.pointed(spot, at),
-    None => {}
-  }
-
-  let Ok(across) = toward_zero_i32(at.0);
-  let Ok(down) = toward_zero_i32(at.1);
-  let over = shape::over(room, Point { x: across, y: down })?;
-
-  match over {
-    On::TheGrid => Ok(()),
-    On::None => screen.nothing_pointed(),
+  match pointed {
+    Some(spot) => screen.pointed(
+      Spot {
+        pane: screen.here.pane,
+        ..spot
+      },
+      at,
+    ),
+    None => screen.nothing_pointed(),
   }
 }
 
@@ -1633,7 +1637,9 @@ fn lifted(screen: &mut Screen) -> Result<(), Never> {
     Flick::Upward => {
       screen.hands_over()?;
 
-      return console_panel_user_interface::running::left_running(&["launcher".to_string()]);
+      return console_panel_user_interface::running::pressed(
+        console_panel_user_interface::running::left_running(&["launcher".to_string()]),
+      );
     }
     Flick::Across(along) => {
       let panes = screen.panes()?;
@@ -1731,14 +1737,14 @@ fn standing() -> Result<console_screen::Shape, Never> {
 fn asked_shape() -> Result<shape::Shape, Never> {
   let Ok(standing) = standing();
   let usual = shape::Shape::usual(standing)?;
-  let hers = console_core_places::home()?;
+  let hers = LocalPlaces::run(console_core_places::home())?;
 
   let at = match hers {
     Some(hers_2) => shape::at(&hers_2, standing)?,
     None => return Ok(usual),
   };
 
-  let Ok(held) = console_core_atomic_writes::read(&at);
+  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at));
 
   match held {
     Stored::Text(said) => shape::Shape::read(&said, standing),
@@ -1752,13 +1758,14 @@ fn asked_shape() -> Result<shape::Shape, Never> {
 }
 
 fn see_desktop() -> Result<(Holds, Over), Never> {
-  let (workspace, layers) = match console_compositor::ask_together(
-    console_compositor::ActiveWorkspace,
-    console_compositor::Layers,
-  ) {
-    Ok(observed) => observed,
-    Err(_the_compositor_said_nothing) => return Ok((Holds::AWindow, Over::Some)),
-  };
+  let (workspace, layers) =
+    match console_compositor::LocalCompositor::run(console_compositor::ask_together(
+      console_compositor::ActiveWorkspace,
+      console_compositor::Layers,
+    )) {
+      Ok(observed) => observed,
+      Err(_the_compositor_said_nothing) => return Ok((Holds::AWindow, Over::Some)),
+    };
 
   let holds = match workspace {
     Some(front) => match front.windows {
@@ -1802,7 +1809,7 @@ fn main() {
     }
   };
 
-  let mut surface = match Surface::connect() {
+  let mut surface = match Surface::run(Surface::connect()) {
     Ok(surface) => surface,
     Err(fault) => {
       eprintln!("console-home: no surface: {fault}");
@@ -1811,18 +1818,25 @@ fn main() {
     }
   };
 
-  let Ok(mut screen) = Screen::new();
-  let Ok(remembered) = found::load_cached();
+  let Ok(grid) = asked_shape();
+  let Ok(mut screen) = Screen::new(grid);
+  let Ok(remembered) = LocalDiscovery::run(found::load_cached());
   let Ok(applications) = applications_with_icons(remembered);
 
   screen.applications = applications;
 
   let Ok(stirring) = stirring();
-  let mut drew = Rendered::default();
+  let mut drew = None;
   let Ok(()) = screen.reread();
   let Ok(()) = screen.settle(&mut surface, &mut drew);
   let Ok(listening) = bind_socket();
-  let Ok(searching) = searching();
+  let searching = match console_concurrency::HostWorkers::run(searching()) {
+    Ok(started) => Some(started),
+    Err(fault) => {
+      console_core_logging::warn!("console-home: starting the application search: {fault}");
+      None
+    }
+  };
 
   match console_onscreen::set_awake(WakeState::No) {
     Ok(()) => {}
@@ -1840,8 +1854,6 @@ fn main() {
     searching,
     stirring,
     drew,
-    waiting: Waiting::None,
-    touching: Vec::new(),
     room: (0, 0),
   };
   let around = Around {
@@ -1860,10 +1872,8 @@ struct Turning {
   surface: Surface,
   screen: Screen,
   searching: Option<AppSearch>,
-  stirring: Option<OwnedFd>,
-  drew: Rendered,
-  waiting: Waiting,
-  touching: Vec<(Spot, Panel)>,
+  stirring: Option<CompositorChanges>,
+  drew: Option<Presented>,
   room: (i32, i32),
 }
 
@@ -1874,59 +1884,250 @@ struct Around<'a> {
   listening: &'a Option<UnixDatagram>,
 }
 
-fn redraw(
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Scene {
+  size: Size<u32>,
+  scale: Scale,
+  grid: shape::Shape,
+  pane: u32,
+  carried_to: Option<Spot>,
+  content_revision: u64,
+}
+
+impl Scene {
+  fn current(screen: &Screen, size: Size<u32>, scale: Scale) -> Result<Self, Never> {
+    Ok(Self {
+      size,
+      scale,
+      grid: screen.grid,
+      pane: screen.here.pane,
+      carried_to: screen.carrying.as_ref().map(|_| screen.here),
+      content_revision: screen.content_revision,
+    })
+  }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Refresh {
+  Grid,
+  Highlight,
+}
+
+struct Presented {
+  scene: Scene,
+  drawing: Drawing,
+  focus: Option<Spot>,
+  layer: LayerSupport,
+  retry: Option<Instant>,
+}
+
+fn present(
   surface: &mut Surface,
-  drew: &mut Rendered,
-  logical: Size<u32>,
-  shapes: Vec<Shape>,
-) -> Result<(), Never> {
-  let Ok(wanted) = drew.wanted(shapes);
-
-  match wanted {
-    Some(changed) => {
-      let Ok(painting) = painter(logical, changed, "console-home");
-
-      match surface.redraw(painting) {
-        Ok(()) => {}
-        Err(fault) => eprintln!("console-home: {fault}"),
+  drew: &mut Option<Presented>,
+  screen: &mut Screen,
+  wears: &Wears,
+  size: Size<u32>,
+  room: (i32, i32),
+  now: Instant,
+) -> Result<(), SurfaceError> {
+  let Ok(scale) = surface.scale();
+  let Ok(scene) = Scene::current(screen, size, scale);
+  let resized = drew
+    .as_ref()
+    .is_none_or(|old| old.scene.size != size || old.scene.grid != screen.grid);
+  let refresh = match drew.as_ref() {
+    Some(old) => {
+      match (old.scene == scene && old.retry.is_none_or(|retry| now < retry)).then_some(()) {
+        Some(()) => Refresh::Highlight,
+        None => Refresh::Grid,
       }
+    }
+    None => Refresh::Grid,
+  };
+
+  let mut frame = match (drew.take(), refresh) {
+    (Some(old), Refresh::Highlight) => old,
+    (None, _) | (_, Refresh::Grid) => {
+      match resized.then_some(()) {
+        Some(()) => screen.labels.clear(),
+        None => {}
+      }
+
+      let Ok(drawing) = drawing(screen, wears, room);
+      let Ok(scene_2) = Scene::current(screen, size, scale);
+      let Ok(layer) = surface.layer_support();
+      let retry = match drawing.waiting {
+        Waiting::ForAPicture => now.checked_add(SOON),
+        Waiting::None => None,
+      };
+      Presented {
+        scene: scene_2,
+        drawing,
+        focus: None,
+        layer,
+        retry,
+      }
+    }
+  };
+
+  let Ok(pointer) = surface.pointer_pixel();
+  let pointed = pointer.and_then(|at| {
+    let Ok(hit) = under(&frame.drawing.touching, at);
+    hit
+  });
+  let clickable =
+    pointed.filter(|tile| tile.holding == Holding::Application || screen.carrying.is_some());
+  let cursor = match clickable {
+    Some(_) => PointerCursor::Hand,
+    None => PointerCursor::Default,
+  };
+  let Ok(()) = surface.set_pointer_cursor(cursor);
+
+  let Ok(position) = surface.pointer_position();
+
+  match (resized, screen.carrying.as_ref(), position) {
+    (true, None, Some(at)) => match pointed {
+      Some(tile) => {
+        let Ok(()) = screen.pointed(tile.spot, (at.x, at.y));
+      }
+      None => {
+        let Ok(()) = screen.nothing_pointed();
+      }
+    },
+    (false, _, _) | (true, Some(_), _) | (true, None, None) => {}
+  }
+
+  let Ok(shows) = screen.shows();
+  let focus = match shows {
+    Shows::AHighlight => frame.drawing.touching.iter().find(|tile| {
+      tile.spot == screen.here
+        && tile.carried == Carried::No
+        && tile.plate.size.width >= 4
+        && tile.plate.size.height >= 4
+    }),
+    Shows::None => None,
+  };
+  let focused = focus.map(|tile| tile.spot);
+
+  match (refresh == Refresh::Grid || frame.focus != focused).then_some(()) {
+    Some(()) => {
+      let Ok(highlight) = focus.map(|tile| highlight(tile, wears)).transpose();
+      frame.show(surface, highlight.as_ref(), refresh)?;
+      frame.focus = focused;
     }
     None => {}
   }
 
+  *drew = Some(frame);
+
   Ok(())
 }
 
-fn show_pointer(
-  surface: &mut Surface,
-  screen: &Screen,
-  drawing: &mut Drawing,
-  wears: &Wears,
-) -> Result<(), Never> {
-  let Ok(pointer) = surface.pointer_pixel();
-  let target = pointer.and_then(|at| {
-    drawing
-      .touching
-      .iter()
-      .find(|(_, panel)| panel.covers(at) == Ok(console_core_shapes::Covers::Yes))
-  });
-  let clickable = target.filter(|(spot, _)| {
-    let Ok(name) = screen.name_at(*spot);
+struct Highlight {
+  part: Part,
+  shapes: Vec<Shape>,
+}
 
-    name.is_some() || screen.carrying.is_some()
-  });
-  let cursor = match clickable {
-    Some((_, panel)) => {
-      let Ok(indicator) =
-        console_core_shapes::hover_indicator(panel.at, panel.size, (wears.here, wears.plate));
-      drawing.shapes.extend(indicator);
-
-      PointerCursor::Hand
+fn highlight(tile: &Tile, wears: &Wears) -> Result<Highlight, Never> {
+  let plate = tile.plate;
+  let part = Part {
+    at: plate.at,
+    size: plate.size,
+  };
+  let shapes = match tile.holding {
+    Holding::Empty => {
+      let Ok(bare) = edged(plate, wears.bare, wears.edge);
+      vec![Shape::Panel(bare)]
     }
-    None => PointerCursor::Default,
+    Holding::Application => {
+      let inset = plate.round.0.saturating_div(3);
+      let Ok(step) = out(inset);
+      let inside = Panel {
+        at: Point {
+          x: plate.at.x.saturating_add(step),
+          y: plate.at.y.saturating_add(step),
+        },
+        size: Size {
+          width: plate.size.width.saturating_sub(inset.saturating_mul(2)),
+          height: plate.size.height.saturating_sub(inset.saturating_mul(2)),
+        },
+        ..plate
+      };
+      let Ok(outline) = inside.focus_outline(wears.edge);
+      outline.into_iter().map(Shape::Line).collect()
+    }
   };
 
-  surface.set_pointer_cursor(cursor)
+  Ok(Highlight { part, shapes })
+}
+
+impl Presented {
+  fn show(
+    &mut self,
+    surface: &mut Surface,
+    highlight: Option<&Highlight>,
+    refresh: Refresh,
+  ) -> Result<(), SurfaceError> {
+    match (self.layer, refresh) {
+      (LayerSupport::Available, Refresh::Grid) => {
+        let Ok(()) = surface.perform(Surface::clear_layer());
+        let Ok(paint) = painter(self.scene.size, &self.drawing.shapes, NAMESPACE);
+        surface.perform(Surface::redraw(paint))?;
+      }
+      (LayerSupport::Available, Refresh::Highlight) | (LayerSupport::Unavailable, _) => {}
+    }
+
+    match (self.layer, highlight) {
+      (LayerSupport::Available, Some(highlight_2)) => {
+        let visible = surface.perform(Surface::draw_layer(
+          highlight_2.part,
+          |pixels, device, _scale| {
+            let frame = Frame {
+              device,
+              points: highlight_2.part.size,
+            };
+
+            match console_draw_painting::onto_region(
+              pixels,
+              frame,
+              &highlight_2.shapes,
+              highlight_2.part.at,
+            ) {
+              Ok(()) => {}
+              Err(fault) => console_core_logging::warn!("console-home: {fault}"),
+            }
+
+            Ok(())
+          },
+        ))?;
+
+        match visible {
+          Visible::Yes => return Ok(()),
+          Visible::NotYet => {
+            let Ok(()) = surface.perform(Surface::clear_layer());
+            self.layer = LayerSupport::Unavailable;
+          }
+        }
+      }
+      (LayerSupport::Available, None) => {
+        let Ok(()) = surface.perform(Surface::clear_layer());
+
+        return Ok(());
+      }
+      (LayerSupport::Unavailable, _) => {}
+    }
+
+    let mut shapes = self.drawing.shapes.clone();
+
+    match highlight {
+      Some(highlight_3) => shapes.extend_from_slice(&highlight_3.shapes),
+      None => {}
+    }
+
+    let Ok(paint) = painter(self.scene.size, &shapes, NAMESPACE);
+
+    surface.perform(Surface::redraw(paint))
+  }
 }
 
 fn turned(turning: Turning, around: Around<'_>) -> Result<Step<Turning, ()>, Never> {
@@ -1941,8 +2142,6 @@ fn turned(turning: Turning, around: Around<'_>) -> Result<Step<Turning, ()>, Nev
     mut searching,
     mut stirring,
     mut drew,
-    mut waiting,
-    mut touching,
     mut room,
   } = turning;
 
@@ -1950,20 +2149,28 @@ fn turned(turning: Turning, around: Around<'_>) -> Result<Step<Turning, ()>, Nev
 
   let Ok(()) = check_long_press(&mut screen, now);
   let Ok(events) = surface.pointer_events();
+  let touching: &[Tile] = match drew.as_ref() {
+    Some(frame) => &frame.drawing.touching,
+    None => &[],
+  };
 
   for event in events {
     match event {
       PointerEvent::Moved { at } => {
-        let Ok(()) = wandered(&mut screen, &touching, room, at);
+        let Ok(()) = wandered(&mut screen, touching, at);
       }
       PointerEvent::Down { at } => {
-        let Ok(on) = under(&touching, at);
+        let Ok(on) = hit(touching, at);
+        let on_2 = on.map(|spot| Spot {
+          pane: screen.here.pane,
+          ..spot
+        });
 
         screen.finger = Some(TouchState {
           from: at,
           at,
           since: now,
-          on,
+          on: on_2,
           held: LongPress::NotYet,
         });
       }
@@ -1995,20 +2202,24 @@ fn turned(turning: Turning, around: Around<'_>) -> Result<Step<Turning, ()>, Nev
 
       room = (across, down);
 
-      let Ok(mut drawing) = drawing(&mut screen, wears, room);
-      let Ok(()) = show_pointer(&mut surface, &screen, &mut drawing, wears);
-
-      waiting = drawing.waiting;
-      touching = drawing.touching;
-
-      let Ok(()) = redraw(&mut surface, &mut drew, logical_2, drawing.shapes);
+      match present(
+        &mut surface,
+        &mut drew,
+        &mut screen,
+        wears,
+        logical_2,
+        room,
+        now,
+      ) {
+        Ok(()) => {}
+        Err(fault) => console_core_logging::warn!("console-home: {fault}"),
+      }
     }
-    None => {
-      let Ok(()) = drew.forget();
-    }
+    None => drew = None,
   }
 
-  let Ok(until) = until(&screen, waiting);
+  let retry = drew.as_ref().and_then(|frame| frame.retry);
+  let Ok(until) = until(&screen, retry, Instant::now());
 
   let woke = {
     let mut watching: Vec<(Watching, BorrowedFd<'_>)> = Vec::new();
@@ -2029,13 +2240,13 @@ fn turned(turning: Turning, around: Around<'_>) -> Result<Step<Turning, ()>, Nev
     }
 
     match stirring.as_ref() {
-      Some(fd) => watching.push((Watching::Stirred, fd.as_fd())),
+      Some(fd) => watching.push((Watching::Stirred, fd.reading.as_fd())),
       None => {}
     }
 
     let also: Vec<BorrowedFd<'_>> = watching.iter().map(|(_, fd)| *fd).collect();
 
-    match surface.wait(&also, until) {
+    match surface.perform(Surface::wait(&also, until)) {
       Ok(()) => {}
       Err(fault) => {
         eprintln!("console-home: {fault}");
@@ -2093,14 +2304,11 @@ fn turned(turning: Turning, around: Around<'_>) -> Result<Step<Turning, ()>, Nev
           None => Search::Finished,
         };
 
-        match search {
-          Search::Finished => searching = None,
-          Search::Going => {}
-        }
+        let Ok(()) = apply_search_outcome(&mut searching, search);
       }
       Watching::Stirred => {
         let Ok(state) = match stirring.as_ref() {
-          Some(hear) => stirred(hear),
+          Some(hear) => stirred(&hear.reading),
           None => Ok(Stirring::Gone),
         };
 
@@ -2121,8 +2329,6 @@ fn turned(turning: Turning, around: Around<'_>) -> Result<Step<Turning, ()>, Nev
     searching,
     stirring,
     drew,
-    waiting,
-    touching,
     room,
   }))
 }
@@ -2132,29 +2338,46 @@ mod tests {
   use super::*;
 
   #[test]
-  fn the_home_screen_leaves_room_on_the_selected_edge() {
-    let Ok(bar) = console_status_bar::showing::Fitting::of_em();
-    let Ok(height) = bar.height();
-    let Ok(width) = bar.sidebar_width();
-    let Ok(height_2) = out(height);
-    let Ok(width_2) = out(width);
+  fn the_home_screen_uses_the_room_left_by_reserved_surfaces() {
+    let Ok(wanted) = covering();
 
-    for (placement, margins) in [
-      (Placement::Top, [height_2, 0, 0, 0]),
-      (Placement::Bottom, [0, 0, height_2, 0]),
-      (Placement::Left, [0, 0, 0, width_2]),
-      (Placement::Right, [0, width_2, 0, 0]),
-    ] {
-      let Ok(wanted) = covering(placement);
-      let Margin {
-        top,
-        right,
-        bottom,
-        left,
-      } = wanted.margin;
-      assert_eq!([top, right, bottom, left], margins);
-      assert_eq!(wanted.room, Room::Over);
-    }
+    assert_eq!(wanted.margin, Margin::default());
+    assert_eq!(wanted.room, Room::Around);
+    assert_eq!(wanted.anchor, Anchor::Whole);
+  }
+
+  #[test]
+  fn the_first_pointer_event_highlights_a_tile_and_the_gap_clears_it() {
+    let grid = shape::Shape::USUAL;
+    let Ok(mut screen) = Screen::new(grid);
+    let room = (800, 450);
+    let spot = Spot {
+      column: 1,
+      ..Spot::FIRST
+    };
+    let Ok(laid) = shape::layout(room, grid, spot);
+    let Ok(plate) = plate(&laid, 8);
+    let touching = [Tile {
+      spot,
+      plate,
+      holding: Holding::Application,
+      carried: Carried::No,
+    }];
+    let inside = (f64::from(plate.at.x), f64::from(plate.at.y));
+    let Ok(()) = wandered(&mut screen, &touching, inside);
+
+    assert_eq!(screen.here, spot);
+    assert_eq!(screen.shows(), Ok(Shows::AHighlight));
+    assert_eq!(screen.woken, WakeState::No);
+
+    let gap = (inside.0 - 1.0, inside.1);
+    let Ok(()) = wandered(&mut screen, &touching, gap);
+
+    assert_eq!(screen.shows(), Ok(Shows::None));
+
+    let Ok(()) = wandered(&mut screen, &touching, inside);
+
+    assert_eq!(screen.shows(), Ok(Shows::AHighlight));
   }
 
   #[test]

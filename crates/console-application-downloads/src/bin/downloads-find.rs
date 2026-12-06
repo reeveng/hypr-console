@@ -14,6 +14,7 @@
 //! is written: a list that arrived and then grew pictures a moment later is a
 //! list that moves under a thumb already reaching for a row.
 
+use console_core_atomic_writes::LocalFiles;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -195,7 +196,10 @@ fn ran(search: Search<'_>) -> Result<Looked, Never> {
     }
   };
 
-  let done = match Command::new(program).args(rest).output() {
+  let done = match console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    Command::new(program).args(rest),
+  ) {
     Ok(done) => done,
     Err(_would_not_start) => {
       return Ok(Looked {
@@ -207,8 +211,8 @@ fn ran(search: Search<'_>) -> Result<Looked, Never> {
   };
 
   Ok(
-    match ::core::primitive::bool::then_some(done.status.success(), ()) {
-      ::core::option::Option::Some(()) => match std::str::from_utf8(&done.stdout) {
+    match done.status.code() {
+      Some(0) => match std::str::from_utf8(&done.stdout) {
         Ok(text) => {
           let Ok(found) = read(text);
 
@@ -224,7 +228,7 @@ fn ran(search: Search<'_>) -> Result<Looked, Never> {
           found: Vec::new(),
         },
       },
-      ::core::option::Option::None => {
+      Some(_) | None => {
         let Ok(fault) = match std::str::from_utf8(&done.stderr) {
           Ok(text) => looking::complaint(text),
           Err(fault) => Ok(format!("Search error output is not UTF-8: {fault}")),
@@ -243,7 +247,9 @@ fn ran(search: Search<'_>) -> Result<Looked, Never> {
 fn fill_covers(cache: &Path, report: Option<&Path>, found: &[Found]) -> Result<(), Never> {
   let Ok(pictures) = store::pictures(cache);
 
-  match std::fs::create_dir_all(&pictures) {
+  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    &pictures,
+  )) {
     Ok(()) => {}
     Err(fault) => {
       eprintln!("downloads-find: preparing {}: {fault}", pictures.display());
@@ -288,7 +294,7 @@ fn picture(cache: &Path, scratch: &Path, found: &Found) -> Result<(), Never> {
     None => {}
   }
 
-  match console_core_atomic_writes::read_prefix(&at, 1) {
+  match LocalFiles::run(console_core_atomic_writes::read_prefix(&at, 1)) {
     Ok(_prefix) => return Ok(()),
     Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
       Some(()) => {}
@@ -309,7 +315,7 @@ fn picture(cache: &Path, scratch: &Path, found: &Found) -> Result<(), Never> {
     }
   };
   let part = scratch.join(child);
-  let Ok(fetched) = covers::fetched(&found.picture, &part);
+  let Ok(fetched) = covers::LocalCovers::run(covers::fetched(&found.picture, &part));
 
   match fetched {
     Fetched::Arrived => {
@@ -327,7 +333,7 @@ fn picture(cache: &Path, scratch: &Path, found: &Found) -> Result<(), Never> {
 }
 
 fn drawn_out(part: &Path, at: &Path) -> Result<(), Never> {
-  match covers::shrunk(part, at) {
+  match covers::LocalCovers::run(covers::shrunk(part, at)) {
     Ok(()) => {}
     Err(fault) => {
       eprintln!("downloads-find: {}: {fault}", part.display());

@@ -37,9 +37,11 @@ impl<'de> serde::Deserialize<'de> for Seconds {
 fn finite<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
   let value = <f64 as serde::Deserialize>::deserialize(deserializer)?;
 
-  match value.is_finite().then_some(()) {
-    Some(()) => Ok(value),
-    None => Err(serde::de::Error::custom(
+  use std::num::FpCategory;
+
+  match value.classify() {
+    FpCategory::Zero | FpCategory::Subnormal | FpCategory::Normal => Ok(value),
+    FpCategory::Nan | FpCategory::Infinite => Err(serde::de::Error::custom(
       "a wallpaper quantity must be finite",
     )),
   }

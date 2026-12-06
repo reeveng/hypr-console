@@ -55,9 +55,19 @@
 //! [`WALLPAPER_DROPPED`] are the same again for the files and the settings,
 //! which hand `wallpaper-render` a picture and must not pull its rendering in.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+#[cfg(feature = "std")]
+extern crate std;
+
 use console_core_arguments::{Flag, Takes};
 use console_core_never::Never;
+#[cfg(feature = "std")]
+pub use console_core_state_machine::portable::Effect;
+#[cfg(feature = "std")]
 use std::path::{Component, Path, PathBuf};
+#[cfg(feature = "std")]
 use std::process::Command;
 
 #[cfg_attr(
@@ -122,7 +132,6 @@ ours! {
     Confirm, "console-confirm";
     Console, "console";
     ControlCenter, "console-control-center";
-    ConsoleSay, "console-say";
     Dictate, "console-dictate";
     Downloads, "console-application-downloads";
     DownloadsFind, "downloads-find";
@@ -136,7 +145,6 @@ ours! {
     Habits, "console-application-habits";
     Hotkey, "console-hotkey";
     InputBindingPrompt, "console-input-binding-prompt";
-    KeyboardShow, "keyboard-show";
     KeyboardToggle, "keyboard-toggle";
     LanguageSwitch, "language-switch";
     Launcher, "launcher";
@@ -145,7 +153,6 @@ ours! {
     MappingPanel, "mapping-panel";
     Music, "console-application-music";
     MusicIndex, "music-index";
-    MusicOnward, "music-onward";
     MusicPanel, "music-panel";
     MusicPlayer, "music-player";
     NightShift, "console-warm";
@@ -252,27 +259,68 @@ pub const WALLPAPER_DROPPED: Flag = Flag {
   about: "render what is in Pictures/Wallpapers",
 };
 
+#[cfg(feature = "std")]
 impl InternalProgram {
-  pub fn at(self) -> Result<PathBuf, Never> {
+  #[must_use]
+  pub fn at<Dependency: InternalPrograms>(self) -> impl Effect<PathBuf, Never, Dependency> {
     let Ok(named) = self.name();
 
     beside_this_program(named)
   }
 
-  pub fn command(self) -> Result<Command, Never> {
-    let Ok(at) = self.at();
-
-    Ok(Command::new(at))
+  #[must_use]
+  pub fn command<Dependency: InternalPrograms>(self) -> impl Effect<Command, Never, Dependency> {
+    move |programs: &mut Dependency| {
+      let Ok(at) = self.at().run(programs);
+      Ok(Command::new(at))
+    }
   }
 }
 
-pub fn beside_this_program(named: &str) -> Result<PathBuf, Never> {
+#[cfg(feature = "std")]
+pub trait InternalPrograms {
+  fn current_executable(&mut self) -> std::io::Result<PathBuf>;
+
+  fn metadata(&mut self, at: &Path) -> std::io::Result<std::fs::Metadata>;
+}
+
+#[cfg(feature = "std")]
+pub struct LocalInternalPrograms;
+
+#[cfg(feature = "std")]
+impl LocalInternalPrograms {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
+}
+
+#[cfg(feature = "std")]
+impl InternalPrograms for LocalInternalPrograms {
+  fn current_executable(&mut self) -> std::io::Result<PathBuf> {
+    std::env::current_exe()
+  }
+
+  fn metadata(&mut self, at: &Path) -> std::io::Result<std::fs::Metadata> {
+    std::fs::metadata(at)
+  }
+}
+
+#[cfg(feature = "std")]
+#[must_use]
+pub fn beside_this_program<Dependency: InternalPrograms>(
+  named: &str,
+) -> impl Effect<PathBuf, Never, Dependency> {
+  move |programs: &mut Dependency| locate(named, programs)
+}
+
+#[cfg(feature = "std")]
+fn locate(named: &str, programs: &mut impl InternalPrograms) -> Result<PathBuf, Never> {
   let named_path = Path::new(named);
   let sibling = match Sibling::of(named_path) {
     Ok(Some(sibling)) => sibling,
     Ok(None) => return Ok(named_path.to_path_buf()),
   };
-  let running = match std::env::current_exe() {
+  let running = match programs.current_executable() {
     Ok(running) => running,
     Err(_this_program_cannot_say_where_it_is) => return Ok(PathBuf::from(named)),
   };
@@ -280,24 +328,29 @@ pub fn beside_this_program(named: &str) -> Result<PathBuf, Never> {
   let beside = running.parent();
   let above_that = beside.and_then(Path::parent);
 
-  let built = [beside, above_that]
+  let candidates = [beside, above_that]
     .into_iter()
     .flatten()
-    .map(|at| at.join(sibling))
-    .find(|at| match std::fs::metadata(at) {
-      Ok(entry) => entry.is_file(),
-      Err(_candidate_metadata_unavailable) => false,
-    });
+    .map(|at| at.join(sibling));
 
-  Ok(match built {
-    Some(built_2) => built_2,
-    None => PathBuf::from(named),
-  })
+  for at in candidates {
+    match programs.metadata(&at) {
+      Ok(entry) => match entry.is_file().then_some(()) {
+        Some(()) => return Ok(at),
+        None => {}
+      },
+      Err(_candidate_metadata_unavailable) => continue,
+    }
+  }
+
+  Ok(PathBuf::from(named))
 }
 
+#[cfg(feature = "std")]
 #[derive(Clone, Copy)]
 struct Sibling<'a>(&'a Path);
 
+#[cfg(feature = "std")]
 impl<'a> Sibling<'a> {
   fn of(path: &'a Path) -> Result<Option<Self>, Never> {
     let stays_beside = path.file_name().is_some()
@@ -309,6 +362,7 @@ impl<'a> Sibling<'a> {
   }
 }
 
+#[cfg(feature = "std")]
 impl AsRef<Path> for Sibling<'_> {
   fn as_ref(&self) -> &Path {
     self.0

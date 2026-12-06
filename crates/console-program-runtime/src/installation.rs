@@ -85,7 +85,13 @@ impl<E> SingleEffectMachine for Installation<E> {
   }
 }
 
-pub fn install<P: Platform>(platform: &mut P) -> Result<(), Error<P::Error>> {
+#[must_use]
+pub fn install<CommandPlatform: Platform>()
+-> impl crate::Effect<(), Error<CommandPlatform::Error>, CommandPlatform> {
+  perform::<CommandPlatform>
+}
+
+fn perform<P: Platform>(platform: &mut P) -> Result<(), Error<P::Error>> {
   let Ok(first) = Installation::initialize(&(), None);
   let outcome =
     Installation::run_effects(first, 2, platform, |installing, effect| match effect {
@@ -140,7 +146,9 @@ mod tests {
         completed: 0,
       };
 
-      assert_eq!(install(&mut platform), expected);
+      let installation = install();
+      assert_eq!(platform.completed, 0);
+      assert_eq!(crate::Effect::run(installation, &mut platform), expected);
       assert_eq!(platform.completed, completed);
     }
   }

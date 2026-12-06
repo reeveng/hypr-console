@@ -26,6 +26,7 @@
 //! whatever happened to be flushed. A display is that shape; half a pid is
 //! not.
 
+use console_operating_system_linux::systemd::LocalSystemd;
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -46,10 +47,14 @@ const BREATH: Duration = Duration::from_millis(100);
 pub fn instances() -> Result<BTreeSet<String>, Never> {
   let Ok(runtime) = runtime();
 
-  Ok(match console_compositor::session::signatures(&runtime) {
-    Ok(found) => found,
-    Err(_instance_listing_unavailable) => BTreeSet::new(),
-  })
+  Ok(
+    match console_compositor::LocalCompositor::run(console_compositor::session::signatures(
+      &runtime,
+    )) {
+      Ok(found) => found,
+      Err(_instance_listing_unavailable) => BTreeSet::new(),
+    },
+  )
 }
 
 pub fn display(signature: &str) -> Result<Option<String>, Never> {
@@ -70,16 +75,24 @@ fn instance_directory(runtime: &Path, signature: &str) -> Result<Option<PathBuf>
 }
 
 fn display_in(directory: &Path) -> Result<Option<String>, Never> {
-  Ok(match console_compositor::session::display_in(directory) {
-    Ok(display) => display,
-    Err(_display_unavailable) => None,
-  })
+  Ok(
+    match console_compositor::LocalCompositor::run(console_compositor::session::display_in(
+      directory,
+    )) {
+      Ok(display) => display,
+      Err(_display_unavailable) => None,
+    },
+  )
 }
 
 fn until<T>(patience: Duration, mut look: impl FnMut() -> Option<T>) -> Result<Option<T>, Never> {
   let Ok(patience_2) = Schedule::asking_every(patience, BREATH);
 
-  console_waiting::until_some_handed(patience_2, &mut look, |look_2| Ok(look_2()))
+  console_waiting::clock::LiveClock::run(console_waiting::until_some_handed(
+    patience_2,
+    &mut look,
+    |look_2| Ok(look_2()),
+  ))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,7 +110,9 @@ pub fn wait_for_one(was: &BTreeSet<String>) -> Result<Option<Came>, Never> {
       let Ok(directory) = instance_directory(&runtime, name);
       let at = directory?;
 
-      match console_compositor::session::connects(&at.join(Socket::Requests)) {
+      match console_compositor::LocalCompositor::run(console_compositor::session::connects(
+        &at.join(Socket::Requests),
+      )) {
         Ok(()) => {}
         Err(fault) => {
           console_core_logging::trace!(
@@ -127,7 +142,9 @@ pub enum Wrote {
 }
 
 pub fn lines(at: &Path) -> Result<u64, Never> {
-  match std::fs::read(at) {
+  match console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(
+    at,
+  )) {
     Ok(read) => {
       console_core_number_conversion::fitted(read.iter().filter(|byte| **byte == b'\n').count())
     }
@@ -163,7 +180,9 @@ fn wait_for_count_past(
 }
 
 fn last_told(at: &Path) -> Result<Option<Description>, Never> {
-  let read = match std::fs::read_to_string(at) {
+  let read = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(at),
+  ) {
     Ok(read) => read,
     Err(_unreadable) => return Ok(None),
   };
@@ -225,12 +244,15 @@ pub fn wait_for_written(at: &Path, patience: Duration) -> Result<Wrote, Never> {
 }
 
 pub fn remove_tree(at: &Path) -> std::io::Result<()> {
-  std::fs::remove_dir_all(at).or_else(|fault| {
-    match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_folder_tree(at),
+  )
+  .or_else(
+    |fault| match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
       Some(()) => Ok(()),
       None => Err(fault),
-    }
-  })
+    },
+  )
 }
 
 pub fn left_behind(signature: &str) -> Result<(), Never> {
@@ -260,7 +282,9 @@ pub fn swept() -> Result<(), Never> {
 
     match named {
       Some(unit) => {
-        let Ok(()) = console_operating_system_linux::systemd::nothing_left_in(&unit);
+        let Ok(()) = LocalSystemd::run(console_operating_system_linux::systemd::nothing_left_in(
+          &unit,
+        ));
       }
       None => {}
     }
@@ -279,7 +303,9 @@ pub fn swept() -> Result<(), Never> {
 pub fn abandoned() -> Result<Vec<PathBuf>, Never> {
   let Ok(stages) = stages();
 
-  let entries = match std::fs::read_dir(stages) {
+  let entries = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(stages),
+  ) {
     Ok(entries) => entries,
     Err(_unreadable) => return Ok(Vec::new()),
   };
@@ -324,7 +350,7 @@ pub fn abandoned() -> Result<Vec<PathBuf>, Never> {
   )
 )]
 pub fn dead_instances() -> Result<Vec<PathBuf>, Never> {
-  let Ok(said) = console_compositor::instance();
+  let Ok(said) = console_core_places::LocalPlaces::run(console_compositor::instance());
 
   let ours = match said {
     Some(ours) => ours,
@@ -338,7 +364,7 @@ pub fn dead_instances() -> Result<Vec<PathBuf>, Never> {
       .into_iter()
       .filter(|name| *name != ours)
       .filter(|name| {
-        let Ok(status) = responds(name);
+        let Ok(status) = console_core_external_programs::LocalPrograms::run(responds(name));
 
         status == InstanceStatus::Unreachable
       })
@@ -359,7 +385,9 @@ impl Starting {
   pub fn now() -> Result<Self, Never> {
     let Ok(stages) = stages();
 
-    match std::fs::create_dir_all(&stages) {
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(&stages),
+    ) {
       Ok(()) => {}
       Err(fault) => {
         console_core_logging::warn!("console-desktop: preparing {}: {fault}", stages.display());
@@ -403,7 +431,7 @@ mod tests {
 
   #[test]
   fn the_compositor_running_this_screen_is_never_one_of_the_dead() {
-    let Ok(signature) = console_compositor::instance();
+    let Ok(signature) = console_core_places::LocalPlaces::run(console_compositor::instance());
     let running = match signature {
       Some(signature_2) => signature_2,
       None => return,

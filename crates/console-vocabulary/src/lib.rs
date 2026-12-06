@@ -249,9 +249,9 @@ pub fn outside(counted: &Counted, declared: &Declared) -> Result<Vec<Outside>, N
       })
       .collect();
 
-    match ::core::primitive::bool::then_some(written.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => found.push(Outside {
+    match written.len() {
+      0 => {}
+      1.. => found.push(Outside {
         word: word.clone(),
         only,
         written_in: written,

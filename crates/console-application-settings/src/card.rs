@@ -26,10 +26,13 @@ pub fn door(arguments: &[String]) -> Result<Door, Never> {
 }
 
 pub fn card(arguments: &[String]) -> Result<Card, Never> {
-  card_with_outputs(
-    arguments,
-    console_application_settings_display::read_outputs,
-  )
+  card_with_outputs(arguments, || {
+    let Ok(observations) = console_panel_user_interface::before::LocalObservations::new();
+    console_compositor::Effect::run(
+      console_application_settings_display::read_outputs(),
+      &mut (console_compositor::LocalCompositor::default(), observations),
+    )
+  })
 }
 
 fn card_with_outputs(

@@ -1,20 +1,29 @@
 //! Palette roles for Console chrome and custom content.
 
+use console_core_atomic_writes::filesystem;
 use console_core_color::Oklch;
-use console_core_color::palette::{self, PaletteError, ThemeSettings, Wearing};
+pub use console_core_color::palette::LocalPalette;
+use console_core_color::palette::{
+  self, Effect, PaletteError, PaletteSources, ThemeSettings, Wearing,
+};
 use console_core_never::Never;
 
 const BUNDLED: &str = include_str!("../../../files/usr/local/lib/console/palette.sh");
 
-pub fn current() -> Result<Wearing, PaletteError> {
-  let Ok(theme) = ThemeSettings::current();
+#[must_use]
+pub fn current<Dependency: PaletteSources>() -> impl Effect<Wearing, PaletteError, Dependency> {
+  |sources: &mut Dependency| current_with(sources)
+}
 
-  match Wearing::for_theme(&theme) {
+fn current_with(sources: &mut impl PaletteSources) -> Result<Wearing, PaletteError> {
+  let Ok(theme) = ThemeSettings::current().run(sources);
+
+  match Wearing::for_theme(&theme).run(sources) {
     Ok(colors) => Ok(colors),
     Err(fault) => {
       console_core_logging::debug!("Console palette beside the executable: {fault}");
       let system_palette = std::path::Path::new("/").join(palette::SPENT);
-      let system = match std::fs::read_to_string(system_palette) {
+      let system = match filesystem::read_text(&system_palette).run(sources.files()) {
         Ok(base) => match Wearing::from_base(&base, &theme) {
           Ok(colors) => return Ok(colors),
           Err(invalid) => invalid.to_string(),

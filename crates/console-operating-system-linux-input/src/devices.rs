@@ -58,7 +58,13 @@ pub struct Woke {
 }
 
 impl Devices {
-  pub fn open() -> io::Result<Devices> {
+  #[must_use]
+  pub fn open<ServiceProvider: crate::Service>()
+  -> impl crate::Effect<Devices, io::Error, ServiceProvider> {
+    ServiceProvider::watch
+  }
+
+  pub(super) fn watch() -> io::Result<Devices> {
     let directory = InputDirectory::grant()?;
     let notification = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
     inotify::add_watch(
@@ -132,7 +138,15 @@ impl Devices {
     Ok(())
   }
 
+  #[must_use]
   pub fn wait(
+    also: Option<BorrowedFd<'_>>,
+    patience: Option<Duration>,
+  ) -> impl crate::Effect<Woke, io::Error, Self> {
+    move |devices: &mut Self| devices.wait_for_input(also, patience)
+  }
+
+  fn wait_for_input(
     &mut self,
     also: Option<BorrowedFd<'_>>,
     patience: Option<Duration>,
@@ -328,7 +342,7 @@ fn touchscreen(device: &Device) -> Result<Option<Touchscreen>, Never> {
     (false, _) | (true, false) => return Ok(None),
   }
 
-  let axes = match device.absolute() {
+  let axes = match crate::run_shared(Device::absolute(), device) {
     Ok(axes) => axes,
     Err(_no_absolute_axes) => return Ok(None),
   };
@@ -375,8 +389,10 @@ mod tests {
     let flags = PipeFlags::CLOEXEC | PipeFlags::NONBLOCK;
     let (notified, _notifying) = pipe_with(flags)?;
     let (read_end, write_end) = pipe_with(flags)?;
-    let base = console_core_temporary_directories::private("console-input-ready")
-      .map_err(io::Error::other)?;
+    let base = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("console-input-ready"),
+    )
+    .map_err(io::Error::other)?;
     let directory = InputDirectory::at(&base)?;
     let mut devices = Devices {
       directory,

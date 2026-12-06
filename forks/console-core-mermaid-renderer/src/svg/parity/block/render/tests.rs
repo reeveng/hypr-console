@@ -365,6 +365,7 @@ fn block_svg_sink_accepts_exact_max_svg_bytes_and_rejects_one_byte_less() {
 
 #[test]
 fn block_base_marker_definitions_preserve_historical_bytes() {
+    use console_core_bytes::hex;
     use console_core_checksums::sha256;
     let rendered =
         render_block_direct_with_policy(RenderResourcePolicy::unbounded_for_trusted_input())
@@ -378,8 +379,9 @@ fn block_base_marker_definitions_preserve_historical_bytes() {
     assert_eq!(markers.len(), 12);
     let range = markers.first().unwrap().range().start..markers.last().unwrap().range().end;
     let Ok(digest) = sha256::of(svg[range].as_bytes());
+    let Ok(encoded_digest) = hex::encode(&digest, hex::Case::Lower);
     assert_eq!(
-        data_encoding::HEXLOWER.encode(&digest),
+        encoded_digest,
         "f1a0eb49e563cc64e92401557a6fe52b4a9ba12b56b2a3ca2089a2f5f63dfa62",
         "the original twelve definitions retain their exact bytes and order"
     );

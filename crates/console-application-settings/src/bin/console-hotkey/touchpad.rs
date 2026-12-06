@@ -152,15 +152,21 @@ end"#,
 }
 
 pub fn toggle() -> io::Result<()> {
-  let database = called(
+  let database = console_core_external_programs::LocalPrograms::run(called(
     Program::Udevadm,
     &["info", "--export-db", "--subsystem-match=input"],
-  )?;
+  ))?;
   let Ok(touchpads) = touchpad_names(&database);
-  let reading = console_compositor::query_live_text(Query::Devices).map_err(io::Error::other)?;
+  let reading = console_core_external_programs::LocalPrograms::run(
+    console_compositor::query_live_text(Query::Devices),
+  )
+  .map_err(io::Error::other)?;
   let devices = read_devices(&reading)?;
   let Ok(script) = toggle_script(&touchpads, &devices);
-  let Ok(result) = console_compositor::request(Request::Script, &script);
+  let Ok(result) = console_compositor::LocalCompositor::run(console_compositor::request(
+    Request::Script,
+    &script,
+  ));
 
   match result {
     DispatchResult::Success => Ok(()),

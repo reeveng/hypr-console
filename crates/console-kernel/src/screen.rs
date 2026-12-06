@@ -488,9 +488,9 @@ impl<'a> Screen<'a> {
 
     for (line, down) in glyph.iter().zip(0_u64..) {
       for (dot, across) in DOTS.iter().zip(0_u64..) {
-        let colour = match ::core::primitive::bool::then_some(line & dot == 0, ()) {
-          ::core::option::Option::Some(()) => DARK,
-          ::core::option::Option::None => LIT,
+        let colour = match line & dot {
+          0 => DARK,
+          _ => LIT,
         };
 
         let Ok(()) = self.fill(

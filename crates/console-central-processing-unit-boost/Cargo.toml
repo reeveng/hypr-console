@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 console-core-places = { workspace = true }
 console-core-atomic-writes.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 
 [lib]

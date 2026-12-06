@@ -1,3 +1,8 @@
+use console_core_places::LocalPlaces;
+use console_operating_system_linux::{
+  run_shared,
+  unix_datagram::{self, LocalDatagrams},
+};
 use std::collections::BTreeMap;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixDatagram;
@@ -8,6 +13,7 @@ use std::time::Duration;
 use console_compositor::workspace_snapshot::{self, QueryPlan, Snapshot};
 use console_compositor::{DispatchResult, Script};
 use console_core_arguments::{Operands, Presence, read};
+use console_core_color::palette::LocalPalette;
 use console_core_color::palette::Wearing;
 use console_core_fonts::TextStyle;
 use console_core_geometry::{Point, Size};
@@ -27,7 +33,7 @@ use console_overview::{
   Stroke, Swipe, Wandered, activate, carried, chose, chosen_window, dropped, held_by_the_pad,
   hit, overview, places, render, resized,
 };
-use console_response_times::{Wait, Waiting};
+use console_response_times::{LocalTiming, Wait, Waiting};
 
 struct TextMetrics;
 
@@ -117,7 +123,7 @@ fn main() -> ExitCode {
     Presence::Absent => {}
   }
 
-  let wearing = match Wearing::worn() {
+  let wearing = match LocalPalette::run(Wearing::worn()) {
     Ok(wearing) => wearing,
     Err(why) => {
       eprintln!("console-overview: no palette: {why}");
@@ -126,7 +132,7 @@ fn main() -> ExitCode {
     }
   };
 
-  let mut surface = match Surface::connect() {
+  let mut surface = match Surface::run(Surface::connect()) {
     Ok(surface) => surface,
     Err(why) => {
       eprintln!("console-overview: {why}");
@@ -158,9 +164,8 @@ fn show() -> Result<ExitCode, Never> {
     }
   };
 
-  let sent = UnixDatagram::unbound()
-    .and_then(|sending| sending.send_to(SHOW.as_bytes(), &at))
-    .map(drop);
+  let sent = LocalDatagrams::run(unix_datagram::unbound())
+    .and_then(|sending| run_shared(unix_datagram::send_to(SHOW.as_bytes(), &at), &sending));
 
   Ok(match sent {
     Ok(()) => ExitCode::SUCCESS,
@@ -195,8 +200,8 @@ impl AsRef<Path> for SocketName {
 }
 
 fn socket() -> Result<Option<PathBuf>, Never> {
-  let Ok(runtime) = console_core_places::application_runtime();
-  let Ok(signature) = console_compositor::instance();
+  let Ok(runtime) = LocalPlaces::run(console_core_places::application_runtime());
+  let Ok(signature) = console_core_places::LocalPlaces::run(console_compositor::instance());
 
   Ok(runtime.zip(signature).and_then(|(folder, instance)| {
     let Ok(name) = SocketName::for_instance(&instance);
@@ -216,9 +221,9 @@ fn listen() -> Result<Option<UnixDatagram>, Never> {
   match std::fs::remove_file(&at) {
     Ok(()) => {}
     Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => {
+      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           eprintln!(
             "console-overview: could not prepare {}: {fault}",
             at.display()
@@ -230,8 +235,8 @@ fn listen() -> Result<Option<UnixDatagram>, Never> {
     }
   }
 
-  let bound = UnixDatagram::bind(&at).and_then(|told| {
-    told.set_nonblocking(true)?;
+  let bound = LocalDatagrams::run(unix_datagram::bind(&at)).and_then(|told| {
+    run_shared(unix_datagram::nonblocking(), &told)?;
 
     Ok(told)
   });
@@ -266,7 +271,7 @@ fn heard(told: Option<&UnixDatagram>) -> Result<Command, Never> {
   let mut asked = Command::None;
 
   for _message in 0..DATAGRAMS_PER_TURN {
-    match told_3.recv(&mut buffer) {
+    match run_shared(unix_datagram::receive(&mut buffer), told_3) {
       Ok(got) => {
         match ::core::primitive::bool::then_some(buffer.get(..got) == Some(SHOW.as_bytes()), ()) {
           ::core::option::Option::Some(()) => asked = Command::Show,
@@ -325,7 +330,7 @@ fn turned<'a>(
 ) -> Result<Turned<'a>, Never> {
   let waiting: Vec<BorrowedFd<'_>> = told.iter().map(|told_2| told_2.as_fd()).collect();
 
-  match surface.wait(&waiting, None) {
+  match surface.perform(Surface::wait(&waiting, None)) {
     Ok(()) => {}
     Err(fault) => return Ok(Step::Halt(Err(fault))),
   }
@@ -384,9 +389,9 @@ fn stepped(
     .into_iter()
     .partition(|next| matches!(next, Next::Redraw));
 
-  match ::core::primitive::bool::then_some(redraws.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => once.push(Next::Redraw),
+  match redraws.len() {
+    0 => {}
+    1.. => once.push(Next::Redraw),
   }
 
   Ok(once)
@@ -648,17 +653,24 @@ enum Observation {
 }
 
 fn recent_snapshot() -> Result<Option<Snapshot>, Never> {
-  let mut client = match console_events::ipc::Client::session(Trace::Quiet) {
+  let mut client = match console_events::ipc::LocalEvents::run(
+    console_events::ipc::Client::session(Trace::Quiet),
+  ) {
     Ok(client) => client,
     Err(_relay_unavailable) => return Ok(None),
   };
   let request = Request::GetWorkspace { max_age_ms: 2_000 };
 
-  Ok(match client.call(request, Duration::from_millis(35)) {
-    Ok(Reply::Workspace(Workspace::Fresh { snapshot, .. })) => Some(snapshot),
-    Ok(Reply::Workspace(Workspace::Stale) | Reply::Pong | Reply::Fault(_)) => None,
-    Err(_no_snapshot_before_the_deadline) => None,
-  })
+  Ok(
+    match console_events::ipc::Effect::run(
+      console_events::ipc::Client::call(request, Duration::from_millis(35)),
+      &mut client,
+    ) {
+      Ok(Reply::Workspace(Workspace::Fresh { snapshot, .. })) => Some(snapshot),
+      Ok(Reply::Workspace(Workspace::Stale) | Reply::Pong | Reply::Fault(_)) => None,
+      Err(_no_snapshot_before_the_deadline) => None,
+    },
+  )
 }
 
 fn looked(
@@ -706,12 +718,16 @@ fn looked(
 }
 
 fn direct_snapshot() -> Result<Snapshot, workspace_snapshot::Error> {
-  workspace_snapshot::capture_with(QueryPlan::Batch)
-    .or_else(|_| workspace_snapshot::capture_with(QueryPlan::Separate))
+  console_compositor::LocalCompositor::run(workspace_snapshot::capture_with(QueryPlan::Batch))
+    .or_else(|_| {
+      console_compositor::LocalCompositor::run(workspace_snapshot::capture_with(
+        QueryPlan::Separate,
+      ))
+    })
 }
 
 fn ask(script: &Script) -> Result<(), Never> {
-  let Ok(answered) = script.run();
+  let Ok(answered) = console_compositor::LocalCompositor::run(script.run());
 
   match answered {
     DispatchResult::Success => {}
@@ -722,9 +738,9 @@ fn ask(script: &Script) -> Result<(), Never> {
 }
 
 fn edge(surface: &mut Surface) -> Result<Showing, SurfaceError> {
-  let Ok(()) = surface.hide();
+  let Ok(()) = surface.perform(Surface::hide());
 
-  surface.show(&Wanted {
+  surface.perform(Surface::show(&Wanted {
     namespace: OVERVIEW_EDGE.to_string(),
     anchor: Anchor::Bottom,
     size: Size {
@@ -735,7 +751,7 @@ fn edge(surface: &mut Surface) -> Result<Showing, SurfaceError> {
     keyboard: Keyboard::Declines,
     room: Room::Over,
     under: Under::Anything,
-  })?;
+  }))?;
 
   paint(surface, &[])?;
 
@@ -743,13 +759,13 @@ fn edge(surface: &mut Surface) -> Result<Showing, SurfaceError> {
 }
 
 fn open(surface: &mut Surface, wearing: &Wearing) -> Result<Showing, SurfaceError> {
-  let Ok(mut waiting) = Waiting::here(Wait {
+  let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
     who: OVERVIEW,
     what: "opening",
-  });
-  let Ok(()) = surface.hide();
+  }));
+  let Ok(()) = surface.perform(Surface::hide());
 
-  surface.show(&Wanted {
+  surface.perform(Surface::show(&Wanted {
     namespace: OVERVIEW.to_string(),
     anchor: Anchor::Whole,
     size: Size {
@@ -760,9 +776,9 @@ fn open(surface: &mut Surface, wearing: &Wearing) -> Result<Showing, SurfaceErro
     keyboard: Keyboard::Takes,
     room: Room::Over,
     under: Under::None,
-  })?;
+  }))?;
 
-  let Ok(()) = waiting.mark("surface");
+  let Ok(()) = LocalTiming::run(waiting.mark("surface"));
 
   let room = match surface.logical() {
     Ok(Some(room)) => room,
@@ -775,7 +791,7 @@ fn open(surface: &mut Surface, wearing: &Wearing) -> Result<Showing, SurfaceErro
     Some(seen_2) => seen_2,
     None => return edge(surface),
   };
-  let Ok(()) = waiting.mark("compositor");
+  let Ok(()) = LocalTiming::run(waiting.mark("compositor"));
   let windows = laid
     .cards
     .iter()
@@ -792,20 +808,20 @@ fn open(surface: &mut Surface, wearing: &Wearing) -> Result<Showing, SurfaceErro
 
   draw(surface, wearing, &showing)?;
 
-  let Ok(()) = waiting.mark("drawn");
+  let Ok(()) = LocalTiming::run(waiting.mark("drawn"));
 
   let taken = match console_overview::pictures::take(PICTURE_WIDEST) {
     Ok(taken) => taken,
     Err(why) => {
       eprintln!("console-overview: {why}");
 
-      let Ok(()) = waiting.finish();
+      let Ok(()) = LocalTiming::run(waiting.finish());
 
       return Ok(showing);
     }
   };
 
-  let Ok(()) = waiting.mark("pictures");
+  let Ok(()) = LocalTiming::run(waiting.mark("pictures"));
 
   match &mut showing {
     Showing::Open { pictures, .. } => {
@@ -816,8 +832,8 @@ fn open(surface: &mut Surface, wearing: &Wearing) -> Result<Showing, SurfaceErro
 
   draw(surface, wearing, &showing)?;
 
-  let Ok(()) = waiting.mark("pictured");
-  let Ok(()) = waiting.finish();
+  let Ok(()) = LocalTiming::run(waiting.mark("pictured"));
+  let Ok(()) = LocalTiming::run(waiting.finish());
 
   Ok(showing)
 }
@@ -871,14 +887,14 @@ fn paint(
     Ok(None) => return Ok(()),
   };
 
-  surface.redraw(|pixels, device, _scale| {
+  surface.perform(Surface::redraw(|pixels, device, _scale| {
     match console_draw_painting::onto(pixels, Frame { device, points }, shapes) {
       Ok(()) => {}
       Err(why) => eprintln!("console-overview: {why}"),
     }
 
     Ok(())
-  })
+  }))
 }
 
 #[cfg(test)]

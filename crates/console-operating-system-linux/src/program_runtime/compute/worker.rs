@@ -20,7 +20,8 @@ use std::time::Duration;
 use console_core_number_conversion::{fitted, fixed_index, index};
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, recvmsg};
 
-use crate::program_lifetime::{TimedPipe, TimedReadPipe, hooks};
+use crate::program_lifetime::LocalPipes;
+use crate::program_lifetime::{TimedPipe, TimedReadPipe, hooks, kill_and_reap};
 
 use super::{Batch, EMPTY_TRANSFER_BUFFER, MAX_WORDS};
 
@@ -103,8 +104,8 @@ impl Session {
   pub(super) fn start(path: &Path) -> io::Result<Self> {
     let (input, child_input) = UnixStream::pair()?;
     let (output, child_output) = UnixStream::pair()?;
-    let writer = TimedPipe::new(OwnedFd::from(input))?;
-    let reader = TimedReadPipe::new(OwnedFd::from(output))?;
+    let writer = LocalPipes::run(TimedPipe::new(OwnedFd::from(input)))?;
+    let reader = LocalPipes::run(TimedReadPipe::new(OwnedFd::from(output)))?;
     let mut command = Command::new(path);
     command
       .arg("--stream")
@@ -178,7 +179,7 @@ impl Write for Transfer<'_> {
     )
   )]
   fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-    let written = self.0.write_some(bytes, WORKER_IO_TIMEOUT)?;
+    let written = LocalPipes::run(self.0.write_some(bytes, WORKER_IO_TIMEOUT))?;
     let Ok(native) = index(written);
     Ok(native)
   }
@@ -197,7 +198,7 @@ fn fill(from: &TimedReadPipe, mut bytes: &mut [u8]) -> io::Result<()> {
       _ => {}
     }
 
-    let read = from.read_some(bytes, WORKER_IO_TIMEOUT)?;
+    let read = LocalPipes::run(from.read_some(bytes, WORKER_IO_TIMEOUT))?;
 
     match read {
       0 => return Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
@@ -219,7 +220,7 @@ fn read_descriptor(from: &TimedReadPipe) -> io::Result<OwnedFd> {
   let mut tag = [0];
   let mut storage = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
   let mut ancillary = RecvAncillaryBuffer::new(&mut storage);
-  from.wait_readable(WORKER_IO_TIMEOUT)?;
+  LocalPipes::run(from.wait_readable(WORKER_IO_TIMEOUT))?;
   let reply = recvmsg(
     from,
     &mut [IoSliceMut::new(&mut tag)],
@@ -284,14 +285,8 @@ fn read_descriptor(from: &TimedReadPipe) -> io::Result<OwnedFd> {
 
 impl Drop for Session {
   fn drop(&mut self) {
-    let ::core::result::Result::Ok(()) = stop(&mut self.child);
+    let Ok(()) = kill_and_reap(&mut self.child);
   }
-}
-
-fn stop(child: &mut Child) -> ::core::result::Result<(), ::console_core_never::Never> {
-  let _already_exited = child.kill();
-  let _reaped = child.wait();
-  ::core::result::Result::Ok(())
 }
 
 fn read_reply(from: &TimedReadPipe, expected_words: u32) -> io::Result<Vec<u32>> {
@@ -380,9 +375,9 @@ mod tests {
 
   fn fixture(bytes: &[u8]) -> io::Result<TimedReadPipe> {
     let (receiving, writing) = UnixStream::pair()?;
-    let writer = TimedPipe::new(OwnedFd::from(writing))?;
+    let writer = LocalPipes::run(TimedPipe::new(OwnedFd::from(writing)))?;
     Transfer(&writer).write_all(bytes)?;
-    TimedReadPipe::new(OwnedFd::from(receiving))
+    LocalPipes::run(TimedReadPipe::new(OwnedFd::from(receiving)))
   }
 
   #[test]

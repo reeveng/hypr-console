@@ -2,7 +2,7 @@
 //! Across mounts, GNU mv preserves metadata and uses the same exact
 //! destination and no-overwrite behavior as the in-filesystem rename.
 
-use std::fs;
+use console_core_places::LocalPlaces;
 use std::io;
 use std::path::Path;
 
@@ -19,7 +19,7 @@ pub struct HomeMove<'a> {
 pub fn move_home(HomeMove { old, new }: HomeMove<'_>) -> io::Result<()> {
   let old_path = checked_relative(Path::new(old))?;
   let new_path = checked_relative(Path::new(new))?;
-  let Ok(home) = console_core_places::home();
+  let Ok(home) = LocalPlaces::run(console_core_places::home());
   let home_2 = home.ok_or_else(|| io::Error::other("HOME is missing"))?;
   let before = home_2.join(old_path);
   let after = home_2.join(new_path);
@@ -35,7 +35,9 @@ pub fn move_home(HomeMove { old, new }: HomeMove<'_>) -> io::Result<()> {
   let parent = after
     .parent()
     .ok_or_else(|| io::Error::other("destination has no parent"))?;
-  fs::create_dir_all(parent)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_folders(parent),
+  )?;
 
   let outcome = moved(&before, &after)?;
 
@@ -52,14 +54,18 @@ fn checked_relative(path: &Path) -> io::Result<RelativePath<'_>> {
 }
 
 pub fn move_pictures(old: &Path, new: &Path) -> io::Result<()> {
-  let entries = match fs::read_dir(old) {
+  let entries = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(old),
+  ) {
     Ok(entries) => entries,
     Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
       Some(()) => return Ok(()),
       None => return Err(fault),
     },
   };
-  fs::create_dir_all(new)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_folders(new),
+  )?;
 
   for entry in entries {
     let entry_2 = entry?;
@@ -74,7 +80,9 @@ pub fn move_pictures(old: &Path, new: &Path) -> io::Result<()> {
     }
   }
 
-  match fs::remove_dir(old) {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_directory(old),
+  ) {
     Ok(()) => Ok(()),
     Err(fault) => match (fault.kind() == io::ErrorKind::DirectoryNotEmpty).then_some(()) {
       Some(()) => Ok(()),
@@ -84,7 +92,9 @@ pub fn move_pictures(old: &Path, new: &Path) -> io::Result<()> {
 }
 
 pub fn sweep(destination: &Path, patterns: &[String]) -> io::Result<()> {
-  fs::create_dir_all(destination)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_folders(destination),
+  )?;
 
   for pattern in patterns {
     let source = Path::new(pattern);
@@ -98,7 +108,9 @@ pub fn sweep(destination: &Path, patterns: &[String]) -> io::Result<()> {
 
     match name.split_once('*') {
       Some((prefix, suffix)) => {
-        let entries = match fs::read_dir(parent) {
+        let entries = match console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::read_directory(parent),
+        ) {
           Ok(entries) => entries,
           Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
             Some(()) => continue,
@@ -124,7 +136,7 @@ struct NamePattern<'a> {
 }
 
 fn sweep_matches(
-  entries: fs::ReadDir,
+  entries: console_core_atomic_writes::filesystem::ReadDir,
   destination: &Path,
   pattern: NamePattern<'_>,
 ) -> io::Result<()> {
@@ -163,11 +175,13 @@ fn moved(from: &Path, to: &Path) -> io::Result<Move> {
     Err(Errno::NOENT | Errno::EXIST) => Ok(Move::AlreadyPresent),
     Err(Errno::XDEV) => {
       let Ok(mut command) = Program::Mv.command();
-      let status = command
-        .args(["--no-clobber", "--no-target-directory", "--"])
-        .arg(from)
-        .arg(to)
-        .status()?;
+      let status = console_program_lifetime::Effect::run(
+        console_program_lifetime::wait_for_exit(),
+        command
+          .args(["--no-clobber", "--no-target-directory", "--"])
+          .arg(from)
+          .arg(to),
+      )?;
 
       match ::core::primitive::bool::then_some(status.success(), ()) {
         ::core::option::Option::Some(()) => checked_source(from),
@@ -198,35 +212,55 @@ fn checked_source(from: &Path) -> io::Result<Move> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_atomic_writes::LocalFiles;
   use console_core_atomic_writes::whole;
 
   #[test]
   fn sweep_matches_literally_and_leaves_existing_destinations_alone()
   -> Result<(), Box<dyn std::error::Error>> {
-    let root = console_core_temporary_directories::private("migration-sweep")?;
+    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("migration-sweep"),
+    )?;
     let source = root.join("source");
     let attic = root.join("attic");
-    fs::create_dir(&source)?;
-    fs::create_dir(&attic)?;
-    whole(&source.join("legion-original.desktop"), b"original")?;
-    whole(&source.join("legion-Bob's notes.desktop"), b"move")?;
-    whole(&source.join("legion-unrelated.txt"), b"leave")?;
-    whole(&attic.join("legion-original.desktop"), b"prior backup")?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(&source),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(&attic),
+    )?;
+    LocalFiles::run(whole(&source.join("legion-original.desktop"), b"original"))?;
+    LocalFiles::run(whole(&source.join("legion-Bob's notes.desktop"), b"move"))?;
+    LocalFiles::run(whole(&source.join("legion-unrelated.txt"), b"leave"))?;
+    LocalFiles::run(whole(
+      &attic.join("legion-original.desktop"),
+      b"prior backup",
+    ))?;
 
     sweep(
       &attic,
       &[source.join("legion-*.desktop").display().to_string()],
     )?;
 
-    let backup = fs::read(attic.join("legion-original.desktop"))?;
-    let original = fs::read(source.join("legion-original.desktop"))?;
-    let moved = fs::read(attic.join("legion-Bob's notes.desktop"))?;
-    let unrelated = fs::read(source.join("legion-unrelated.txt"))?;
+    let backup = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(attic.join("legion-original.desktop")),
+    )?;
+    let original = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(source.join("legion-original.desktop")),
+    )?;
+    let moved = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(attic.join("legion-Bob's notes.desktop")),
+    )?;
+    let unrelated = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(source.join("legion-unrelated.txt")),
+    )?;
     assert_eq!(backup, b"prior backup");
     assert_eq!(original, b"original");
     assert_eq!(moved, b"move");
     assert_eq!(unrelated, b"leave");
-    fs::remove_dir_all(root)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      root,
+    ))?;
     Ok(())
   }
 }

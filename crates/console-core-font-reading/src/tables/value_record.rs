@@ -215,11 +215,11 @@ impl Value {
 
           const VARIATION_INDEX_FORMAT: u16 = 0x8000;
 
-          match ::core::primitive::bool::then_some(format_2 != VARIATION_INDEX_FORMAT, ()) {
-            ::core::option::Option::Some(()) => {
+          match ::core::cmp::Ord::cmp(&::core::convert::identity(format_2), &::core::convert::identity(VARIATION_INDEX_FORMAT)) {
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
               return Some(0);
             }
-            ::core::option::Option::None => {}
+            ::core::cmp::Ordering::Equal => {}
           }
 
           let outer = match offset_data.read_at::<u16>(rec_offset) {

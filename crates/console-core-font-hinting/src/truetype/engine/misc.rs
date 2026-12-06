@@ -154,9 +154,9 @@ impl Engine<'_> {
   }
 
   pub(super) fn op_getdata(&mut self) -> OpResult {
-    match ::core::primitive::bool::then_some(self.axis_count != 0, ()) {
-      ::core::option::Option::Some(()) => self.value_stack.push(17),
-      ::core::option::Option::None => self.op_unknown(0x92),
+    match self.axis_count {
+      0 => self.op_unknown(0x92),
+      _ => self.value_stack.push(17),
     }
   }
 }

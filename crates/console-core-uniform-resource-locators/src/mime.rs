@@ -19,9 +19,9 @@ enum ParameterContent {
 
 impl From<bool> for ParameterContent {
   fn from(matches_value_grammar: bool) -> Self {
-    match bool::then_some(matches_value_grammar, ()) {
-      Some(()) => Self::Valid,
-      None => Self::Invalid,
+    match matches_value_grammar {
+      true => Self::Valid,
+      false => Self::Invalid,
     }
   }
 }

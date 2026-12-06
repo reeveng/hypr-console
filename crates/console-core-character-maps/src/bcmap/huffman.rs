@@ -1,3 +1,5 @@
+use alloc::vec::Vec;
+
 use console_core_number_conversion::index;
 
 use super::reader::{Bits, Reader};

@@ -22,9 +22,9 @@ pub enum CffVersion {
 
 impl From<bool> for CffVersion {
   fn from(cff2: bool) -> Self {
-    match cff2.then_some(()) {
-      Some(()) => Self::Cff2,
-      None => Self::Cff1,
+    match cff2 {
+      true => Self::Cff2,
+      false => Self::Cff1,
     }
   }
 }

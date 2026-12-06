@@ -22,10 +22,15 @@
 
 use std::path::Path;
 
+use console_core_atomic_writes::Effect;
+#[cfg(feature = "fontconfig")]
+use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_never::Never;
+#[cfg(feature = "fontconfig")]
+use console_core_places::Locations;
 
-use crate::Database;
 use crate::files::Seen;
+use crate::{Database, FontSources};
 
 #[cfg(feature = "fontconfig")]
 use console_core_font_configuration::{Alias, Bases, DirData, FontConfig};
@@ -45,16 +50,23 @@ enum Configured {
 }
 
 impl Database {
+  #[must_use]
+  pub fn load_system_fonts<Dependency: FontSources>(
+    &mut self,
+  ) -> impl Effect<(), Never, Dependency> {
+    move |sources: &mut Dependency| self.load_system(sources)
+  }
+
   #[cfg(feature = "fontconfig")]
-  pub fn load_system_fonts(&mut self) -> Result<(), Never> {
-    let Ok(configured) = self.load_fontconfig();
+  fn load_system(&mut self, sources: &mut impl FontSources) -> Result<(), Never> {
+    let Ok(configured) = self.load_fontconfig(sources);
 
     match configured {
       Configured::Directories => {}
       Configured::Absent => {
         console_core_logging::warn!("Fallback to loading from known font dir paths.");
 
-        let Ok(()) = self.load_known_dirs();
+        let Ok(()) = self.load_known_dirs(sources);
       }
     }
 
@@ -62,20 +74,22 @@ impl Database {
   }
 
   #[cfg(not(feature = "fontconfig"))]
-  pub fn load_system_fonts(&mut self) -> Result<(), Never> {
-    self.load_known_dirs()
+  fn load_system(&mut self, sources: &mut impl FontSources) -> Result<(), Never> {
+    self.load_known_dirs(sources)
   }
 
-  fn load_known_dirs(&mut self) -> Result<(), Never> {
+  fn load_known_dirs(&mut self, sources: &mut impl FontSources) -> Result<(), Never> {
     let mut seen = Seen::new();
-    let Ok(()) = self.load_system_font_dir(Path::new("/usr/share/fonts/"), &mut seen);
-    let Ok(()) = self.load_system_font_dir(Path::new("/usr/local/share/fonts/"), &mut seen);
-    let Ok(home) = console_core_places::home();
+    let Ok(()) = self.load_system_font_dir(Path::new("/usr/share/fonts/"), &mut seen, sources);
+    let Ok(()) =
+      self.load_system_font_dir(Path::new("/usr/local/share/fonts/"), &mut seen, sources);
+    let Ok(home) = console_core_places::home().run(sources.places());
 
     match home {
       Some(home_2) => {
-        let Ok(()) = self.load_system_font_dir(&home_2.join(".fonts"), &mut seen);
-        let Ok(()) = self.load_system_font_dir(&home_2.join(".local/share/fonts"), &mut seen);
+        let Ok(()) = self.load_system_font_dir(&home_2.join(".fonts"), &mut seen, sources);
+        let Ok(()) =
+          self.load_system_font_dir(&home_2.join(".local/share/fonts"), &mut seen, sources);
       }
       None => {}
     }
@@ -84,26 +98,36 @@ impl Database {
   }
 
   #[cfg(feature = "fontconfig")]
-  fn load_fontconfig(&mut self) -> Result<Configured, Never> {
-    let Ok(bases) = bases();
+  fn load_fontconfig(&mut self, sources: &mut impl FontSources) -> Result<Configured, Never> {
+    let Ok(bases) = bases(sources.places());
     let mut fontconfig = FontConfig::default();
-    let Ok(named) = configuration_file();
+    let Ok(named) = sources.configuration_file();
 
     match named {
       Some(config_file) => {
-        let Ok(_merged) = merge(&mut fontconfig, &config_file, &bases);
+        let Ok(_merged) = merge(&mut fontconfig, &config_file, &bases, sources.files());
       }
       None => {
-        let Ok(own) = merge_own(&mut fontconfig, &bases);
+        let Ok(own) = merge_own(&mut fontconfig, &bases, sources.files());
 
         match own {
           Merged::Unavailable => {
-            let Ok(_merged) = merge(&mut fontconfig, Path::new("/etc/fonts/local.conf"), &bases);
+            let Ok(_merged) = merge(
+              &mut fontconfig,
+              Path::new("/etc/fonts/local.conf"),
+              &bases,
+              sources.files(),
+            );
           }
           Merged::Loaded => {}
         }
 
-        let Ok(_merged) = merge(&mut fontconfig, Path::new("/etc/fonts/fonts.conf"), &bases);
+        let Ok(_merged) = merge(
+          &mut fontconfig,
+          Path::new("/etc/fonts/fonts.conf"),
+          &bases,
+          sources.files(),
+        );
       }
     }
 
@@ -112,7 +136,7 @@ impl Database {
     match fontconfig.dirs.as_slice() {
       [] => Ok(Configured::Absent),
       [_, ..] => {
-        let Ok(()) = self.load_configured_dirs(fontconfig.dirs, bases.home.as_deref());
+        let Ok(()) = self.load_configured_dirs(fontconfig.dirs, bases.home.as_deref(), sources);
 
         Ok(Configured::Directories)
       }
@@ -154,6 +178,7 @@ impl Database {
     &mut self,
     dirs: Vec<DirData>,
     home: Option<&Path>,
+    sources: &mut impl FontSources,
   ) -> Result<(), Never> {
     let mut seen = Seen::new();
 
@@ -172,7 +197,7 @@ impl Database {
         },
         Err(_not_under_home) => dir.path,
       };
-      let Ok(()) = self.load_system_font_dir(&path, &mut seen);
+      let Ok(()) = self.load_system_font_dir(&path, &mut seen, sources);
     }
 
     Ok(())
@@ -180,11 +205,11 @@ impl Database {
 }
 
 #[cfg(feature = "fontconfig")]
-fn bases() -> Result<Bases, Never> {
-  let Ok(home) = console_core_places::home();
-  let Ok(configuration) = console_core_places::Base::Configuration.user();
-  let Ok(share) = console_core_places::Base::Share.user();
-  let Ok(cache) = console_core_places::Base::Cache.user();
+fn bases(places: &mut impl Locations) -> Result<Bases, Never> {
+  let Ok(home) = console_core_places::home().run(places);
+  let Ok(configuration) = console_core_places::Base::Configuration.user().run(places);
+  let Ok(share) = console_core_places::Base::Share.user().run(places);
+  let Ok(cache) = console_core_places::Base::Cache.user().run(places);
 
   Ok(Bases {
     home,
@@ -202,7 +227,7 @@ fn bases() -> Result<Bases, Never> {
     reason = "FONTCONFIG_FILE names the fontconfig file that decides where the fonts are, and finding the fonts is this crate's"
   )
 )]
-fn configuration_file() -> Result<Option<std::path::PathBuf>, Never> {
+pub(crate) fn configuration_file() -> Result<Option<std::path::PathBuf>, Never> {
   Ok(match std::env::var("FONTCONFIG_FILE") {
     Ok(named) => Some(std::path::PathBuf::from(named)),
     Err(std::env::VarError::NotPresent) => None,
@@ -215,20 +240,30 @@ fn configuration_file() -> Result<Option<std::path::PathBuf>, Never> {
 }
 
 #[cfg(feature = "fontconfig")]
-fn merge_own(fontconfig: &mut FontConfig, bases: &Bases) -> Result<Merged, Never> {
+fn merge_own(
+  fontconfig: &mut FontConfig,
+  bases: &Bases,
+  files: &mut impl FileSystem,
+) -> Result<Merged, Never> {
   match &bases.configuration {
     Some(configuration) => merge(
       fontconfig,
       &configuration.join("fontconfig/fonts.conf"),
       bases,
+      files,
     ),
     None => Ok(Merged::Unavailable),
   }
 }
 
 #[cfg(feature = "fontconfig")]
-fn merge(fontconfig: &mut FontConfig, path: &Path, bases: &Bases) -> Result<Merged, Never> {
-  Ok(match fontconfig.merge_config(path, bases) {
+fn merge(
+  fontconfig: &mut FontConfig,
+  path: &Path,
+  bases: &Bases,
+  files: &mut impl FileSystem,
+) -> Result<Merged, Never> {
+  Ok(match fontconfig.merge_config(path, bases).run(files) {
     Ok(()) => Merged::Loaded,
     Err(fault) => {
       console_core_logging::debug!(

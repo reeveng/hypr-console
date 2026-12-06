@@ -32,9 +32,9 @@ enum Membership {
 
 impl From<bool> for Membership {
   fn from(present: bool) -> Self {
-    match bool::then_some(present, ()) {
-      Some(()) => Self::Possible,
-      None => Self::Absent,
+    match present {
+      true => Self::Possible,
+      false => Self::Absent,
     }
   }
 }

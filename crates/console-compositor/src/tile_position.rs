@@ -1,5 +1,5 @@
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
@@ -283,10 +283,14 @@ impl fmt::Display for ObservationFault {
   }
 }
 
-fn snapshot(at: &Path) -> Result<Snapshot, ObservationFault> {
+fn snapshot(
+  at: &Path,
+  connection: &mut impl socket::Connection,
+) -> Result<Snapshot, ObservationFault> {
   let bytes = batch::read_at(
     at,
     &[Query::ActiveWindow, Query::Workspaces, Query::Clients],
+    connection,
   )
   .map_err(ObservationFault::Request)?;
   decoded(&bytes).map_err(ObservationFault::Json)
@@ -307,28 +311,36 @@ fn decoded(bytes: &[u8]) -> Result<Snapshot, serde_json::Error> {
   })
 }
 
-fn perform(at: &Path, effect: Effect) -> Result<Reply, Never> {
+fn perform(
+  at: &Path,
+  effect: Effect,
+  connection: &mut impl socket::Connection,
+) -> Result<Reply, Never> {
   Ok(match effect {
-    Effect::Read => Reply::Read(snapshot(at)),
+    Effect::Read => Reply::Read(snapshot(at, connection)),
     Effect::Move(moving) => {
       let Ok(script) = moving.script();
       let Ok(line) = Request::Script.line(&script);
-      let Ok(result) = crate::dispatch_at(at, &line);
+      let Ok(result) = crate::Effect::run(crate::dispatch_at(at, &line), connection);
 
       Reply::Moved(result)
     }
   })
 }
 
-pub(crate) fn place(column: TileColumn, edge: TileEdge) -> Result<DispatchResult, Never> {
-  let mut at = match socket::socket(socket::Socket::Requests) {
+pub(crate) fn place(
+  column: TileColumn,
+  edge: TileEdge,
+  connection: &mut impl socket::Connection,
+) -> Result<DispatchResult, Never> {
+  let at = match crate::Effect::run(socket::socket(socket::Socket::Requests), connection) {
     Ok(at) => at,
     Err(fault) => return Ok(DispatchResult::Failure(fault.to_string())),
   };
   let Ok(turn) = Position::initialize(&Placement { column, edge }, None);
 
-  let completed = Position::run_effects(turn, 2, &mut at, |path: &mut PathBuf, effect| {
-    let Ok(reply) = perform(path, effect);
+  let completed = Position::run_effects(turn, 2, connection, |socket, effect| {
+    let Ok(reply) = perform(&at, effect, socket);
 
     reply
   });

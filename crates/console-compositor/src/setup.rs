@@ -6,8 +6,12 @@ use rustix::fs::{OFlags, open};
 use serde_json::Value;
 use std::fmt;
 use std::fs::{File, TryLockError};
+use std::path::Path;
 
-use crate::{HyprctlError, Query, Question, Script, Workspace, parse_workspace, quote};
+use crate::{
+  Effect, HyprctlError, LocalCompositor, Query, Question, Script, Workspace, parse_workspace,
+  quote, socket,
+};
 
 #[derive(Debug, Clone, Copy)]
 pub struct SessionClients;
@@ -97,9 +101,9 @@ pub enum TouchUpdate {
 
 impl From<bool> for TouchUpdate {
   fn from(rotate: bool) -> Self {
-    match rotate.then_some(()) {
-      Some(()) => Self::Rotate,
-      None => Self::Preserve,
+    match rotate {
+      true => Self::Rotate,
+      false => Self::Preserve,
     }
   }
 }
@@ -202,10 +206,29 @@ impl Output {
   }
 }
 
-pub fn try_edit() -> Result<Option<File>, std::io::Error> {
-  let request_socket = crate::socket::socket(crate::socket::Socket::Requests)
-    .map_err(|fault| std::io::Error::new(std::io::ErrorKind::NotFound, fault))?;
-  let at = request_socket.with_file_name("console-display.lock");
+pub trait DisplayLock: socket::Connection {
+  fn try_lock_display(&mut self, at: &Path) -> Result<Option<File>, std::io::Error>;
+}
+
+impl DisplayLock for LocalCompositor {
+  fn try_lock_display(&mut self, at: &Path) -> Result<Option<File>, std::io::Error> {
+    lock_display(at)
+  }
+}
+
+#[must_use]
+pub fn try_edit<DisplayService: DisplayLock>()
+-> impl Effect<Option<File>, std::io::Error, DisplayService> {
+  |display: &mut DisplayService| {
+    let request_socket = socket::socket(socket::Socket::Requests)
+      .run(display)
+      .map_err(|fault| std::io::Error::new(std::io::ErrorKind::NotFound, fault))?;
+
+    display.try_lock_display(&request_socket.with_file_name("console-display.lock"))
+  }
+}
+
+fn lock_display(at: &Path) -> Result<Option<File>, std::io::Error> {
   let descriptor = open(
     at,
     OFlags::CREATE | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,

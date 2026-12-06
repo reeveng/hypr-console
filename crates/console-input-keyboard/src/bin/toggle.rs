@@ -8,9 +8,11 @@ use std::process::ExitCode;
 use console_input_keyboard::remote::{Sending, Toggle};
 
 fn main() -> ExitCode {
-  let Ok(code) = console_operating_system_linux::program_runtime::run::<Toggle, Sending>(
-    "keyboard-toggle",
-    &(),
+  let Ok(code) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::program_runtime::run::<Toggle, Sending>(
+      "keyboard-toggle",
+      &(),
+    ),
     &mut Sending,
   );
 

@@ -4,19 +4,23 @@
 //! bounds each of the four interpolation phases so neighboring samples can
 //! have distinct gains. The graph uses ASCII keys, ports, and
 //! placeholders so its compact JSON fits on one unescaped GKeyFile line.
-//! The mix uses slow first-order sections to follow sustained power. The
-//! true-peak stage handles short transients after the equalizer.
+//! Each programme stream estimates its level in its LADSPA instance. The mix
+//! uses first-order sections for sustained overload and a true-peak stage
+//! after the equalizer.
 
 use std::cmp::Ordering;
 use std::f64::consts::PI;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use console_concurrency::for_each;
+use console_concurrency::{Cores, Effect, for_each};
+use console_core_atomic_writes::LocalFiles;
 use console_core_never::Never;
 use console_core_places::Base;
+use console_core_places::LocalPlaces;
+use console_sound_effects::gain::{self, LocalGain};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -37,14 +41,9 @@ enum Meter {
 }
 
 #[derive(Clone, Copy)]
-enum Boost {
-  Disabled,
-  Enabled,
-}
-
-#[derive(Clone, Copy)]
 enum GainPath {
-  Stream(Meter),
+  Programme,
+  Call(Meter),
   Output,
 }
 
@@ -52,7 +51,8 @@ enum GainPath {
 enum Shape {
   Indexed,
   Output(Meter),
-  Stream(Boost, Meter),
+  Programme,
+  Call(Meter),
 }
 
 #[derive(Default, Serialize)]
@@ -226,12 +226,13 @@ impl Shape {
     match self {
       Self::Indexed => indexed(channels),
       Self::Output(meter) => {
-        let Ok(mut graph) = dynamic(channels, Boost::Disabled, GainPath::Output);
+        let Ok(mut graph) = dynamic(channels, GainPath::Output);
         let Ok(()) = true_peak(&mut graph, meter);
 
         Ok(graph)
       }
-      Self::Stream(boost, meter) => dynamic(channels, boost, GainPath::Stream(meter)),
+      Self::Programme => dynamic(channels, GainPath::Programme),
+      Self::Call(meter) => dynamic(channels, GainPath::Call(meter)),
     }
   }
 }
@@ -252,68 +253,25 @@ fn indexed(channels: u8) -> Result<Graph, Never> {
   Ok(graph)
 }
 
-fn history(graph: &mut Graph) -> Result<(), Never> {
-  let Ok(()) = graph.smooth("history", Duration::from_secs(3));
-  let Ok(()) = graph.control(
-    "history-floor",
-    Plugin::Linear,
-    json!({"Mult": "$history_scale", "Add": "$history_bias"}),
-  );
-  let Ok(()) = graph.control(
-    "history-bound",
-    Plugin::Clamp,
-    json!({"Min": "$gain_floor", "Max": "$history_max"}),
-  );
-  let Ok(()) = graph.link("level:Out", "history:In");
-  let Ok(()) = graph.link("history:Out", "history-floor:In");
-  let Ok(()) = graph.link("history-floor:Out", "history-bound:In");
-  let Ok(()) = graph.link("history-bound:Out", "limit:In 4");
-
-  Ok(())
-}
-
-fn gain_floor(graph: &mut Graph, boost: Boost) -> Result<(), Never> {
-  match boost {
-    Boost::Enabled => {
-      let Ok(()) = graph.control("boost-scale-first", Plugin::Linear, json!({"Mult": 10}));
-      let Ok(()) = graph.control("boost-scale-second", Plugin::Linear, json!({"Mult": 10}));
-      let Ok(()) = graph.control(
-        "boost-floor",
-        Plugin::Linear,
-        json!({"Mult": "$boost_scale", "Add": "$boost_bias"}),
-      );
-      let Ok(()) = graph.control(
-        "gain-floor",
-        Plugin::Clamp,
-        json!({"Min": "$gain_floor", "Max": "$ceiling"}),
-      );
-      let Ok(()) = graph.link("level:Out", "boost-scale-first:In");
-      let Ok(()) = graph.link("boost-scale-first:Out", "boost-scale-second:In");
-      let Ok(()) = graph.link("boost-scale-second:Out", "boost-floor:In");
-      let Ok(()) = graph.link("boost-floor:Out", "gain-floor:In");
-      let Ok(()) = history(graph);
-    }
-    Boost::Disabled => {
-      let Ok(()) = graph.control(
-        "gain-floor",
-        Plugin::Linear,
-        json!({"Mult": 0, "Add": "$ceiling"}),
-      );
-      let Ok(()) = graph.link("level:Out", "gain-floor:In");
-    }
-  }
-
-  let Ok(()) = graph.link("gain-floor:Out", "limit:In 3");
-
-  Ok(())
+fn programme() -> Result<Graph, Never> {
+  let mut graph = Graph::default();
+  graph.nodes.push(json!({
+    "type": "ladspa", "plugin": "console-playback-processor",
+    "label": "console_programme_gain", "name": "programme",
+    "control": {
+      "Target": "$target", "Ceiling": "$ceiling", "Maximum boost": "$max_gain",
+      "Noise floor": "$noise_floor", "Full boost level": "$full_gain_level",
+    },
+  }));
+  Ok(graph)
 }
 
 fn detector(path: GainPath) -> Result<Graph, Never> {
   let mut graph = Graph::default();
-  let Ok(()) = graph.node("square", Plugin::Multiply);
 
   match path {
-    GainPath::Stream(_) => {
+    GainPath::Programme => return programme(),
+    GainPath::Call(_) => {
       let Ok(()) = graph.control(
         "attack",
         Plugin::LowPass,
@@ -331,6 +289,7 @@ fn detector(path: GainPath) -> Result<Graph, Never> {
     }
   }
 
+  let Ok(()) = graph.node("square", Plugin::Multiply);
   let Ok(()) = graph.node("power", Plugin::Maximum);
   let Ok(()) = graph.control(
     "positive",
@@ -344,6 +303,14 @@ fn detector(path: GainPath) -> Result<Graph, Never> {
     json!({"Mult": "$sustained_limit"}),
   );
   let Ok(()) = graph.node("limit", Plugin::Maximum);
+
+  let Ok(()) = graph.control(
+    "gain-floor",
+    Plugin::Linear,
+    json!({"Mult": 0, "Add": "$ceiling"}),
+  );
+  let Ok(()) = graph.link("level:Out", "gain-floor:In");
+
   let Ok(()) = graph.node("reciprocal", Plugin::Reciprocal);
   let Ok(()) = graph.control("gain", Plugin::Linear, json!({"Mult": "$ceiling"}));
 
@@ -355,6 +322,7 @@ fn detector(path: GainPath) -> Result<Graph, Never> {
     ("positive:Out", "level:In"),
     ("level:Out", "sustained-limit:In"),
     ("sustained-limit:Out", "limit:In 1"),
+    ("gain-floor:Out", "limit:In 3"),
     ("limit:Out", "reciprocal:In"),
     ("reciprocal:Out", "gain:In"),
   ] {
@@ -366,8 +334,9 @@ fn detector(path: GainPath) -> Result<Graph, Never> {
 
 fn selected_gain(graph: &mut Graph, path: GainPath) -> Result<&'static str, Never> {
   match path {
-    GainPath::Stream(Meter::Available) => graph.meter("gain:Out"),
-    GainPath::Stream(Meter::Unavailable) => Ok("gain:Out"),
+    GainPath::Programme => graph.meter("programme:Gain"),
+    GainPath::Call(Meter::Available) => graph.meter("gain:Out"),
+    GainPath::Call(Meter::Unavailable) => Ok("gain:Out"),
     GainPath::Output => {
       let Ok(()) = graph.control(
         "output-gain",
@@ -381,9 +350,8 @@ fn selected_gain(graph: &mut Graph, path: GainPath) -> Result<&'static str, Neve
   }
 }
 
-fn dynamic(channels: u8, boost: Boost, path: GainPath) -> Result<Graph, Never> {
+fn dynamic(channels: u8, path: GainPath) -> Result<Graph, Never> {
   let Ok(mut graph) = detector(path);
-  let Ok(()) = gain_floor(&mut graph, boost);
   let Ok(gain) = selected_gain(&mut graph, path);
   let mut magnitudes = Vec::new();
 
@@ -401,7 +369,7 @@ fn dynamic(channels: u8, boost: Boost, path: GainPath) -> Result<Graph, Never> {
     let Ok(()) = graph.node(&mixed, Plugin::Multiply);
     let Ok(()) = graph.link(format!("{sample}:Out"), format!("{magnitude}:In"));
     let source = match path {
-      GainPath::Stream(_) => {
+      GainPath::Programme | GainPath::Call(_) => {
         let Ok(()) = graph.delay(&delay, STREAM_LOOKAHEAD);
         let Ok(()) = graph.link(format!("{sample}:Out"), format!("{delay}:In"));
 
@@ -418,20 +386,36 @@ fn dynamic(channels: u8, boost: Boost, path: GainPath) -> Result<Graph, Never> {
 
   let Ok(maximum) = graph.greatest("maximum", &magnitudes);
 
-  for port in ["square:In 1", "square:In 2"] {
-    let Ok(()) = graph.link(maximum.as_str(), port);
-  }
-
-  match path {
-    GainPath::Stream(_) => {
-      let Ok(()) = graph.delay("peak-delay", STREAM_LOOKAHEAD);
-      let Ok(()) = graph.link(maximum.as_str(), "peak-delay:In");
-      let Ok(()) = graph.link("peak-delay:Out", "limit:In 2");
-    }
-    GainPath::Output => {}
-  }
+  let Ok(()) = link_detector(&mut graph, path, &maximum);
 
   Ok(graph)
+}
+
+fn link_detector(graph: &mut Graph, path: GainPath, maximum: &str) -> Result<(), Never> {
+  let peak_input = match path {
+    GainPath::Programme => {
+      let Ok(()) = graph.link(maximum, "programme:Magnitude");
+      Some("programme:Delayed peak")
+    }
+    GainPath::Call(_) | GainPath::Output => {
+      let Ok(()) = graph.link(maximum, "square:In 1");
+      let Ok(()) = graph.link(maximum, "square:In 2");
+
+      match path {
+        GainPath::Call(_) => Some("limit:In 2"),
+        GainPath::Programme | GainPath::Output => None,
+      }
+    }
+  };
+
+  match peak_input {
+    Some(port) => {
+      let Ok(()) = graph.delay("peak-delay", STREAM_LOOKAHEAD);
+      let Ok(()) = graph.link(maximum, "peak-delay:In");
+      graph.link("peak-delay:Out", port)
+    }
+    None => Ok(()),
+  }
 }
 
 fn interpolation_weights() -> Result<[[f64; 12]; 4], Never> {
@@ -551,7 +535,7 @@ fn true_peak(graph: &mut Graph, meter: Meter) -> Result<(), Never> {
   let Ok(()) = graph.link("true-peak-recip:Out", "true-peak-gain:In");
   let Ok(()) = graph.delay("true-peak-gain-delay", PEAK_LOOKAHEAD);
   graph.nodes.push(json!({
-    "type": "ladspa", "plugin": "console-peak-gain",
+    "type": "ladspa", "plugin": "console-playback-processor",
     "label": "console_peak_gain", "name": "true-peak-envelope",
   }));
   let Ok(()) = graph.link("true-peak-gain:Out", "true-peak-envelope:Limit");
@@ -601,31 +585,62 @@ fn equalized(graph: &mut Graph, mut source: String, channel: u32) -> Result<Stri
   Ok(source)
 }
 
-const SHAPES: [(&str, Shape); 7] = [
+const SHAPES: [(&str, Shape); 6] = [
   ("indexed", Shape::Indexed),
   ("output", Shape::Output(Meter::Unavailable)),
   ("output_meter", Shape::Output(Meter::Available)),
-  ("stream", Shape::Stream(Boost::Disabled, Meter::Unavailable)),
-  (
-    "stream_meter",
-    Shape::Stream(Boost::Disabled, Meter::Available),
-  ),
-  ("boosted", Shape::Stream(Boost::Enabled, Meter::Unavailable)),
-  (
-    "boosted_meter",
-    Shape::Stream(Boost::Enabled, Meter::Available),
-  ),
+  ("call", Shape::Call(Meter::Unavailable)),
+  ("call_meter", Shape::Call(Meter::Available)),
+  ("programme_meter", Shape::Programme),
 ];
 
-fn install_templates() -> io::Result<()> {
-  console_sound_effects::gain::prepare_peak_smoothing()?;
-  let Ok(state) = Base::State.user();
+trait TemplateServices: Sync {
+  fn install_processors(&mut self) -> io::Result<()>;
+
+  fn state_path(&mut self) -> Result<Option<PathBuf>, Never>;
+
+  fn cores(&mut self) -> Result<Cores, Never>;
+
+  fn write(&self, at: &Path, bytes: &[u8]) -> io::Result<()>;
+}
+
+struct LocalTemplates;
+
+impl TemplateServices for LocalTemplates {
+  fn install_processors(&mut self) -> io::Result<()> {
+    LocalGain::run(gain::prepare_playback_processors())
+  }
+
+  fn state_path(&mut self) -> Result<Option<PathBuf>, Never> {
+    LocalPlaces::run(Base::State.user())
+  }
+
+  fn cores(&mut self) -> Result<Cores, Never> {
+    use console_operating_system_linux::cpu::{LocalTopology, cores};
+
+    cores().run(&mut LocalTopology)
+  }
+
+  fn write(&self, at: &Path, bytes: &[u8]) -> io::Result<()> {
+    LocalFiles::run(console_core_atomic_writes::whole_with_folders(at, bytes))
+      .map_err(io::Error::other)
+  }
+}
+
+#[must_use]
+fn install_templates<Dependency: TemplateServices>() -> impl Effect<(), io::Error, Dependency> {
+  |services: &mut Dependency| install_with(services)
+}
+
+fn install_with(services: &mut impl TemplateServices) -> io::Result<()> {
+  services.install_processors()?;
+  let Ok(state) = services.state_path();
   let base = state.ok_or(io::ErrorKind::NotFound)?;
   let wireplumber = base.join("wireplumber");
   let channels: Vec<u8> = (1..=64).collect();
-  let Ok(cores) = console_operating_system_linux::cpu::cores();
+  let Ok(cores) = services.cores();
   let written = for_each(cores, &channels, |channel| {
-    channel_templates(&wireplumber, *channel)
+    channel_templates(&wireplumber, *channel, services)
   })
   .map_err(io::Error::other)?;
 
@@ -643,8 +658,12 @@ fn install_templates() -> io::Result<()> {
     reason = "the filename is a fixed prefix followed by a decimal channel count"
   )
 )]
-fn channel_templates(state: &Path, channels: u8) -> io::Result<()> {
-  let name = format!("console-playback-graphs-v2-{channels}");
+fn channel_templates(
+  state: &Path,
+  channels: u8,
+  services: &impl TemplateServices,
+) -> io::Result<()> {
+  let name = format!("console-playback-graphs-v4-{channels}");
   let mut data = Vec::new();
   writeln!(data, "[{name}]")?;
 
@@ -655,12 +674,11 @@ fn channel_templates(state: &Path, channels: u8) -> io::Result<()> {
     data.push(b'\n');
   }
 
-  console_core_atomic_writes::whole_with_folders(&state.join(name), &data)
-    .map_err(io::Error::other)
+  services.write(&state.join(name), &data)
 }
 
 pub(super) fn prepare() -> Result<ExitCode, Never> {
-  Ok(match install_templates() {
+  Ok(match install_templates().run(&mut LocalTemplates) {
     Ok(()) => ExitCode::SUCCESS,
     Err(fault) => {
       console_core_logging::warn!(

@@ -36,11 +36,13 @@
 
 pub mod kernel;
 
-use console_compositor::Monitor;
+use console_compositor::{HyprctlError, Monitor, socket::Connection};
+use console_core_atomic_writes::Effect;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, whole_u32};
 
+pub use console_compositor::LocalCompositor;
 pub use console_compositor::lua::Undeclared;
 pub use console_core_screen_orientation::{Mounted, ParseError, Shape, Transform};
 
@@ -228,15 +230,26 @@ pub fn shown(monitors: &[console_compositor::Monitor]) -> Result<Option<Screen>,
   }
 }
 
-pub fn here() -> Result<Option<Screen>, console_compositor::HyprctlError> {
-  let found = driving_here()?;
-
-  Ok(found.map(|(_what_it_is_called, screen)| screen))
+#[must_use]
+pub fn here<Dependency: Connection>() -> impl Effect<Option<Screen>, HyprctlError, Dependency> {
+  |compositor: &mut Dependency| {
+    let found = driving_here().run(compositor)?;
+    Ok(found.map(|(_name, screen)| screen))
+  }
 }
 
-pub fn driving_here() -> Result<Option<(String, Screen)>, console_compositor::HyprctlError> {
-  let monitors = console_compositor::ask(console_compositor::Monitors)?;
-  let Ok(found) = panel(&monitors);
+#[must_use]
+pub fn driving_here<Dependency: Connection>()
+-> impl Effect<Option<(String, Screen)>, HyprctlError, Dependency> {
+  |compositor: &mut Dependency| {
+    let monitors = console_compositor::ask(console_compositor::Monitors).run(compositor)?;
+    let Ok(selected) = named_screen(&monitors);
+    Ok(selected)
+  }
+}
+
+fn named_screen(monitors: &[Monitor]) -> Result<Option<(String, Screen)>, Never> {
+  let Ok(found) = panel(monitors);
 
   let found_3 = match found {
     Some(found_2) => found_2,

@@ -91,6 +91,7 @@ fn decode(stream: &[u8]) -> Result<Decoded, Failure> {
   Ok(held)
 }
 
+#[cfg(test)]
 fn expect(stream: &[u8], expected: Decoded) -> Result<(), Failure> {
   let decoded = decode(stream)?;
 

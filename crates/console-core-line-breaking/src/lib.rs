@@ -20,6 +20,9 @@
 //! A change of Unicode version replaces `tables.rs` wholesale from the annex's data, and is a
 //! change of its own: some strings will break somewhere else.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
 mod tables;
 
 use core::iter::FusedIterator;

@@ -22,6 +22,9 @@
 //! by different rules, so the rules are now one: see each format's module
 //! for where they differed and which was kept.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
 mod gif;
 mod jpeg;
 mod png;
@@ -30,7 +33,7 @@ mod webp;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_words::Words;
-use std::fmt;
+use core::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
 pub enum PictureFormat {
@@ -63,7 +66,7 @@ impl fmt::Display for SizeError {
   }
 }
 
-impl std::error::Error for SizeError {}
+impl core::error::Error for SizeError {}
 
 pub fn format(head: &[u8]) -> Result<PictureFormat, SizeError> {
   let formats = [
@@ -110,9 +113,9 @@ pub(crate) enum Signature {
 
 impl From<bool> for Signature {
   fn from(found: bool) -> Self {
-    match bool::then_some(found, ()) {
-      Some(()) => Self::Found,
-      None => Self::Absent,
+    match found {
+      true => Self::Found,
+      false => Self::Absent,
     }
   }
 }

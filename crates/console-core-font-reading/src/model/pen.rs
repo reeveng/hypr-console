@@ -155,11 +155,11 @@ impl SvgPen {
 
   fn maybe_push_space(&mut self) -> core::result::Result<(), console_core_never::Never> {
     {
-      match ::core::primitive::bool::then_some(!self.0.is_empty(), ()) {
-        ::core::option::Option::Some(()) => {
+      match self.0.len() {
+        1.. => {
           self.0.push(' ');
         }
-        ::core::option::Option::None => {}
+        0 => {}
       }
     };
 

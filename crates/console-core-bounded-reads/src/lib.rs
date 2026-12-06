@@ -6,6 +6,7 @@
 //! Reading one extra byte distinguishes an input that fits exactly from one
 //! that does not, without reading the rest of an oversized stream. The limit
 //! is a byte count, including for text, and an invalid UTF-8 sequence is a fault.
+//! Whole-stream reads cap the caller's budget at 128 MiB.
 //! A read error is preserved; no partial buffer is returned as a complete input.
 //! The caller also owns the wait: a socket's timeout is set before it is handed
 //! in, because a generic reader has no deadline setting.
@@ -18,7 +19,11 @@ use std::string::FromUtf8Error;
 
 use console_core_bytes::Bytes;
 use console_core_never::Never;
-use console_core_number_conversion::{fixed_index, index};
+use console_core_number_conversion::{fitted, fixed_index, index};
+
+const MAX_READ_BYTES: u64 = 128 * 1024 * 1024;
+
+pub use console_core_state_machine::portable::Effect;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinePart {
@@ -58,7 +63,16 @@ impl Line {
     Ok(())
   }
 
-  pub fn read_part(&mut self, input: &mut impl BufRead) -> Result<LinePart, ReadError> {
+  pub fn read_part<Reader: BufRead + ?Sized>(
+    &mut self,
+  ) -> impl Effect<LinePart, ReadError, Reader> {
+    move |input: &mut Reader| self.read_fragment(input)
+  }
+
+  fn read_fragment(
+    &mut self,
+    input: &mut (impl BufRead + ?Sized),
+  ) -> Result<LinePart, ReadError> {
     let available = input.fill_buf().map_err(ReadError::Io)?;
 
     match (available.is_empty(), self.bytes.is_empty(), self.ending) {
@@ -85,9 +99,9 @@ impl Line {
     let Ok(total) = fixed_index(self.bytes.len());
     let too_long = ReadError::TooLong { limit: self.limit };
 
-    match (total.saturating_add(incoming) < u64::from(self.limit)).then_some(()) {
-      Some(()) => {}
-      None => return Err(too_long),
+    match total.saturating_add(incoming).cmp(&u64::from(self.limit)) {
+      std::cmp::Ordering::Less => {}
+      std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => return Err(too_long),
     }
 
     let Ok(stop) = index(incoming);
@@ -102,9 +116,21 @@ impl Line {
     Ok(part)
   }
 
-  pub fn read(&mut self, input: &mut impl BufRead) -> Result<Option<&[u8]>, ReadError> {
+  pub fn read<Reader: BufRead + ?Sized>(
+    &mut self,
+  ) -> impl Effect<Option<&[u8]>, ReadError, Reader> {
+    move |input: &mut Reader| {
+      let line = self;
+      line.read_line(input)
+    }
+  }
+
+  fn read_line(
+    &mut self,
+    input: &mut (impl BufRead + ?Sized),
+  ) -> Result<Option<&[u8]>, ReadError> {
     for _ in 0..=self.limit {
-      let part = self.read_part(input)?;
+      let part = self.read_fragment(input)?;
 
       match part {
         LinePart::Partial => {}
@@ -117,6 +143,46 @@ impl Line {
   }
 }
 
+pub struct TextLines<Reader> {
+  input: Option<Reader>,
+  line: Line,
+}
+
+#[must_use]
+pub fn text_lines<Reader: BufRead>(input: Reader, limit: u32) -> Result<TextLines<Reader>, Never> {
+  let Ok(line) = Line::new(limit, LineEnding::OptionalAtEof);
+  Ok(TextLines { input: Some(input), line })
+}
+
+impl<Reader: BufRead> Iterator for TextLines<Reader> {
+  type Item = io::Result<String>;
+
+  fn next(&mut self) -> Option<Self::Item> {
+    let input = self.input.as_mut()?;
+    let Ok(()) = self.line.clear();
+
+    match self.line.read_line(input) {
+      Ok(Some(bytes)) => {
+        let line = match bytes.strip_suffix(b"\r") {
+          Some(content) => content,
+          None => bytes,
+        };
+        Some(std::str::from_utf8(line).map(str::to_owned).map_err(|fault| {
+          io::Error::new(io::ErrorKind::InvalidData, fault)
+        }))
+      }
+      Ok(None) => {
+        self.input = None;
+        None
+      }
+      Err(fault) => {
+        self.input = None;
+        Some(Err(io::Error::from(fault)))
+      }
+    }
+  }
+}
+
 enum InputLength {
   WithinLimit,
   TooLong,
@@ -124,9 +190,9 @@ enum InputLength {
 
 impl From<bool> for InputLength {
   fn from(fits: bool) -> Self {
-    match bool::then_some(fits, ()) {
-      Some(()) => Self::WithinLimit,
-      None => Self::TooLong,
+    match fits {
+      true => Self::WithinLimit,
+      false => Self::TooLong,
     }
   }
 }
@@ -169,11 +235,26 @@ impl From<ReadError> for io::Error {
   }
 }
 
-pub fn bytes(reader: impl Read, limit: u32) -> Result<Vec<u8>, ReadError> {
-  let data = payload(reader, limit)?;
-  let Ok(buffer) = data.into_vec();
+pub fn run<Reader: Read, Value, Failure>(
+  mut reader: Reader,
+  effect: impl Effect<Value, Failure, Reader>,
+) -> Result<Value, Failure> {
+  effect.run(&mut reader)
+}
 
-  Ok(buffer)
+#[must_use]
+pub fn bytes<Reader: Read + ?Sized>(limit: u32) -> impl Effect<Vec<u8>, ReadError, Reader> {
+  move |reader: &mut Reader| {
+    let data = payload(limit).run(reader)?;
+    let Ok(buffer) = data.into_vec();
+
+    Ok(buffer)
+  }
+}
+
+#[must_use]
+pub fn payload<Reader: Read + ?Sized>(limit: u32) -> impl Effect<Bytes, ReadError, Reader> {
+  move |reader: &mut Reader| read_payload(reader, limit)
 }
 
 #[cfg_attr(
@@ -183,25 +264,30 @@ pub fn bytes(reader: impl Read, limit: u32) -> Result<Vec<u8>, ReadError> {
     reason = "the caller owns the reader and its deadline; a generic Read has no timeout setting, and this function bounds only its byte count"
   )
 )]
-pub fn payload(reader: impl Read, limit: u32) -> Result<Bytes, ReadError> {
-  let mut bounded = reader.take(u64::from(limit).saturating_add(1));
+fn read_payload(reader: impl Read, limit: u32) -> Result<Bytes, ReadError> {
+  let budget = u64::from(limit).min(MAX_READ_BYTES);
+  let Ok(allowed) = fitted::<_, u32>(budget);
+  let mut bounded = reader.take(budget.saturating_add(1));
   let mut buffer = Vec::new();
 
   bounded.read_to_end(&mut buffer).map_err(ReadError::Io)?;
 
   match u32::try_from(buffer.len()) {
-    Ok(length) => match InputLength::from(length <= limit) {
+    Ok(length) => match InputLength::from(length <= allowed) {
       InputLength::WithinLimit => Ok(Bytes::from(buffer)),
-      InputLength::TooLong => Err(ReadError::TooLong { limit }),
+      InputLength::TooLong => Err(ReadError::TooLong { limit: allowed }),
     },
-    Err(_too_wide) => Err(ReadError::TooLong { limit }),
+    Err(_too_wide) => Err(ReadError::TooLong { limit: allowed }),
   }
 }
 
-pub fn text(reader: impl Read, limit: u32) -> Result<String, ReadError> {
-  let buffer = payload(reader, limit)?;
+#[must_use]
+pub fn text<Reader: Read + ?Sized>(limit: u32) -> impl Effect<String, ReadError, Reader> {
+  move |reader: &mut Reader| {
+    let buffer = payload(limit).run(reader)?;
 
-  buffer.into_utf8().map_err(ReadError::NotUtf8)
+    buffer.into_utf8().map_err(ReadError::NotUtf8)
+  }
 }
 
 #[cfg(test)]
@@ -213,19 +299,19 @@ mod tests {
     let mut input = io::BufReader::with_capacity(2, b"abc\n\nnext\n".as_slice());
     let Ok(mut line) = Line::new(5, LineEnding::Required);
 
-    let part = line.read_part(&mut input)?;
+    let part = Effect::run(line.read_part(), &mut input)?;
     let Ok(fragment) = line.bytes();
     assert_eq!(part, LinePart::Partial);
     assert_eq!(fragment, b"ab");
-    let first = line.read(&mut input)?;
+    let first = Effect::run(line.read(), &mut input)?;
     assert_eq!(first, Some(b"abc".as_slice()));
     let Ok(()) = line.clear();
-    let empty = line.read(&mut input)?;
+    let empty = Effect::run(line.read(), &mut input)?;
     assert_eq!(empty, Some(b"".as_slice()));
-    let second = line.read(&mut input)?;
+    let second = Effect::run(line.read(), &mut input)?;
     assert_eq!(second, Some(b"next".as_slice()));
     let Ok(()) = line.clear();
-    let end = line.read(&mut input)?;
+    let end = Effect::run(line.read(), &mut input)?;
     assert_eq!(end, None);
 
     Ok(())
@@ -236,13 +322,13 @@ mod tests {
     let Ok(mut line) = Line::new(4, LineEnding::Required);
 
     assert!(matches!(
-      line.read(&mut b"abcd\n".as_slice()),
+      Effect::run(line.read(), &mut b"abcd\n".as_slice()),
       Err(ReadError::TooLong { limit: 4 })
     ));
     let Ok(buffered) = line.bytes();
     assert!(buffered.is_empty());
     assert!(matches!(
-      line.read(&mut b"abc".as_slice()),
+      Effect::run(line.read(), &mut b"abc".as_slice()),
       Err(ReadError::Io(fault)) if fault.kind() == io::ErrorKind::UnexpectedEof
     ));
 
@@ -251,9 +337,9 @@ mod tests {
 
   #[test]
   fn empty_short_and_exactly_fitting_inputs_are_complete() -> Result<(), ReadError> {
-    let empty = bytes(b"".as_slice(), 0)?;
-    let short = bytes(b"ab".as_slice(), 3)?;
-    let exact = bytes(b"abc".as_slice(), 3)?;
+    let empty = run(b"".as_slice(), bytes(0))?;
+    let short = run(b"ab".as_slice(), bytes(3))?;
+    let exact = run(b"abc".as_slice(), bytes(3))?;
 
     assert!(empty.is_empty());
     assert_eq!(short, b"ab");
@@ -267,12 +353,12 @@ mod tests {
     let mut input = b"abcdef".as_slice();
 
     assert!(matches!(
-      bytes(&mut input, 3),
+      run(&mut input, bytes(3)),
       Err(ReadError::TooLong { limit: 3 })
     ));
     assert_eq!(input, b"ef");
     assert!(matches!(
-      bytes(b"x".as_slice(), 0),
+      run(b"x".as_slice(), bytes(0)),
       Err(ReadError::TooLong { limit: 0 })
     ));
   }
@@ -280,22 +366,22 @@ mod tests {
   #[test]
   fn a_source_that_never_ends_is_still_bounded() {
     assert!(matches!(
-      bytes(io::repeat(b'x'), 16),
+      run(io::repeat(b'x'), bytes(16)),
       Err(ReadError::TooLong { limit: 16 })
     ));
   }
 
   #[test]
   fn text_is_counted_in_bytes_and_invalid_text_is_refused() -> Result<(), ReadError> {
-    let decoded = text("é".as_bytes(), 2)?;
+    let decoded = run("é".as_bytes(), text(2))?;
 
     assert_eq!(decoded, "é");
     assert!(matches!(
-      text("é".as_bytes(), 1),
+      run("é".as_bytes(), text(1)),
       Err(ReadError::TooLong { limit: 1 })
     ));
     assert!(matches!(
-      text(b"\xff".as_slice(), 1),
+      run(b"\xff".as_slice(), text(1)),
       Err(ReadError::NotUtf8(_))
     ));
 
@@ -319,7 +405,7 @@ mod tests {
 
   #[test]
   fn read_errors_keep_their_original_kind() {
-    let fault = bytes(b"ab".as_slice().chain(Failing), 3).unwrap_err();
+    let fault = run(b"ab".as_slice().chain(Failing), bytes(3)).unwrap_err();
     let io_fault = io::Error::from(fault);
 
     assert_eq!(io_fault.kind(), io::ErrorKind::PermissionDenied);
@@ -327,7 +413,7 @@ mod tests {
 
   #[test]
   fn oversized_input_is_invalid_data_at_an_io_boundary() {
-    let fault = bytes(b"abcd".as_slice(), 3).unwrap_err();
+    let fault = run(b"abcd".as_slice(), bytes(3)).unwrap_err();
     let io_fault = io::Error::from(fault);
 
     assert_eq!(io_fault.kind(), io::ErrorKind::InvalidData);

@@ -7,6 +7,8 @@ extern crate rustc_hir;
 extern crate rustc_lexer;
 extern crate rustc_span;
 
+#[path = "../../shared/bool_enum_conversion.rs"]
+mod bool_enum_conversion;
 mod decisions;
 
 use clippy_utils::diagnostics::{span_lint_and_help, span_lint_and_then};

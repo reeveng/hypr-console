@@ -30,7 +30,11 @@ fn compiled_keymaps_return_the_shared_symbol_type_under_modifiers()
 -> Result<(), Box<dyn std::error::Error>> {
   let context = Context::default();
   let mut diagnostics = Vec::<Diagnostic>::new();
-  let keymap = context.keymap_from_bytes(&mut diagnostics, None, KEYMAP)?;
+  let keymap = console_core_atomic_writes::LocalFiles::run(context.keymap_from_bytes(
+    &mut diagnostics,
+    None,
+    KEYMAP,
+  ))?;
   let Ok(builder) = keymap.to_builder();
   let Ok(table) = builder.build_lookup_table();
 

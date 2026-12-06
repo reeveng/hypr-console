@@ -853,8 +853,8 @@ pub(crate) fn rav1d_flush(
 
     c.flush.store(true, Ordering::SeqCst);
 
-    match ::core::primitive::bool::then_some(c.tc.len() > 1, ()) {
-      ::core::option::Option::Some(()) => {
+    match c.tc.len().cmp(&1) {
+      ::core::cmp::Ordering::Greater => {
         let mut task_thread_lock = c.task_thread.lock.lock();
 
         for task in c.tc.iter() {
@@ -878,7 +878,7 @@ pub(crate) fn rav1d_flush(
         c.task_thread.reset_task_cur.store(None, Ordering::SeqCst);
         c.task_thread.cond_signaled.store(0, Ordering::SeqCst);
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
     }
 
     match c.fc.len() {
@@ -978,11 +978,11 @@ impl Rav1dContext {
 
   fn tell_worker_threads_to_die(&self) -> core::result::Result<(), console_core_never::Never> {
     {
-      match ::core::primitive::bool::then_some(self.tc.is_empty(), ()) {
-        ::core::option::Option::Some(()) => {
+      match self.tc.len() {
+        0 => {
           return Ok(());
         }
-        ::core::option::Option::None => {}
+        1.. => {}
       }
 
       let ttd = &self.task_thread;

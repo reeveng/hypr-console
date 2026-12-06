@@ -185,11 +185,11 @@ impl Shared {
     };
     let mut pool = guard;
 
-    match ::core::primitive::bool::then_some(pool.len() < 4, ()) {
-      ::core::option::Option::Some(()) => {
+    match pool.len().cmp(&4) {
+      ::core::cmp::Ordering::Less => {
         pool.push(picture);
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
     }
 
     Ok(())

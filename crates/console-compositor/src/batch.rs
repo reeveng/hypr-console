@@ -30,20 +30,34 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-pub fn ask_together<F: Question, S: Question>(
-  first: F,
-  second: S,
-) -> Result<(F::Reply, S::Reply), Error> {
-  let at = socket::socket(socket::Socket::Requests)
-    .map_err(|fault| Error::Socket(socket::SocketError::Unplaced(fault)))?;
-  let bytes = read_at(&at, &[F::ASKED, S::ASKED])?;
+#[must_use]
+pub fn ask_together<
+  FirstQuestion: Question,
+  SecondQuestion: Question,
+  CompositorConnection: socket::Connection,
+>(
+  first: FirstQuestion,
+  second: SecondQuestion,
+) -> impl crate::Effect<(FirstQuestion::Reply, SecondQuestion::Reply), Error, CompositorConnection>
+{
+  use crate::Effect;
+  move |connection: &mut CompositorConnection| {
+    let at = socket::socket(socket::Socket::Requests)
+      .run(connection)
+      .map_err(|fault| Error::Socket(socket::SocketError::Unplaced(fault)))?;
+    let bytes = read_at(
+      &at,
+      &[FirstQuestion::ASKED, SecondQuestion::ASKED],
+      connection,
+    )?;
 
-  decode(&bytes, |replies| {
-    let a = next(replies, first)?;
-    let b = next(replies, second)?;
+    decode(&bytes, |replies| {
+      let a = next(replies, first)?;
+      let b = next(replies, second)?;
 
-    Ok((a, b))
-  })
+      Ok((a, b))
+    })
+  }
 }
 
 fn line(questions: &[Query]) -> Result<String, Never> {
@@ -59,10 +73,17 @@ fn line(questions: &[Query]) -> Result<String, Never> {
   Ok(format!("[[BATCH]]{}", commands.join(";")))
 }
 
-pub(crate) fn read_at(at: &Path, questions: &[Query]) -> Result<Vec<u8>, Error> {
+pub(crate) fn read_at(
+  at: &Path,
+  questions: &[Query],
+  connection: &mut impl socket::Connection,
+) -> Result<Vec<u8>, Error> {
+  use crate::Effect;
   let Ok(request) = line(questions);
 
-  socket::send_at(at, &request).map_err(Error::Socket)
+  socket::send_at(at, &request)
+    .run(connection)
+    .map_err(Error::Socket)
 }
 
 type Replies<'a> =

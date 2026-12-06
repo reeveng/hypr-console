@@ -6,6 +6,9 @@
 //! carry no `CodecPrivate`, so their `AudioSpecificConfig` is written here from the Audio element,
 //! with the SBR extension signalled explicitly where the ID asks for it.
 
+#[cfg(not(any(feature = "std", test)))]
+use alloc::{format, string::String, vec, vec::Vec};
+
 use console_core_matroska_blocks::{Lacing, parse_lacing};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, indices};
@@ -80,7 +83,7 @@ impl Codec {
       Codec::Apv { .. } => String::from("apv"),
       Codec::ProRes { .. } => String::from("prores"),
       Codec::Mjpeg => String::from("mjpeg"),
-      Codec::VfwFourcc { fourcc, .. } => match std::str::from_utf8(fourcc) {
+      Codec::VfwFourcc { fourcc, .. } => match core::str::from_utf8(fourcc) {
         Ok(label) => label.trim().to_ascii_lowercase(),
         Err(_invalid_text) => format!("0x{:08x}", u32::from_be_bytes(*fourcc)),
       },
@@ -237,9 +240,9 @@ fn video_for_windows(private: &[u8]) -> Result<Codec, Never> {
 }
 
 fn legacy_aac(profile: &str, private: &[u8], audio: Option<&AudioInfo>) -> Result<Codec, Never> {
-  match ::core::primitive::bool::then_some(private.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match private.len() {
+    0 => {}
+    1.. => {
       return Ok(Codec::Aac {
         asc: private.to_vec(),
       });

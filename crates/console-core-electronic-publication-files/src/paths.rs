@@ -1,5 +1,8 @@
 //! Resolve EPUB resource links to ZIP entry names.
 
+use alloc::string::String;
+use alloc::vec::Vec;
+
 use console_core_never::Never;
 
 fn percent_decode(text: &str) -> Result<String, Never> {
@@ -53,6 +56,7 @@ pub fn resolve(link: Relative<'_>) -> Result<String, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use alloc::string::ToString;
 
   #[test]
   fn a_link_is_named_the_way_the_zip_names_it() {

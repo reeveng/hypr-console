@@ -5,14 +5,17 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::fs::{self, File, Metadata};
+use std::fs::{DirBuilder, File, Metadata};
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub use console_core_atomic_writes::Effect;
+use console_core_atomic_writes::{LocalFiles, Writer, filesystem};
 use console_core_never::Never;
-use console_core_places::Folder;
+use console_core_places::{Folder, LocalPlaces, Locations};
+use console_core_temporary_directories::{LocalTemporaryDirectories, TemporaryDirectories};
 use rustix::fs::{CWD, Mode, OFlags, RenameFlags, open, renameat_with};
 use serde_json::value::RawValue;
 
@@ -20,33 +23,124 @@ const PENDING: &str = ".partial";
 const DETAILS: &str = ".download.json";
 const DETAILS_LIMIT: u32 = 4096;
 
-pub fn folder() -> io::Result<PathBuf> {
-  let Ok(downloads) = Folder::Downloads.user();
-  let directory = downloads
-    .filter(|path| path.is_absolute())
-    .ok_or_else(|| io::Error::other("the Downloads folder is unavailable"))?;
-  let root = directory.join("Console Browser");
-  fs::create_dir_all(&root)?;
-  Ok(root)
+pub trait DownloadServices {
+  type Files: filesystem::FileSystem + Writer;
+  type Places: Locations;
+  type Directories: TemporaryDirectories;
+
+  fn files(&mut self) -> &mut Self::Files;
+
+  fn places(&mut self) -> &mut Self::Places;
+
+  fn temporary_directories(&mut self) -> &mut Self::Directories;
+
+  fn create_private_directory(&mut self, at: &Path) -> io::Result<()>;
+
+  fn open_without_following_links(&mut self, at: &Path) -> io::Result<File>;
+
+  fn rename_without_replacing(&mut self, from: &Path, to: &Path) -> io::Result<()>;
+}
+
+pub struct LocalDownloads {
+  files: LocalFiles,
+  places: LocalPlaces,
+  temporary_directories: LocalTemporaryDirectories,
+}
+
+impl LocalDownloads {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self::default())
+  }
+}
+
+impl Default for LocalDownloads {
+  fn default() -> Self {
+    Self {
+      files: LocalFiles,
+      places: LocalPlaces,
+      temporary_directories: LocalTemporaryDirectories,
+    }
+  }
+}
+
+impl DownloadServices for LocalDownloads {
+  type Files = LocalFiles;
+  type Places = LocalPlaces;
+  type Directories = LocalTemporaryDirectories;
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.files
+  }
+
+  fn places(&mut self) -> &mut Self::Places {
+    &mut self.places
+  }
+
+  fn temporary_directories(&mut self) -> &mut Self::Directories {
+    &mut self.temporary_directories
+  }
+
+  fn create_private_directory(&mut self, at: &Path) -> io::Result<()> {
+    DirBuilder::new().mode(0o700).create(at)
+  }
+
+  fn open_without_following_links(&mut self, at: &Path) -> io::Result<File> {
+    let descriptor = open(
+      at,
+      OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+      Mode::empty(),
+    )?;
+    Ok(File::from(descriptor))
+  }
+
+  fn rename_without_replacing(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+    renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(io::Error::from)
+  }
+}
+
+#[must_use]
+pub fn folder<Dependency: DownloadServices>() -> impl Effect<PathBuf, io::Error, Dependency> {
+  |services: &mut Dependency| {
+    let Ok(downloads) = Folder::Downloads.user().run(services.places());
+    let directory = downloads
+      .filter(|path| path.is_absolute())
+      .ok_or_else(|| io::Error::other("the Downloads folder is unavailable"))?;
+    let root = directory.join("Console Browser");
+    filesystem::create_folders(&root).run(services.files())?;
+    Ok(root)
+  }
 }
 
 pub struct Staging(PathBuf);
 
 impl Staging {
-  pub fn temporary(label: &str) -> io::Result<Self> {
-    console_core_temporary_directories::private(label)
-      .map(Self)
-      .map_err(io::Error::other)
+  #[must_use]
+  pub fn temporary<Dependency: TemporaryDirectories>(
+    label: &str,
+  ) -> impl Effect<Self, io::Error, Dependency> {
+    move |directories: &mut Dependency| {
+      console_core_temporary_directories::private(label)
+        .run(directories)
+        .map(Self)
+        .map_err(io::Error::other)
+    }
   }
 
-  pub fn new(root: &Path) -> io::Result<Self> {
+  #[must_use]
+  pub fn new<Dependency: DownloadServices>(
+    root: &Path,
+  ) -> impl Effect<Self, io::Error, Dependency> {
+    move |services: &mut Dependency| Self::stage(root, services)
+  }
+
+  fn stage(root: &Path, services: &mut impl DownloadServices) -> io::Result<Self> {
     let pending = root.join(PENDING);
 
-    match fs::DirBuilder::new().mode(0o700).create(&pending) {
+    match services.create_private_directory(&pending) {
       Ok(()) => {}
       Err(fault) => match (fault.kind() == io::ErrorKind::AlreadyExists).then_some(()) {
         Some(()) => {
-          let metadata = pending.symlink_metadata()?;
+          let metadata = filesystem::link_metadata(&pending).run(services.files())?;
 
           match metadata.is_dir().then_some(()) {
             Some(()) => {}
@@ -57,11 +151,20 @@ impl Staging {
       },
     }
 
-    Self::beneath(&pending, "browser-downloads")
+    Self::beneath(
+      &pending,
+      "browser-downloads",
+      services.temporary_directories(),
+    )
   }
 
-  fn beneath(parent: &Path, label: &str) -> io::Result<Self> {
+  fn beneath(
+    parent: &Path,
+    label: &str,
+    directories: &mut impl TemporaryDirectories,
+  ) -> io::Result<Self> {
     console_core_temporary_directories::private_under(parent, label)
+      .run(directories)
       .map(Self)
       .map_err(io::Error::other)
   }
@@ -75,7 +178,7 @@ impl AsRef<Path> for Staging {
 
 impl Drop for Staging {
   fn drop(&mut self) {
-    match fs::remove_dir_all(&self.0) {
+    match LocalFiles::run(filesystem::remove_folder_tree(&self.0)) {
       Ok(()) => {}
       Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
         Some(()) => {}
@@ -207,17 +310,14 @@ struct Details {
 }
 
 impl Details {
-  fn read(directory: &Path) -> io::Result<Self> {
-    let fd = match open(
-      directory.join(DETAILS),
-      OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-      Mode::empty(),
-    ) {
-      Ok(fd) => fd,
-      Err(rustix::io::Errno::NOENT) => return Ok(Self::default()),
-      Err(fault) => return Err(io::Error::from(fault)),
+  fn read(directory: &Path, services: &mut impl DownloadServices) -> io::Result<Self> {
+    let file = match services.open_without_following_links(&directory.join(DETAILS)) {
+      Ok(file) => file,
+      Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
+        Some(()) => return Ok(Self::default()),
+        None => return Err(fault),
+      },
     };
-    let file = File::from(fd);
 
     match {
       let metadata = file.metadata()?;
@@ -230,7 +330,8 @@ impl Details {
       ::core::option::Option::None => {}
     }
 
-    let bytes = console_core_bounded_reads::bytes(file, DETAILS_LIMIT)?;
+    let bytes =
+      console_core_bounded_reads::run(file, console_core_bounded_reads::bytes(DETAILS_LIMIT))?;
     Self::decode(&bytes)
   }
 
@@ -276,16 +377,28 @@ pub struct Stored {
   path: PathBuf,
 }
 
-pub fn stored(root: &Path, id: &Id) -> io::Result<Option<Stored>> {
+#[must_use]
+pub fn stored<'location, Dependency: DownloadServices>(
+  root: &'location Path,
+  id: &'location Id,
+) -> impl Effect<Option<Stored>, io::Error, Dependency> + 'location {
+  move |services: &mut Dependency| read_stored(root, id, services)
+}
+
+fn read_stored(
+  root: &Path,
+  id: &Id,
+  services: &mut impl DownloadServices,
+) -> io::Result<Option<Stored>> {
   let directory = root.join(id);
-  let directory_metadata = directory.symlink_metadata()?;
+  let directory_metadata = filesystem::link_metadata(&directory).run(services.files())?;
 
   match directory_metadata.is_dir().then_some(()) {
     Some(()) => {}
     None => return Ok(None),
   }
 
-  let details = match Details::read(&directory) {
+  let details = match Details::read(&directory, services) {
     Ok(details) => details,
     Err(fault) => {
       let Ok(id_text) = id.as_str();
@@ -295,7 +408,7 @@ pub fn stored(root: &Path, id: &Id) -> io::Result<Option<Stored>> {
     }
   };
 
-  let found = stored_file(&directory, details.name.as_deref())?;
+  let found = stored_file(&directory, details.name.as_deref(), services.files())?;
   let DownloadFile {
     filename,
     path,
@@ -339,7 +452,11 @@ impl AsRef<Path> for MetadataName<'_> {
   }
 }
 
-fn stored_file(directory: &Path, known_name: Option<&str>) -> io::Result<Option<DownloadFile>> {
+fn stored_file(
+  directory: &Path,
+  known_name: Option<&str>,
+  files: &mut impl filesystem::FileSystem,
+) -> io::Result<Option<DownloadFile>> {
   let validated = known_name
     .filter(|name| !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\0']))
     .map(MetadataName);
@@ -348,7 +465,7 @@ fn stored_file(directory: &Path, known_name: Option<&str>) -> io::Result<Option<
     Some(name) => {
       let path = directory.join(&name);
 
-      match path.symlink_metadata() {
+      match filesystem::link_metadata(&path).run(files) {
         Ok(metadata) => match metadata.is_file().then_some(()) {
           Some(()) => {
             return Ok(Some(DownloadFile {
@@ -370,7 +487,7 @@ fn stored_file(directory: &Path, known_name: Option<&str>) -> io::Result<Option<
 
   let mut only = None;
 
-  let dir = fs::read_dir(directory)?;
+  let dir = filesystem::read_directory(directory).run(files)?;
 
   for result in dir {
     let entry = result?;
@@ -411,24 +528,42 @@ fn stored_file(directory: &Path, known_name: Option<&str>) -> io::Result<Option<
   }
 }
 
-pub fn locate(root: &Path, id: &Id) -> io::Result<PathBuf> {
-  let found = stored(root, id)?;
-  let item = found.ok_or_else(|| {
-    io::Error::new(
-      io::ErrorKind::NotFound,
-      "Download has moved or been removed",
-    )
-  })?;
-  Ok(item.path)
+#[must_use]
+pub fn locate<'location, Dependency: DownloadServices>(
+  root: &'location Path,
+  id: &'location Id,
+) -> impl Effect<PathBuf, io::Error, Dependency> + 'location {
+  move |services: &mut Dependency| {
+    let found = stored(root, id).run(services)?;
+    let item = found.ok_or_else(|| {
+      io::Error::new(
+        io::ErrorKind::NotFound,
+        "Download has moved or been removed",
+      )
+    })?;
+    Ok(item.path)
+  }
 }
 
-pub fn trash_target(root: &Path, id: &Id) -> io::Result<PathBuf> {
-  let file = locate(root, id)?;
+#[must_use]
+pub fn trash_target<'location, Dependency: DownloadServices>(
+  root: &'location Path,
+  id: &'location Id,
+) -> impl Effect<PathBuf, io::Error, Dependency> + 'location {
+  move |services: &mut Dependency| choose_trash_target(root, id, services)
+}
+
+fn choose_trash_target(
+  root: &Path,
+  id: &Id,
+  services: &mut impl DownloadServices,
+) -> io::Result<PathBuf> {
+  let file = locate(root, id).run(services)?;
   let directory = root.join(id);
 
   let mut found = false;
 
-  let dir = fs::read_dir(&directory)?;
+  let dir = filesystem::read_directory(&directory).run(services.files())?;
 
   for entry in dir {
     let entry_2 = entry?;
@@ -499,6 +634,7 @@ fn write_details(
   name: &Name,
   site: Option<&str>,
   completed_at: SystemTime,
+  files: &mut impl Writer,
 ) -> io::Result<()> {
   let Ok(filename) = name.as_str();
   let Ok(saved_at) = unix_seconds(completed_at);
@@ -509,27 +645,38 @@ fn write_details(
   }))?;
   let path = directory.join(DETAILS);
 
-  console_core_atomic_writes::whole_without_overwriting(&path, &data).map_err(io::Error::other)
+  console_core_atomic_writes::whole_without_overwriting(&path, &data)
+    .run(files)
+    .map_err(io::Error::other)
 }
 
-pub fn publish(
+#[must_use]
+pub fn publish<'download, Dependency: DownloadServices>(
+  staging: &'download Path,
+  id: &'download Id,
+  name: &'download Name,
+  site: Option<&'download str>,
+  completed_at: SystemTime,
+) -> impl Effect<(), io::Error, Dependency> + 'download {
+  move |services: &mut Dependency| {
+    publish_download(staging, id, name, site, completed_at, services)
+  }
+}
+
+fn publish_download(
   staging: &Path,
   id: &Id,
   name: &Name,
   site: Option<&str>,
   completed_at: SystemTime,
+  services: &mut impl DownloadServices,
 ) -> io::Result<()> {
   let root = staging
     .parent()
     .and_then(Path::parent)
     .ok_or_else(|| io::Error::other("the Downloads folder is unavailable"))?;
   let source = staging.join(id);
-  let fd = open(
-    &source,
-    OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-    Mode::empty(),
-  )?;
-  let file = File::from(fd);
+  let file = services.open_without_following_links(&source)?;
 
   let metadata = file.metadata()?;
 
@@ -540,29 +687,23 @@ pub fn publish(
     }
   }
 
-  let completed = Staging::beneath(staging, "completed")?;
-  fs::rename(&source, completed.0.join(name))?;
+  let completed = Staging::beneath(staging, "completed", services.temporary_directories())?;
+  filesystem::rename(&source, completed.0.join(name)).run(services.files())?;
 
-  match write_details(&completed.0, name, site, completed_at) {
+  match write_details(&completed.0, name, site, completed_at, services.files()) {
     Ok(()) => {}
     Err(fault) => {
       let Ok(id_text) = id.as_str();
       console_core_logging::warn!("could not store download metadata for {id_text}: {fault}");
 
-      let directory = File::open(&completed.0)?;
+      let directory = filesystem::open_read_only(&completed.0).run(services.files())?;
 
       directory.sync_all()?;
     }
   }
 
-  renameat_with(
-    CWD,
-    &completed.0,
-    CWD,
-    root.join(id),
-    RenameFlags::NOREPLACE,
-  )?;
-  let directory = File::open(root)?;
+  services.rename_without_replacing(&completed.0, &root.join(id))?;
+  let directory = filesystem::open_read_only(root).run(services.files())?;
 
   directory.sync_all()
 }
@@ -570,27 +711,37 @@ pub fn publish(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::fs;
 
   fn fixture(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    console_core_atomic_writes::whole_without_overwriting(path, bytes).map_err(io::Error::other)
+    LocalFiles::run(console_core_atomic_writes::whole_without_overwriting(
+      path, bytes,
+    ))
+    .map_err(io::Error::other)
   }
 
   #[test]
   fn trash_keeps_the_download_bundle_together_and_leaves_unrelated_files_alone() -> io::Result<()>
   {
-    let root = Staging::temporary("download-trash-target")?;
+    let root = LocalTemporaryDirectories::run(Staging::temporary("download-trash-target"))?;
     let id = Id::parse("456789ab-cdef-4567-abcd-0123456789ab").map_err(io::Error::other)?;
     let directory = root.0.join(&id);
     fs::create_dir(&directory)?;
     let Ok(name) = Name::suggested("report.txt");
     let file = directory.join(&name);
     fixture(&file, b"report")?;
-    write_details(&directory, &name, Some("example.org"), UNIX_EPOCH)?;
-    let bundled = trash_target(&root.0, &id)?;
+    write_details(
+      &directory,
+      &name,
+      Some("example.org"),
+      UNIX_EPOCH,
+      &mut LocalFiles,
+    )?;
+    let bundled = LocalDownloads::run(trash_target(&root.0, &id))?;
     assert_eq!(bundled, directory);
 
     fixture(&directory.join("personal notes.txt"), b"keep")?;
-    let individual = trash_target(&root.0, &id)?;
+    let individual = LocalDownloads::run(trash_target(&root.0, &id))?;
     assert_eq!(individual, file);
     Ok(())
   }
@@ -635,7 +786,7 @@ mod tests {
 
   #[test]
   fn an_invalid_metadata_name_uses_the_single_file_in_the_bundle() -> io::Result<()> {
-    let root = Staging::temporary("download-metadata-file")?;
+    let root = LocalTemporaryDirectories::run(Staging::temporary("download-metadata-file"))?;
     let id = Id::parse("456789ab-cdef-4567-abcd-0123456789ab").map_err(io::Error::other)?;
     let directory = root.as_ref().join(&id);
     fs::create_dir(&directory)?;
@@ -644,7 +795,7 @@ mod tests {
     fixture(&file, b"report")?;
     fixture(&directory.join(DETAILS), br#"{"name":"../outside.txt"}"#)?;
 
-    let located = locate(root.as_ref(), &id)?;
+    let located = LocalDownloads::run(locate(root.as_ref(), &id))?;
     assert_eq!(located, file);
 
     Ok(())
@@ -671,13 +822,13 @@ mod tests {
 
   #[test]
   fn publishing_a_known_id_twice_preserves_the_first_file() -> io::Result<()> {
-    let root = Staging::temporary("browser-downloads-test")?;
-    let staging = Staging::new(&root.0)?;
+    let root = LocalTemporaryDirectories::run(Staging::temporary("browser-downloads-test"))?;
+    let staging = LocalDownloads::run(Staging::new(&root.0))?;
     let id = Id::parse("456789ab-cdef-4567-abcd-0123456789ab").map_err(io::Error::other)?;
     let Ok(name) = Name::suggested("report.txt");
     let source = staging.0.join(&id);
     assert!(matches!(
-      publish(&staging.0, &id, &name, None, UNIX_EPOCH),
+      LocalDownloads::run(publish(&staging.0, &id, &name, None, UNIX_EPOCH)),
       Err(fault) if fault.kind() == io::ErrorKind::NotFound
     ));
     let published = root.0.join(&id);
@@ -687,15 +838,22 @@ mod tests {
     ));
 
     fixture(&source, b"first")?;
-    publish(&staging.0, &id, &name, Some("example.org"), UNIX_EPOCH)?;
+    LocalDownloads::run(publish(
+      &staging.0,
+      &id,
+      &name,
+      Some("example.org"),
+      UNIX_EPOCH,
+    ))?;
     fixture(&source, b"second")?;
     assert!(matches!(
-      publish(&staging.0, &id, &name, None, UNIX_EPOCH),
+      LocalDownloads::run(publish(&staging.0, &id, &name, None, UNIX_EPOCH)),
       Err(fault) if fault.kind() == io::ErrorKind::AlreadyExists
     ));
-    let read = fs::read(published.join(&name))?;
+    let read = LocalFiles::run(filesystem::read(published.join(&name)))?;
     assert_eq!(read, b"first");
-    let metadata = Details::read(&published)?;
+    let metadata =
+      LocalDownloads::run(|services: &mut LocalDownloads| Details::read(&published, services))?;
     assert_eq!(metadata.site.as_deref(), Some("example.org"));
     assert_eq!(metadata.name.as_deref(), Some("report.txt"));
     assert_eq!(metadata.saved_at, Some(0));

@@ -11,7 +11,7 @@ use std::time::Duration;
 use console_core_effect::async_effect::TestClock;
 use console_core_effect::{Fiber, StopReason};
 use console_core_tracing::{Descriptor, Observation, Phase, SpanId};
-use console_waiting::until_some_handed_on_result;
+use console_waiting::until_some_handed_result;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 use crate::Unserved;
@@ -29,31 +29,35 @@ fn relay(
   socket: PathBuf,
   sources: impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed> + Send + 'static,
 ) -> Result<(Relay, Receiver<()>, Receiver<Observation>), Failure> {
-  let stopped = latch::pipe()?;
+  let stopped = latch::LocalWakeups::run(latch::pipe())?;
   let (done, joined) = sync_channel(1);
   let (record, traced) = sync_channel(2);
-  let relay = Fiber::start(stopped.saying, move || {
-    let ended = serving::scoped(
-      &socket,
-      sources,
-      Trace::Quiet,
-      &console_core_effect::TestClock::default(),
-      Some(stopped.waiting.as_fd()),
-      Some((
-        Descriptor {
-          name: "relay test",
-          id: SpanId(1),
-          parent: None,
-        },
-        |observation| {
-          let _recorded = record.try_send(observation);
-        },
-      )),
-    );
-    let _recorded = done.try_send(());
+  let relay = console_program_lifetime::threads::LocalThreads::run(Fiber::start(
+    stopped.saying,
+    move || {
+      let ended = serving::scoped(
+        &socket,
+        sources,
+        Trace::Quiet,
+        &console_core_effect::TestClock::default(),
+        Some(stopped.waiting.as_fd()),
+        Some((
+          Descriptor {
+            name: "relay test",
+            id: SpanId(1),
+            parent: None,
+          },
+          |observation| {
+            let _recorded = record.try_send(observation);
+          },
+        )),
+        &mut serving::LocalSocket,
+      );
+      let _recorded = done.try_send(());
 
-    ended
-  })?;
+      ended
+    },
+  ))?;
 
   Ok((relay, joined, traced))
 }
@@ -61,22 +65,19 @@ fn relay(
 fn subscribe(socket: &std::path::Path) -> Result<UnixStream, Failure> {
   let Ok(schedule) = Schedule::asking_every(LIMIT, Duration::from_millis(5));
   let Ok(mut clock) = LiveClock::started();
-  let connected =
-    until_some_handed_on_result(
-      &mut clock,
-      schedule,
-      &mut (),
-      |_| match UnixStream::connect(socket) {
-        Ok(stream) => Ok(Some(stream)),
-        Err(fault) => match (fault.kind() == io::ErrorKind::NotFound
-          || fault.kind() == io::ErrorKind::ConnectionRefused)
-          .then_some(())
-        {
-          Some(()) => Ok(None),
-          None => Err(fault),
-        },
+  let connected = console_waiting::Effect::run(
+    until_some_handed_result(schedule, &mut (), |_| match UnixStream::connect(socket) {
+      Ok(stream) => Ok(Some(stream)),
+      Err(fault) => match (fault.kind() == io::ErrorKind::NotFound
+        || fault.kind() == io::ErrorKind::ConnectionRefused)
+        .then_some(())
+      {
+        Some(()) => Ok(None),
+        None => Err(fault),
       },
-    )?;
+    }),
+    &mut clock,
+  )?;
   let mut subscriber = connected.ok_or("the relay did not start listening")?;
   subscriber.write_all(b"subscribe compositor\n")?;
 
@@ -92,7 +93,9 @@ fn assert_socket_removed(socket: &std::path::Path) -> Result<(), Failure> {
 
 #[test]
 fn stopping_the_relay_joins_a_connected_silent_compositor() -> Result<(), Failure> {
-  let directory = console_core_temporary_directories::private("relay-silent")?;
+  let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::private("relay-silent"),
+  )?;
   let socket = directory.join("relay");
   let compositor = directory.join("compositor");
   let upstream = UnixListener::bind(&compositor)?;
@@ -144,7 +147,9 @@ fn stopping_the_relay_joins_a_connected_silent_compositor() -> Result<(), Failur
 
 #[test]
 fn stopping_the_relay_wakes_a_disconnected_compositor_in_backoff() -> Result<(), Failure> {
-  let directory = console_core_temporary_directories::private("relay-backoff")?;
+  let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::private("relay-backoff"),
+  )?;
   let socket = directory.join("relay");
   let missing = directory.join("missing");
   let clock = TestClock::default();
@@ -255,7 +260,7 @@ fn assert_interrupted(workers: Workers) -> Result<(), Never> {
 #[test]
 fn stopping_the_read_closes_the_compositor_stream() -> Result<(), Failure> {
   let (stream, peer) = UnixStream::pair()?;
-  let wake = latch::pipe()?;
+  let wake = latch::LocalWakeups::run(latch::pipe())?;
   let Ok((publisher, _events)) = serving::publication_channel(wake.saying);
   let clock = TestClock::default();
   let readiness = shared_readiness()?;
@@ -290,7 +295,7 @@ fn stopping_the_relay_interrupts_connection_setup() -> Result<(), Failure> {
       pending().await
     }
   });
-  let wake = latch::pipe()?;
+  let wake = latch::LocalWakeups::run(latch::pipe())?;
   let Ok((publisher, _events)) = serving::publication_channel(wake.saying);
   let clock = TestClock::default();
   let readiness = shared_readiness()?;
@@ -311,7 +316,7 @@ fn stopping_during_backoff_prevents_another_compositor_attempt() -> Result<(), F
       io::Error::from(io::ErrorKind::ConnectionRefused),
     )))
   });
-  let wake = latch::pipe()?;
+  let wake = latch::LocalWakeups::run(latch::pipe())?;
   let Ok((publisher, _events)) = serving::publication_channel(wake.saying);
   let clock = TestClock::default();
   let readiness = shared_readiness()?;
@@ -327,7 +332,7 @@ fn stopping_during_backoff_prevents_another_compositor_attempt() -> Result<(), F
 #[test]
 fn a_partial_compositor_frame_has_one_deadline_and_closes_before_retry() -> Result<(), Failure> {
   let (stream, peer) = UnixStream::pair()?;
-  let wake = latch::pipe()?;
+  let wake = latch::LocalWakeups::run(latch::pipe())?;
   let Ok((publisher, publications)) = serving::publication_channel(wake.saying);
   let clock = TestClock::default();
   let readiness = shared_readiness()?;
@@ -379,7 +384,7 @@ fn the_compositor_disconnects_retries_recovers_and_stops() -> Result<(), Failure
     })
   });
   let (state, observed) = sync_channel(4);
-  let wake = latch::pipe()?;
+  let wake = latch::LocalWakeups::run(latch::pipe())?;
   let Ok((publisher, publications)) = serving::publication_channel(wake.saying);
   let clock = TestClock::default();
   let readiness = shared_readiness()?;
@@ -418,7 +423,7 @@ fn the_compositor_disconnects_retries_recovers_and_stops() -> Result<(), Failure
 
 #[test]
 fn missing_compositor_configuration_stops_without_retrying() -> Result<(), Failure> {
-  let wake = latch::pipe()?;
+  let wake = latch::LocalWakeups::run(latch::pipe())?;
   let Ok((publisher, _publications)) = serving::publication_channel(wake.saying);
   let clock = TestClock::default();
   let (terminal, stopped) = sync_channel(1);

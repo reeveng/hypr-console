@@ -7,7 +7,10 @@
 //! missing answer: a file that decides a code and has nothing to say about it
 //! is not asked again below.
 
-use std::cmp::Ordering;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use core::cmp::Ordering;
 
 use console_core_never::Never;
 use console_core_number_conversion::index;

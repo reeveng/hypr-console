@@ -2,12 +2,10 @@
 //! Only the firmware can clear the BIOS-owned semaphore. On timeout this
 //! driver leaves the controller to firmware.
 
-use core::arch::x86_64::_rdtsc;
-
-use console_core_never::Never;
+use console_core_state_machine::portable::Effect;
 
 use super::Error;
-use super::ring::{read32, write32};
+use super::ring::{ControllerMemory, cycle_count, read32, write32};
 
 const LEGACY: u32 = 1;
 const BIOS_OWNED: u32 = 1 << 16;
@@ -22,7 +20,12 @@ pub(super) struct Capabilities {
 }
 
 impl Capabilities {
-  pub(super) fn claim(self) -> Result<(), Error> {
+  #[must_use]
+  pub(super) fn claim<Dependency: ControllerMemory>(self) -> impl Effect<(), Error, Dependency> {
+    move |memory: &mut Dependency| self.claim_with(memory)
+  }
+
+  fn claim_with(self, memory: &mut impl ControllerMemory) -> Result<(), Error> {
     let mut offset = u64::from(self.parameters.wrapping_shr(16)).saturating_mul(4);
 
     for _entry in 0..64_u8 {
@@ -33,10 +36,10 @@ impl Capabilities {
       }
 
       let capability = self.base.saturating_add(offset);
-      let Ok(flags) = Register(capability).read();
+      let Ok(flags) = read32(capability).run(memory);
 
       match flags & 0xff {
-        LEGACY => return claim_legacy(capability, flags),
+        LEGACY => return claim_legacy(capability, flags, memory),
         _ => {}
       }
 
@@ -52,23 +55,26 @@ impl Capabilities {
   }
 }
 
-fn claim_legacy(address: u64, flags: u32) -> Result<(), Error> {
-  let support = Register(address);
-  let Ok(()) = support.write(flags | OS_OWNED);
-  let Ok(start) = timestamp();
+fn claim_legacy(
+  address: u64,
+  flags: u32,
+  memory: &mut impl ControllerMemory,
+) -> Result<(), Error> {
+  let Ok(()) = write32(address, flags | OS_OWNED).run(memory);
+  let Ok(start) = cycle_count().run(memory);
 
   for _poll in 0..WAIT_CYCLES {
-    let Ok(current) = support.read();
-    let Ok(now) = timestamp();
+    let Ok(current) = read32(address).run(memory);
+    let Ok(now) = cycle_count().run(memory);
 
     match (
       current & (BIOS_OWNED | OS_OWNED),
       now.wrapping_sub(start) >= WAIT_CYCLES,
     ) {
       (OS_OWNED, _) => {
-        let control = Register(address.saturating_add(4));
-        let Ok(settings) = control.read();
-        let Ok(()) = control.write((settings & CONTROL_KEEP) | ACK_SMI);
+        let control = address.saturating_add(4);
+        let Ok(settings) = read32(control).run(memory);
+        let Ok(()) = write32(control, (settings & CONTROL_KEEP) | ACK_SMI).run(memory);
 
         return Ok(());
       }
@@ -78,28 +84,4 @@ fn claim_legacy(address: u64, flags: u32) -> Result<(), Error> {
   }
 
   Err(Error::Timeout("USB firmware ownership handoff"))
-}
-
-struct Register(u64);
-
-impl Register {
-  fn read(&self) -> Result<u32, Never> {
-    read32(self.0)
-  }
-
-  fn write(&self, flags: u32) -> Result<(), Never> {
-    write32(self.0, flags)
-  }
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit058_contain_unsafe",
-  expect(
-    explicit058_contain_unsafe,
-    reason = "this samples the TSC on the boot CPU for the bounded firmware handshake"
-  )
-)]
-fn timestamp() -> Result<u64, Never> {
-  // SAFETY: the x86-64 driver polls on the boot CPU and its TSC cannot migrate.
-  Ok(unsafe { _rdtsc() })
 }

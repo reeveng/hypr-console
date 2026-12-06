@@ -26,10 +26,47 @@
 mod scope;
 
 pub use crate::{Cause, Defect, Exit, Resource, acquire_release};
-pub use scope::{Fiber, Scope, ScopeStatus};
+pub use scope::{Fiber, Scope, ScopeStatus, join_scoped};
 
 use console_core_never::Never;
-use std::thread::JoinHandle;
+use std::io;
+use std::thread::{Builder, JoinHandle};
+
+pub trait ThreadService {
+  fn spawn<Value: Send + 'static>(
+    &mut self,
+    builder: Builder,
+    work: impl FnOnce() -> Value + Send + 'static,
+  ) -> io::Result<JoinHandle<Value>>;
+}
+
+pub struct LocalThreads;
+
+impl LocalThreads {
+  pub fn run<Value, Failure>(
+    effect: impl crate::Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl ThreadService for LocalThreads {
+  fn spawn<Value: Send + 'static>(
+    &mut self,
+    builder: Builder,
+    work: impl FnOnce() -> Value + Send + 'static,
+  ) -> io::Result<JoinHandle<Value>> {
+    builder.spawn(work)
+  }
+}
+
+#[must_use]
+pub fn spawn<Value: Send + 'static, Dependency: ThreadService>(
+  builder: Builder,
+  work: impl FnOnce() -> Value + Send + 'static,
+) -> impl crate::Effect<JoinHandle<Value>, io::Error, Dependency> {
+  move |threads: &mut Dependency| threads.spawn(builder, work)
+}
 
 pub fn let_go(thread: JoinHandle<()>) -> Result<(), Never> {
   drop(thread);

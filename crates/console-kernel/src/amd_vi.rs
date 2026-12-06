@@ -4,7 +4,8 @@
 //!
 //! The initial device table denies every requester. One xHCI controller gets
 //! a separate I/O address window into its DMA pages. Command completion is
-//! required before it can bus master or the window can be reused.
+//! required before it can bus master or the window can be reused. Revocation
+//! clears the translations before invalidation, as in AMD IOMMU §2.4.1.
 
 use alloc::alloc::alloc_zeroed;
 use core::alloc::Layout;
@@ -14,10 +15,13 @@ use core::ptr;
 use core::sync::atomic::{Ordering, compiler_fence};
 
 use console_core_never::Never;
+use console_kernel::amd_vi_tables::{
+  Completion, CompletionSequence, CompletionStatus, DMA_READ_WRITE, DmaWindow, PAGE_BYTES,
+  PHYSICAL_PAGE_MASK, PhysicalPages,
+};
 
 use crate::ivrs::{Requester, Unit};
 
-const PAGE: u64 = 4096;
 const DEVICE_TABLE_BYTES: u64 = 2_097_152;
 const DEVICE_TABLE: Register = Register(0x0000);
 const COMMAND_RING: Register = Register(0x0008);
@@ -34,22 +38,15 @@ const STATUS: Register = Register(0x2020);
 const RUNNING: u64 = 1 | (1 << 2) | (1 << 3) | (1 << 4) | (0x3f << 12) | (1 << 50);
 const ENABLE: u64 = 1 | (1 << 2) | (1 << 10) | (1 << 12);
 const INVALIDATE_ALL_SUPPORTED: u64 = 1 << 6;
-const MASK_ADDRESS: u64 = 0x000f_ffff_ffff_f000;
 const TRANSLATION: u64 = 3;
 const MODE_ONE: u64 = 1 << 9;
-const DMA_READ_WRITE: u64 = 3 << 61;
 const DOMAIN: u64 = 1;
-const FORCE_COHERENT: u64 = 1 << 60;
 const INVALIDATE_ALL: u64 = 8 << 60;
 const INVALIDATE_DEVICE: u64 = 2 << 60;
 const INVALIDATE_DOMAIN: u64 = (3 << 60) | (DOMAIN << 32);
-const WAIT_COMPLETE: u64 = 1 << 60;
 const RING_LENGTH_FIELD: u64 = 8 << 56;
 const COMMAND_SLOT: u64 = 16;
-const COMPLETION_WRITTEN: u64 = 1;
 const WAIT_CYCLES: u64 = 6_000_000_000;
-const IO_START: u64 = 0x1_0000;
-const IO_END: u64 = 0x20_0000;
 const ABORT_INTERRUPTS: u64 = 1;
 
 #[derive(Clone, Copy)]
@@ -65,6 +62,7 @@ pub(super) enum Error {
   FirmwareActive,
   InvalidationUnsupported,
   Timeout,
+  CompletionExhausted,
   Disabled,
   Window,
 }
@@ -76,18 +74,20 @@ impl fmt::Display for Error {
       Self::FirmwareActive => "AMD-Vi still has active firmware tables",
       Self::InvalidationUnsupported => "AMD-Vi lacks full cache invalidation",
       Self::Timeout => "AMD-Vi invalidation did not complete",
+      Self::CompletionExhausted => "AMD-Vi completion numbers are exhausted",
       Self::Disabled => "AMD-Vi did not enable translation",
       Self::Window => "the USB DMA pages do not fit in the AMD-Vi window",
     })
   }
 }
 
-pub(super) struct Pages {
-  pub(super) base: u64,
-  pub(super) bytes: u64,
-}
-
 pub(super) struct Mapped(pub(super) u64);
+
+#[derive(Clone, Copy)]
+struct Grant {
+  requester: Requester,
+  window: DmaWindow,
+}
 
 pub(super) struct Remapper {
   registers: u64,
@@ -96,7 +96,8 @@ pub(super) struct Remapper {
   completion: u64,
   root: u64,
   tail: u64,
-  requester: Option<Requester>,
+  completions: CompletionSequence,
+  grant: Option<Grant>,
 }
 
 impl Remapper {
@@ -112,10 +113,10 @@ impl Remapper {
     }
 
     let devices = reserve(DEVICE_TABLE_BYTES)?;
-    let commands = reserve(PAGE)?;
-    let events = reserve(PAGE)?;
-    let completion = reserve(PAGE)?;
-    let root = reserve(PAGE)?;
+    let commands = reserve(PAGE_BYTES)?;
+    let events = reserve(PAGE_BYTES)?;
+    let completion = reserve(PAGE_BYTES)?;
+    let root = reserve(PAGE_BYTES)?;
     let mut remapper = Self {
       registers,
       devices,
@@ -123,7 +124,8 @@ impl Remapper {
       completion,
       root,
       tail: 0,
-      requester: None,
+      completions: CompletionSequence::default(),
+      grant: None,
     };
     let Ok(()) = remapper.deny_all();
     let Ok(()) = remapper.enable(events, Control(control));
@@ -166,52 +168,50 @@ impl Remapper {
     self.write(CONTROL, previous_control.0 | ENABLE)
   }
 
-  pub(super) fn grant(&mut self, requester: Requester, pages: Pages) -> Result<Mapped, Error> {
-    match (
-      self.requester,
-      pages.bytes != 0
-        && pages.bytes.is_multiple_of(PAGE)
-        && pages.base & MASK_ADDRESS == pages.base
-        && pages.base != IO_START
-        && pages.bytes <= IO_END.saturating_sub(IO_START)
-        && pages.base.saturating_add(pages.bytes.saturating_sub(PAGE)) & MASK_ADDRESS
-          == pages.base.saturating_add(pages.bytes.saturating_sub(PAGE)),
-    ) {
-      (None, true) => {}
-      (Some(_), _) | (None, false) => return Err(Error::Window),
+  pub(super) fn grant(
+    &mut self,
+    requester: Requester,
+    pages: PhysicalPages,
+  ) -> Result<Mapped, Error> {
+    match self.grant {
+      None => {}
+      Some(_) => return Err(Error::Window),
     }
 
-    for page in 0..pages.bytes.div_euclid(PAGE) {
-      let offset = page.saturating_mul(PAGE);
-      let index = IO_START.saturating_add(offset).div_euclid(PAGE);
-      let slot = self.root.saturating_add(index.saturating_mul(8));
-      let physical = pages.base.saturating_add(offset);
-      let Ok(()) = Word(slot).write(physical | 1 | FORCE_COHERENT | DMA_READ_WRITE);
+    let checked = DmaWindow::new(pages).map_err(|_invalid| Error::Window);
+    let window = checked?;
+    let Ok(entries) = window.entries();
+
+    for entry in entries {
+      let slot = self.root.saturating_add(entry.table_offset);
+      let Ok(()) = Word(slot).write(entry.word);
     }
 
     let Ok(entry) = self.entry(requester);
     let Ok(()) = Word(entry.saturating_add(8)).write(DOMAIN);
     let Ok(()) = Word(entry).write(self.root | TRANSLATION | MODE_ONE | DMA_READ_WRITE);
-    self.requester = Some(requester);
+    self.grant = Some(Grant { requester, window });
     let () = self.finish(&[Command::Device(requester), Command::Domain])?;
+    let Ok(bus) = window.bus_address();
 
-    Ok(Mapped(IO_START))
+    Ok(Mapped(bus))
   }
 
   pub(super) fn revoke(&mut self) -> Result<(), Error> {
-    let requester = match self.requester {
-      Some(requester) => requester,
+    let Grant { requester, window } = match self.grant {
+      Some(grant) => grant,
       None => return Ok(()),
     };
     let Ok(entry) = self.entry(requester);
     let Ok(()) = Word(entry).write(TRANSLATION);
-    let () = self.finish(&[Command::Device(requester), Command::Domain])?;
+    let Ok(entries) = window.entries();
 
-    for index in IO_START.div_euclid(PAGE)..IO_END.div_euclid(PAGE) {
-      let Ok(()) = Word(self.root.saturating_add(index.saturating_mul(8))).write(0);
+    for translation in entries {
+      let Ok(()) = Word(self.root.saturating_add(translation.table_offset)).write(0);
     }
 
-    self.requester = None;
+    let () = self.finish(&[Command::Device(requester), Command::Domain])?;
+    self.grant = None;
 
     Ok(())
   }
@@ -228,16 +228,26 @@ impl Remapper {
     Word(self.registers.saturating_add(register.0)).write(value)
   }
 
-  fn finish(&mut self, commands: &[Command]) -> Result<(), Error> {
-    let Ok(()) = Word(self.completion).write(0);
-    let done = Command::Complete(self.completion);
+  fn finish(&mut self, commands: &[Command<'_>]) -> Result<(), Error> {
+    let issued = self
+      .completions
+      .issue()
+      .map_err(|_exhausted| Error::CompletionExhausted);
+    let completion = issued?;
+    let done = Command::Complete {
+      address: self.completion,
+      completion: &completion,
+    };
 
     for command in commands.iter().chain(core::iter::once(&done)) {
       let Ok((first, second)) = command.words();
       let slot = self.commands.saturating_add(self.tail);
       let Ok(()) = Word(slot).write(first);
       let Ok(()) = Word(slot.saturating_add(8)).write(second);
-      self.tail = self.tail.saturating_add(COMMAND_SLOT).rem_euclid(PAGE);
+      self.tail = self
+        .tail
+        .saturating_add(COMMAND_SLOT)
+        .rem_euclid(PAGE_BYTES);
     }
 
     compiler_fence(Ordering::SeqCst);
@@ -245,16 +255,14 @@ impl Remapper {
     let Ok(start) = timestamp();
 
     for _poll in 0..WAIT_CYCLES {
-      let Ok(completion) = Word(self.completion).read();
+      let Ok(stored) = Word(self.completion).read();
+      let Ok(status) = completion.observe(stored);
       let Ok(now) = timestamp();
 
-      match (
-        completion == COMPLETION_WRITTEN,
-        now.wrapping_sub(start) >= WAIT_CYCLES,
-      ) {
-        (true, _) => return Ok(()),
-        (false, true) => return Err(Error::Timeout),
-        (false, false) => core::hint::spin_loop(),
+      match (status, now.wrapping_sub(start) >= WAIT_CYCLES) {
+        (CompletionStatus::Complete, _) => return Ok(()),
+        (CompletionStatus::Pending, true) => return Err(Error::Timeout),
+        (CompletionStatus::Pending, false) => core::hint::spin_loop(),
       }
     }
 
@@ -262,20 +270,26 @@ impl Remapper {
   }
 }
 
-enum Command {
+enum Command<'a> {
   InvalidateAll,
   Device(Requester),
   Domain,
-  Complete(u64),
+  Complete {
+    address: u64,
+    completion: &'a Completion,
+  },
 }
 
-impl Command {
+impl Command<'_> {
   fn words(&self) -> Result<(u64, u64), Never> {
     Ok(match self {
       Self::InvalidateAll => (INVALIDATE_ALL, 0),
       Self::Device(requester) => (INVALIDATE_DEVICE | u64::from(requester.0), 0),
       Self::Domain => (INVALIDATE_DOMAIN, 0x7fff_ffff_ffff_f003),
-      Self::Complete(address) => (WAIT_COMPLETE | address | 1, COMPLETION_WRITTEN),
+      Self::Complete {
+        address,
+        completion,
+      } => return completion.command(*address),
     })
   }
 }
@@ -312,8 +326,10 @@ pub(super) fn reserve(bytes: u64) -> Result<u64, Error> {
   let physical = u64::try_from(memory.expose_provenance()).map_err(|_too_wide| Error::Allocation);
   let address = physical?;
 
-  match ::core::primitive::bool::then_some(address != 0 && address & MASK_ADDRESS == address, ())
-  {
+  match ::core::primitive::bool::then_some(
+    address != 0 && address & PHYSICAL_PAGE_MASK == address,
+    (),
+  ) {
     ::core::option::Option::Some(()) => Ok(address),
     ::core::option::Option::None => Err(Error::Allocation),
   }

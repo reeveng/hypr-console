@@ -18,6 +18,7 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::process::ExitCode;
 
 use console_core_arguments::{Command, Operands, Presence, read};
+use console_core_color::palette::LocalPalette;
 use console_core_color::palette::{self, Wearing, WearingError};
 use console_core_geometry::{Point, Size};
 use console_core_iteration::{Endless, Step, iterate};
@@ -37,6 +38,7 @@ use console_login_window::protocol::{
   Buffered, REPLY_BYTES, Reader, ToGreeter, line_from_greeter, to_greeter,
 };
 use console_login_window::way_in::FELL;
+use console_operating_system_linux::input::LocalInput;
 use console_operating_system_linux::input::devices::{Devices, Ready};
 use console_program_contract::{Effect, Event, Exit};
 use console_status_bar::clock::{self, Standing};
@@ -128,7 +130,7 @@ fn main() -> ExitCode {
 }
 
 fn worn() -> Result<(Wearing, showing::Wearing), WearingError> {
-  let spent = palette::spent()?;
+  let spent = LocalPalette::run(palette::spent())?;
   let ring = Wearing::out_of(&spent)?;
   let bar = showing::Wearing::out_of(&spent)?;
 
@@ -148,13 +150,13 @@ fn run(opening: &Status) -> Result<Result<(), GreeterError>, Never> {
     Ok(display) => display,
     Err(why) => return Ok(Err(GreeterError::Display(why))),
   };
-  let devices = match Devices::open() {
+  let devices = match LocalInput::run(Devices::open()) {
     Ok(devices) => devices,
     Err(why) => return Ok(Err(GreeterError::Watching(why))),
   };
   let Ok(Transition { state, effects: _ }) = Greeter::initial_transition(opening, None);
-  let Ok(standing) = clock::current();
-  let Ok(read_out) = bar::read_all();
+  let Ok(standing) = clock::LocalClock::run(clock::current());
+  let Ok(read_out) = bar::LocalBar::run(bar::read_all());
   let stdin = io::stdin();
   let from_window = match Reader::new(stdin.lock(), REPLY_BYTES) {
     Ok(reader) => reader,
@@ -219,13 +221,16 @@ fn advance<'a>(
     standing,
     mut from_window,
   } = running;
-  let Ok(patience) = clock::until_the_minute_turns();
+  let Ok(patience) = clock::LocalClock::run(clock::until_the_minute_turns());
   let Ok(buffered) = from_window.buffered();
   let wait = match buffered {
     Buffered::Ready => std::time::Duration::ZERO,
     Buffered::Empty => patience,
   };
-  let woke = match devices.wait(Some(stdin), Some(wait)) {
+  let woke = match console_operating_system_linux::Effect::run(
+    Devices::wait(Some(stdin), Some(wait)),
+    &mut devices,
+  ) {
     Ok(woke) => woke,
     Err(why) => return Ok(Step::Halt(Err(GreeterError::Waiting(why)))),
   };
@@ -254,7 +259,7 @@ fn advance<'a>(
     (Ready::No, Buffered::Empty) => {}
   }
 
-  let Ok((next_standing, readings)) = bar::again(standing);
+  let Ok((next_standing, readings)) = bar::LocalBar::run(bar::again(standing));
 
   queue.extend(readings.into_iter().map(Event::Custom));
 
@@ -318,7 +323,7 @@ fn handled(
             }
           }
           Effect::Custom(GreeterEffect::Bar(asked)) => {
-            let Ok(heard) = bar::carried(asked);
+            let Ok(heard) = bar::LocalBar::run(bar::carried(asked));
 
             later.extend(heard.into_iter().map(Event::Custom));
           }
@@ -344,9 +349,9 @@ fn handled(
     }
 
     Ok(
-      match ::core::primitive::bool::then_some(later.is_empty(), ()) {
-        ::core::option::Option::Some(()) => Step::Halt(Ok(Handled::Going(state_3))),
-        ::core::option::Option::None => Step::Again((state_3, later)),
+      match later.len() {
+        0 => Step::Halt(Ok(Handled::Going(state_3))),
+        1.. => Step::Again((state_3, later)),
       },
     )
   });

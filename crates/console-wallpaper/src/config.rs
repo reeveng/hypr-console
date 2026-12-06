@@ -25,9 +25,9 @@ impl<'de> Deserialize<'de> for Text {
     let value = String::deserialize(deserializer)?;
     let length = u32::try_from(value.len()).map_err(D::Error::custom)?;
 
-    match (length <= TEXT_BYTES).then_some(()) {
-      Some(()) => Ok(Self(value)),
-      None => Err(D::Error::custom("wallpaper text exceeds 16384 bytes")),
+    match length.cmp(&TEXT_BYTES) {
+      std::cmp::Ordering::Less | std::cmp::Ordering::Equal => Ok(Self(value)),
+      std::cmp::Ordering::Greater => Err(D::Error::custom("wallpaper text exceeds 16384 bytes")),
     }
   }
 }
@@ -203,9 +203,9 @@ impl<'de> Deserialize<'de> for Wanted {
 impl Serialize for Wanted {
   fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
     let Ok(scene) = self.scene();
-    let count = match scene {
-      Some(_) => 3_u8,
-      None => 2_u8,
+    let count = match self.selection {
+      Selection::Live(_) => 3_u8,
+      Selection::Following | Selection::Still => 2_u8,
     };
     let Ok(length) = console_core_number_conversion::index(count);
     let mut fields = serializer.serialize_struct("Wanted", length)?;

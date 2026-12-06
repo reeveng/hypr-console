@@ -89,13 +89,13 @@ fn question(words: &[String]) -> Result<String, ValidationError> {
   let operands = line.exactly(QUESTION);
   let [asks] = operands?;
 
-  match ::core::primitive::bool::then_some(asks.trim().is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match asks.trim().as_bytes() {
+    [] => {
       let Ok(refusal) = line.refusal(Reason::MissingOperands(QUESTION.to_vec()));
 
       Err(refusal)
     }
-    ::core::option::Option::None => Ok(asks.clone()),
+    [_, ..] => Ok(asks.clone()),
   }
 }
 
@@ -113,9 +113,9 @@ fn word() -> Result<Option<String>, Never> {
   };
 
   Ok(
-    match ::core::primitive::bool::then_some(said.trim().is_empty(), ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(said.trim().to_string()),
+    match said.trim().as_bytes() {
+      [] => None,
+      [_, ..] => Some(said.trim().to_string()),
     },
   )
 }

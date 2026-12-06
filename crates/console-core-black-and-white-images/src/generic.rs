@@ -1,5 +1,7 @@
 //! Generic regions: a bitmap decoded pixel by pixel from the ones around it, or in fax's coding.
 
+use alloc::vec::Vec;
+
 use console_core_facsimile_images::Color;
 use console_core_geometry::Point;
 use console_core_mq_decoding::{Context, Decoder};

@@ -1,6 +1,5 @@
 //! The process and filesystem effects of running the archived tests in a guest.
 
-use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -29,11 +28,13 @@ const MEDIA: &str = concat!(
   "(package(=console-sound-effects) & binary(=balanced_output)) | ",
   "(package(=console-music-service) & test(loudness::tests::)) | ",
   "(package(=console-wallpaper) & test(=render::tests::a_fixture_frame_finishes_after_the_encoder_input_closes)) | ",
-  "(package(=console-application-camera) & test(a_monochrome_stream_can_be_previewed_and_encoded))"
+  "(package(=console-operating-system-linux) & test(a_monochrome_stream_can_be_previewed_and_encoded))"
 );
 
 pub(super) fn link(arguments: &[String]) -> io::Result<()> {
-  let _ = fs::read_to_string(GUEST)?;
+  let _ = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(GUEST),
+  )?;
   let archive = match arguments {
     [archive] => Path::new(archive),
     _ => {
@@ -42,7 +43,9 @@ pub(super) fn link(arguments: &[String]) -> io::Result<()> {
       ));
     }
   };
-  let reported = fs::read_to_string(archive.join("workspace-path"))?;
+  let reported = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(archive.join("workspace-path")),
+  )?;
   let original = Path::new(reported.trim_end());
   let workspace = Path::new(WORKSPACE);
 
@@ -52,14 +55,18 @@ pub(super) fn link(arguments: &[String]) -> io::Result<()> {
       let parent = original
         .parent()
         .ok_or_else(|| io::Error::other("the build workspace has no parent"))?;
-      fs::create_dir_all(parent)?;
+      console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::create_folders(parent),
+      )?;
       symlink(workspace, original)
     }
   }
 }
 
 pub(super) fn run(arguments: &[String]) -> io::Result<()> {
-  let guest = fs::read_to_string(GUEST)?;
+  let guest = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(GUEST),
+  )?;
   let (name, archive, source, filter_file) = match arguments {
     [name, archive, source] => (name, Path::new(archive), Path::new(source), None),
     [name, archive, source, filter] => (
@@ -130,7 +137,9 @@ fn panels(workspace: &Path, filter_file: Option<&Path>) -> io::Result<()> {
   let filter = match filter_file {
     None => None,
     Some(file) => {
-      let name = fs::read_to_string(file)?;
+      let name = console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::read_text(file),
+      )?;
 
       Some(name)
     }
@@ -152,7 +161,9 @@ fn prepare(files: GuestFiles<'_>) -> io::Result<()> {
     archive,
     source,
   } = files;
-  fs::create_dir_all(workspace)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_folders(workspace),
+  )?;
   let Ok(mut copy) = Program::Cp.command();
   copy
     .args(["-a", "--no-preserve=ownership"])
@@ -164,12 +175,7 @@ fn prepare(files: GuestFiles<'_>) -> io::Result<()> {
   writable.args(["-R", "u+w"]).arg(workspace);
   checked(&mut writable)?;
 
-  let Ok(mut extract) = Program::Tar.command();
-  extract
-    .args(["--zstd", "-xf"])
-    .arg(archive.join("tests.tar.zst"))
-    .current_dir(workspace);
-  checked(&mut extract)?;
+  unpack_fixture(archive, workspace)?;
 
   let Ok(mut programs) = Program::Cp.command();
   programs
@@ -177,6 +183,41 @@ fn prepare(files: GuestFiles<'_>) -> io::Result<()> {
     .arg(archive.join("bin"))
     .arg(workspace.join("target/debug"));
   checked(&mut programs)
+}
+
+fn unpack_fixture(archive: &Path, workspace: &Path) -> io::Result<()> {
+  let executable = std::env::current_exe()?;
+  let store_output = executable
+    .parent()
+    .and_then(Path::parent)
+    .ok_or_else(|| io::Error::other("the guest runner has no Nix store output"))?;
+
+  match (
+    archive.cmp(store_output),
+    store_output.strip_prefix("/nix/store"),
+  ) {
+    (std::cmp::Ordering::Equal, Ok(_)) => {}
+    (_, _) => {
+      return Err(io::Error::other(
+        "the guest archive must be the Nix output containing its runner",
+      ));
+    }
+  }
+
+  let Ok(mut extract) = Program::Tar.command();
+  #[cfg_attr(
+    dylint_lib = "explicit107_no_unconfined_archive_extraction",
+    expect(
+      explicit107_no_unconfined_archive_extraction,
+      reason = "the fixture comes from the same immutable Nextest Nix output as the runner, and its disposable guest bounds extraction by disk size and runtime"
+    )
+  )]
+  extract
+    .args(["--zstd", "--no-same-owner", "--no-same-permissions", "-xf"])
+    .arg(archive.join("tests.tar.zst"))
+    .current_dir(workspace);
+
+  checked(&mut extract)
 }
 
 fn nextest(workspace: &Path, filter: &str, options: &[&str]) -> io::Result<()> {
@@ -209,7 +250,11 @@ fn desktop(workspace: &Path) -> io::Result<()> {
 
   let mut command = Command::new(workspace.join("target/debug/console-check"));
   let Ok(()) = in_workspace(workspace, &mut command);
-  let said = command.args(["--stage", "desktop", "--all"]).output()?;
+  command.args(["--stage", "desktop", "--all"]);
+  let said = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    &mut command,
+  )?;
   io::stdout().lock().write_all(&said.stdout)?;
   io::stderr().lock().write_all(&said.stderr)?;
   let report = str::from_utf8(&said.stdout)
@@ -230,8 +275,10 @@ fn desktop(workspace: &Path) -> io::Result<()> {
 
 fn in_workspace(workspace: &Path, command: &mut Command) -> Result<(), Never> {
   let target = workspace.join("target");
+  let host_libraries = target.join("nextest/libdirs/host");
   command
     .current_dir(workspace)
+    .env("LD_LIBRARY_PATH", host_libraries)
     .env("CARGO_TARGET_DIR", target);
 
   Ok(())
@@ -239,13 +286,14 @@ fn in_workspace(workspace: &Path, command: &mut Command) -> Result<(), Never> {
 
 pub(super) fn checked(command: &mut Command) -> io::Result<()> {
   let name = PathBuf::from(command.get_program());
-  let mut running = alongside(command).map_err(|fault| {
-    io::Error::new(
-      fault.kind(),
-      format!("could not start {}: {fault}", name.display()),
-    )
-  })?;
-  let status = running.wait()?;
+  let mut running =
+    console_operating_system_linux::Effect::run(alongside(), command).map_err(|fault| {
+      io::Error::new(
+        fault.kind(),
+        format!("could not start {}: {fault}", name.display()),
+      )
+    })?;
+  let status = console_operating_system_linux::program_lifetime::LiveClock::run(running.wait())?;
 
   match status.success().then_some(()) {
     Some(()) => Ok(()),

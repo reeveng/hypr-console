@@ -564,8 +564,10 @@ codes!(
 
 #[cfg(test)]
 mod tests {
+  use alloc::format;
+
   use super::*;
-  use std::str::FromStr;
+  use core::str::FromStr;
 
   #[test]
   fn a_key_and_a_button_are_both_keys() {

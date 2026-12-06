@@ -34,9 +34,9 @@ enum FixtureAgreement {
 
 impl From<bool> for FixtureAgreement {
   fn from(equal: bool) -> Self {
-    match bool::then_some(equal, ()) {
-      Some(()) => Self::Matches,
-      None => Self::Differs,
+    match equal {
+      true => Self::Matches,
+      false => Self::Differs,
     }
   }
 }

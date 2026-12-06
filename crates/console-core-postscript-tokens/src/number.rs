@@ -88,7 +88,7 @@ fn decimal(lead: Lead<'_>) -> Result<(Number, &[u8]), ScanError> {
     rest,
   })
   .walked();
-  let text = std::str::from_utf8(written).map_err(|_not_text| ScanError::SyntaxError)?;
+  let text = core::str::from_utf8(written).map_err(|_not_text| ScanError::SyntaxError)?;
 
   let number = match (point, exponent) {
     (Part::Unwritten, Part::Unwritten) => text
@@ -134,7 +134,7 @@ fn exponent(rest: &[u8]) -> Result<(Part, &[u8]), Never> {
 
 fn radix(written: Radix<'_>) -> Result<(Number, &[u8]), ScanError> {
   let base_text =
-    std::str::from_utf8(written.base).map_err(|_not_text| ScanError::SyntaxError)?;
+    core::str::from_utf8(written.base).map_err(|_not_text| ScanError::SyntaxError)?;
   let base = base_text
     .parse::<u32>()
     .map_err(|_unread| ScanError::SyntaxError)?;
@@ -154,7 +154,7 @@ fn radix(written: Radix<'_>) -> Result<(Number, &[u8]), ScanError> {
     ([_digit, ..], Ok(Follows::More)) => return Err(ScanError::SyntaxError),
   }
 
-  let value_text = std::str::from_utf8(value).map_err(|_not_text| ScanError::SyntaxError)?;
+  let value_text = core::str::from_utf8(value).map_err(|_not_text| ScanError::SyntaxError)?;
   let integer =
     i32::from_str_radix(value_text, base).map_err(|_unread| ScanError::SyntaxError)?;
 

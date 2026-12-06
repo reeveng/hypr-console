@@ -1,7 +1,10 @@
 //! A selector matches one element by following its ancestors and siblings.
 //! Implementations yield ancestors nearest first and compare elements by node identity.
 
-use std::collections::BTreeSet;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use alloc::collections::BTreeSet;
 
 use console_core_never::Never;
 
@@ -16,9 +19,9 @@ pub enum Matching {
 
 impl From<bool> for Matching {
   fn from(answer: bool) -> Matching {
-    match ::core::primitive::bool::then_some(answer, ()) {
-      ::core::option::Option::Some(()) => Matching::Yes,
-      ::core::option::Option::None => Matching::No,
+    match answer {
+      true => Matching::Yes,
+      false => Matching::No,
     }
   }
 }
@@ -375,9 +378,9 @@ impl<'a> Parsing<'a> {
 
         s.consume(")")?;
 
-        match ::core::primitive::bool::then_some(language.is_empty(), ()) {
-          ::core::option::Option::Some(()) => return Err(Error::InvalidLanguagePseudoClass),
-          ::core::option::Option::None => PseudoClass::Lang(language),
+        match language.len() {
+          0 => return Err(Error::InvalidLanguagePseudoClass),
+          1.. => PseudoClass::Lang(language),
         }
       }
       "first-child" => PseudoClass::FirstChild,

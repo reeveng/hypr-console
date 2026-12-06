@@ -19,6 +19,7 @@ use console_core_geometry::Size;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index, whole_u32};
+use console_operating_system_linux::program_lifetime::LocalPipes;
 use console_operating_system_linux::program_lifetime::{TimedPipe, alongside};
 use std::os::fd::OwnedFd;
 use std::path::Path;
@@ -28,7 +29,7 @@ use crate::Unpainted;
 use crate::webp::{self, Frame};
 
 use crate::loops::{self, Patch};
-use crate::media_pipe::{FrameRead, Output, read_frame, write_frame};
+use crate::media_pipe::{FrameRead, LocalRenderPipes, Output, read_frame, write_frame};
 use crate::units::{Fraction, Seconds};
 
 #[derive(Debug, Clone, Copy, serde::Deserialize)]
@@ -61,12 +62,10 @@ pub enum Loops {
 
 impl Stir {
   pub fn loops(&self) -> Result<Loops, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.rest_seconds.0 <= 0.0, ()) {
-        ::core::option::Option::Some(()) => Loops::OverAndOver,
-        ::core::option::Option::None => Loops::AndRests,
-      },
-    )
+    Ok(match self.rest_seconds.0.partial_cmp(&0.0) {
+      Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => Loops::OverAndOver,
+      Some(std::cmp::Ordering::Greater) | None => Loops::AndRests,
+    })
   }
 
   pub fn frames(&self) -> Result<u32, Never> {
@@ -138,9 +137,9 @@ fn frame_buffer(size: Size<u32>) -> Result<Vec<u8>, Unpainted> {
     .saturating_mul(u64::from(size.height))
     .saturating_mul(3);
 
-  match (bytes != 0 && bytes <= MAX_FRAME_BYTES).then_some(()) {
-    Some(()) => {}
-    None => return Err(Unpainted::FrameBytes(bytes)),
+  match (bytes, bytes.cmp(&MAX_FRAME_BYTES)) {
+    (0, _) | (_, std::cmp::Ordering::Greater) => return Err(Unpainted::FrameBytes(bytes)),
+    (1.., std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => {}
   }
 
   let Ok(room) = index(bytes);
@@ -165,12 +164,13 @@ fn each_frame<T>(
   let frame = frame_buffer(size)?;
   let Ok(mut command) = decoding(source, cube, size, stir, slice);
   command.stdout(Stdio::piped()).stderr(Stdio::piped());
-  let mut child = alongside(&mut command).map_err(Unpainted::NoFfmpeg)?;
-  let mut output = Output::take(&mut child)?;
+  let mut child = console_operating_system_linux::Effect::run(alongside(), &mut command)
+    .map_err(Unpainted::NoFfmpeg)?;
+  let mut output = LocalPipes::run(Output::take(&mut child))?;
   let read = console_core_iteration::iterate(
     (&mut output, frame, into, 0_u32),
     |(out, mut pixels, written, count)| {
-      Ok(match read_frame(out, &mut pixels) {
+      Ok(match LocalRenderPipes::run(read_frame(out, &mut pixels)) {
         Ok(FrameRead::Whole) => match take(written, &pixels) {
           Ok(()) => Step::Again((out, pixels, written, count.saturating_add(1))),
           Err(fault) => Step::Halt(Err(fault)),
@@ -185,11 +185,12 @@ fn each_frame<T>(
     Ok(counted) => counted?,
     Err(endless) => return Err(Unpainted::Stopped(std::io::Error::other(endless))),
   };
-  let ended = child.wait().map_err(Unpainted::Unfinished)?;
+  let ended = console_operating_system_linux::program_lifetime::LiveClock::run(child.wait())
+    .map_err(Unpainted::Unfinished)?;
 
-  match ended.success().then_some(()) {
-    Some(()) => {}
-    None => {
+  match ended.code() {
+    Some(0) => {}
+    Some(_) | None => {
       let Ok(diagnostic) = output.details();
       return Err(Unpainted::Rejected(source.to_path_buf(), diagnostic));
     }
@@ -230,21 +231,24 @@ fn encode(pixels: &[u8], size: Size<u32>, quality: u32) -> Result<Vec<u8>, Unpai
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
-  let mut child = alongside(&mut starting).map_err(Unpainted::NoFfmpeg)?;
+  let mut child = console_operating_system_linux::Effect::run(alongside(), &mut starting)
+    .map_err(Unpainted::NoFfmpeg)?;
   let Ok(stdin) = child.take_stdin();
   let input = stdin.ok_or(Unpainted::NoPipeIn)?;
-  let writer = TimedPipe::new(OwnedFd::from(input)).map_err(Unpainted::Untaken)?;
-  let mut output = Output::take(&mut child)?;
+  let writer =
+    LocalPipes::run(TimedPipe::new(OwnedFd::from(input))).map_err(Unpainted::Untaken)?;
+  let mut output = LocalPipes::run(Output::take(&mut child))?;
 
-  write_frame(&writer, pixels).map_err(Unpainted::Untaken)?;
+  LocalPipes::run(write_frame(&writer, pixels)).map_err(Unpainted::Untaken)?;
   drop(writer);
 
   let bytes = encoded_bytes(&mut output)?;
-  let status = child.wait().map_err(Unpainted::Unfinished)?;
+  let status = console_operating_system_linux::program_lifetime::LiveClock::run(child.wait())
+    .map_err(Unpainted::Unfinished)?;
 
-  match status.success().then_some(()) {
-    Some(()) => Ok(bytes),
-    None => {
+  match status.code() {
+    Some(0) => Ok(bytes),
+    Some(_) | None => {
       let Ok(diagnostic) = output.details();
       Err(Unpainted::RefusedAFrame(diagnostic))
     }
@@ -254,7 +258,7 @@ fn encode(pixels: &[u8], size: Size<u32>, quality: u32) -> Result<Vec<u8>, Unpai
 fn encoded_bytes(output: &mut Output) -> Result<Vec<u8>, Unpainted> {
   let collected = console_core_iteration::iterate((output, Vec::new()), |(out, mut bytes)| {
     let mut incoming = [0; 8192];
-    let observed = match out.read(&mut incoming) {
+    let observed = match LocalRenderPipes::run(out.read(&mut incoming)) {
       Ok(0) => return Ok(Step::Halt(Ok(bytes))),
       Ok(observed) => observed,
       Err(fault) => return Ok(Step::Halt(Err(Unpainted::Stopped(fault)))),
@@ -262,13 +266,13 @@ fn encoded_bytes(output: &mut Output) -> Result<Vec<u8>, Unpainted> {
     let Ok(amount) = index(observed);
     let Ok(held) = fitted::<_, u64>(bytes.len());
 
-    match (held.saturating_add(u64::from(observed)) > MAX_FRAME_BYTES).then_some(()) {
-      Some(()) => {
-        return Ok(Step::Halt(Err(Unpainted::FrameBytes(
-          held.saturating_add(u64::from(observed)),
-        ))));
+    let total = held.saturating_add(u64::from(observed));
+
+    match total.cmp(&MAX_FRAME_BYTES) {
+      std::cmp::Ordering::Greater => {
+        return Ok(Step::Halt(Err(Unpainted::FrameBytes(total))));
       }
-      None => {}
+      std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {}
     }
 
     match incoming.get(..amount) {
@@ -328,6 +332,11 @@ struct Rendering {
   carried: u32,
 }
 
+enum FrameUpdate {
+  Written,
+  Unchanged,
+}
+
 pub fn render(
   source: &Path,
   cube: &Path,
@@ -363,13 +372,13 @@ pub fn render(
             milliseconds: opening,
             picture,
           });
-          true
+          FrameUpdate::Written
         }
         Some(was) => {
           let Ok(moved) = loops::changed(was, frame, size.width, stir.tolerance);
 
           match moved {
-            None => false,
+            None => FrameUpdate::Unchanged,
             Some(patch) => {
               let Ok(cut) = loops::cut(frame, size.width, &patch);
 
@@ -400,7 +409,7 @@ pub fn render(
                 milliseconds: each.saturating_add(std::mem::take(&mut rendering_2.carried)),
                 picture,
               });
-              true
+              FrameUpdate::Written
             }
           }
         }
@@ -408,9 +417,9 @@ pub fn render(
 
       let Ok(each) = stir.each_milliseconds();
 
-      match ::core::primitive::bool::then_some(wrote, ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => {
+      match wrote {
+        FrameUpdate::Written => {}
+        FrameUpdate::Unchanged => {
           rendering_2.carried = rendering_2.carried.saturating_add(each)
         }
       }

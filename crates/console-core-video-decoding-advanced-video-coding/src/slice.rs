@@ -862,12 +862,12 @@ impl PocState {
         let Ok(frame_num_offset) = self.frame_num_offset(sh.refresh, sh.frame_num, sps);
         let Ok(n) =
           console_core_number_conversion::wrapped::<_, i32>(sps.offset_for_ref_frame.len());
-        let mut abs_frame_num = match ::core::primitive::bool::then_some(n != 0, ()) {
-          ::core::option::Option::Some(()) => {
+        let mut abs_frame_num = match n {
+          0 => 0,
+          _ => {
             let Ok(frame_num) = console_core_number_conversion::wrapped::<_, i32>(sh.frame_num);
             i32::wrapping_add(frame_num_offset, frame_num)
           }
-          ::core::option::Option::None => 0,
         };
 
         match ::core::primitive::bool::then_some(sh.nal_ref_idc == 0 && abs_frame_num > 0, ()) {
@@ -883,15 +883,15 @@ impl PocState {
 
         let Ok(mut expected) = expected_poc_cycle(abs_frame_num, &sps.offset_for_ref_frame);
 
-        match ::core::primitive::bool::then_some(sh.nal_ref_idc == 0, ()) {
-          ::core::option::Option::Some(()) => {
+        match sh.nal_ref_idc {
+          0 => {
             {
               let numeric_amount = sps.offset_for_non_ref_pic;
               let numeric_target = &mut (expected);
               *numeric_target = i32::wrapping_add(*numeric_target, numeric_amount);
             };
           }
-          ::core::option::Option::None => {}
+          _ => {}
         }
 
         let top = i32::wrapping_add(

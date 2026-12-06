@@ -5,12 +5,12 @@ use alloc::vec::Vec;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 
+const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
+
 pub(crate) mod flate {
   use super::*;
   use crate::filter::lzw_flate::{PredictorParams, apply_predictor};
   use crate::object::Dict;
-
-  const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
 
   #[cfg(feature = "unsafe")]
   #[cfg_attr(
@@ -783,6 +783,8 @@ pub(crate) mod lzw {
   use crate::filter::lzw_flate::{PredictorParams, apply_predictor};
   use crate::object::Dict;
 
+  use super::MAX_DECODED_BYTES;
+
   #[cfg_attr(
     dylint_lib = "explicit049_no_recursion",
     expect(
@@ -796,7 +798,7 @@ pub(crate) mod lzw {
       bit_order: BitOrder::MostSignificantFirst,
       literal_width: 8,
       width_growth: predictor.width_growth,
-      output_limit: None,
+      output_limit: Some(MAX_DECODED_BYTES.saturating_add(1)),
     };
     let decoded = match console_core_lempel_ziv_welch::decode(data, parameters) {
       Ok(decoded) => decoded,
@@ -809,7 +811,12 @@ pub(crate) mod lzw {
 
     match decoded.end {
       End::Input => warn!("premature EOF in LZW stream, EOD code missing"),
-      End::Code | End::OutputLimit => {}
+      End::Code => {}
+      End::OutputLimit => {
+        warn!("LZW stream exceeds the decoded byte limit");
+
+        return Ok(None);
+      }
     }
 
     apply_predictor(decoded.bytes, &predictor)

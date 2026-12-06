@@ -12,6 +12,7 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_places::LocalPlaces;
 use std::error::Error;
 use std::io;
 use std::os::unix::net::UnixStream;
@@ -132,7 +133,7 @@ impl Interpreter for Keeping {
 fn up(at: &Path) -> Result<Outcome, Never> {
   let Ok(patience) = Schedule::of(BEFORE_LONG);
 
-  until(patience, || {
+  console_waiting::clock::LiveClock::run(until(patience, || {
     Ok(match UnixStream::connect(at) {
       Ok(_ready) => Ready::Yes,
       Err(fault) => {
@@ -141,23 +142,29 @@ fn up(at: &Path) -> Result<Outcome, Never> {
         Ready::NotYet
       }
     })
-  })
+  }))
 }
 
 #[test]
 fn a_program_that_asked_to_be_told_hears_the_pool_rather_than_a_line_on_the_journal()
 -> Result<(), Box<dyn Error>> {
-  let where_ = console_core_temporary_directories::fresh("runtime-words")?;
+  let where_ = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh("runtime-words"),
+  )?;
   let executable = std::env::current_exe()?;
-  let result = Command::new(executable)
-    .args([
-      "--ignored",
-      "--exact",
-      "the_runtime_in_a_private_event_pool",
-    ])
-    .env("XDG_RUNTIME_DIR", &where_)
-    .status();
-  std::fs::remove_dir_all(&where_)?;
+  let result = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    Command::new(executable)
+      .args([
+        "--ignored",
+        "--exact",
+        "the_runtime_in_a_private_event_pool",
+      ])
+      .env("XDG_RUNTIME_DIR", &where_),
+  );
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_folder_tree(&where_),
+  )?;
   let status = result?;
 
   assert!(status.success(), "the isolated runtime test failed");
@@ -168,23 +175,26 @@ fn a_program_that_asked_to_be_told_hears_the_pool_rather_than_a_line_on_the_jour
 #[test]
 #[ignore = "run in the test's isolated XDG runtime directory"]
 fn the_runtime_in_a_private_event_pool() -> Result<(), Box<dyn Error>> {
-  let Ok(runtime) = console_core_places::runtime();
+  let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
   let where_ =
     runtime.ok_or_else(|| io::Error::other("the event test needs its runtime directory"))?;
   hears_the_pool(&where_)
 }
 
+#[cfg(test)]
 fn hears_the_pool(where_: &Path) -> Result<(), Box<dyn Error>> {
-  std::fs::create_dir_all(where_.join("console"))?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_folders(where_.join("console")),
+  )?;
 
   let at = where_.join("console").join("events.sock");
   let (handing, handed) = sync_channel(1);
 
   let serving = at.clone();
   let Ok(()) = let_go(std::thread::spawn(move || {
-    let served = serving::serve(&serving, |event_group, say| {
+    let served = serving::LocalSocket::run(serving::serve(&serving, |event_group, say| {
       console_events::sources::handed_to(Some(&handing), &EventGroup::Sound, event_group, say)
-    });
+    }));
 
     match served {
       Ok(()) => {}
@@ -202,7 +212,10 @@ fn hears_the_pool(where_: &Path) -> Result<(), Box<dyn Error>> {
 
   let Ok(()) = let_go(std::thread::spawn(move || {
     let mut carrying = Keeping(Vec::new());
-    let Ok(code) = run::<Rocker, Keeping>("rocker", &(), &mut carrying);
+    let Ok(code) = console_operating_system_linux::Effect::run(
+      run::<Rocker, Keeping>("rocker", &()),
+      &mut carrying,
+    );
 
     match done.send((code, carrying.0)) {
       Ok(()) => {}

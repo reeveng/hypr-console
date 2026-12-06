@@ -48,9 +48,8 @@
 //! flag, `--save-interval 30`, and the fork's `--save-interval=30` is one of the
 //! words it does not know.
 
+use console_core_places::LocalPlaces;
 use std::env;
-use std::fs::create_dir_all;
-use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -64,7 +63,7 @@ use console_core_never::Never;
 use console_core_words::Words;
 use console_resume::already::Already;
 use console_resume::ending::{self, Action};
-use console_resume::session::{Duplicates, Really, Restore, Restoring, Sessions};
+use console_resume::session::{Duplicates, LocalWatch, Really, Restore, Restoring, Sessions};
 use console_resume::{SAVE_EVERY, Unresumed};
 
 const UNLESS_NAMED: &str = "default";
@@ -320,7 +319,7 @@ fn where_sessions_live() -> Result<PathBuf, Unstarted> {
     None => {}
   }
 
-  let Ok(ours) = console_core_places::Base::Share.ours();
+  let Ok(ours) = LocalPlaces::run(console_core_places::Base::Share.ours());
 
   match ours {
     Some(ours_2) => Ok(ours_2.join(console_resume::APPLICATION)),
@@ -370,7 +369,10 @@ fn run(asked: Arguments) -> Result<(), Unstarted> {
 
   match { ::core::primitive::bool::then_some(asked.ending.is_none(), ()) } {
     ::core::option::Option::Some(()) => {
-      create_dir_all(&at).map_err(|fault| Unstarted::Making(at.clone(), fault))?;
+      console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::create_folders(&at),
+      )
+      .map_err(|fault| Unstarted::Making(at.clone(), fault))?;
     }
     ::core::option::Option::None => {}
   }
@@ -422,11 +424,9 @@ fn run(asked: Arguments) -> Result<(), Unstarted> {
   }
 
   match asked.mode {
-    Mode::Default => sessions
-      .watch_and_recall(&asked.name, asked.save_interval)
+    Mode::Default => LocalWatch::run(sessions.watch_and_recall(&asked.name, asked.save_interval))
       .map_err(Unstarted::Resuming),
-    Mode::Watch => sessions
-      .watch(&asked.name, asked.save_interval)
+    Mode::Watch => LocalWatch::run(sessions.watch(&asked.name, asked.save_interval))
       .map_err(Unstarted::Resuming),
     Mode::Save
     | Mode::List
@@ -500,7 +500,9 @@ fn main() -> ExitCode {
 }
 
 fn open_terminal() -> Result<ExitCode, Never> {
-  let active = match console_compositor::ask(console_compositor::ActiveWindow) {
+  let active = match console_compositor::LocalCompositor::run(console_compositor::ask(
+    console_compositor::ActiveWindow,
+  )) {
     Ok(window) => window,
     Err(fault) => {
       console_core_logging::debug!("console-resume: {fault}");
@@ -517,14 +519,20 @@ fn open_terminal() -> Result<ExitCode, Never> {
   match directory {
     Some(at) => {
       let Ok(mut in_directory) = terminal.command(Some(&at));
-      let fault = in_directory.exec();
+      let Err(fault) = console_core_external_programs::Effect::run(
+        console_core_external_programs::replace_process(),
+        &mut in_directory,
+      );
       console_core_logging::debug!("opening the terminal in {}: {fault}", at.display());
     }
     None => {}
   }
 
   let Ok(mut command) = terminal.command(None);
-  let fault = command.exec();
+  let Err(fault) = console_core_external_programs::Effect::run(
+    console_core_external_programs::replace_process(),
+    &mut command,
+  );
   console_core_logging::warn!("opening the terminal: {fault}");
 
   Ok(ExitCode::FAILURE)

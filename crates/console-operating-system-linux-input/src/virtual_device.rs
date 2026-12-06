@@ -99,7 +99,14 @@ pub struct VirtualDevice {
 }
 
 impl VirtualDevice {
-  pub fn create(setup: &Setup) -> Result<VirtualDevice, Unmade> {
+  #[must_use]
+  pub fn create<ServiceProvider: crate::Service>(
+    setup: &Setup,
+  ) -> impl crate::Effect<VirtualDevice, Unmade, ServiceProvider> {
+    move |service: &mut ServiceProvider| service.create(setup)
+  }
+
+  pub(super) fn create_native(setup: &Setup) -> Result<VirtualDevice, Unmade> {
     let file = uinput()?;
     let device = VirtualDevice { file };
 
@@ -230,7 +237,12 @@ impl VirtualDevice {
     check_step(step, told)
   }
 
-  pub fn emit(&mut self, events: &[InputEvent]) -> io::Result<()> {
+  #[must_use]
+  pub fn emit(events: &[InputEvent]) -> impl crate::Effect<(), io::Error, Self> {
+    move |device: &mut Self| device.write_events(events)
+  }
+
+  fn write_events(&mut self, events: &[InputEvent]) -> io::Result<()> {
     let mut bytes = Vec::new();
 
     for event in events.iter().chain([&InputEvent::REPORT]) {
@@ -242,7 +254,12 @@ impl VirtualDevice {
     self.file.write_all(&bytes)
   }
 
-  pub fn nodes(&self) -> io::Result<Vec<PathBuf>> {
+  #[must_use]
+  pub fn nodes<'dependency>() -> impl crate::Effect<Vec<PathBuf>, io::Error, &'dependency Self> {
+    |device: &mut &'dependency Self| device.list_nodes()
+  }
+
+  fn list_nodes(&self) -> io::Result<Vec<PathBuf>> {
     let buffer = kernel::system_name(self.file.as_fd())?;
     let named = match buffer.split(|byte| *byte == 0).next() {
       Some(named) => ChildName::new(OsStr::from_bytes(named))?,

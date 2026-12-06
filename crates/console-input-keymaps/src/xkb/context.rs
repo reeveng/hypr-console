@@ -27,6 +27,7 @@ use crate::xkb::rmlvo::resolver::create_item;
 use crate::xkb::span::SpanExt;
 use crate::xkb::span::Spanned;
 use crate::xkb::string_cooker::StringCooker;
+use console_core_atomic_writes::{Effect, filesystem::FileSystem};
 use console_core_never::Never;
 use console_input_keymaps_derive::ad_hoc_display;
 use std::path::Path;
@@ -85,14 +86,17 @@ impl Context {
     Ok(ContextBuilder::default())
   }
 
-  pub fn keymap_from_names(
+  #[must_use]
+  pub fn keymap_from_names<Dependency: FileSystem>(
     &self,
     mut diagnostics: impl DiagnosticHandler,
     rules: &str,
     groups: &[rmlvo::Group<'_>],
-  ) -> Result<Keymap, Never> {
-    let Ok(mut sink) = DiagnosticSink::new(&mut diagnostics);
-    self.keymap_from_names_(&mut sink, rules, groups)
+  ) -> impl Effect<Keymap, Never, Dependency> {
+    move |files: &mut Dependency| {
+      let Ok(mut sink) = DiagnosticSink::new(&mut diagnostics);
+      self.keymap_from_names_with(&mut sink, rules, groups, files)
+    }
   }
 
   fn compilation(&self) -> Result<Compilation, Never> {
@@ -108,11 +112,12 @@ impl Context {
     })
   }
 
-  fn keymap_from_names_(
+  fn keymap_from_names_with(
     &self,
     diagnostics: &mut DiagnosticSink,
     rules: &str,
     groups: &[rmlvo::Group<'_>],
+    files: &mut dyn FileSystem,
   ) -> Result<Keymap, Never> {
     let Ok(mut compilation) = self.compilation();
     let Ok(rules_name) = compilation.intern(rules);
@@ -129,29 +134,34 @@ impl Context {
       map: &mut compilation.map,
       interner: &mut compilation.interner,
       loader: &mut compilation.loader,
+      files,
       diagnostics,
       meaning_cache: &mut compilation.meaning_cache,
       remaining_runtime: &mut compilation.remaining_runtime,
     };
     let Ok(mut item) = create_item(&mut tables, &names);
-    compilation.handle_item(diagnostics, &mut item)
+    compilation.handle_item(diagnostics, &mut item, files)
   }
 
-  pub fn keymap_from_bytes(
+  #[must_use]
+  pub fn keymap_from_bytes<Dependency: FileSystem>(
     &self,
     mut diagnostics: impl DiagnosticHandler,
     path: Option<&Path>,
     kccgst: impl AsRef<[u8]>,
-  ) -> Result<Keymap, Diagnostic> {
-    let Ok(mut sink) = DiagnosticSink::new(&mut diagnostics);
-    self.keymap_from_bytes_(&mut sink, path, kccgst.as_ref())
+  ) -> impl Effect<Keymap, Diagnostic, Dependency> {
+    move |files: &mut Dependency| {
+      let Ok(mut sink) = DiagnosticSink::new(&mut diagnostics);
+      self.keymap_from_bytes_with(&mut sink, path, kccgst.as_ref(), files)
+    }
   }
 
-  fn keymap_from_bytes_(
+  fn keymap_from_bytes_with(
     &self,
     diagnostics: &mut DiagnosticSink,
     path: Option<&Path>,
     kccgst: &[u8],
+    files: &mut dyn FileSystem,
   ) -> Result<Keymap, Diagnostic> {
     let Ok(mut compilation) = self.compilation();
     let Ok(code) = Code::owning(kccgst.to_vec());
@@ -168,8 +178,8 @@ impl Context {
       Ok(()) => {}
     }
 
-    match ::core::primitive::bool::then_some(tokens.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match tokens.len() {
+      0 => {
         let Ok(push_fatal) = diagnostics.push_fatal(
           &mut compilation.map,
           DiagnosticKind::UnexpectedEof,
@@ -177,7 +187,7 @@ impl Context {
         );
         return Err(push_fatal);
       }
-      ::core::option::Option::None => {}
+      1.. => {}
     }
 
     let parsed = parse_item(
@@ -199,7 +209,7 @@ impl Context {
         return Err(push_fatal);
       }
     };
-    let Ok(keymap) = compilation.handle_item(diagnostics, &mut item.val);
+    let Ok(keymap) = compilation.handle_item(diagnostics, &mut item.val, files);
     Ok(keymap)
   }
 }
@@ -214,9 +224,9 @@ impl Compilation {
   }
 
   fn intern_unless_empty(&mut self, name: &str) -> Result<Option<Interned>, Never> {
-    match ::core::primitive::bool::then_some(name.is_empty(), ()) {
-      ::core::option::Option::Some(()) => Ok(None),
-      ::core::option::Option::None => {
+    match name.len() {
+      0 => Ok(None),
+      1.. => {
         let Ok(interned) = self.intern(name);
         Ok(Some(interned.val))
       }
@@ -239,11 +249,13 @@ impl Compilation {
     &mut self,
     diagnostics: &mut DiagnosticSink<'_, '_>,
     item: &mut Item,
+    files: &mut dyn FileSystem,
   ) -> Result<Keymap, Never> {
     let mut tables = kccgst::ast_cache::Tables {
       diagnostics,
       map: &mut self.map,
       loader: &mut self.loader,
+      files,
       interner: &mut self.interner,
       meaning_cache: &mut self.meaning_cache,
     };

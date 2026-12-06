@@ -1,10 +1,11 @@
 //! Standard Linux browser profile roots and Gecko's registered profile paths.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_never::Never;
+use console_operating_system_linux::Effect;
 
 #[derive(Clone, Copy)]
 pub(super) enum Family {
@@ -60,6 +61,14 @@ const FLATPAK: &[(Family, &str)] = &[
   (Family::Chromium, "com.vivaldi.Vivaldi/config/vivaldi"),
 ];
 
+#[must_use]
+pub(super) fn find<'request, Dependency: FileSystem>(
+  home: &'request Path,
+  config: &'request Path,
+) -> impl Effect<Vec<Profile>, Never, Dependency> + 'request {
+  move |files: &mut Dependency| discover_roots(home, config, files)
+}
+
 #[cfg_attr(
   dylint_lib = "explicit086_no_climbing_join",
   expect(
@@ -67,7 +76,11 @@ const FLATPAK: &[(Family, &str)] = &[
     reason = "all joined roots are fixed relative paths listed above"
   )
 )]
-pub(super) fn find(home: &Path, config: &Path) -> Result<Vec<Profile>, Never> {
+fn discover_roots(
+  home: &Path,
+  config: &Path,
+  files: &mut impl FileSystem,
+) -> Result<Vec<Profile>, Never> {
   let flatpak = home.join(".var/app");
   let standard_config = home.join(".config");
   let roots = GECKO_HOME
@@ -91,7 +104,7 @@ pub(super) fn find(home: &Path, config: &Path) -> Result<Vec<Profile>, Never> {
   let mut databases = BTreeMap::new();
 
   for (family, root) in roots {
-    let Ok(()) = discover(&root, family, &mut databases);
+    let Ok(()) = discover(&root, family, &mut databases, files);
   }
 
   Ok(databases.into_values().collect())
@@ -101,8 +114,9 @@ fn discover(
   root: &Path,
   family: Family,
   found: &mut BTreeMap<PathBuf, Profile>,
+  files: &mut impl FileSystem,
 ) -> Result<(), Never> {
-  let listed = match fs::read_dir(root) {
+  let listed = match filesystem::read_directory(root).run(files) {
     Ok(listed) => listed,
     Err(fault) => {
       let Ok(()) = missing(&fault);
@@ -110,18 +124,18 @@ fn discover(
     }
   };
 
-  let Ok(()) = insert(root, family, found);
+  let Ok(()) = insert(root, family, found, files);
 
   for profile in listed.flatten() {
-    let Ok(()) = insert(&profile.path(), family, found);
+    let Ok(()) = insert(&profile.path(), family, found, files);
   }
 
   match family {
     Family::Gecko => {
-      let Ok(paths) = registered(root);
+      let Ok(paths) = registered(root, files);
 
       for profile in paths {
-        let Ok(()) = insert(&profile, family, found);
+        let Ok(()) = insert(&profile, family, found, files);
       }
     }
     Family::Chromium => {}
@@ -141,11 +155,12 @@ fn insert(
   root: &Path,
   family: Family,
   found: &mut BTreeMap<PathBuf, Profile>,
+  files: &mut impl FileSystem,
 ) -> Result<(), Never> {
   let Ok(filename) = family.filename();
   let database = root.join(filename);
 
-  match fs::canonicalize(&database) {
+  match filesystem::canonicalize(&database).run(files) {
     Ok(canonical) => {
       let _profile = found.entry(canonical.clone()).or_insert(Profile {
         family,
@@ -160,8 +175,8 @@ fn insert(
   Ok(())
 }
 
-fn registered(root: &Path) -> Result<Vec<PathBuf>, Never> {
-  let ini = match fs::read_to_string(root.join("profiles.ini")) {
+fn registered(root: &Path, files: &mut impl FileSystem) -> Result<Vec<PathBuf>, Never> {
+  let ini = match filesystem::read_text(root.join("profiles.ini")).run(files) {
     Ok(ini) => ini,
     Err(fault) => {
       let Ok(()) = missing(&fault);

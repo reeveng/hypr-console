@@ -2,7 +2,7 @@
 
 use super::bitmap::{BitmapData, BitmapLocation, BitmapTable};
 
-include!("../../generated/generated_cbdt.rs");
+include!("../../../../generated/console-core-font-reading/generated_cbdt.rs");
 
 impl<'a> Cbdt<'a> {
   pub fn data(&self, location: &BitmapLocation) -> Result<BitmapData<'a>, ReadError> {
@@ -117,8 +117,8 @@ mod tests {
         "fixture value",
       )?;
 
-      match ::core::primitive::bool::then_some(gid == 1, ()) {
-        ::core::option::Option::Some(()) => {
+      match gid {
+        1 => {
           assert!(
             (match &(cbdt.data(&location)) {
               Ok(_validated_input) => false,
@@ -127,7 +127,7 @@ mod tests {
             "expected bitmap for {gid} to be empty"
           );
         }
-        ::core::option::Option::None => {
+        _ => {
           assert!(
             (match &(cbdt.data(&location)) {
               Ok(_validated_input) => true,

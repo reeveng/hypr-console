@@ -5,7 +5,6 @@ crates/console-application-calculator/native/entry.rs	1	# [ unsafe ( naked ) ] |
 crates/console-application-calculator/native/entry.rs	1	# [ unsafe ( no_mangle ) ] | extern "sysv64" fn entry ( ) - > ! {
 crates/console-application-calculator/native/entry.rs	1	naked_asm ! ( "call {}" , sym calculate ) ;
 crates/console-application-calculator/native/entry.rs	1	unsafe { asm ! ( "int 0x80" , in ( "rax" ) 0_u64 , in ( "rdi" ) answer . to_bits ( ) , options ( noreturn ) ) }
-crates/console-application-camera/src/bin/console-camera/source.rs	1	let caps = unsafe { ioctl ( fd , Getter : : < QUERY_CAPABILITIES , QueryCapabilities > : : new ( ) ) } ? ;
 crates/console-browser-extension/wasm/pad.rs	1	# [ unsafe ( no_mangle ) ] | pub extern "C" fn geometry_buffer ( count : u32 ) - > * mut Geometry {
 crates/console-browser-extension/wasm/pad.rs	1	# [ unsafe ( no_mangle ) ] | pub extern "C" fn hint_label ( total : u32 , index : u32 ) - > u64 {
 crates/console-browser-extension/wasm/pad.rs	1	# [ unsafe ( no_mangle ) ] | pub extern "C" fn place_hints ( viewport_width : f64 , viewport_height : f64 ) {
@@ -94,7 +93,6 @@ crates/console-browser-renderer-webkit/src/wpe.rs	1	unsafe { | wpe_view_event ( 
 crates/console-browser-renderer-webkit/src/wpe.rs	1	unsafe { | wpe_view_set_visible ( state . view , 1 ) ;
 crates/console-core-font-types/src/point.rs	1	unsafe impl < T > bytemuck : : NoUninit for Point < T > where T : bytemuck : : NoUninit { }
 crates/console-core-font-types/src/raw.rs	1	unsafe impl < T > bytemuck : : AnyBitPattern for BigEndian < T > where T : Scalar + Copy + 'static { }
-crates/console-core-logging/src/lib.rs	1	unsafe { installed . as_ref ( ) } . or ( DEFAULT )
 crates/console-core-portable-document-syntax/src/crypto/mod.rs	1	unsafe { core : : ptr : : write_volatile ( byte , 0 ) } ;
 crates/console-core-single-instruction-multiple-data-aarch64/src/floats.rs	1	unsafe { affine ( samples , coefficients ) }
 crates/console-core-single-instruction-multiple-data-aarch64/src/floats.rs	1	unsafe { color : : < REVERSIBLE > ( planes , offset_bits , gains , limit ) }
@@ -383,11 +381,8 @@ crates/console-login-window/src/system.rs	1	unsafe extern "C" { | # [ cfg_attr (
 crates/console-operating-system-linux-input/src/kernel.rs	1	unsafe fn output_from_ptr (
 crates/console-operating-system-linux-input/src/kernel.rs	1	unsafe impl Ioctl for Call < '_ > { | type Output = ( ) ;
 crates/console-operating-system-linux-input/src/kernel.rs	1	unsafe { ioctl ( file , self ) } . map_err ( io : : Error : : from )
+crates/console-operating-system-linux/src/camera.rs	1	let caps = unsafe { ioctl ( fd , Getter : : < QUERY_CAPABILITIES , QueryCapabilities > : : new ( ) ) } ? ;
 crates/console-operating-system-linux/src/program_lifetime/hooks.rs	1	unsafe { | command . pre_exec ( move | | {
-crates/console-panel-user-interface/src/asked.rs	1	unsafe { console_signals : : install_handler ( & console_signals : : STOPPING , on_signal ) }
-crates/console-panel-user-interface/src/handoff.rs	1	let held = unsafe { BorrowedFd : : borrow_raw ( fd ) } ;
-crates/console-panel-user-interface/src/handoff.rs	1	unsafe { console_signals : : install_handler ( & console_signals : : STOPPING , on_signal ) }
-crates/console-panel-user-interface/src/picker.rs	1	unsafe { console_signals : : install_handler ( & console_signals : : STOPPING , on_signal ) }
 crates/console-signals/src/lib.rs	1	let installed = unsafe { install_handler ( & [ Signal : : USR2 ] , record_signal ) } ;
 crates/console-signals/src/lib.rs	1	let refused = unsafe { install_handler ( & [ Signal : : KILL ] , record_signal ) } ;
 crates/console-signals/src/lib.rs	1	let was = unsafe { signal ( which . as_raw ( ) , disposition ) } ;

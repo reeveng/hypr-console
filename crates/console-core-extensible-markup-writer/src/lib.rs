@@ -2,12 +2,16 @@
 //! faults. Element names remain ranges in the output buffer, so closing a
 //! deeply nested tree does not allocate another copy of each name.
 
+#![no_std]
 #![forbid(unsafe_code)]
 
-use std::cmp::Ordering;
-use std::fmt::{self, Display};
-use std::ops::Range;
-use std::string::FromUtf8Error;
+extern crate alloc;
+
+use alloc::string::{FromUtf8Error, String};
+use alloc::vec::Vec;
+use core::cmp::Ordering;
+use core::fmt::{self, Display};
+use core::ops::Range;
 
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, indices};
@@ -73,7 +77,7 @@ impl fmt::Display for Error {
   }
 }
 
-impl std::error::Error for Error {}
+impl core::error::Error for Error {}
 
 impl From<Never> for Error {
   fn from(never: Never) -> Self {

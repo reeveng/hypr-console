@@ -79,9 +79,11 @@ pub fn apart(one: &[u8], other: &[u8]) -> Result<f64, Never> {
 pub fn stir(frames: &[Vec<u8>], want: u32) -> Result<(u32, u32), Never> {
   let Ok(many) = fitted::<_, u32>(frames.len());
 
-  match ::core::primitive::bool::then_some(many <= want || want == 0, ()) {
-    ::core::option::Option::Some(()) => return Ok((0, many.saturating_sub(1))),
-    ::core::option::Option::None => {}
+  match (want, many.cmp(&want)) {
+    (0, _) | (_, std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => {
+      return Ok((0, many.saturating_sub(1)));
+    }
+    (1.., std::cmp::Ordering::Greater) => {}
   }
 
   let gap = |one: &u32| {
@@ -109,6 +111,20 @@ pub fn stir(frames: &[Vec<u8>], want: u32) -> Result<(u32, u32), Never> {
   Ok((best, best.saturating_add(want)))
 }
 
+enum PixelChange {
+  Moved,
+  Still,
+}
+
+impl From<bool> for PixelChange {
+  fn from(moved: bool) -> Self {
+    match moved {
+      true => Self::Moved,
+      false => Self::Still,
+    }
+  }
+}
+
 pub fn changed(
   before: &[u8],
   after: &[u8],
@@ -133,28 +149,27 @@ pub fn changed(
         before.get(at..at.saturating_add(3)),
         after.get(at..at.saturating_add(3)),
       ) {
-        (Some(before_2), Some(after_2)) => before_2
-          .iter()
-          .zip(after_2)
-          .any(|(before_3, after_3)| before_3.abs_diff(*after_3) > tolerance),
-        (Some(_), None) | (None, _) => false,
+        (Some(before_2), Some(after_2)) => PixelChange::from(
+          before_2.iter().zip(after_2).any(|(prior, next)| prior.abs_diff(*next) > tolerance),
+        ),
+        (Some(_), None) | (None, _) => PixelChange::Still,
       };
 
-      match ::core::primitive::bool::then_some(moved, ()) {
-        ::core::option::Option::Some(()) => {
+      match moved {
+        PixelChange::Moved => {
           left = left.min(column);
           right = right.max(column);
           top = top.min(row);
           bottom = bottom.max(row);
         }
-        ::core::option::Option::None => {}
+        PixelChange::Still => {}
       }
     }
   }
 
-  match ::core::primitive::bool::then_some(left > right, ()) {
-    ::core::option::Option::Some(()) => return Ok(None),
-    ::core::option::Option::None => {}
+  match left.cmp(&right) {
+    std::cmp::Ordering::Greater => return Ok(None),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {}
   }
 
   let x = left & !1;

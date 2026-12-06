@@ -158,9 +158,9 @@ impl LineLexer<'_> {
   fn lex_name(&mut self, first: u8, start: u32) -> Result<One, Spanned<LexerError>> {
     let lo = self.span_lo.saturating_add(start);
     let (from, token): (u32, fn(Interned) -> Token) =
-      match ::core::primitive::bool::then_some(first == b'$', ()) {
-        ::core::option::Option::Some(()) => (start.saturating_add(1), Token::GroupName),
-        ::core::option::Option::None => (start, Token::Ident),
+      match first {
+        b'$' => (start.saturating_add(1), Token::GroupName),
+        _ => (start, Token::Ident),
       };
     let Ok(rest) = self.rest(from);
 
@@ -175,12 +175,12 @@ impl LineLexer<'_> {
         .count(),
     );
 
-    match ::core::primitive::bool::then_some(run == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match run {
+      0 => {
         let at = self.span_lo.saturating_add(from);
         return Err(LexerError::UnexpectedByte(found).spanned(at, at.saturating_add(1)));
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let end = from.saturating_add(run);

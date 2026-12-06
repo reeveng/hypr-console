@@ -1,0 +1,64 @@
+use console_applications::service::{self, Availability, Effect, Launcher, Trash};
+use console_core_never::Never;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Application {
+  Browser,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct File(u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Busy;
+
+#[derive(Default)]
+struct Desktop {
+  launched: Option<Application>,
+  trashed: Option<File>,
+}
+
+impl Launcher for Desktop {
+  type Application = Application;
+  type Options = ();
+  type Error = Never;
+
+  fn available(&mut self) -> Result<Availability, Never> {
+    Ok(Availability::Available)
+  }
+
+  fn launch(&mut self, application: &Application, _options: Option<&()>) -> Result<(), Never> {
+    self.launched = Some(*application);
+    Ok(())
+  }
+}
+
+impl Trash for Desktop {
+  type Target = File;
+  type Error = Busy;
+
+  fn trash(&mut self, file: &File) -> Result<(), Busy> {
+    match self.trashed {
+      Some(_) => Err(Busy),
+      None => {
+        self.trashed = Some(*file);
+        Ok(())
+      }
+    }
+  }
+}
+
+#[test]
+fn the_platform_supplies_application_and_file_identifiers() -> Result<(), Never> {
+  let mut desktop = Desktop::default();
+  let Ok(available) = service::available().run(&mut desktop);
+  assert_eq!(available, Availability::Available);
+
+  let Ok(()) = service::launch(&Application::Browser, None).run(&mut desktop);
+  assert_eq!(desktop.launched, Some(Application::Browser));
+
+  assert_eq!(service::trash(&File(1)).run(&mut desktop), Ok(()));
+  assert_eq!(service::trash(&File(2)).run(&mut desktop), Err(Busy));
+  assert_eq!(desktop.trashed, Some(File(1)));
+  Ok(())
+}

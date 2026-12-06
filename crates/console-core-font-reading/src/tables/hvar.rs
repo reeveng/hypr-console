@@ -2,7 +2,7 @@
 
 use super::variations::{self, DeltaSetIndexMap, ItemVariationStore};
 
-include!("../../generated/generated_hvar.rs");
+include!("../../../../generated/console-core-font-reading/generated_hvar.rs");
 
 impl Hvar<'_> {
   pub fn advance_width_delta(

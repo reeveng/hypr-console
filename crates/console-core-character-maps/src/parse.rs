@@ -8,6 +8,8 @@
 //! be read as one is not left out, because the codes after it would then be
 //! read as the wrong thing.
 
+use alloc::vec::Vec;
+
 use console_core_never::Never;
 use console_core_postscript_tokens::{Name, NameKind, Object, Remaining, Scanner};
 use core::cmp::Ordering;
@@ -23,9 +25,9 @@ enum Marker {
 
 impl From<bool> for Marker {
   fn from(ends_section: bool) -> Self {
-    match bool::then_some(ends_section, ()) {
-      Some(()) => Self::End,
-      None => Self::Entry,
+    match ends_section {
+      true => Self::End,
+      false => Self::Entry,
     }
   }
 }

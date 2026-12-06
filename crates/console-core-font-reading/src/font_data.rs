@@ -160,9 +160,9 @@ impl<'a> FontData<'a> {
 
   pub fn read_at_if_present<T: Scalar>(&self, range: Range<u64>) -> Result<Option<T>, Never> {
     Ok(
-      match ::core::primitive::bool::then_some(range.is_empty(), ()) {
-        ::core::option::Option::Some(()) => None,
-        ::core::option::Option::None => match self.read_at(range.start) {
+      match range.start.cmp(&range.end) {
+        core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => None,
+        core::cmp::Ordering::Less => match self.read_at(range.start) {
           Ok(value) => Some(value),
           Err(_beyond_the_data) => None,
         },
@@ -185,9 +185,9 @@ impl<'a> FontData<'a> {
     range: Range<u64>,
   ) -> Result<Option<&'a [T]>, Never> {
     Ok(
-      match ::core::primitive::bool::then_some(range.is_empty(), ()) {
-        ::core::option::Option::Some(()) => None,
-        ::core::option::Option::None => match self.read_array(range) {
+      match range.start.cmp(&range.end) {
+        core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => None,
+        core::cmp::Ordering::Less => match self.read_array(range) {
           Ok(values) => Some(values),
           Err(_beyond_the_data) => None,
         },
@@ -241,9 +241,9 @@ impl<'a> FontData<'a> {
   fn check_in_bounds(&self, offset: u64) -> Result<(), ReadError> {
     let Ok(length) = self.len();
 
-    match ::core::primitive::bool::then_some(offset <= length, ()) {
-      ::core::option::Option::Some(()) => Ok(()),
-      ::core::option::Option::None => Err(ReadError::OutOfBounds),
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(offset), &::core::convert::identity(length)) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ok(()),
+      ::core::cmp::Ordering::Greater => Err(ReadError::OutOfBounds),
     }
   }
 

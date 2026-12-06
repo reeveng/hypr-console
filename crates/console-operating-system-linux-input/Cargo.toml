@@ -11,6 +11,7 @@ console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 rustix.workspace = true
 
 [dev-dependencies]

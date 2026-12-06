@@ -15,36 +15,90 @@ use std::collections::btree_map::Entry;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use console_core_atomic_writes::Stored;
+use console_core_atomic_writes::{Effect, LocalFiles, Reader, Stored, Writer, filesystem};
+use console_core_external_programs::{LocalPrograms, Programs};
 use console_core_never::Never;
+use console_core_places::{LocalPlaces, Locations};
 use console_input_bindings::moved::{Tasks, path_in};
 use console_input_controller::actions::{MappedAction, Table, special_workspace_job};
 use console_input_gamepad::front::{DEVICES, Front, Read, capabilities_command};
 
 use crate::Unmapped;
 
-pub fn at() -> Result<Option<PathBuf>, Never> {
-  let Ok(home) = console_core_places::home();
+pub trait MappingServices {
+  type Files: Reader + Writer + filesystem::FileSystem;
+  type Places: Locations;
+  type Commands: Programs;
 
-  let home_3 = match home {
-    Some(home_2) => home_2,
-    None => return Ok(None),
-  };
+  fn files(&mut self) -> &mut Self::Files;
 
-  let Ok(at) = path_in(&home_3);
+  fn places(&mut self) -> &mut Self::Places;
 
-  Ok(Some(at))
+  fn commands(&mut self) -> &mut Self::Commands;
 }
 
-pub fn read() -> Result<Tasks, Never> {
-  let Ok(table_path) = at();
+pub struct LocalMappings {
+  files: LocalFiles,
+  places: LocalPlaces,
+  commands: LocalPrograms,
+}
+
+impl LocalMappings {
+  pub fn run<Value, Failure>(effect: impl Effect<Value, Failure, Self>) -> Result<Value, Failure> {
+    effect.run(&mut Self {
+      files: LocalFiles,
+      places: LocalPlaces,
+      commands: LocalPrograms,
+    })
+  }
+}
+
+impl MappingServices for LocalMappings {
+  type Files = LocalFiles;
+  type Places = LocalPlaces;
+  type Commands = LocalPrograms;
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.files
+  }
+
+  fn places(&mut self) -> &mut Self::Places {
+    &mut self.places
+  }
+
+  fn commands(&mut self) -> &mut Self::Commands {
+    &mut self.commands
+  }
+}
+
+#[must_use]
+pub fn at<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
+  |places: &mut Dependency| {
+    let Ok(home) = console_core_places::home().run(places);
+    let directory = match home {
+      Some(directory) => directory,
+      None => return Ok(None),
+    };
+    let Ok(path) = path_in(&directory);
+
+    Ok(Some(path))
+  }
+}
+
+#[must_use]
+pub fn read<Dependency: MappingServices>() -> impl Effect<Tasks, Never, Dependency> {
+  |services: &mut Dependency| read_with(services)
+}
+
+fn read_with(services: &mut impl MappingServices) -> Result<Tasks, Never> {
+  let Ok(table_path) = at().run(services.places());
 
   let at = match table_path {
     Some(path) => path,
     None => return Ok(Tasks::default()),
   };
 
-  Ok(match read_at(&at) {
+  Ok(match read_at(&at, services.files()) {
     Ok(jobs) => jobs,
     Err(fault) => {
       console_core_logging::warn!("{fault}");
@@ -53,23 +107,24 @@ pub fn read() -> Result<Tasks, Never> {
   })
 }
 
-pub fn special_workspaces() -> Result<Vec<String>, Never> {
-  let Ok(jobs) = read();
-  let Ok(table) = Table::of(&jobs);
-  let Ok(every) = table.every();
+#[must_use]
+pub fn special_workspaces<Dependency: MappingServices>()
+-> impl Effect<Vec<String>, Never, Dependency> {
+  |services: &mut Dependency| {
+    let Ok(mappings) = table().run(services);
+    let Ok(every) = mappings.every();
 
-  Ok(
-    every
+    Ok(every
       .filter_map(|(job, _)| match &job.action {
         MappedAction::SpecialWorkspace(name) => Some(name.clone()),
         MappedAction::Builtin(_) => None,
       })
-      .collect(),
-  )
+      .collect())
+  }
 }
 
-fn read_at(path: &Path) -> Result<Tasks, Unmapped> {
-  let Ok(stored) = console_core_atomic_writes::read(path);
+fn read_at(path: &Path, files: &mut impl Reader) -> Result<Tasks, Unmapped> {
+  let Ok(stored) = console_core_atomic_writes::read(path).run(files);
 
   match stored {
     Stored::Text(contents) => {
@@ -85,48 +140,57 @@ pub enum Change<T> {
   Keep(T),
 }
 
-pub fn register_special_workspace(name: &str) -> Result<(), Unmapped> {
-  let Ok(job) = special_workspace_job(name);
-  let registration = job.ok_or(Unmapped::InvalidWorkspaceName);
-  let slug = registration?;
+#[must_use]
+pub fn register_special_workspace<Dependency: MappingServices>(
+  name: &str,
+) -> impl Effect<(), Unmapped, Dependency> {
+  move |services: &mut Dependency| {
+    let Ok(job) = special_workspace_job(name);
+    let slug = job.ok_or(Unmapped::InvalidWorkspaceName)?;
 
-  change(move |jobs| {
-    Ok(match jobs.moved.entry(slug) {
-      Entry::Occupied(_) => Change::Keep(()),
-      Entry::Vacant(entry) => {
-        let _bindings = entry.insert(Vec::new());
-        Change::Save(())
-      }
+    change(move |jobs| {
+      Ok(match jobs.moved.entry(slug) {
+        Entry::Occupied(_) => Change::Keep(()),
+        Entry::Vacant(entry) => {
+          let _bindings = entry.insert(Vec::new());
+          Change::Save(())
+        }
+      })
     })
-  })
+    .run(services)
+  }
 }
 
-pub fn change<T>(
-  apply: impl FnOnce(&mut Tasks) -> Result<Change<T>, Never>,
-) -> Result<T, Unmapped> {
-  let Ok(path) = at();
-  let target = match path {
-    Some(target) => target,
-    None => return Err(Unmapped::NoOnes),
-  };
+#[must_use]
+pub fn change<Value, Dependency: MappingServices>(
+  apply: impl FnOnce(&mut Tasks) -> Result<Change<Value>, Never>,
+) -> impl Effect<Value, Unmapped, Dependency> {
+  move |services: &mut Dependency| {
+    let Ok(path) = at().run(services.places());
+    let target = match path {
+      Some(target) => target,
+      None => return Err(Unmapped::NoOnes),
+    };
 
-  change_at(&target, apply)
+    change_at(&target, apply, services.files())
+  }
 }
 
-fn change_at<T>(
+fn change_at<Value>(
   target: &Path,
-  apply: impl FnOnce(&mut Tasks) -> Result<Change<T>, Never>,
-) -> Result<T, Unmapped> {
-  let lock = lock_at(target);
+  apply: impl FnOnce(&mut Tasks) -> Result<Change<Value>, Never>,
+  files: &mut (impl Reader + Writer + filesystem::FileSystem),
+) -> Result<Value, Unmapped> {
+  let lock = lock_at(target, files);
   let _held = lock?;
-  let current = read_at(target);
+  let current = read_at(target, files);
   let mut jobs = current?;
   let Ok(change) = apply(&mut jobs);
 
   match change {
     Change::Save(value) => {
       let Ok(contents) = jobs.serialize();
-      let saved = store(target, contents.as_bytes());
+      let saved = store(target, contents.as_bytes(), files);
       saved?;
       Ok(value)
     }
@@ -134,33 +198,46 @@ fn change_at<T>(
   }
 }
 
-pub(crate) fn write_contents(path: &Path, contents: &[u8]) -> Result<(), Unmapped> {
-  let lock = lock_at(path);
-  let _held = lock?;
+#[must_use]
+pub(crate) fn write_contents<Dependency: Writer + filesystem::FileSystem>(
+  path: &Path,
+  contents: &[u8],
+) -> impl Effect<(), Unmapped, Dependency> {
+  move |files: &mut Dependency| {
+    let lock = lock_at(path, files);
+    let _held = lock?;
 
-  store(path, contents)
+    store(path, contents, files)
+  }
 }
 
-fn lock_at(path: &Path) -> Result<std::fs::File, Unmapped> {
+fn lock_at(
+  path: &Path,
+  files: &mut (impl Writer + filesystem::FileSystem),
+) -> Result<std::fs::File, Unmapped> {
   match path.parent() {
-    Some(holding) => std::fs::create_dir_all(holding)
+    Some(holding) => filesystem::create_folders(holding)
+      .run(files)
       .map_err(|fault| Unmapped::Holding(holding.to_path_buf(), fault))?,
     None => {}
   }
 
   let lock = path.with_extension("lock");
   let opened = console_core_atomic_writes::open_lock_file(&lock)
+    .run(files)
     .map_err(|fault| Unmapped::Locking(lock.clone(), fault));
   let file = opened?;
-  let locked = file
-    .try_lock()
+  let locked = filesystem::try_lock()
+    .run(&mut &file)
     .map_err(|fault| Unmapped::Locking(lock, std::io::Error::from(fault)));
   locked?;
   Ok(file)
 }
 
-fn store(at: &Path, contents: &[u8]) -> Result<(), Unmapped> {
-  console_core_atomic_writes::whole(at, contents).map_err(Unmapped::Writing)
+fn store(at: &Path, contents: &[u8], files: &mut impl Writer) -> Result<(), Unmapped> {
+  console_core_atomic_writes::whole(at, contents)
+    .run(files)
+    .map_err(Unmapped::Writing)
 }
 
 #[cfg(test)]
@@ -170,74 +247,94 @@ mod tests {
   #[test]
   fn overlapping_edits_do_not_overwrite_the_shortcut_table()
   -> Result<(), Box<dyn std::error::Error>> {
-    let fresh = console_core_temporary_directories::fresh("mapping-lock");
+    let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("mapping-lock"),
+    );
     let root = fresh?;
     let file = root.join("buttons.toml");
-    let locked = lock_at(&file);
+    let locked = lock_at(&file, &mut LocalFiles);
     let guard = locked?;
 
     assert!(matches!(
-      change_at(&file, |_| Ok(Change::Save(()))),
+      change_at(&file, |_| Ok(Change::Save(())), &mut LocalFiles),
       Err(Unmapped::Locking(_, fault)) if fault.kind() == std::io::ErrorKind::WouldBlock
     ));
     drop(guard);
 
-    let saved = change_at(&file, |jobs| {
-      jobs
-        .moved
-        .insert("special-workspace-notes".to_owned(), Vec::new());
-      Ok(Change::Save(()))
-    });
+    let saved = change_at(
+      &file,
+      |jobs| {
+        jobs
+          .moved
+          .insert("special-workspace-notes".to_owned(), Vec::new());
+        Ok(Change::Save(()))
+      },
+      &mut LocalFiles,
+    );
     saved?;
-    let read = read_at(&file);
+    let read = read_at(&file, &mut LocalFiles);
     let jobs = read?;
 
     assert!(jobs.moved.contains_key("special-workspace-notes"));
-    let removed = std::fs::remove_dir_all(root);
+    let removed = LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      root,
+    ));
     removed?;
     Ok(())
   }
 }
 
-pub fn table() -> Result<Table, Never> {
-  let Ok(jobs) = read();
+#[must_use]
+pub fn table<Dependency: MappingServices>() -> impl Effect<Table, Never, Dependency> {
+  |services: &mut Dependency| {
+    let Ok(jobs) = read().run(services);
 
-  Table::of(&jobs)
+    Table::of(&jobs)
+  }
 }
 
-pub fn front() -> Result<Front, Never> {
-  let Ok(asking) = capabilities_command();
-  let Ok(asked) = run_output(&asking);
-  let Ok(devices) = devices();
+#[must_use]
+pub fn front<Dependency: MappingServices>() -> impl Effect<Front, Never, Dependency> {
+  |services: &mut Dependency| {
+    let Ok(asking) = capabilities_command();
+    let Ok(asked) = run_output(&asking).run(services.commands());
+    let Ok(devices) = devices(services.files());
 
-  Front::of(Read {
-    said: &asked,
-    devices: &devices,
-  })
+    Front::of(Read {
+      said: &asked,
+      devices: &devices,
+    })
+  }
 }
 
-fn devices() -> Result<String, Never> {
-  Ok(match std::fs::read_to_string(DEVICES) {
+fn devices(files: &mut impl filesystem::FileSystem) -> Result<String, Never> {
+  Ok(match filesystem::read_text(DEVICES).run(files) {
     Ok(said) => said,
 
     Err(fault) => {
-      eprintln!("{DEVICES}: reading what this machine's inputs are: {fault}");
+      console_core_logging::warn!("{DEVICES}: reading what this machine's inputs are: {fault}");
       String::new()
     }
   })
 }
 
-pub fn run_output(arguments: &[&str]) -> Result<String, Never> {
+#[must_use]
+pub fn run_output<Dependency: Programs>(arguments: &[&str])
+-> impl Effect<String, Never, Dependency> {
+  move |programs: &mut Dependency| output_with(arguments, programs)
+}
+
+fn output_with(arguments: &[&str], programs: &mut impl Programs) -> Result<String, Never> {
   let (program, rest) = match arguments.split_first() {
     Some((program, rest)) => (program, rest),
     None => return Ok(String::new()),
   };
 
-  Ok(match Command::new(program).args(rest).output() {
+  Ok(match programs.capture(Command::new(program).args(rest)) {
     Ok(done) => match std::str::from_utf8(&done.stdout) {
       Ok(text) => text.trim().to_string(),
       Err(fault) => {
-        eprintln!(
+        console_core_logging::warn!(
           "{}: command output is not UTF-8: {fault}",
           arguments.join(" ")
         );
@@ -247,7 +344,7 @@ pub fn run_output(arguments: &[&str]) -> Result<String, Never> {
     },
 
     Err(fault) => {
-      eprintln!("{}: {fault}", arguments.join(" "));
+      console_core_logging::warn!("{}: {fault}", arguments.join(" "));
       String::new()
     }
   })

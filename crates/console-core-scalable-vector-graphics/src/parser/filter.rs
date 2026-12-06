@@ -318,11 +318,11 @@ fn convert_url(
     cache,
   );
 
-  match ::core::primitive::bool::then_some(primitives.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match primitives.len() {
+    0 => {
       return Err(FilterReferenceFault::EmptyDefinition);
     }
-    ::core::option::Option::None => {}
+    1.. => {}
   }
 
   let Ok(element_id) = node.element_id();

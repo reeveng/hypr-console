@@ -8,8 +8,13 @@
 //! requests no separate application session. The platform arranges child reaping
 //! before reporting a successful launch, without needing a later command.
 
+use alloc::string::String;
+use alloc::vec::Vec;
+
 use console_core_never::Never;
 use console_program_contract::{Answer, Command, Executable, ExitStatus};
+
+use crate::Effect;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invocation<Executable> {
@@ -90,51 +95,76 @@ pub trait Platform {
   ) -> Result<(), Self::Error>;
 }
 
-pub fn resolve<P: Platform>(
-  platform: &mut P,
+#[must_use]
+pub fn resolve<CommandPlatform: Platform>(
   command: &Command,
-) -> Result<Invocation<P::Executable>, P::Error> {
-  let program = platform.resolve(command.program)?;
+) -> impl Effect<Invocation<CommandPlatform::Executable>, CommandPlatform::Error, CommandPlatform>
+{
+  move |platform: &mut CommandPlatform| {
+    let program = platform.resolve(command.program)?;
 
-  Ok(Invocation {
-    program,
-    arguments: command.arguments.clone(),
-  })
+    Ok(Invocation {
+      program,
+      arguments: command.arguments.clone(),
+    })
+  }
 }
 
-pub fn run<P: Platform>(
-  platform: &mut P,
+#[must_use]
+pub fn run<CommandPlatform: Platform>(
   command: &Command,
   streams: Streams,
-) -> Result<Answer, P::Error> {
-  run_reporting(platform, command, streams, None)
+) -> impl Effect<Answer, CommandPlatform::Error, CommandPlatform> {
+  run_reporting(command, streams, None)
 }
 
-pub fn run_reporting<P: Platform>(
-  platform: &mut P,
+#[must_use]
+pub fn run_reporting<CommandPlatform: Platform>(
   command: &Command,
   streams: Streams,
   report: Option<Report<'_>>,
-) -> Result<Answer, P::Error> {
-  let invocation = resolve(platform, command)?;
-  let completion = platform.run(&invocation, streams, report)?;
+) -> impl Effect<Answer, CommandPlatform::Error, CommandPlatform> {
+  move |platform: &mut CommandPlatform| {
+    let invocation = resolve(command).run(platform)?;
+    let completion = run_invocation(&invocation, streams, report).run(platform)?;
 
-  Ok(Answer {
-    job: None,
-    command: command.clone(),
-    output: completion.output,
-    error_output: completion.error_output,
-    status: completion.status,
-  })
+    Ok(Answer {
+      job: None,
+      command: command.clone(),
+      output: completion.output,
+      error_output: completion.error_output,
+      status: completion.status,
+    })
+  }
 }
 
-pub fn spawn<P: Platform>(
-  platform: &mut P,
+#[must_use]
+pub fn run_invocation<CommandPlatform: Platform>(
+  invocation: &Invocation<CommandPlatform::Executable>,
+  streams: Streams,
+  report: Option<Report<'_>>,
+) -> impl Effect<Completion, CommandPlatform::Error, CommandPlatform> {
+  move |platform: &mut CommandPlatform| platform.run(invocation, streams, report)
+}
+
+#[must_use]
+pub fn spawn<CommandPlatform: Platform>(
   command: &Command,
   streams: Streams,
   launch: Launch,
-) -> Result<(), P::Error> {
-  let invocation = resolve(platform, command)?;
+) -> impl Effect<(), CommandPlatform::Error, CommandPlatform> {
+  move |platform: &mut CommandPlatform| {
+    let invocation = resolve(command).run(platform)?;
 
-  platform.spawn(&invocation, streams, launch)
+    spawn_invocation(&invocation, streams, launch).run(platform)
+  }
+}
+
+#[must_use]
+pub fn spawn_invocation<CommandPlatform: Platform>(
+  invocation: &Invocation<CommandPlatform::Executable>,
+  streams: Streams,
+  launch: Launch,
+) -> impl Effect<(), CommandPlatform::Error, CommandPlatform> {
+  move |platform: &mut CommandPlatform| platform.spawn(invocation, streams, launch)
 }

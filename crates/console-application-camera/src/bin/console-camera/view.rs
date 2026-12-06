@@ -50,6 +50,21 @@ pub(super) struct Layout {
 
 impl Layout {
   pub fn new(points: Size<u32>, camera: &Camera, colors: &Wearing) -> Result<Self, Infallible> {
+    let labels: Vec<_> = camera
+      .sources
+      .iter()
+      .map(|source| source.label.as_str())
+      .collect();
+
+    Self::with_sources(points, &labels, camera.selected, colors)
+  }
+
+  fn with_sources(
+    points: Size<u32>,
+    labels: &[&str],
+    selected: u32,
+    colors: &Wearing,
+  ) -> Result<Self, Infallible> {
     let wide = points.width.saturating_sub(MARGIN.wrapping_mul(2));
     let bottom = points.height.saturating_sub(MARGIN.wrapping_add(ROW));
     let top = strip::CONTENT_TOP.unsigned_abs();
@@ -61,7 +76,7 @@ impl Layout {
         height: status_top.saturating_sub(top.wrapping_add(GAP)),
       },
     );
-    let Ok(header) = header(points, camera, colors);
+    let Ok(header) = header(points, labels, selected, colors);
     let Ok(status) = bounds(
       Point {
         x: MARGIN,
@@ -135,7 +150,8 @@ fn capture_button(camera: &Camera) -> Result<Button<Action>, Infallible> {
 
 fn header(
   points: Size<u32>,
-  camera: &Camera,
+  labels: &[&str],
+  selected: u32,
   colors: &Wearing,
 ) -> Result<canvas::Frame<Action>, Infallible> {
   let Ok(width) = coordinate(points.width);
@@ -152,12 +168,7 @@ fn header(
       hover: None,
     },
   );
-  let labels: Vec<_> = camera
-    .sources
-    .iter()
-    .map(|source| source.label.as_str())
-    .collect();
-  let tabs = match labels.as_slice() {
+  let tabs = match labels {
     [] | [_] => &[],
     available => available,
   };
@@ -168,7 +179,7 @@ fn header(
     &Header {
       title: "Camera",
       tabs,
-      selected: camera.selected,
+      selected,
       select: Action::Source,
       previous: Action::Previous,
       next: Action::Next,
@@ -238,7 +249,7 @@ pub(super) fn paint(
     None => {}
   }
 
-  surface.redraw(|pixels, device, _scale| {
+  surface.perform(Surface::redraw(|pixels, device, _scale| {
     let frame = Frame { points, device };
     let painted = match painting::onto(pixels, frame, &background) {
       Ok(()) => match picture {
@@ -261,7 +272,7 @@ pub(super) fn paint(
     }
 
     Ok(())
-  })
+  }))
 }
 
 fn preview_picture(
@@ -355,8 +366,6 @@ fn label(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::source::Source;
-  use std::path::PathBuf;
 
   #[test]
   fn sources_are_in_the_header_and_capture_stays_below_the_preview()
@@ -366,27 +375,19 @@ mod tests {
     ));
     let colors = Wearing::out_of(&palette)?;
     let camera = Camera {
-      sources: vec![
-        Source {
-          path: PathBuf::from("/dev/video0"),
-          label: "Front".to_owned(),
-        },
-        Source {
-          path: PathBuf::from("/dev/video1"),
-          label: "Rear".to_owned(),
-        },
-      ],
+      sources: Vec::new(),
       selected: 0,
       stream: None,
       frame: None,
       message: String::new(),
     };
-    let Ok(layout) = Layout::new(
+    let Ok(layout) = Layout::with_sources(
       Size {
         width: 780,
         height: 560,
       },
-      &camera,
+      &["Front", "Rear"],
+      camera.selected,
       &colors,
     );
 

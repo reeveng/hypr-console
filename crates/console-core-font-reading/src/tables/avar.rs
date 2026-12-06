@@ -2,7 +2,7 @@
 
 use super::variations::{DeltaSetIndexMap, ItemVariationStore};
 
-include!("../../generated/generated_avar.rs");
+include!("../../../../generated/console-core-font-reading/generated_avar.rs");
 
 impl SegmentMaps<'_> {
   #[cfg_attr(

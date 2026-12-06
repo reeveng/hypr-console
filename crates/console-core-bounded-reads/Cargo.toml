@@ -9,6 +9,7 @@ license.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
 console-core-number-conversion.workspace = true
 console-core-never.workspace = true
+console-core-state-machine.workspace = true
 
 [lints]
 workspace = true

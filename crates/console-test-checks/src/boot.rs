@@ -28,11 +28,11 @@ fn pad(stage: &mut Device) -> CheckResult {
     .filter(|line| !line.is_empty())
     .collect();
 
-  match ::core::primitive::bool::then_some(nodes.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match nodes.len() {
+    0 => {
       return cannot("no controller is attached, so there is no pad to have claimed");
     }
-    ::core::option::Option::None => {}
+    1.. => {}
   }
 
   let unclaimed: Vec<&str> = nodes

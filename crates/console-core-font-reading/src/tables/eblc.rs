@@ -2,4 +2,4 @@
 
 use super::bitmap::*;
 
-include!("../../generated/generated_eblc.rs");
+include!("../../../../generated/console-core-font-reading/generated_eblc.rs");

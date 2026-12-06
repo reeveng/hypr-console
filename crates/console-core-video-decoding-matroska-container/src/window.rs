@@ -19,7 +19,10 @@
 //! child that decodes and fits -- and for a Cluster, a Timestamp among its
 //! first children once a CRC-32 or a Void is stepped over.
 
-use std::io;
+#[cfg(not(any(feature = "std", test)))]
+use alloc::vec::Vec;
+
+use console_core_byte_sources::{SourceError, SourceErrorKind};
 
 use console_core_byte_sources::{ByteSource, resize_read_buffer};
 use console_core_extensible_binary_meta_language::{Size, read_id, read_size};
@@ -137,7 +140,7 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
 
   fn fill(&mut self, at: u64) -> Result<(), Error> {
     let wanted = self.len.saturating_sub(at).min(WINDOW);
-    let mut held = std::mem::take(&mut self.held);
+    let mut held = core::mem::take(&mut self.held);
 
     resize_read_buffer(&mut held, wanted)?;
     self.source.read_at(at, &mut held)?;
@@ -178,7 +181,7 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
   pub(crate) fn read_vec(&mut self, span: Span) -> Result<Vec<u8>, Error> {
     match ::core::primitive::bool::then_some(span.end > self.len, ()) {
       ::core::option::Option::Some(()) => {
-        return Err(Error::Io(io::Error::from(io::ErrorKind::UnexpectedEof)));
+        return Err(Error::Io(SourceError::from(SourceErrorKind::UnexpectedEof)));
       }
       ::core::option::Option::None => {}
     }

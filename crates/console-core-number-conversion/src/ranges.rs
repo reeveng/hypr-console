@@ -12,9 +12,9 @@ enum InclusiveSource {
 
 impl From<bool> for InclusiveSource {
   fn from(empty: bool) -> Self {
-    match bool::then_some(empty, ()) {
-      Some(()) => Self::Empty,
-      None => Self::Nonempty,
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
     }
   }
 }

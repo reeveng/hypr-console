@@ -1,6 +1,6 @@
 use console_compositor::setup::{ModeMatch, Output};
 use console_core_internal_programs::InternalProgram;
-use console_core_localization::text;
+use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_panel_user_interface::page::{Aside, Row, Showing};
@@ -45,7 +45,7 @@ pub(crate) fn selector(
     None => {}
   }
 
-  let Ok(name) = text(&Word::ConnectedDisplay);
+  let Ok(name) = LocalLocale::run(text(&Word::ConnectedDisplay));
   let said = outputs
     .iter()
     .map(|output| {
@@ -91,9 +91,9 @@ enum Selection {
 
 impl From<bool> for Selection {
   fn from(chosen: bool) -> Self {
-    match bool::then_some(chosen, ()) {
-      Some(()) => Self::Current,
-      None => Self::Available,
+    match chosen {
+      true => Self::Current,
+      false => Self::Available,
     }
   }
 }
@@ -143,7 +143,7 @@ pub(crate) fn display_task(runs: Command) -> Result<Task, Never> {
 }
 
 fn picker(word: Word, offered: Vec<Choice>) -> Result<Row, Never> {
-  let Ok(name) = text(&word);
+  let Ok(name) = LocalLocale::run(text(&word));
 
   match offered.as_slice() {
     [only] => return Row::text(&name, Aside(&only.label)),
@@ -366,8 +366,8 @@ mod tests {
 
     let Ok(rows) = settings(display, &outputs);
     let labels: Vec<_> = rows.into_iter().map(|row| row.says).collect();
-    let Ok(resolution) = text(&Word::Resolution);
-    let Ok(refresh_rate) = text(&Word::RefreshRate);
+    let Ok(resolution) = LocalLocale::run(text(&Word::Resolution));
+    let Ok(refresh_rate) = LocalLocale::run(text(&Word::RefreshRate));
     assert_eq!(labels, [resolution, refresh_rate]);
 
     Ok(())

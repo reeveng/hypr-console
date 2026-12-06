@@ -6,4 +6,4 @@ pub use super::layout::{ClassDef, CoverageTable, DeviceOrVariationIndex};
 
 use super::variations::ItemVariationStore;
 
-include!("../../generated/generated_gdef.rs");
+include!("../../../../generated/console-core-font-reading/generated_gdef.rs");

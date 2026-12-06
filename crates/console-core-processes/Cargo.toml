@@ -1,0 +1,20 @@
+[package]
+name = "console-core-processes"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+console-core-iteration.workspace = true
+console-core-logging.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-time.workspace = true
+rustix.workspace = true
+
+[lints]
+workspace = true

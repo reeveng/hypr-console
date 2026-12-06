@@ -31,6 +31,30 @@ pub mod protocols_wlr {
   pub use wayland_protocols_wlr::*;
 }
 
-pub fn connect() -> Result<client::Connection, client::ConnectError> {
-  client::Connection::connect_to_env()
+pub use console_core_state_machine::portable::{Effect, run_shared};
+
+pub trait Connections {
+  fn connect(&mut self) -> Result<client::Connection, client::ConnectError>;
+}
+
+pub struct LocalWayland;
+
+impl LocalWayland {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl Connections for LocalWayland {
+  fn connect(&mut self) -> Result<client::Connection, client::ConnectError> {
+    client::Connection::connect_to_env()
+  }
+}
+
+#[must_use]
+pub fn connect<ConnectionService: Connections>()
+-> impl Effect<client::Connection, client::ConnectError, ConnectionService> {
+  ConnectionService::connect
 }

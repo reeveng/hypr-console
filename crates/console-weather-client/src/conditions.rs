@@ -27,6 +27,8 @@ use console_core_words::Words;
 use console_location::Coordinates;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
+use crate::{Effect, Local};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Words)]
 pub enum Weather {
   #[words(word = "clear")]
@@ -177,7 +179,7 @@ pub fn read(answer: &str) -> Result<Option<Weather>, Never> {
   let parsed: Reply<CurrentCode> = match decode(answer) {
     Ok(parsed) => parsed,
     Err(fault) => {
-      eprintln!("console-weather: {fault}");
+      console_core_logging::warn!("console-weather: {fault}");
 
       return Ok(None);
     }
@@ -196,10 +198,27 @@ pub enum Notified {
   Already,
 }
 
-pub fn now(at: &Coordinates, told: &mut Notified) -> Result<Option<Weather>, Never> {
+#[must_use]
+pub fn now<ServiceProvider: Service>(
+  at: Coordinates,
+  told: Notified,
+) -> impl Effect<(Option<Weather>, Notified), Never, ServiceProvider> {
+  move |service: &mut ServiceProvider| {
+    let mut next = told;
+    let Ok(weather) = current(&at, &mut next, service);
+
+    Ok((weather, next))
+  }
+}
+
+fn current<S: Service>(
+  at: &Coordinates,
+  told: &mut Notified,
+  service: &mut S,
+) -> Result<Option<Weather>, Never> {
   let asked = request_url(at)?;
 
-  let said = match answer(&asked) {
+  let said = match answer(&asked).run(service) {
     Ok(said) => {
       let read = read(&said)?;
 
@@ -240,20 +259,32 @@ pub fn request_arguments(address: &str) -> Result<[&str; 5], Never> {
   Ok(["--silent", "--fail", "--max-time", "8", address])
 }
 
-pub fn answer(address: &str) -> Result<String, FetchError> {
-  let Ok(mut asking) = Program::Curl.command();
+pub trait Service {
+  fn answer(&mut self, address: &str) -> Result<String, FetchError>;
+}
 
-  let Ok(arguments) = request_arguments(address);
-  let done = asking.args(arguments).output();
+#[must_use]
+pub fn answer<ServiceProvider: Service>(
+  address: &str,
+) -> impl Effect<String, FetchError, ServiceProvider> {
+  move |service: &mut ServiceProvider| service.answer(address)
+}
 
-  match done {
-    Ok(said) => match ::core::primitive::bool::then_some(said.status.success(), ()) {
-      ::core::option::Option::Some(()) => {
-        String::from_utf8(said.stdout).map_err(FetchError::NotUtf8)
-      }
-      ::core::option::Option::None => Err(FetchError::Failed(said.status)),
-    },
-    Err(fault) => Err(FetchError::NotAsked(fault)),
+impl Service for Local {
+  fn answer(&mut self, address: &str) -> Result<String, FetchError> {
+    let Ok(mut asking) = Program::Curl.command();
+    let Ok(arguments) = request_arguments(address);
+    let said = console_program_lifetime::Effect::run(
+      console_program_lifetime::capture_output(),
+      asking
+        .args(arguments),
+    )
+      .map_err(FetchError::NotAsked)?;
+
+    match said.status.success().then_some(()) {
+      Some(()) => String::from_utf8(said.stdout).map_err(FetchError::NotUtf8),
+      None => Err(FetchError::Failed(said.status)),
+    }
   }
 }
 
@@ -262,7 +293,7 @@ fn complain(told: &mut Notified, said: &str) -> Result<Option<Weather>, Never> {
     Notified::NotYet => {
       *told = Notified::Already;
 
-      eprintln!("{said}");
+      console_core_logging::warn!("{said}");
     }
     Notified::Already => {}
   }

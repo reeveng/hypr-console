@@ -1,5 +1,7 @@
 //! The relay's exclusive ownership of its listening socket and filesystem entry.
 
+use console_operating_system_linux::Effect;
+use console_operating_system_linux::unix_stream::{self, Connector, Listeners};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::os::fd::OwnedFd;
@@ -8,7 +10,6 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 
 use console_core_effect::{Exit, Layer};
-use console_operating_system_linux::unix_stream::connect;
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 
 use crate::Unserved;
@@ -29,23 +30,24 @@ impl Endpoint {
       reason = "the scope retains both startup and endpoint cleanup failures"
     )
   )]
-  pub(crate) fn provide(
+  pub(crate) fn provide<Sockets: Connector + Listeners>(
     path: &Path,
+    sockets: &mut Sockets,
     serve: impl FnOnce(&UnixListener) -> Exit<(), Unserved>,
   ) -> Exit<(), Unserved> {
     let Ok(layer) = Layer::scoped(
-      |_: &mut ()| Self::open(path),
+      |sockets_2: &mut Sockets| Self::open(path, sockets_2),
       |endpoint: Self, _exit: &Exit<(), Unserved>| endpoint.close(),
     );
 
-    layer.provide(&mut (), |_, context| {
+    layer.provide(sockets, |_, context| {
       let Ok(endpoint) = context.service();
 
       serve(&endpoint.listener)
     })
   }
 
-  fn open(path: &Path) -> Result<Self, Unserved> {
+  fn open(path: &Path, sockets: &mut (impl Connector + Listeners)) -> Result<Self, Unserved> {
     let directory = path.parent().ok_or(Unserved::Rootless)?;
     let _name = path.file_name().ok_or(Unserved::Rootless)?;
     fs::create_dir_all(directory)
@@ -67,7 +69,8 @@ impl Endpoint {
 
       Unserved::Unbound(path.to_path_buf(), error)
     })?;
-    let listener = bind(path).map_err(|fault| Unserved::Unbound(path.to_path_buf(), fault))?;
+    let listener =
+      bind(path, sockets).map_err(|fault| Unserved::Unbound(path.to_path_buf(), fault))?;
     let metadata =
       fs::symlink_metadata(path).map_err(|fault| Unserved::Unbound(path.to_path_buf(), fault))?;
     let endpoint = Self {
@@ -77,7 +80,9 @@ impl Endpoint {
       _lock: lock,
     };
 
-    match endpoint.listener.set_nonblocking(true) {
+    match unix_stream::listener_mode(&endpoint.listener, unix_stream::Mode::Nonblocking)
+      .run(sockets)
+    {
       Ok(()) => Ok(endpoint),
       Err(fault) => {
         let _cleanup = endpoint.close();
@@ -108,17 +113,20 @@ impl Endpoint {
 #[cfg(test)]
 mod tests {
   use console_core_effect::Cause;
+  use console_operating_system_linux::unix_stream::LocalSocket;
 
   use super::*;
 
   #[test]
   fn a_failure_after_binding_releases_the_endpoint_for_the_next_run()
   -> Result<(), Box<dyn std::error::Error>> {
-    let directory = console_core_temporary_directories::private("event-endpoint-startup")?;
+    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("event-endpoint-startup"),
+    )?;
     let socket = directory.join("events.sock");
-    let ended = Endpoint::provide(&socket, |_| {
+    let ended = Endpoint::provide(&socket, &mut LocalSocket, |_| {
       assert!(matches!(
-        Endpoint::open(&socket),
+        Endpoint::open(&socket, &mut LocalSocket),
         Err(Unserved::Unbound(_, fault)) if fault.kind() == ErrorKind::AddrInUse
       ));
 
@@ -136,7 +144,7 @@ mod tests {
       Err(fault) if fault.kind() == ErrorKind::NotFound
     ));
     assert!(matches!(
-      Endpoint::provide(&socket, |_| Exit::Success(())),
+      Endpoint::provide(&socket, &mut LocalSocket, |_| Exit::Success(())),
       Exit::Success(())
     ));
 
@@ -144,8 +152,8 @@ mod tests {
   }
 }
 
-fn bind(path: &Path) -> io::Result<UnixListener> {
-  let occupied = match UnixListener::bind(path) {
+fn bind(path: &Path, sockets: &mut (impl Connector + Listeners)) -> io::Result<UnixListener> {
+  let occupied = match unix_stream::bind(path).run(sockets) {
     Ok(listener) => return Ok(listener),
     Err(fault) => match (fault.kind() == ErrorKind::AddrInUse).then_some(()) {
       Some(()) => fault,
@@ -159,13 +167,13 @@ fn bind(path: &Path) -> io::Result<UnixListener> {
     Some(()) => {}
   }
 
-  match connect(path) {
+  match unix_stream::connect(path).run(sockets) {
     Ok(_listener) => Err(occupied),
     Err(fault) => match (fault.kind() == ErrorKind::ConnectionRefused).then_some(()) {
       Some(()) => {
         fs::remove_file(path)?;
 
-        UnixListener::bind(path)
+        unix_stream::bind(path).run(sockets)
       }
       None => Err(fault),
     },

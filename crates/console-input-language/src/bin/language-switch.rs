@@ -36,8 +36,11 @@
 //! half of keeping a habit per board. What a second board is wearing is still
 //! its own, because only one of them can be the one being typed on.
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_places::LocalPlaces;
+use console_defaults::LocalDefaults;
 use console_input_alphabets::wearing;
-use console_input_language::{COMMAND, Switch, along, at, layouts, reload_screen};
+use console_input_language::{COMMAND, LocalLanguage, Switch, along, at, layouts, reload_screen};
 
 fn main() -> std::process::ExitCode {
   let words: Vec<String> = std::env::args().skip(1).collect();
@@ -51,16 +54,18 @@ fn main() -> std::process::ExitCode {
       }
     };
 
-  let keyboards = match console_compositor::ask(console_compositor::Devices) {
+  let keyboards = match console_compositor::LocalCompositor::run(console_compositor::ask(
+    console_compositor::Devices,
+  )) {
     Ok(keyboards) => keyboards,
     Err(fault) => {
       eprintln!("language-switch: {fault}");
       return std::process::ExitCode::FAILURE;
     }
   };
-  let Ok(walk) = console_input_alphabets::current();
+  let Ok(walk) = LocalDefaults::run(console_input_alphabets::current());
   let Ok(said) = layouts(&walk);
-  let Ok(found_home) = console_core_places::home();
+  let Ok(found_home) = LocalPlaces::run(console_core_places::home());
 
   let home = match found_home {
     Some(directory) => directory,
@@ -70,7 +75,7 @@ fn main() -> std::process::ExitCode {
     }
   };
 
-  let Ok(every) = wearing::every(&home);
+  let Ok(every) = LocalFiles::run(wearing::every(&home));
 
   for keyboard in &keyboards {
     let Ok(worn) = wearing::among(&every, &keyboard.name, &walk);
@@ -80,8 +85,10 @@ fn main() -> std::process::ExitCode {
       Switch::Along(way) => along(&walk, worn, way),
     };
 
-    let Ok(told) =
-      console_compositor::set_layouts(&keyboard.name, console_compositor::Layouts(&said));
+    let Ok(told) = console_compositor::LocalCompositor::run(console_compositor::set_layouts(
+      &keyboard.name,
+      console_compositor::Layouts(&said),
+    ));
 
     match told {
       console_compositor::DispatchResult::Success => {}
@@ -95,7 +102,9 @@ fn main() -> std::process::ExitCode {
     }
 
     let Ok(which) = at(&walk, wants);
-    let Ok(switched) = console_compositor::switch_layout(&keyboard.name, which);
+    let Ok(switched) = console_compositor::LocalCompositor::run(
+      console_compositor::switch_layout(&keyboard.name, which),
+    );
 
     match switched {
       console_compositor::DispatchResult::Success => {}
@@ -108,7 +117,7 @@ fn main() -> std::process::ExitCode {
       }
     }
 
-    match wearing::remember(&home, &keyboard.name, wants) {
+    match LocalFiles::run(wearing::remember(&home, &keyboard.name, wants)) {
       Ok(()) => {}
       Err(fault) => eprintln!("language-switch: {fault}"),
     }
@@ -116,7 +125,7 @@ fn main() -> std::process::ExitCode {
     match keyboard.leading {
       console_compositor::Leading::No => {}
       console_compositor::Leading::Yes => {
-        match wearing::remember(&home, wearing::SCREEN, wants) {
+        match LocalFiles::run(wearing::remember(&home, wearing::SCREEN, wants)) {
           Ok(()) => {}
           Err(fault) => eprintln!("language-switch: {fault}"),
         }
@@ -126,7 +135,7 @@ fn main() -> std::process::ExitCode {
     println!("{} is typing {}", keyboard.name, wants.says);
   }
 
-  let Ok(()) = reload_screen();
+  let Ok(()) = LocalLanguage::run(reload_screen());
 
   match keyboards.as_slice() {
     [] => eprintln!("language-switch: the compositor lists no keyboard at all"),

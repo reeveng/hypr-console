@@ -17,7 +17,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 
-use console_core_external_programs::Program;
+pub use console_core_external_programs::LocalPrograms;
+use console_core_external_programs::{Effect, Program, Programs};
 
 use crate::{InvalidRelativePath, RelativePath};
 
@@ -42,19 +43,22 @@ impl fmt::Display for Untracked {
 
 impl std::error::Error for Untracked {}
 
-pub fn tracked(root: &Path) -> Result<Vec<PathBuf>, Untracked> {
+#[must_use]
+pub fn tracked<Dependency: Programs>(
+  root: &Path,
+) -> impl Effect<Vec<PathBuf>, Untracked, Dependency> {
+  move |programs: &mut Dependency| read_tracked(root, programs)
+}
+
+fn read_tracked(root: &Path, programs: &mut impl Programs) -> Result<Vec<PathBuf>, Untracked> {
   let Ok(mut asking) = Program::Git.command();
 
-  let done = asking
-    .arg("-C")
-    .arg(root)
-    .args(["ls-files", "-z"])
-    .output()
-    .map_err(Untracked::NoGit)?;
+  asking.arg("-C").arg(root).args(["ls-files", "-z"]);
+  let done = programs.capture(&mut asking).map_err(Untracked::NoGit)?;
 
-  match ::core::primitive::bool::then_some(done.status.success(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match done.status.code() {
+    Some(0) => {}
+    Some(_) | None => {
       let said = match String::from_utf8(done.stderr) {
         Ok(text) => text.trim().to_owned(),
         Err(fault) => format!("{:?}", fault.as_bytes()),

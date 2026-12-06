@@ -113,11 +113,11 @@ mod ctx {
       seen_seq_indices: &mut IntSet<u16>,
       sequences: core::ops::RangeInclusive<u16>,
     ) -> Result<(), ReadError> {
-      match ::core::primitive::bool::then_some(self.nesting_level_left == 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match self.nesting_level_left {
+        0 => {
           return Ok(());
         }
-        ::core::option::Option::None => {}
+        _ => {}
       }
 
       match (1, &mut self.nesting_level_left) {
@@ -212,14 +212,14 @@ mod ctx {
 
       let Ok(value_3) = self.glyphs.len();
 
-      match ::core::primitive::bool::then_some(*count != value_3, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(*count), &::core::convert::identity(value_3)) {
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           let Ok(value_4) = self.glyphs.len();
 
           *count = value_4;
           let ::core::result::Result::Ok(()) = covered.clear();
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Equal => {}
       }
 
       let Ok(mut value_5) = cur_active_glyphs.iter();
@@ -383,11 +383,11 @@ impl Gsub<'_> {
       let Ok(glyphs_after_stage) = ctx.glyphs();
       let Ok(glyph_count) = glyphs_after_stage.len();
 
-      match ::core::primitive::bool::then_some(glyphs_length == glyph_count, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(glyphs_length), &::core::convert::identity(glyph_count)) {
+        ::core::cmp::Ordering::Equal => {
           break;
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
       }
     }
 
@@ -612,9 +612,9 @@ impl GlyphClosure for SingleSubstFormat1<'_> {
     let coverage = self.coverage()?;
     let mask = u16::MAX;
 
-    match (coverage.population() >= u64::from(mask)).then_some(()) {
-      Some(()) => return Ok(()),
-      None => {}
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(coverage.population()), &::core::convert::identity(u64::from(mask))) {
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => return Ok(()),
+      ::core::cmp::Ordering::Less => {}
     }
 
     let Ok(parent_glyphs) = ctx.parent_active_glyphs();
@@ -692,19 +692,16 @@ impl GlyphClosure for SingleSubstFormat2<'_> {
 
     let Ok(value_21) = glyph_set.len();
 
-    let new_glyphs: Vec<GlyphId> = match ::core::primitive::bool::then_some(
-      ({
+    let new_glyphs: Vec<GlyphId> = match ::core::cmp::Ord::cmp(&::core::convert::identity({
         let Ok(glyph_count) = self.glyph_count();
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(glyph_count);
         migrated_value
-      }) > ::core::primitive::u64::wrapping_mul(value_21, {
+      }), &::core::convert::identity(::core::primitive::u64::wrapping_mul(value_21, {
         let Ok(migrated_value) =
           console_core_number_conversion::wrapped::<_, u64>(coverage.cost());
         migrated_value
-      }),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+      }))) {
+      ::core::cmp::Ordering::Greater => {
         let Ok(value_22) = glyph_set.iter();
 
         value_22
@@ -723,7 +720,7 @@ impl GlyphClosure for SingleSubstFormat2<'_> {
           })
           .collect()
       }
-      ::core::option::Option::None => coverage
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => coverage
         .iter()
         .zip(subs_glyphs)
         .filter(|&(g, _)| {
@@ -774,20 +771,17 @@ impl GlyphClosure for MultipleSubstFormat1<'_> {
 
     let Ok(value_25) = glyph_set.len();
 
-    let new_glyphs: Vec<GlyphId> = match ::core::primitive::bool::then_some(
-      ({
+    let new_glyphs: Vec<GlyphId> = match ::core::cmp::Ord::cmp(&::core::convert::identity({
         let Ok(sequence_count) = self.sequence_count();
         let Ok(migrated_value) =
           console_core_number_conversion::wrapped::<_, u64>(sequence_count);
         migrated_value
-      }) > ::core::primitive::u64::wrapping_mul(value_25, {
+      }), &::core::convert::identity(::core::primitive::u64::wrapping_mul(value_25, {
         let Ok(migrated_value) =
           console_core_number_conversion::wrapped::<_, u64>(coverage.cost());
         migrated_value
-      }),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+      }))) {
+      ::core::cmp::Ordering::Greater => {
         let Ok(value_26) = glyph_set.iter();
 
         value_26
@@ -812,7 +806,7 @@ impl GlyphClosure for MultipleSubstFormat1<'_> {
           })
           .collect()
       }
-      ::core::option::Option::None => {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
         let Ok(value_82) = sequences.iter_as_nullable();
 
         coverage
@@ -882,20 +876,17 @@ impl GlyphClosure for AlternateSubstFormat1<'_> {
 
     let Ok(value_28) = glyph_set.len();
 
-    let new_glyphs: Vec<GlyphId> = match ::core::primitive::bool::then_some(
-      ({
+    let new_glyphs: Vec<GlyphId> = match ::core::cmp::Ord::cmp(&::core::convert::identity({
         let Ok(alternate_set_count) = self.alternate_set_count();
         let Ok(migrated_value) =
           console_core_number_conversion::wrapped::<_, u64>(alternate_set_count);
         migrated_value
-      }) > ::core::primitive::u64::wrapping_mul(value_28, {
+      }), &::core::convert::identity(::core::primitive::u64::wrapping_mul(value_28, {
         let Ok(migrated_value) =
           console_core_number_conversion::wrapped::<_, u64>(coverage.cost());
         migrated_value
-      }),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+      }))) {
+      ::core::cmp::Ordering::Greater => {
         let Ok(value_29) = glyph_set.iter();
 
         value_29
@@ -920,7 +911,7 @@ impl GlyphClosure for AlternateSubstFormat1<'_> {
           })
           .collect()
       }
-      ::core::option::Option::None => {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
         let Ok(value_86) = alts.iter_as_nullable();
 
         coverage
@@ -989,16 +980,13 @@ impl GlyphClosure for LigatureSubstFormat1<'_> {
     let Ok(parent_glyphs) = ctx.parent_active_glyphs();
     let Ok(value_31) = parent_glyphs.len();
 
-    let lig_set_idxes: Vec<u64> = match ::core::primitive::bool::then_some(
-      ({
+    let lig_set_idxes: Vec<u64> = match ::core::cmp::Ord::cmp(&::core::convert::identity({
         let Ok(ligature_set_count) = self.ligature_set_count();
         let Ok(migrated_value) =
           console_core_number_conversion::wrapped::<_, u64>(ligature_set_count);
         migrated_value
-      }) > value_31,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+      }), &::core::convert::identity(value_31)) {
+      ::core::cmp::Ordering::Greater => {
         let Ok(value_32) = parent_glyphs.iter();
 
         value_32
@@ -1009,7 +997,7 @@ impl GlyphClosure for LigatureSubstFormat1<'_> {
           })
           .collect()
       }
-      ::core::option::Option::None => coverage
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => coverage
         .iter()
         .enumerate()
         .filter(|&(_idx, g)| {
@@ -1080,15 +1068,12 @@ impl GlyphClosure for ReverseChainSingleSubstFormat1<'_> {
     let Ok(glyph_set) = ctx.parent_active_glyphs();
     let Ok(value_34) = glyph_set.len();
 
-    let idxes: Vec<u64> = match ::core::primitive::bool::then_some(
-      ({
+    let idxes: Vec<u64> = match ::core::cmp::Ord::cmp(&::core::convert::identity({
         let Ok(glyph_count) = self.glyph_count();
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(glyph_count);
         migrated_value
-      }) > value_34,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+      }), &::core::convert::identity(value_34)) {
+      ::core::cmp::Ordering::Greater => {
         let Ok(value_35) = glyph_set.iter();
 
         value_35
@@ -1099,7 +1084,7 @@ impl GlyphClosure for ReverseChainSingleSubstFormat1<'_> {
           })
           .collect()
       }
-      ::core::option::Option::None => coverage
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => coverage
         .iter()
         .enumerate()
         .filter(|&(_idx, g)| {
@@ -1258,9 +1243,9 @@ impl GlyphClosure for ContextFormat1<'_> {
           };
           let Ok(sequence_idx) = lookup_record.sequence_index();
 
-          match (u64::from(sequence_idx) >= input_count).then_some(()) {
-            Some(()) => continue 'over_lookup_record_3,
-            None => {}
+          match ::core::cmp::Ord::cmp(&::core::convert::identity(u64::from(sequence_idx)), &::core::convert::identity(input_count)) {
+            ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => continue 'over_lookup_record_3,
+            ::core::cmp::Ordering::Less => {}
           }
 
           let Ok(mut active_glyphs) = IntSet::empty();
@@ -1461,9 +1446,9 @@ impl GlyphClosure for ContextFormat2<'_> {
           };
           let Ok(sequence_idx) = lookup_record.sequence_index();
 
-          match (u64::from(sequence_idx) >= input_count).then_some(()) {
-            Some(()) => continue 'over_lookup_record_3,
-            None => {}
+          match ::core::cmp::Ord::cmp(&::core::convert::identity(u64::from(sequence_idx)), &::core::convert::identity(input_count)) {
+            ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => continue 'over_lookup_record_3,
+            ::core::cmp::Ordering::Less => {}
           }
 
           let Ok(prior) = seen_sequence_indices.insert(sequence_idx);
@@ -1538,9 +1523,9 @@ impl GlyphClosure for ContextFormat3<'_> {
       let Ok(sequence_index) = record.sequence_index();
       let input_index = u64::from(sequence_index);
 
-      match (input_index >= input_count).then_some(()) {
-        Some(()) => continue,
-        None => {}
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(input_index), &::core::convert::identity(input_count)) {
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => continue,
+        ::core::cmp::Ordering::Less => {}
       }
 
       let Ok(previous) = seen_sequence_indices.insert(sequence_index);

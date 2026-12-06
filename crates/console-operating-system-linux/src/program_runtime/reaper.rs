@@ -1,0 +1,328 @@
+//! One process-local worker reaps detached children as they become ready.
+
+use std::fs::File;
+use std::io;
+use std::os::fd::OwnedFd;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
+use std::sync::{Mutex, TryLockError};
+use std::thread::Builder;
+use std::time::Duration;
+
+use console_core_iteration::{Step, iterate};
+use console_core_never::Never;
+use console_program_lifetime::threads::{LocalThreads, let_go, spawn};
+use console_program_lifetime::{Detached, LocalChildren};
+use console_waiting::{Outcome, Ready, Schedule, clock::LiveClock, until_handed, until_some};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::{Errno, retry_on_intr, write};
+use rustix::process::{Pid, PidfdFlags, pidfd_open};
+
+use crate::latch::{self, LocalWakeups};
+
+struct Reaper {
+  register: SyncSender<Detached>,
+  wake: File,
+}
+
+struct Child {
+  handle: Detached,
+  ready: Option<OwnedFd>,
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit044_no_ambient_value",
+  expect(explicit044_no_ambient_value, reason = "the process owns a shared submission endpoint for detached children, whose handles are owned by the reaping worker")
+)]
+#[cfg_attr(
+  dylint_lib = "explicit068_no_global_mutable_state",
+  expect(explicit068_no_global_mutable_state, reason = "detached children outlive their launching providers, so only this process-wide endpoint owns their registration and replaces a stopped reaping worker")
+)]
+static REAPER: Mutex<Option<Reaper>> = Mutex::new(None);
+const CHECK_WITHOUT_PIDFD: Timespec = Timespec {
+  tv_sec: 0,
+  tv_nsec: 100_000_000,
+};
+
+#[must_use]
+pub(super) fn reap(child: Detached) -> impl crate::Effect<(), Never, LocalReaper> {
+  move |reaper: &mut LocalReaper| reaper.register(child)
+}
+
+pub(super) struct LocalReaper;
+
+impl LocalReaper {
+  fn register(&mut self, child: Detached) -> Result<(), Never> {
+    let Ok(remaining) = register_with_worker(child);
+
+    match remaining {
+      Some(mut remaining_child) => match LocalChildren::run(remaining_child.wait()) {
+        Ok(_) => {}
+        Err(fault) => console_core_logging::warn!("could not reap a detached child: {fault}"),
+      },
+      None => {}
+    }
+
+    Ok(())
+  }
+}
+
+fn register_with_worker(child: Detached) -> Result<Option<Detached>, Never> {
+  let Ok(patience) = Schedule::asking_every(Duration::from_secs(2), Duration::from_millis(10));
+  let Ok(available) = LiveClock::run(until_some(patience, || {
+    Ok(match REAPER.try_lock() {
+      Ok(held) => Some(held),
+      Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+      Err(TryLockError::WouldBlock) => None,
+    })
+  }));
+  let mut held = match available {
+    Some(acquired) => acquired,
+    None => return Ok(Some(child)),
+  };
+  let worker = match &mut *held {
+    Some(reaper) => reaper,
+    empty @ None => match Reaper::start() {
+      Ok(started) => empty.insert(started),
+      Err(fault) => {
+        console_core_logging::warn!("could not start child reaper: {fault}");
+
+        return Ok(Some(child));
+      }
+    },
+  };
+  let Ok(sent) = worker.submit(child);
+
+  Ok(match sent {
+    Registration::Queued => None,
+    Registration::Busy(unregistered) => Some(unregistered),
+    Registration::Stopped(unregistered) => {
+      *held = None;
+
+      Some(unregistered)
+    }
+  })
+}
+
+enum Registration {
+  Queued,
+  Busy(Detached),
+  Stopped(Detached),
+}
+
+impl Reaper {
+  fn start() -> io::Result<Self> {
+    let wake = LocalWakeups::run(latch::pipe())?;
+    let (register, children) = sync_channel(64);
+    let worker = LocalThreads::run(spawn(
+      Builder::new().name(String::from("detached child reaper")),
+      move || {
+        let Ok(()) = serve(&children, &wake.waiting);
+      },
+    ))?;
+    let Ok(()) = let_go(worker);
+
+    Ok(Self {
+      register,
+      wake: wake.saying,
+    })
+  }
+
+  fn submit(&self, child: Detached) -> Result<Registration, Never> {
+    let Ok(patience) = Schedule::asking_every(Duration::from_secs(2), Duration::from_millis(10));
+    let mut pending = Some(child);
+    let Ok(registration) = LiveClock::run(until_handed(patience, &mut pending, |holding| {
+      let ready = match holding.take() {
+        Some(queued) => queued,
+        None => return Ok(Ready::Yes),
+      };
+
+      Ok(match self.register.try_send(ready) {
+        Ok(()) => {
+          let Ok(()) = self.wake();
+
+          Ready::Yes
+        }
+        Err(TrySendError::Full(unregistered)) => {
+          *holding = Some(unregistered);
+          let Ok(()) = self.wake();
+
+          Ready::NotYet
+        }
+        Err(TrySendError::Disconnected(unregistered)) => {
+          *holding = Some(unregistered);
+          Ready::Yes
+        }
+      })
+    }));
+
+    Ok(match (registration, pending) {
+      (_, None) => Registration::Queued,
+      (Outcome::RanOut, Some(unregistered)) => Registration::Busy(unregistered),
+      (Outcome::Happened, Some(unregistered)) => Registration::Stopped(unregistered),
+    })
+  }
+
+  fn wake(&self) -> Result<(), Never> {
+    match retry_on_intr(|| write(&self.wake, &[1])) {
+      Ok(_) => {}
+      Err(Errno::AGAIN) => return Ok(()),
+      Err(fault) => console_core_logging::error!("could not wake child reaper: {fault}"),
+    }
+
+    Ok(())
+  }
+}
+
+fn serve(incoming: &Receiver<Detached>, wake: &OwnedFd) -> Result<(), Never> {
+  let waited = iterate(Vec::new(), |mut children| {
+    let Ok(()) = LocalWakeups::run(latch::drain(wake));
+
+    for handle in incoming.try_iter() {
+      let Ok(child) = Child::watch(handle);
+      children.push(child);
+    }
+
+    children.retain_mut(|child| matches!(running(&mut child.handle), Ok(ChildState::Running)));
+
+    let mut descriptors = vec![PollFd::new(wake, PollFlags::IN)];
+    let mut timeout = None;
+
+    for child in &children {
+      match &child.ready {
+        Some(ready) => descriptors.push(PollFd::new(ready, PollFlags::IN)),
+        None => timeout = Some(&CHECK_WITHOUT_PIDFD),
+      }
+    }
+
+    let ready = poll(&mut descriptors, timeout).map(drop);
+    drop(descriptors);
+
+    Ok(match ready {
+      Ok(()) => Step::Again(children),
+      Err(Errno::INTR) => Step::Again(children),
+      Err(fault) => {
+        console_core_logging::warn!("could not poll child reaper: {fault}");
+        Step::Halt(children.into_iter().map(|child| child.handle).collect())
+      }
+    })
+  });
+
+  match waited {
+    Ok(children) => serve_without_pidfds(incoming, children),
+    Err(fault) => {
+      console_core_logging::error!("child reaper stopped: {fault}");
+      Ok(())
+    }
+  }
+}
+
+fn serve_without_pidfds(incoming: &Receiver<Detached>, children: Vec<Detached>) -> Result<(), Never> {
+  let waited = iterate(children, |mut pending| {
+    pending.retain_mut(|child| matches!(running(child), Ok(ChildState::Running)));
+
+    Ok(match incoming.recv_timeout(Duration::from_millis(100)) {
+      Ok(child) => {
+        pending.push(child);
+        Step::Again(pending)
+      }
+      Err(RecvTimeoutError::Timeout) => Step::Again(pending),
+      Err(RecvTimeoutError::Disconnected) => Step::Halt(()),
+    })
+  });
+
+  match waited {
+    Ok(()) => {}
+    Err(fault) => console_core_logging::error!("child reaper stopped: {fault}"),
+  }
+
+  Ok(())
+}
+
+enum ChildState {
+  Running,
+  Reaped,
+}
+
+fn running(child: &mut Detached) -> Result<ChildState, Never> {
+  Ok(match LocalChildren::run(child.try_wait()) {
+    Ok(None) => ChildState::Running,
+    Ok(Some(_)) => ChildState::Reaped,
+    Err(fault) => match (fault.kind() == io::ErrorKind::Interrupted).then_some(()) {
+      Some(()) => ChildState::Running,
+      None => {
+        console_core_logging::warn!("could not reap a detached child: {fault}");
+        ChildState::Reaped
+      }
+    },
+  })
+}
+
+impl Child {
+  fn watch(handle: Detached) -> Result<Self, Never> {
+    let Ok(id) = handle.id();
+    let pid = match i32::try_from(id) {
+      Ok(raw) => Pid::from_raw(raw),
+      Err(_outside_integer_range) => None,
+    };
+    let ready = match pid {
+      Some(process) => match pidfd_open(process, PidfdFlags::empty()) {
+        Ok(descriptor) => Some(descriptor),
+        Err(fault) => {
+          console_core_logging::debug!("reaping child {id} without a pidfd: {fault}");
+          None
+        }
+      },
+      None => None,
+    };
+
+    Ok(Self { handle, ready })
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::Effect;
+  use console_core_external_programs::Program;
+  use console_waiting::{Outcome, Ready, Schedule, clock::LiveClock, until};
+  use rustix::process::{WaitId, WaitIdOptions, waitid};
+  use std::process::Stdio;
+
+  #[test]
+  fn an_earlier_child_cannot_hold_up_reaping_the_next_one() -> io::Result<()> {
+    let Ok(mut slow_command) = Program::Cat.command();
+    slow_command.stdin(Stdio::piped()).stdout(Stdio::null());
+    let mut slow = console_program_lifetime::let_go().run(&mut slow_command)?;
+    let Ok(input) = slow.take_stdin();
+    let input_2 = input.ok_or(io::ErrorKind::BrokenPipe)?;
+    let Ok(()) = super::super::commands::reap_in_background(slow);
+
+    let Ok(mut quick_command) = Program::True.command();
+    let quick = console_program_lifetime::let_go().run(&mut quick_command)?;
+    let Ok(id) = quick.id();
+    let raw = i32::try_from(id).map_err(io::Error::other)?;
+    let pid = Pid::from_raw(raw).ok_or(io::ErrorKind::InvalidData)?;
+    let Ok(()) = super::super::commands::reap_in_background(quick);
+
+    let Ok(patience) = Schedule::of(Duration::from_secs(3));
+    let Ok(reaped) = LiveClock::run(until(patience, || {
+      let state = waitid(
+        WaitId::Pid(pid),
+        WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG,
+      );
+      Ok(match state {
+        Err(Errno::CHILD) => Ready::Yes,
+        Ok(_) => Ready::NotYet,
+        Err(fault) => {
+          console_core_logging::trace!("waiting for the child reaper: {fault}");
+
+          Ready::NotYet
+        }
+      })
+    }));
+    drop(input_2);
+
+    assert_eq!(reaped, Outcome::Happened);
+    Ok(())
+  }
+}

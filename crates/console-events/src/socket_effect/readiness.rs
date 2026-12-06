@@ -104,7 +104,11 @@ impl Readiness {
       data: EventData::new_u64(FINISHED),
     };
     let ended = iterate([empty; 2], |mut events| {
-      let readable = match latch::wait(stop.as_fd(), Some(self.events.as_fd()), None) {
+      let readable = match latch::LocalWakeups::run(latch::wait(
+        stop.as_fd(),
+        Some(self.events.as_fd()),
+        None,
+      )) {
         Ok(readable) => readable,
         Err(fault) => return Ok(Step::Halt(Err(fault))),
       };

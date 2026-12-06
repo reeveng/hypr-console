@@ -49,9 +49,9 @@ enum BufferedBits {
 
 impl From<bool> for BufferedBits {
   fn from(sufficient: bool) -> Self {
-    match bool::then_some(sufficient, ()) {
-      Some(()) => Self::Sufficient,
-      None => Self::NeedsRefill,
+    match sufficient {
+      true => Self::Sufficient,
+      false => Self::NeedsRefill,
     }
   }
 }

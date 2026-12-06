@@ -1,11 +1,14 @@
 //! Symbol dictionaries: the bitmaps text regions are made of, decoded a height class at a time.
 
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+
 use console_core_facsimile_images::Color;
 use console_core_geometry::{Point, Size};
 use console_core_mq_decoding::{Context, Decoder};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use std::cmp::Ordering;
+use core::cmp::Ordering;
 
 use crate::arithmetic;
 use crate::bitmap::{Bitmap, Operator};

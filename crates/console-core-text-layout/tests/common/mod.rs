@@ -158,13 +158,16 @@ impl DrawTestCfg {
     }
   }
 
+  #[cfg(test)]
   pub fn validate_text_rendering(self) -> Result<(), Box<dyn std::error::Error>> {
     let rendered = self.rendered()?;
     let name = GoldenImage::new(&self.name)?;
     let reference = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
       .join("tests/images")
       .join(name);
-    let bytes = std::fs::read(reference)?;
+    let bytes = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(reference),
+    )?;
     let expected = Pixmap::decode_png(&bytes)?;
 
     assert_eq!(expected, rendered, "rendering failed for {self:?}");
@@ -176,7 +179,7 @@ impl DrawTestCfg {
     let fonts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fonts");
     let Ok(mut database) = Database::new();
 
-    let Ok(()) = database.load_fonts_dir(fonts);
+    let Ok(()) = fontdb::LocalFontSources::run(database.load_fonts_dir(fonts));
 
     let Ok(mut fonts_2) = FontSystem::new_with_locale_and_db(String::from("En-US"), database);
     let Ok(metrics) = Metrics::new(self.font_size.0, self.line_height);

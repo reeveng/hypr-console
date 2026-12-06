@@ -1,5 +1,8 @@
 //! Halftone regions: a grid of gray values, each one a pattern from a dictionary laid on the page.
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 use console_core_facsimile_images::Color;
 use console_core_geometry::{Point, Size};
 use console_core_mq_decoding::Decoder;

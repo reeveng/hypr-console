@@ -6,8 +6,8 @@ use std::mem::MaybeUninit;
 use std::sync::Barrier;
 use std::thread;
 
+use console_kernel::heap::Heap;
 use console_kernel::locking::SpinLock;
-use console_kernel_heap::Heap;
 
 #[repr(align(4096))]
 struct Arena([MaybeUninit<u8>; 65536]);
@@ -77,10 +77,10 @@ fn threads_keep_distinct_live_allocations_and_recover_all_the_memory()
       let barrier_2 = &barrier;
 
       threads.push(
-        scope.spawn(move || -> Result<(), console_kernel_heap::HeapError> {
+        scope.spawn(move || -> Result<(), console_kernel::heap::HeapError> {
           let layout = match Layout::from_size_align(257, 64) {
             Ok(layout) => layout,
-            Err(_invalid_constant) => return Err(console_kernel_heap::HeapError::Overflow),
+            Err(_invalid_constant) => return Err(console_kernel::heap::HeapError::Overflow),
           };
 
           for _ in 0..256 {
@@ -176,7 +176,7 @@ fn an_allocation_can_be_returned_by_a_different_thread() -> Result<(), Box<dyn E
 
   thread::scope(|scope| -> Result<(), Box<dyn Error>> {
     let lock_2 = &lock;
-    let worker = scope.spawn(move || -> Result<(), console_kernel_heap::HeapError> {
+    let worker = scope.spawn(move || -> Result<(), console_kernel::heap::HeapError> {
       assert!(contents.iter().all(|byte| *byte == 0x4d));
 
       let at_2 = std::ptr::NonNull::from(contents).cast::<u8>();

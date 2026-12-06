@@ -1,7 +1,7 @@
 //! The [gvar (Glyph Variations)](https://learn.microsoft.com/en-us/typography/opentype/spec/gvar)
 //! table
 
-include!("../../generated/generated_gvar.rs");
+include!("../../../../generated/console-core-font-reading/generated_gvar.rs");
 
 use super::{
   glyf::{CompositeGlyphFlags, Glyf, Glyph, PointCoord},
@@ -73,11 +73,11 @@ impl<'a> Gvar<'a> {
   pub fn data_for_gid(&self, gid: GlyphId) -> Result<Option<FontData<'a>>, ReadError> {
     let range = self.data_range_for_gid(gid)?;
 
-    match ::core::primitive::bool::then_some(range.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match range.start.cmp(&range.end) {
+      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      core::cmp::Ordering::Less => {}
     }
 
     let Ok(value_10) = self.data.slice(range);

@@ -21,6 +21,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
+use console_core_randomness::{Randomness, SystemRandomness};
 
 #[derive(Debug)]
 pub enum Unmade {
@@ -70,6 +71,74 @@ pub const fn migration_attic_template() -> Result<&'static str, Never> {
   Ok("/var/tmp/console-migration-XXXXXXXXXX")
 }
 
+pub use console_core_state_machine::portable::Effect;
+
+pub trait TemporaryDirectories {
+  fn configured_root(&mut self) -> Result<Option<PathBuf>, Never>;
+
+  fn fresh(&mut self, named: &str) -> Result<PathBuf, Unmade>;
+
+  fn private(&mut self, named: &str) -> Result<PathBuf, Unmade>;
+
+  fn private_under(&mut self, root: &Path, named: &str) -> Result<PathBuf, Unmade>;
+}
+
+pub struct LocalTemporaryDirectories;
+
+impl LocalTemporaryDirectories {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl TemporaryDirectories for LocalTemporaryDirectories {
+  fn configured_root(&mut self) -> Result<Option<PathBuf>, Never> {
+    configured_root_locally()
+  }
+
+  fn fresh(&mut self, named: &str) -> Result<PathBuf, Unmade> {
+    make_fresh(named)
+  }
+
+  fn private(&mut self, named: &str) -> Result<PathBuf, Unmade> {
+    make_private(named)
+  }
+
+  fn private_under(&mut self, root: &Path, named: &str) -> Result<PathBuf, Unmade> {
+    make_private_under(root, named)
+  }
+}
+
+#[must_use]
+pub fn configured_root<DirectoryService: TemporaryDirectories>()
+-> impl Effect<Option<PathBuf>, Never, DirectoryService> {
+  DirectoryService::configured_root
+}
+
+#[must_use]
+pub fn fresh<DirectoryService: TemporaryDirectories>(
+  named: &str,
+) -> impl Effect<PathBuf, Unmade, DirectoryService> {
+  move |directories: &mut DirectoryService| directories.fresh(named)
+}
+
+#[must_use]
+pub fn private<DirectoryService: TemporaryDirectories>(
+  named: &str,
+) -> impl Effect<PathBuf, Unmade, DirectoryService> {
+  move |directories: &mut DirectoryService| directories.private(named)
+}
+
+#[must_use]
+pub fn private_under<DirectoryService: TemporaryDirectories>(
+  root: &Path,
+  named: &str,
+) -> impl Effect<PathBuf, Unmade, DirectoryService> {
+  move |directories: &mut DirectoryService| directories.private_under(root, named)
+}
+
 #[cfg_attr(
   dylint_lib = "explicit026_env_read_once",
   expect(
@@ -77,7 +146,7 @@ pub const fn migration_attic_template() -> Result<&'static str, Never> {
     reason = "this crate provides the configured temporary directory for callers with their own fallback"
   )
 )]
-pub fn configured_root() -> Result<Option<PathBuf>, Never> {
+fn configured_root_locally() -> Result<Option<PathBuf>, Never> {
   Ok(std::env::var_os("TMPDIR").map(PathBuf::from))
 }
 
@@ -88,15 +157,17 @@ pub fn configured_root() -> Result<Option<PathBuf>, Never> {
     reason = "the machine's temporary directory and this process's id are what make the directory this process's own, and reading them is the whole of this crate"
   )
 )]
-pub fn fresh(named: &str) -> Result<PathBuf, Unmade> {
+fn make_fresh(named: &str) -> Result<PathBuf, Unmade> {
   let name = DirectoryName::new(named, std::process::id())?;
   let at = std::env::temp_dir().join(name);
 
   match std::fs::remove_dir_all(&at) {
     Ok(()) => {}
-    Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
-      Some(()) => {}
-      None => return Err(Unmade::Emptying(at, fault)),
+    Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+      std::cmp::Ordering::Equal => {}
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+        return Err(Unmade::Emptying(at, fault));
+      }
     },
   }
 
@@ -113,11 +184,11 @@ pub fn fresh(named: &str) -> Result<PathBuf, Unmade> {
     reason = "this filesystem boundary chooses the temporary root and owns the decision to obtain a fresh directory"
   )
 )]
-pub fn private(named: &str) -> Result<PathBuf, Unmade> {
-  private_under(&std::env::temp_dir(), named)
+fn make_private(named: &str) -> Result<PathBuf, Unmade> {
+  make_private_under(&std::env::temp_dir(), named)
 }
 
-pub fn private_under(root: &Path, named: &str) -> Result<PathBuf, Unmade> {
+fn make_private_under(root: &Path, named: &str) -> Result<PathBuf, Unmade> {
   let name = DirectoryName::new(named, std::process::id())?;
   let mut builder = std::fs::DirBuilder::new();
 
@@ -129,17 +200,20 @@ pub fn private_under(root: &Path, named: &str) -> Result<PathBuf, Unmade> {
 
   for _ in 0..8 {
     let mut random = [0; 16];
-    getrandom::fill(&mut random).map_err(|fault| {
-      Unmade::Making(root.to_path_buf(), std::io::Error::other(fault.to_string()))
-    })?;
+    SystemRandomness
+      .fill(&mut random)
+      .map_err(|fault| Unmade::Making(root.to_path_buf(), fault))?;
+
     let Ok(qualified) = name.with_suffix(u128::from_be_bytes(random));
     let directory = root.join(qualified);
 
     match builder.create(&directory) {
       Ok(()) => return Ok(directory),
-      Err(fault) => match (fault.kind() == ErrorKind::AlreadyExists).then_some(()) {
-        Some(()) => {}
-        None => return Err(Unmade::Making(directory, fault)),
+      Err(fault) => match fault.kind().cmp(&ErrorKind::AlreadyExists) {
+        std::cmp::Ordering::Equal => {}
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+          return Err(Unmade::Making(directory, fault));
+        }
       },
     }
   }
@@ -158,7 +232,7 @@ mod tests {
 
   #[test]
   fn a_directory_is_made_and_is_empty() -> Result<(), Failure> {
-    let at = fresh("temporary-made")?;
+    let at = LocalTemporaryDirectories::run(fresh("temporary-made"))?;
     let inside = std::fs::read_dir(&at)?;
 
     assert_eq!(inside.count(), 0);
@@ -168,11 +242,11 @@ mod tests {
 
   #[test]
   fn what_an_earlier_run_left_is_gone() -> Result<(), Failure> {
-    let at = fresh("temporary-again")?;
+    let at = LocalTemporaryDirectories::run(fresh("temporary-again"))?;
 
     std::fs::create_dir(at.join("left"))?;
 
-    let again = fresh("temporary-again")?;
+    let again = LocalTemporaryDirectories::run(fresh("temporary-again"))?;
     let inside = std::fs::read_dir(&again)?;
 
     assert_eq!(again, at);
@@ -183,8 +257,8 @@ mod tests {
 
   #[test]
   fn two_names_are_two_directories() -> Result<(), Failure> {
-    let one = fresh("temporary-one")?;
-    let other = fresh("temporary-other")?;
+    let one = LocalTemporaryDirectories::run(fresh("temporary-one"))?;
+    let other = LocalTemporaryDirectories::run(fresh("temporary-other"))?;
 
     assert_ne!(one, other);
 
@@ -204,7 +278,10 @@ mod tests {
       "x\0y",
     ] {
       assert!(
-        matches!(fresh(named), Err(Unmade::InvalidName(_invalid_name))),
+        matches!(
+          LocalTemporaryDirectories::run(fresh(named)),
+          Err(Unmade::InvalidName(_invalid_name))
+        ),
         "{named:?}"
       );
     }
@@ -213,8 +290,8 @@ mod tests {
   #[test]
   fn a_name_cannot_empty_another_directory_by_climbing_out_of_its_prefix() -> Result<(), Failure>
   {
-    let prefix = fresh("temporary-prefix")?;
-    let protected = fresh("temporary-protected")?;
+    let prefix = LocalTemporaryDirectories::run(fresh("temporary-prefix"))?;
+    let protected = LocalTemporaryDirectories::run(fresh("temporary-protected"))?;
     let kept = protected.join("kept");
 
     std::fs::create_dir(&kept)?;
@@ -223,7 +300,7 @@ mod tests {
       "temporary-prefix-{}/../console-temporary-protected",
       std::process::id()
     );
-    let refused = fresh(&named);
+    let refused = LocalTemporaryDirectories::run(fresh(&named));
 
     let contents = std::fs::read_dir(&kept)?;
     let prefix_contents = std::fs::read_dir(&prefix)?;
@@ -237,7 +314,7 @@ mod tests {
 
   #[test]
   fn a_filename_can_contain_unicode_and_spaces() -> Result<(), Failure> {
-    let at = fresh("temporary-été 空")?;
+    let at = LocalTemporaryDirectories::run(fresh("temporary-été 空"))?;
     let inside = std::fs::read_dir(&at)?;
 
     assert_eq!(inside.count(), 0);
@@ -247,8 +324,8 @@ mod tests {
 
   #[test]
   fn private_directories_keep_the_label_and_use_distinct_names() -> Result<(), Failure> {
-    let first = private("temporary-été 空")?;
-    let second = private("temporary-été 空")?;
+    let first = LocalTemporaryDirectories::run(private("temporary-été 空"))?;
+    let second = LocalTemporaryDirectories::run(private("temporary-été 空"))?;
 
     assert_ne!(first, second);
     assert_eq!(first.parent(), second.parent());

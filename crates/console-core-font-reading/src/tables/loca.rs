@@ -28,9 +28,9 @@ pub enum OffsetOrder {
 
 impl From<bool> for OffsetOrder {
   fn from(sorted: bool) -> Self {
-    match sorted.then_some(()) {
-      Some(()) => Self::Nondecreasing,
-      None => Self::OutOfOrder,
+    match sorted {
+      true => Self::Nondecreasing,
+      false => Self::OutOfOrder,
     }
   }
 }
@@ -167,11 +167,11 @@ impl<'a> Loca<'a> {
       .get_raw(::core::primitive::u64::wrapping_add(idx, 1))
       .ok_or(ReadError::OutOfBounds)?;
 
-    match ::core::primitive::bool::then_some(start == end, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(start), &::core::convert::identity(end)) {
+      ::core::cmp::Ordering::Equal => {
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
     }
 
     let Ok(value_3) = glyf.offset_data();

@@ -23,9 +23,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::playlist::{Context, Order, Over, SavedQueue};
-use console_core_atomic_writes::Stored;
+use console_core_atomic_writes::{Effect, LocalFiles, Reader, Stored, Writer};
 use console_core_never::Never;
-use console_core_places::Base;
+use console_core_places::{Base, LocalPlaces, Locations};
 
 pub const NOTE: &str = "music-player.playing";
 
@@ -43,10 +43,52 @@ pub struct Bookmark {
   pub at: crate::Seconds,
 }
 
-pub fn where_() -> Result<Option<PathBuf>, Never> {
-  let ours = Base::State.ours()?;
+pub trait BookmarkStorage {
+  type Places: Locations;
+  type Files: Reader + Writer;
 
-  Ok(ours.map(|ours_2| ours_2.join(NOTE)))
+  fn places(&mut self) -> &mut Self::Places;
+
+  fn files(&mut self) -> &mut Self::Files;
+}
+
+pub struct LocalBookmarks {
+  places: LocalPlaces,
+  files: LocalFiles,
+}
+
+impl LocalBookmarks {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self {
+      places: LocalPlaces,
+      files: LocalFiles,
+    })
+  }
+}
+
+impl BookmarkStorage for LocalBookmarks {
+  type Places = LocalPlaces;
+  type Files = LocalFiles;
+
+  fn places(&mut self) -> &mut Self::Places {
+    &mut self.places
+  }
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.files
+  }
+}
+
+#[must_use]
+pub fn where_<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
+  |places: &mut Dependency| {
+    Base::State
+      .ours()
+      .run(places)
+      .map(|state| state.map(|root| root.join(NOTE)))
+  }
 }
 
 pub fn serialize(song: &Path, crate::Seconds(at): crate::Seconds) -> Result<String, Never> {
@@ -75,9 +117,9 @@ pub fn of(said: &str) -> Result<Option<Bookmark>, Never> {
     },
   };
 
-  match ::core::primitive::bool::then_some(song.as_os_str().is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Ok(None),
-    ::core::option::Option::None => {}
+  match song.as_os_str().len() {
+    0 => return Ok(None),
+    1.. => {}
   }
 
   let at = match fields.get(AT).map(|at| at.parse::<f64>()) {
@@ -95,45 +137,56 @@ pub fn of(said: &str) -> Result<Option<Bookmark>, Never> {
   }))
 }
 
-pub fn write(song: &Path, at: crate::Seconds) -> Result<(), Never> {
-  let Ok(where_) = where_();
+#[must_use]
+pub fn write<Dependency: BookmarkStorage>(
+  song: &Path,
+  at: crate::Seconds,
+) -> impl Effect<(), Never, Dependency> {
+  move |storage: &mut Dependency| {
+    let Ok(where_) = where_().run(storage.places());
 
-  let at_ = match where_ {
-    Some(at_) => at_,
-    None => return Ok(()),
-  };
+    let at_ = match where_ {
+      Some(at_) => at_,
+      None => return Ok(()),
+    };
 
-  let Ok(said) = serialize(song, at);
+    let Ok(said) = serialize(song, at);
 
-  match console_core_atomic_writes::whole_with_folders(&at_, said.as_bytes()) {
-    Ok(()) => {}
-    Err(fault) => console_core_logging::warn!("music-player: {}: {fault}", at_.display()),
+    match console_core_atomic_writes::whole_with_folders(&at_, said.as_bytes())
+      .run(storage.files())
+    {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::warn!("music-player: {}: {fault}", at_.display()),
+    }
+
+    Ok(())
   }
-
-  Ok(())
 }
 
-pub fn read() -> Result<Option<Bookmark>, Never> {
-  let Ok(where_) = where_();
+#[must_use]
+pub fn read<Dependency: BookmarkStorage>() -> impl Effect<Option<Bookmark>, Never, Dependency> {
+  move |storage: &mut Dependency| {
+    let Ok(where_) = where_().run(storage.places());
 
-  let at = match where_ {
-    Some(at) => at,
-    None => return Ok(None),
-  };
+    let at = match where_ {
+      Some(at) => at,
+      None => return Ok(None),
+    };
 
-  let Ok(held) = console_core_atomic_writes::read(&at);
+    let Ok(held) = console_core_atomic_writes::read(&at).run(storage.files());
 
-  let said = match held {
-    Stored::Text(said) => said,
-    Stored::Absent => return Ok(None),
-    Stored::Failed(fault) => {
-      console_core_logging::warn!("music-player: {}: {fault}", at.display());
+    let said = match held {
+      Stored::Text(said) => said,
+      Stored::Absent => return Ok(None),
+      Stored::Failed(fault) => {
+        console_core_logging::warn!("music-player: {}: {fault}", at.display());
 
-      return Ok(None);
-    }
-  };
+        return Ok(None);
+      }
+    };
 
-  of(&said)
+    of(&said)
+  }
 }
 
 #[must_use]
@@ -250,17 +303,20 @@ fn decode_queue(text: &str) -> Result<Option<SavedQueue>, Never> {
 }
 
 #[must_use]
-pub(crate) fn read_queue() -> Result<Option<SavedQueue>, Never> {
-  let Ok(state) = Base::State.ours();
-  let path = match state {
-    Some(root) => root.join(QUEUE),
-    None => return Ok(None),
-  };
-  let Ok(stored) = console_core_atomic_writes::read(&path);
+pub(crate) fn read_queue<Dependency: BookmarkStorage>()
+-> impl Effect<Option<SavedQueue>, Never, Dependency> {
+  move |storage: &mut Dependency| {
+    let Ok(state) = Base::State.ours().run(storage.places());
+    let path = match state {
+      Some(root) => root.join(QUEUE),
+      None => return Ok(None),
+    };
+    let Ok(stored) = console_core_atomic_writes::read(&path).run(storage.files());
 
-  match stored {
-    Stored::Text(text) => decode_queue(&text),
-    Stored::Absent | Stored::Failed(_) => Ok(None),
+    match stored {
+      Stored::Text(text) => decode_queue(&text),
+      Stored::Absent | Stored::Failed(_) => Ok(None),
+    }
   }
 }
 
@@ -269,24 +325,31 @@ pub(crate) enum QueueSaved {
   No,
 }
 
-pub(crate) fn write_queue(queue: &SavedQueue) -> Result<QueueSaved, Never> {
-  let Ok(state) = Base::State.ours();
-  let path = match state {
-    Some(root) => root.join(QUEUE),
-    None => return Ok(QueueSaved::Yes),
-  };
-  let Ok(encoded) = encode_queue(queue);
+#[must_use]
+pub(crate) fn write_queue<Dependency: BookmarkStorage>(
+  queue: &SavedQueue,
+) -> impl Effect<QueueSaved, Never, Dependency> {
+  move |storage: &mut Dependency| {
+    let Ok(state) = Base::State.ours().run(storage.places());
+    let path = match state {
+      Some(root) => root.join(QUEUE),
+      None => return Ok(QueueSaved::Yes),
+    };
+    let Ok(encoded) = encode_queue(queue);
 
-  Ok(
-    match console_core_atomic_writes::whole_with_folders(&path, encoded.as_bytes()) {
-      Ok(()) => QueueSaved::Yes,
-      Err(fault) => {
-        console_core_logging::warn!("music-player: saving the queue: {fault}");
+    Ok(
+      match console_core_atomic_writes::whole_with_folders(&path, encoded.as_bytes())
+        .run(storage.files())
+      {
+        Ok(()) => QueueSaved::Yes,
+        Err(fault) => {
+          console_core_logging::warn!("music-player: saving the queue: {fault}");
 
-        QueueSaved::No
-      }
-    },
-  )
+          QueueSaved::No
+        }
+      },
+    )
+  }
 }
 
 #[cfg(test)]

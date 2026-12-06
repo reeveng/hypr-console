@@ -8,6 +8,7 @@ fn stereo() -> Result<SignalSpec, Never> {
   Ok(value_1)
 }
 
+#[cfg(test)]
 fn filled() -> Result<AudioBuffer<i16>, Error> {
   let Ok(spec) = stereo();
   let mut buffer = AudioBuffer::<i16>::new(4, spec)?;

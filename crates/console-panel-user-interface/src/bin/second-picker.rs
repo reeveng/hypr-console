@@ -28,14 +28,6 @@ fn as_word(so: Alone) -> Result<&'static str, Never> {
   })
 }
 
-fn took(name: &str) -> Result<(), Never> {
-  let Ok(alone) = alone(name, Again::Closes);
-
-  assert_eq!(alone, Alone::Yes, "something was already holding it");
-
-  Ok(())
-}
-
 fn posing(for_: std::time::Duration) -> Result<(), Never> {
   #[cfg_attr(
     dylint_lib = "explicit021_no_sleeping",
@@ -115,15 +107,28 @@ fn main() -> ExitCode {
   };
 
   match pose {
+    Pose::Hold | Pose::Coming | Pose::Going | Pose::Stuck => {
+      let Ok(held) = alone(&name, Again::Closes);
+
+      match held {
+        Alone::Yes => {}
+        Alone::No => {
+          eprintln!("second-picker: {name} is already held");
+          return ExitCode::FAILURE;
+        }
+      }
+    }
+    Pose::Twice | Pose::Ask => {}
+  }
+
+  match pose {
     Pose::Hold => {
-      let Ok(()) = took(&name);
       let Ok(()) = mark_drawn();
 
       println!("held");
       let Ok(()) = posing(KEPT);
     }
     Pose::Coming => {
-      let Ok(()) = took(&name);
 
       println!("held");
       let Ok(()) = posing(DRAWING);
@@ -133,7 +138,6 @@ fn main() -> ExitCode {
       let Ok(()) = posing(KEPT);
     }
     Pose::Going => {
-      let Ok(()) = took(&name);
       let Ok(()) = mark_drawn();
       let Ok(()) = gone();
 
@@ -141,7 +145,6 @@ fn main() -> ExitCode {
       let Ok(()) = posing(GOING);
     }
     Pose::Stuck => {
-      let Ok(()) = took(&name);
 
       println!("held");
       let Ok(()) = posing(KEPT);

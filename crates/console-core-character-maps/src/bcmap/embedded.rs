@@ -1,15 +1,26 @@
+use alloc::vec::Vec;
+
+#[cfg(feature = "embed-cmaps")]
 use std::sync::LazyLock;
 
+#[cfg(feature = "embed-cmaps")]
 use console_core_never::Never;
+#[cfg(feature = "embed-cmaps")]
 use console_core_number_conversion::index;
 
 use super::huffman::{Huffman, tables};
-use super::reader::{Reader, Remaining};
-use crate::{CMapName, ParseError};
+use super::reader::Reader;
+#[cfg(feature = "embed-cmaps")]
+use super::reader::Remaining;
+#[cfg(feature = "embed-cmaps")]
+use crate::CMapName;
+use crate::ParseError;
 
+#[cfg(feature = "embed-cmaps")]
 const FILE_HEADER: u32 = 10;
 const MAX_BUNDLE_BYTES: u32 = 524_288;
 
+#[cfg(feature = "embed-cmaps")]
 const NAMES: [&[u8]; 65] = [
   b"83pv-RKSJ-H",
   b"90ms-RKSJ-H",
@@ -78,6 +89,7 @@ const NAMES: [&[u8]; 65] = [
   b"V",
 ];
 
+#[cfg(feature = "embed-cmaps")]
 #[cfg_attr(
   dylint_lib = "explicit044_no_ambient_value",
   allow(
@@ -95,22 +107,37 @@ const NAMES: [&[u8]; 65] = [
 static BUNDLE: LazyLock<Result<Bundle, ParseError>> = LazyLock::new(load);
 
 #[derive(Debug)]
-pub(crate) struct Bundle {
-  data: Vec<u8>,
+pub(crate) struct Tables {
   pub(crate) delta: Huffman,
   pub(crate) count: Huffman,
+}
+
+#[cfg(feature = "embed-cmaps")]
+struct Bundle {
+  data: Vec<u8>,
+  tables: Tables,
   files: Vec<(u32, u32)>,
 }
 
-fn load() -> Result<Bundle, ParseError> {
+fn decompressed_bundle() -> Result<Vec<u8>, ParseError> {
   let compressed = include_bytes!("../../assets/cmaps.zlib");
-  let decompressed = console_core_deflate::zlib::decode(compressed, MAX_BUNDLE_BYTES)
-    .map_err(|_broken| ParseError::BadBundle)?;
+  console_core_deflate::zlib::decode(compressed, MAX_BUNDLE_BYTES)
+    .map_err(|_broken| ParseError::BadBundle)
+}
 
-  let Ok(mut head) = Reader::new(&decompressed);
+fn read_tables(head: &mut Reader<'_>) -> Result<(Tables, u32), ParseError> {
   let tables_length = head.u32()?;
   let table_data = head.take(tables_length)?;
   let (delta, count) = tables(table_data)?;
+
+  Ok((Tables { delta, count }, tables_length))
+}
+
+#[cfg(feature = "embed-cmaps")]
+fn load() -> Result<Bundle, ParseError> {
+  let decompressed = decompressed_bundle()?;
+  let Ok(mut head) = Reader::new(&decompressed);
+  let (tables, tables_length) = read_tables(&mut head)?;
   let mut offset = tables_length.checked_add(4).ok_or(ParseError::BadBundle)?;
   let mut files = Vec::new();
 
@@ -139,19 +166,40 @@ fn load() -> Result<Bundle, ParseError> {
 
   Ok(Bundle {
     data: decompressed,
-    delta,
-    count,
+    tables,
     files,
   })
 }
 
-pub(crate) fn bundle() -> Result<&'static Bundle, ParseError> {
+#[cfg(feature = "embed-cmaps")]
+fn bundle() -> Result<&'static Bundle, ParseError> {
   match &*BUNDLE {
     Ok(bundle) => Ok(bundle),
     Err(fault) => Err(*fault),
   }
 }
 
+#[cfg(feature = "embed-cmaps")]
+pub(crate) fn with_tables<T>(
+  parse: impl FnOnce(&Tables) -> Result<T, ParseError>,
+) -> Result<T, ParseError> {
+  let available = bundle()?;
+
+  parse(&available.tables)
+}
+
+#[cfg(not(feature = "embed-cmaps"))]
+pub(crate) fn with_tables<T>(
+  parse: impl FnOnce(&Tables) -> Result<T, ParseError>,
+) -> Result<T, ParseError> {
+  let decompressed = decompressed_bundle()?;
+  let Ok(mut head) = Reader::new(&decompressed);
+  let (tables, _byte_count) = read_tables(&mut head)?;
+
+  parse(&tables)
+}
+
+#[cfg(feature = "embed-cmaps")]
 pub fn load_embedded(name: CMapName<'_>) -> Result<Option<&'static [u8]>, Never> {
   let Ok(wanted) = name.to_bytes();
   let bundle = match bundle() {
@@ -172,4 +220,31 @@ pub fn load_embedded(name: CMapName<'_>) -> Result<Option<&'static [u8]>, Never>
     }
     None => None,
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::{CMap, CidFamily};
+  use console_core_number_conversion::index;
+
+  #[test]
+  fn binary_maps_can_be_read_from_caller_supplied_bytes() -> Result<(), ParseError> {
+    let data = decompressed_bundle()?;
+    let Ok(mut head) = Reader::new(&data);
+    let tables_length = head.u32()?;
+    let Ok(first_file) = index(tables_length.saturating_add(4));
+    let bytes = data.get(first_file..).ok_or(ParseError::BadBundle)?;
+    let map = CMap::parse(bytes, |_name| None)?;
+
+    assert_eq!(
+      map
+        .metadata
+        .character_collection
+        .map(|collection| collection.family),
+      Some(CidFamily::AdobeJapan1)
+    );
+
+    Ok(())
+  }
 }

@@ -169,7 +169,7 @@ pub mod tags {
   };
 }
 
-include!("../../generated/generated_mvar.rs");
+include!("../../../../generated/console-core-font-reading/generated_mvar.rs");
 
 impl Mvar<'_> {
   pub fn metric_delta(&self, tag: Tag, coords: &[F2Dot14]) -> Result<Fixed, ReadError> {

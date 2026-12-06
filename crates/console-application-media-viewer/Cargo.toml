@@ -40,10 +40,11 @@ console-pictures.workspace = true
 console-music-service.workspace = true
 console-program-lifetime.workspace = true
 console-core-state-machine.workspace = true
+console-core-time.workspace = true
+console-waiting.workspace = true
 
 [dev-dependencies]
 console-core-initialization-files.workspace = true
-console-waiting.workspace = true
 console-application-settings.workspace = true
 console-test-stages.workspace = true
 console-core-temporary-directories.workspace = true

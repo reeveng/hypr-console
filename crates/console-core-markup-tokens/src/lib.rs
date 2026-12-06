@@ -17,6 +17,14 @@
 //! words rather than as a failure, and a page with a stray tag in it is a page
 //! with a stray tag in it.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::string::{String, ToString};
+use alloc::{vec, vec::Vec};
+
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::index;

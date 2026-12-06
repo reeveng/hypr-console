@@ -105,7 +105,9 @@
 //! the wake-up is shared with whatever else the machine was going to do.
 
 #![cfg(target_os = "linux")]
+#![forbid(unsafe_code)]
 
+use console_core_places::LocalPlaces;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::OpenOptions;
@@ -113,14 +115,16 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use console_battery::Charge;
-use console_core_atomic_writes::read;
+use console_core_atomic_writes::{Effect, LocalFiles, read};
 use console_core_external_programs::Program;
 use console_core_finite_numbers::FiniteF64;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index};
-use console_operating_system_linux_battery::{BATTERY, SUPPLIES, charge};
+use console_operating_system_linux_battery::{LocalBattery, charge, first_system_battery};
 
 use console_resource_usage::{MAX_RECORD_BYTES, Moment, Seconds, WattHours, largest, serialize};
+
+mod log;
 
 const UPTIME: &str = "/proc/uptime";
 
@@ -196,10 +200,57 @@ impl fmt::Display for Unsaid {
 
 impl std::error::Error for Unsaid {}
 
-pub fn where_() -> Result<Option<PathBuf>, Never> {
-  let Ok(ours) = console_core_places::Base::State.ours();
+pub trait Service {
+  fn log_path(&mut self) -> Result<Option<PathBuf>, Never>;
 
-  Ok(ours.map(|ours_2| ours_2.join(STORE)))
+  fn sample(&mut self, at: u64) -> Result<Moment, Never>;
+
+  fn append(&mut self, at: &Path, moment: &Moment) -> Result<(), Unsaid>;
+
+  fn read_log(&mut self, at: &Path) -> std::io::Result<Option<Vec<Moment>>>;
+}
+
+pub struct LocalResources;
+
+impl LocalResources {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl Service for LocalResources {
+  fn log_path(&mut self) -> Result<Option<PathBuf>, Never> {
+    let Ok(ours) = LocalPlaces::run(console_core_places::Base::State.ours());
+
+    Ok(ours.map(|ours_2| ours_2.join(STORE)))
+  }
+
+  fn sample(&mut self, at: u64) -> Result<Moment, Never> {
+    measure(at)
+  }
+
+  fn append(&mut self, at: &Path, moment: &Moment) -> Result<(), Unsaid> {
+    append_moment(at, moment)
+  }
+
+  fn read_log(&mut self, at: &Path) -> std::io::Result<Option<Vec<Moment>>> {
+    log::read_log(at)
+  }
+}
+
+#[must_use]
+pub fn where_<ServiceProvider: Service>() -> impl Effect<Option<PathBuf>, Never, ServiceProvider>
+{
+  ServiceProvider::log_path
+}
+
+#[must_use]
+pub fn read_log<ServiceProvider: Service>(
+  at: &Path,
+) -> impl Effect<Option<Vec<Moment>>, std::io::Error, ServiceProvider> {
+  move |service: &mut ServiceProvider| service.read_log(at)
 }
 
 fn parse_number(text: &str) -> Result<Option<f64>, Never> {
@@ -210,7 +261,7 @@ fn parse_number(text: &str) -> Result<Option<f64>, Never> {
 }
 
 fn number(at: &Path) -> Result<Option<f64>, Never> {
-  let Ok(held) = read(at);
+  let Ok(held) = LocalFiles::run(read(at));
   let Ok(text) = held.text();
 
   match text {
@@ -220,7 +271,7 @@ fn number(at: &Path) -> Result<Option<f64>, Never> {
 }
 
 fn up() -> Result<Option<f64>, Never> {
-  let Ok(held) = read(Path::new(UPTIME));
+  let Ok(held) = LocalFiles::run(read(Path::new(UPTIME)));
   let Ok(text) = held.text();
 
   let first = text
@@ -244,13 +295,15 @@ fn slept() -> Result<f64, Never> {
 }
 
 fn gpu() -> Result<Option<f64>, Never> {
-  let sensors = match std::fs::read_dir(SENSORS) {
+  let sensors = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(SENSORS),
+  ) {
     Ok(sensors) => sensors,
     Err(_nothing_to_ask) => return Ok(None),
   };
 
   for sensor in sensors.flatten().map(|sensor| sensor.path()) {
-    let Ok(held) = read(&sensor.join("name"));
+    let Ok(held) = LocalFiles::run(read(&sensor.join("name")));
     let Ok(named) = held.text();
 
     match named.as_deref().map(str::trim) {
@@ -319,7 +372,9 @@ struct Running {
 }
 
 fn running_processes() -> Result<Running, Never> {
-  let running = match std::fs::read_dir(RUNNING) {
+  let running = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(RUNNING),
+  ) {
     Ok(running) => running,
     Err(_nothing_to_ask) => {
       return Ok(Running {
@@ -343,7 +398,7 @@ fn running_processes() -> Result<Running, Never> {
       Some(Err(_not_a_number)) => continue,
     }
 
-    let Ok(held) = read(&process.join("stat"));
+    let Ok(held) = LocalFiles::run(read(&process.join("stat")));
     let Ok(text) = held.text();
 
     let text_3 = match text {
@@ -412,7 +467,10 @@ fn restarts() -> Result<Vec<(String, f64)>, Never> {
       .args(manager)
       .args(["show", "--property=Id,NRestarts", "*"]);
 
-    let said = match asking.output() {
+    let said = match console_program_lifetime::Effect::run(
+      console_program_lifetime::capture_output(),
+      &mut asking,
+    ) {
       Ok(said) => said,
       Err(fault) => {
         let Ok(()) = warn_restarts(format_args!(
@@ -462,19 +520,19 @@ fn restarts() -> Result<Vec<(String, f64)>, Never> {
 }
 
 fn warn_restarts(message: fmt::Arguments<'_>) -> Result<(), Never> {
-  use console_core_logging::{Record, Severity, destination_for, emit};
+  use console_core_logging::{LocalLogging, Record, Severity, destination_for, emit, run_shared};
 
   let severity = Severity::Warning;
-  let Ok(destination) = destination_for(severity);
+  let Ok(destination) = LocalLogging::run(destination_for(severity));
 
   match destination {
-    Some(output) => emit(
-      output,
-      Record {
+    Some(output) => run_shared(
+      emit(Record {
         severity,
         module: env!("CARGO_PKG_NAME"),
         message,
-      },
+      }),
+      output,
     ),
     None => Ok(()),
   }
@@ -505,7 +563,9 @@ pub fn dump_program(file: &str) -> Result<Option<String>, Never> {
 }
 
 fn crashes() -> Result<Vec<(String, f64)>, Never> {
-  let dumps = match std::fs::read_dir(COREDUMPS) {
+  let dumps = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(COREDUMPS),
+  ) {
     Ok(dumps) => dumps,
     Err(_nothing_to_ask) => return Ok(Vec::new()),
   };
@@ -528,30 +588,16 @@ fn crashes() -> Result<Vec<(String, f64)>, Never> {
   Ok(counted.into_iter().collect())
 }
 
-fn battery() -> Result<Option<PathBuf>, Never> {
-  let supplies = match std::fs::read_dir(SUPPLIES) {
-    Ok(supplies) => supplies,
-    Err(_nothing_to_ask) => return Ok(None),
-  };
-
-  for supply in supplies.flatten().map(|supply| supply.path()) {
-    let Ok(held) = read(&supply.join("type"));
-    let Ok(kind) = held.text();
-
-    match kind.as_deref().map(str::trim) {
-      Some(BATTERY) => return Ok(Some(supply)),
-      Some(_) | None => {}
-    }
-  }
-
-  Ok(None)
+#[must_use]
+pub fn sample<ServiceProvider: Service>(at: u64) -> impl Effect<Moment, Never, ServiceProvider> {
+  move |service: &mut ServiceProvider| service.sample(at)
 }
 
-pub fn sample(at: u64) -> Result<Moment, Never> {
+fn measure(at: u64) -> Result<Moment, Never> {
   let Ok(up) = up();
   let Ok(slept) = slept();
   let Ok(gpu) = gpu();
-  let Ok(supply) = battery();
+  let Ok(supply) = LocalBattery::run(first_system_battery());
 
   let (energy, draw) = match supply {
     Some(supply_2) => {
@@ -565,7 +611,7 @@ pub fn sample(at: u64) -> Result<Moment, Never> {
     }
     None => (None, None),
   };
-  let Ok(text) = charge();
+  let Ok(text) = LocalBattery::run(charge());
   let Ok(charged) = Charge::of(&text);
   let Ok(Running { busy, held }) = running_processes();
   let Ok(restarts) = restarts();
@@ -586,7 +632,15 @@ pub fn sample(at: u64) -> Result<Moment, Never> {
   })
 }
 
-pub fn append(at: &Path, moment: &Moment) -> Result<(), Unsaid> {
+#[must_use]
+pub fn append<ServiceProvider: Service>(
+  at: &Path,
+  moment: &Moment,
+) -> impl Effect<(), Unsaid, ServiceProvider> {
+  move |service: &mut ServiceProvider| service.append(at, moment)
+}
+
+fn append_moment(at: &Path, moment: &Moment) -> Result<(), Unsaid> {
   let Ok(text) = serialize(moment);
   let Ok(bytes) = fitted::<_, u64>(text.len());
 
@@ -596,8 +650,10 @@ pub fn append(at: &Path, moment: &Moment) -> Result<(), Unsaid> {
   }
 
   match at.parent() {
-    Some(holding) => std::fs::create_dir_all(holding)
-      .map_err(|fault| Unsaid::Making(holding.to_path_buf(), fault))?,
+    Some(holding) => console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(holding),
+    )
+    .map_err(|fault| Unsaid::Making(holding.to_path_buf(), fault))?,
     None => {}
   }
 

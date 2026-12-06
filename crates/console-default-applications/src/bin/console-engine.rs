@@ -25,7 +25,9 @@
 use std::path::Path;
 
 use console_core_arguments::{Command, Operands, Reason, ValidationError};
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
+use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::{Installed, installed};
 use console_core_never::Never;
 use console_default_applications::engines::{self, Engine};
@@ -41,7 +43,7 @@ const COMMAND: Command = Command {
 fn told(words: &[String]) -> Result<&'static Engine, ValidationError> {
   let line = console_core_arguments::read(&COMMAND, words)?;
   let Ok(named) = line.operands();
-  let Ok(chosen) = engines::current();
+  let Ok(chosen) = engines::LocalDefaults::run(engines::current());
   let key = match named.first() {
     Some(key) => key.clone(),
     None => chosen,
@@ -73,7 +75,7 @@ fn main() -> std::process::ExitCode {
   };
 
   for place in [&CHROMIUM, &FIREFOX, &LIBREWOLF] {
-    let Ok(installed) = installed(place.program);
+    let Ok(installed) = LocalPrograms::run(installed(place.program));
 
     match installed {
       Installed::Yes => {}
@@ -87,7 +89,10 @@ fn main() -> std::process::ExitCode {
       ::core::option::Option::None => policies::mozilla(place, engine, &shipped),
     };
 
-    match console_core_atomic_writes::whole_with_folders(Path::new(place.file), said.as_bytes()) {
+    match LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+      Path::new(place.file),
+      said.as_bytes(),
+    )) {
       Ok(()) => println!("{}: {}", engine.says, place.file),
       Err(why) => eprintln!("{}: {why}", place.file),
     }
@@ -98,10 +103,12 @@ fn main() -> std::process::ExitCode {
 
 fn read_shipped(place: &Where) -> Result<String, Never> {
   Ok(
-    match ::core::primitive::bool::then_some(place.beneath.is_empty(), ()) {
-      ::core::option::Option::Some(()) => String::new(),
-      ::core::option::Option::None => {
-        let Ok(held) = console_core_atomic_writes::read(std::path::Path::new(place.beneath));
+    match place.beneath.len() {
+      0 => String::new(),
+      1.. => {
+        let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(std::path::Path::new(
+          place.beneath,
+        )));
 
         match held {
           Stored::Text(said) => said,

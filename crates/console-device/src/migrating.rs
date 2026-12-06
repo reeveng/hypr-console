@@ -230,10 +230,10 @@ type Effects = Queue<Effect<console_core_never::Never>>;
 fn initial(
   migration: &Migration,
 ) -> Result<Transition<Migrating, Effect<console_core_never::Never>>, Never> {
-  let Ok(opening) = match ::core::primitive::bool::then_some(migration.host.trim().is_empty(), ())
+  let Ok(opening) = match migration.host.trim().as_bytes()
   {
-    ::core::option::Option::Some(()) => Transition::without_effects(Migrating::Nowhere),
-    ::core::option::Option::None => Transition::without_effects(Migrating::At(
+    [] => Transition::without_effects(Migrating::Nowhere),
+    [_, ..] => Transition::without_effects(Migrating::At(
       Step::Owning,
       Going {
         host: migration.host.clone(),
@@ -417,8 +417,8 @@ fn at(
     (Step::Locally, Event::Replied(answer)) => after_local_listing(&at, going, &answer.output),
 
     (Step::Committed, Event::Replied(answer)) => {
-      match ::core::primitive::bool::then_some(answer.output.trim().is_empty(), ()) {
-        ::core::option::Option::Some(()) => {
+      match answer.output.trim().as_bytes() {
+        [] => {
           let Ok(runs) = once(going, &format!("pgrep -u {} -x librewolf", going.whom));
 
           Transition::new(
@@ -426,7 +426,7 @@ fn at(
             vec![Effect::Run(runs)],
           )
         }
-        ::core::option::Option::None => stopped(
+        [_, ..] => stopped(
           step,
           going,
           "there are changes here that are not committed; the machine is brought to a \
@@ -497,13 +497,13 @@ fn at(
     (Step::Atticking, Event::Replied(answer)) => {
       let attic = answer.output.trim().to_string();
 
-      match ::core::primitive::bool::then_some(attic.is_empty(), ()) {
-        ::core::option::Option::Some(()) => stopped(
+      match attic.len() {
+        0 => stopped(
           step,
           going,
           "the device could not make an attic to sweep into",
         ),
-        ::core::option::Option::None => {
+        1.. => {
           let going_5 = Going {
             attic: attic.clone(),
             ..going.clone()
@@ -532,9 +532,9 @@ fn at(
           going,
           "a step of the migration would not go, and the machine is halfway",
         ),
-        (Some(_), _) | (None, _) => match ::core::primitive::bool::then_some(rest.is_empty(), ())
+        (Some(_), _) | (None, _) => match rest.len()
         {
-          ::core::option::Option::None => {
+          1.. => {
             let Ok(said) = sending(&rest);
 
             Transition::new(
@@ -542,7 +542,7 @@ fn at(
               said,
             )
           }
-          ::core::option::Option::Some(()) => {
+          0 => {
             let Ok(runs) = on(going, "console check");
 
             Transition::new(
@@ -910,9 +910,9 @@ fn lines(said: &str) -> Result<Vec<String>, Never> {
 
 fn listed(what: &[String]) -> Result<String, Never> {
   Ok(
-    match ::core::primitive::bool::then_some(what.is_empty(), ()) {
-      ::core::option::Option::Some(()) => "none".to_string(),
-      ::core::option::Option::None => what.join(" "),
+    match what.len() {
+      0 => "none".to_string(),
+      1.. => what.join(" "),
     },
   )
 }

@@ -367,17 +367,14 @@ impl Intersect for PairPosFormat1<'_> {
     let num_bits = ::core::primitive::u32::wrapping_sub(16, num_pair_sets.leading_zeros());
     let Ok(value_13) = glyph_set.len();
 
-    match ::core::primitive::bool::then_some(
-      ({
+    match ::core::cmp::Ord::cmp(&::core::convert::identity({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(num_pair_sets);
         migrated_value
-      }) > ::core::primitive::u64::wrapping_mul(value_13, {
+      }), &::core::convert::identity(::core::primitive::u64::wrapping_mul(value_13, {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(num_bits);
         migrated_value
-      }),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+      }))) {
+      ::core::cmp::Ordering::Greater => {
         let Ok(value_34) = glyph_set.iter();
 
         for g in value_34 {
@@ -406,7 +403,7 @@ impl Intersect for PairPosFormat1<'_> {
           }
         }
       }
-      ::core::option::Option::None => {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
         let Ok(value_35) = pair_sets.iter_as_nullable();
 
         for (g, pair_set) in coverage.iter().zip(value_35) {

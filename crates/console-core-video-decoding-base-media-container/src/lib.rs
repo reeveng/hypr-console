@@ -18,7 +18,10 @@
 //! QuickTime, how a PCM sample is laid out -- is a named state rather than a
 //! `bool`. Box framing is `console-core-base-media-boxes`, shared with the audio
 //! reader.
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![forbid(unsafe_code)]
+
+extern crate alloc;
 
 mod bytes;
 mod codec;

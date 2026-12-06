@@ -8,7 +8,7 @@ license.workspace = true
 [dependencies]
 console-core-finite-numbers.workspace = true
 console-core-never.workspace = true
-console-core-number-conversion.workspace = true
+console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
 console-core-text-encodings.workspace = true
 
 [lints]

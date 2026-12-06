@@ -137,9 +137,9 @@ fn there(stage: &mut Device) -> CheckResult {
 
   let Ok(songs) = library(stage);
 
-  match ::core::primitive::bool::then_some(songs.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return cannot("this machine has no music on it to play"),
-    ::core::option::Option::None => {}
+  match songs.len() {
+    0 => return cannot("this machine has no music on it to play"),
+    1.. => {}
   }
 
   let Ok(many) = console_core_number_conversion::fitted::<_, u32>(songs.len());
@@ -219,9 +219,9 @@ fn quiet(stage: &mut Device) -> CheckResult {
 
   let Ok(songs) = library(stage);
 
-  match ::core::primitive::bool::then_some(songs.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return cannot("this machine has no music on it to play"),
-    ::core::option::Option::None => {}
+  match songs.len() {
+    0 => return cannot("this machine has no music on it to play"),
+    1.. => {}
   }
 
   let first = songs.first().ok_or(Why::Cannot("no songs".to_string()))?;
@@ -280,9 +280,9 @@ fn a_song_of_our_own(stage: &mut Device) -> CheckResult {
 
   let Ok(songs) = library(stage);
 
-  match ::core::primitive::bool::then_some(songs.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return cannot("this machine has no music on it to play"),
-    ::core::option::Option::None => {}
+  match songs.len() {
+    0 => return cannot("this machine has no music on it to play"),
+    1.. => {}
   }
 
   let first = songs.first().ok_or(Why::Cannot("no songs".to_string()))?;
@@ -404,9 +404,9 @@ fn again(stage: &mut Device) -> CheckResult {
 
   let Ok(songs) = library(stage);
 
-  match ::core::primitive::bool::then_some(songs.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return cannot("this machine has no music on it to play"),
-    ::core::option::Option::None => {}
+  match songs.len() {
+    0 => return cannot("this machine has no music on it to play"),
+    1.. => {}
   }
 
   let first = songs.first().ok_or(Why::Cannot("no songs".to_string()))?;
@@ -487,9 +487,9 @@ fn note(stage: &mut Device) -> Result<String, Never> {
 fn put_back(stage: &mut Device, note: &str) -> Result<(), Never> {
   let Ok(at) = note_path();
 
-  let Ok(_) = match ::core::primitive::bool::then_some(note.is_empty(), ()) {
-    ::core::option::Option::Some(()) => stage.user(&format!("rm -f {at}")),
-    ::core::option::Option::None => {
+  let Ok(_) = match note.len() {
+    0 => stage.user(&format!("rm -f {at}")),
+    1.. => {
       let Ok(quoted) = single_quoted(note);
 
       stage.user(&format!("printf '%s' {quoted} > {at}"))

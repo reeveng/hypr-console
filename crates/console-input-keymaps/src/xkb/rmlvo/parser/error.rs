@@ -107,9 +107,9 @@ fn write_expected(f: &mut Formatter<'_>, expected: &[Expected]) -> fmt::Result {
     f.write_str(", ")?;
   }
 
-  match ::core::primitive::bool::then_some(before.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => f.write_str("or ")?,
+  match before.len() {
+    0 => {}
+    1.. => f.write_str("or ")?,
   }
 
   write_single_expected(f, last)

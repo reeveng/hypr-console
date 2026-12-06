@@ -4,11 +4,51 @@ use std::fs::File;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::filesystem::FileSystem;
+use console_core_atomic_writes::{Effect, LocalFiles, Writer, filesystem, open_lock_file};
 use console_core_never::Never;
-use console_core_places::Base;
+pub use console_core_places::LocalPlaces;
+use console_core_places::{Base, Locations};
+use console_core_state_machine::portable::run_shared;
 
 pub const LOCK_NAME: &str = "analysis.lock";
 pub const BUSY_EXIT_CODE: u8 = 2;
+
+pub trait ScanServices {
+  type Files: FileSystem + Writer;
+  type Places: Locations;
+
+  fn files(&mut self) -> &mut Self::Files;
+
+  fn places(&mut self) -> &mut Self::Places;
+}
+
+pub struct LocalScan {
+  files: LocalFiles,
+  places: LocalPlaces,
+}
+
+impl LocalScan {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self {
+      files: LocalFiles,
+      places: LocalPlaces,
+    })
+  }
+}
+
+impl ScanServices for LocalScan {
+  type Files = LocalFiles;
+  type Places = LocalPlaces;
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.files
+  }
+
+  fn places(&mut self) -> &mut Self::Places {
+    &mut self.places
+  }
+}
 
 pub enum Claim {
   Started(Guard),
@@ -19,7 +59,7 @@ pub struct Guard(File);
 
 impl Drop for Guard {
   fn drop(&mut self) {
-    match self.0.unlock() {
+    match run_shared(filesystem::unlock(), &self.0) {
       Ok(()) => {}
       Err(fault) => {
         console_core_logging::warn!("could not release the Music Library scan: {fault}")
@@ -34,34 +74,46 @@ pub enum Activity {
   Running,
 }
 
-pub fn directory() -> Result<Option<PathBuf>, Never> {
-  let Ok(root) = Base::Cache.ours();
-
-  Ok(root.map(|at| at.join("music")))
+#[must_use]
+pub fn directory<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
+  |places: &mut Dependency| {
+    let Ok(root) = Base::Cache.ours().run(places);
+    Ok(root.map(|at| at.join("music")))
+  }
 }
 
-pub fn claim() -> io::Result<Claim> {
-  let Ok(directory) = directory();
-  let cache = directory.ok_or_else(|| io::Error::other("Music Library cache is unavailable"))?;
-  std::fs::create_dir_all(&cache)?;
+#[must_use]
+pub fn claim<Dependency: ScanServices>() -> impl Effect<Claim, io::Error, Dependency> {
+  |services: &mut Dependency| {
+    let Ok(directory) = directory().run(services.places());
+    let cache =
+      directory.ok_or_else(|| io::Error::other("Music Library cache is unavailable"))?;
+    let files = services.files();
+    filesystem::create_folders(&cache).run(files)?;
 
-  acquire(&cache.join(LOCK_NAME))
+    acquire(&cache.join(LOCK_NAME), files)
+  }
 }
 
-fn acquire(at: &Path) -> io::Result<Claim> {
-  let file = console_core_atomic_writes::open_lock_file(at)?;
+fn acquire(at: &Path, files: &mut impl Writer) -> io::Result<Claim> {
+  let file = open_lock_file(at).run(files)?;
 
-  match file.try_lock() {
+  match run_shared(filesystem::try_lock(), &file) {
     Ok(()) => Ok(Claim::Started(Guard(file))),
     Err(std::fs::TryLockError::WouldBlock) => Ok(Claim::AlreadyRunning),
     Err(std::fs::TryLockError::Error(fault)) => Err(fault),
   }
 }
 
-pub fn activity() -> Result<Activity, Never> {
-  let Ok(directory) = directory();
+#[must_use]
+pub fn activity<Dependency: ScanServices>() -> impl Effect<Activity, Never, Dependency> {
+  |services: &mut Dependency| observe_scan(services)
+}
+
+fn observe_scan(services: &mut impl ScanServices) -> Result<Activity, Never> {
+  let Ok(directory) = directory().run(services.places());
   let active = match directory {
-    Some(cache) => observed(&cache.join(LOCK_NAME)),
+    Some(cache) => observed(&cache.join(LOCK_NAME), services.files()),
     None => return Ok(Activity::Idle),
   };
 
@@ -75,8 +127,8 @@ pub fn activity() -> Result<Activity, Never> {
   })
 }
 
-fn observed(at: &Path) -> io::Result<Activity> {
-  let file = match File::open(at) {
+fn observed(at: &Path, files: &mut impl FileSystem) -> io::Result<Activity> {
+  let file = match filesystem::open_read_only(at).run(files) {
     Ok(file) => file,
     Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
       Some(()) => return Ok(Activity::Idle),
@@ -84,7 +136,7 @@ fn observed(at: &Path) -> io::Result<Activity> {
     },
   };
 
-  match file.try_lock_shared() {
+  match run_shared(filesystem::try_lock_shared(), &file) {
     Ok(()) => Ok(Activity::Idle),
     Err(std::fs::TryLockError::WouldBlock) => Ok(Activity::Running),
     Err(std::fs::TryLockError::Error(fault)) => Err(fault),
@@ -97,13 +149,15 @@ mod tests {
 
   #[test]
   fn a_second_scan_observes_the_first_until_it_finishes() -> io::Result<()> {
-    let cache = console_core_temporary_directories::fresh("music-library-scan")
-      .map_err(io::Error::other)?;
+    let cache = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("music-library-scan"),
+    )
+    .map_err(io::Error::other)?;
     let at = cache.join(LOCK_NAME);
-    let before = observed(&at)?;
+    let before = observed(&at, &mut LocalFiles)?;
     assert_eq!(before, Activity::Idle);
 
-    let first = acquire(&at)?;
+    let first = acquire(&at, &mut LocalFiles)?;
     let guard = match first {
       Claim::Started(guard) => guard,
       Claim::AlreadyRunning => {
@@ -111,15 +165,15 @@ mod tests {
       }
     };
 
-    let during = observed(&at)?;
+    let during = observed(&at, &mut LocalFiles)?;
     assert_eq!(during, Activity::Running);
-    let overlapping = acquire(&at)?;
+    let overlapping = acquire(&at, &mut LocalFiles)?;
     assert!(matches!(overlapping, Claim::AlreadyRunning));
     drop(guard);
 
-    let after = observed(&at)?;
+    let after = observed(&at, &mut LocalFiles)?;
     assert_eq!(after, Activity::Idle);
-    let retry = acquire(&at)?;
+    let retry = acquire(&at, &mut LocalFiles)?;
     assert!(matches!(retry, Claim::Started(_)));
 
     Ok(())

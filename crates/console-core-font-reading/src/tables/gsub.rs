@@ -10,7 +10,7 @@ use super::layout::{ExtensionLookup, LookupFlag, Subtables};
 
 #[cfg(feature = "std")]
 mod closure;
-include!("../../generated/generated_gsub.rs");
+include!("../../../../generated/console-core-font-reading/generated_gsub.rs");
 
 pub type SubstitutionLookupList<'a> = LookupList<'a, SubstitutionLookup<'a>>;
 

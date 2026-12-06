@@ -13,7 +13,7 @@ path = "src/lib.rs"
 console-core-geometry.workspace = true
 console-core-bytes.workspace = true
 console-core-never.workspace = true
-console-core-number-conversion.workspace = true
+console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
 
 console-core-words.workspace = true
 

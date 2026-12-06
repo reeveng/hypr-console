@@ -25,14 +25,32 @@
 //! **A pattern with a `cs` flag is the case-sensitive one**, which is how `*.C`
 //! stays C++ while `*.c` is C. Everything else is matched with the name folded
 //! down, because a photograph called `BEACH.JPG` is a photograph.
+//!
+//! `Table::parse` accepts the text of a `globs2` table. It skips records
+//! without a numeric weight, a media type, or a pattern.
 
-use std::collections::BTreeMap;
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
+
+use alloc::{
+  collections::BTreeMap,
+  format,
+  string::{String, ToString},
+  vec::Vec,
+};
+#[cfg(feature = "std")]
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::Stored;
+#[cfg(feature = "std")]
+use console_core_atomic_writes::{Effect, Reader, Stored};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 
+#[cfg(feature = "std")]
 pub const GLOBS: &str = "/usr/share/mime/globs2";
 
 pub const NOTHING_SAYS_WHAT_IT_IS: &str = "";
@@ -57,38 +75,45 @@ pub struct Table {
   other: Vec<(Glob, Pattern)>,
 }
 
+#[cfg(feature = "std")]
 #[derive(Debug)]
 pub enum TableError {
   Read(PathBuf, String),
 }
 
-impl std::fmt::Display for TableError {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+#[cfg(feature = "std")]
+impl core::fmt::Display for TableError {
+  fn fmt(&self, to: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     match self {
       TableError::Read(at, why) => write!(to, "{}: {why}", at.display()),
     }
   }
 }
 
-impl std::error::Error for TableError {}
+#[cfg(feature = "std")]
+impl core::error::Error for TableError {}
 
 impl Table {
-  pub fn read(at: &Path) -> Result<Table, TableError> {
-    let held = console_core_atomic_writes::read(at);
+  #[cfg(feature = "std")]
+  #[must_use]
+  pub fn read<Dependency: Reader>(at: &Path) -> impl Effect<Table, TableError, Dependency> {
+    move |files: &mut Dependency| {
+      let Ok(held) = console_core_atomic_writes::read(at).run(files);
 
-    let said = match held {
-      Ok(Stored::Text(said)) => said,
-      Ok(Stored::Absent) => String::new(),
-      Ok(Stored::Failed(why)) => {
-        return Err(TableError::Read(at.to_path_buf(), why.to_string()));
-      }
-      Err(never) => match never {},
-    };
+      let said = match held {
+        Stored::Text(said) => said,
+        Stored::Absent => String::new(),
+        Stored::Failed(why) => return Err(TableError::Read(at.to_path_buf(), why.to_string())),
+      };
+      let Ok(table) = Table::parse(&said);
 
-    parsed(&said)
+      Ok(table)
+    }
   }
 
-  pub fn here() -> Result<Table, TableError> {
+  #[cfg(feature = "std")]
+  #[must_use]
+  pub fn here<Dependency: Reader>() -> impl Effect<Table, TableError, Dependency> {
     Table::read(Path::new(GLOBS))
   }
 
@@ -194,6 +219,7 @@ impl<'a> Name<'a> {
   }
 }
 
+#[cfg(feature = "std")]
 pub fn of(table: &Table, path: &Path) -> Result<String, Never> {
   let name = match path.file_name().and_then(|name| name.to_str()) {
     Some(name) => name,
@@ -210,64 +236,66 @@ pub fn of(table: &Table, path: &Path) -> Result<String, Never> {
 
 const AN_ENDING: &str = "*.";
 
-fn parsed(said: &str) -> Result<Table, TableError> {
-  let mut table = Table::default();
+impl Table {
+  pub fn parse(said: &str) -> Result<Table, Never> {
+    let mut table = Table::default();
 
-  for line in said.lines() {
-    let line_2 = line.trim_end();
+    for line in said.lines() {
+      let line_2 = line.trim_end();
 
-    match ::core::primitive::bool::then_some(line_2.starts_with('#') || line_2.is_empty(), ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+      match ::core::primitive::bool::then_some(line_2.starts_with('#') || line_2.is_empty(), ()) {
+        ::core::option::Option::Some(()) => continue,
+        ::core::option::Option::None => {}
+      }
+
+      let mut parts = line_2.split(':');
+
+      let weight = match parts.next().map(str::parse::<u32>) {
+        Some(Ok(weight)) => weight,
+        Some(Err(_a_weight_that_is_not_a_number)) => continue,
+        None => continue,
+      };
+
+      let kind = parts.next();
+      let glob = parts.next();
+      let letters = match parts.next() {
+        Some("cs") => Letters::AsWritten,
+        Some(_another_flag) => Letters::Folded,
+        None => Letters::Folded,
+      };
+
+      let (kind_3, glob_3) = match (kind, glob) {
+        (Some(kind_2), Some(glob_2)) => (kind_2, glob_2),
+        (None, _) | (_, None) => continue,
+      };
+
+      let found = Pattern {
+        weight,
+        kind: kind_3.to_string(),
+        letters,
+      };
+      let wild = glob_3.contains(['*', '?', '[']);
+      let ending = glob_3
+        .strip_prefix(AN_ENDING)
+        .filter(|rest| !rest.contains(['*', '?', '[']));
+
+      match (wild, ending) {
+        (false, _) => {
+          let Ok(()) = insert_heaviest(&mut table.named, glob_3.to_string(), found);
+        }
+        (true, Some(suffix)) => {
+          let Ok(()) = insert_heaviest(&mut table.ending, format!(".{suffix}"), found);
+        }
+        (true, None) => {
+          let Ok(read) = Glob::read(glob_3);
+
+          table.other.push((read, found));
+        }
+      }
     }
 
-    let mut parts = line_2.split(':');
-
-    let weight = match parts.next().map(str::parse::<u32>) {
-      Some(Ok(weight)) => weight,
-      Some(Err(_a_weight_that_is_not_a_number)) => continue,
-      None => continue,
-    };
-
-    let kind = parts.next();
-    let glob = parts.next();
-    let letters = match parts.next() {
-      Some("cs") => Letters::AsWritten,
-      Some(_another_flag) => Letters::Folded,
-      None => Letters::Folded,
-    };
-
-    let (kind_3, glob_3) = match (kind, glob) {
-      (Some(kind_2), Some(glob_2)) => (kind_2, glob_2),
-      (None, _) | (_, None) => continue,
-    };
-
-    let found = Pattern {
-      weight,
-      kind: kind_3.to_string(),
-      letters,
-    };
-    let wild = glob_3.contains(['*', '?', '[']);
-    let ending = glob_3
-      .strip_prefix(AN_ENDING)
-      .filter(|rest| !rest.contains(['*', '?', '[']));
-
-    match (wild, ending) {
-      (false, _) => {
-        let Ok(()) = insert_heaviest(&mut table.named, glob_3.to_string(), found);
-      }
-      (true, Some(suffix)) => {
-        let Ok(()) = insert_heaviest(&mut table.ending, format!(".{suffix}"), found);
-      }
-      (true, None) => {
-        let Ok(read) = Glob::read(glob_3);
-
-        table.other.push((read, found));
-      }
-    }
+    Ok(table)
   }
-
-  Ok(table)
 }
 
 fn insert_heaviest(
@@ -461,7 +489,8 @@ fn one_of(held: &[char], letter: char) -> Result<Matched, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::error::Error;
+  use alloc::boxed::Box;
+  use core::error::Error;
 
   const SAID: &str = "# a head\n\
         50:image/jpeg:*.jpg\n\
@@ -474,8 +503,8 @@ mod tests {
         60:application/x-sharedlib:*.so.[0-9]*\n\
         50:text/x-scons:sconscript.*\n";
 
-  fn table() -> Result<Table, TableError> {
-    parsed(SAID)
+  fn table() -> Result<Table, Never> {
+    Table::parse(SAID)
   }
 
   #[test]
@@ -567,6 +596,7 @@ mod tests {
 
     assert_eq!(table.of("notes"), Ok(None));
     assert_eq!(table.of("beach.jpgx"), Ok(None));
+    #[cfg(feature = "std")]
     assert_eq!(
       of(&table, Path::new("/home/someone/notes")),
       Ok(String::new())
@@ -575,10 +605,11 @@ mod tests {
     Ok(())
   }
 
+  #[cfg(feature = "std")]
   #[test]
   fn the_table_the_machine_carries_is_the_one_a_folder_is_read_with() -> Result<(), Box<dyn Error>>
   {
-    let here = Table::here()?;
+    let here = console_core_atomic_writes::LocalFiles::run(Table::here())?;
 
     assert_eq!(here.of("beach.jpg"), Ok(Some("image/jpeg")));
     assert_eq!(here.of("song.flac"), Ok(Some("audio/flac")));

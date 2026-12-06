@@ -185,7 +185,8 @@ pub(super) fn filter_guard<BD: BitDepth>(
   )
 }
 
-#[cfg(all(test, target_arch = "x86_64", not(feature = "c-ffi")))]
+#[cfg(test)]
+#[cfg(all(target_arch = "x86_64", not(feature = "c-ffi")))]
 mod tests {
   use super::*;
   use crate::include::common::bitdepth::{BitDepth8, BitDepth16};

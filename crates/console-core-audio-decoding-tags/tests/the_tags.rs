@@ -505,6 +505,7 @@ fn an_id3v2_3_tag_is_unsynchronised_as_a_whole() -> Result<(), Failure> {
   Ok(())
 }
 
+#[cfg(test)]
 fn assert_refusals(
   cases: impl IntoIterator<Item = EncodedTag>,
   expected: &str,

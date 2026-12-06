@@ -16,6 +16,7 @@
 pub mod comparing;
 pub mod languages;
 
+use console_core_places::LocalPlaces;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -61,13 +62,13 @@ pub const RECORDING_STOP_TIMEOUT: std::time::Duration = std::time::Duration::fro
 pub const THREADS: &str = "12";
 
 fn runtime() -> Result<PathBuf, Never> {
-  let Ok(root) = console_core_places::runtime_or_user();
+  let Ok(root) = LocalPlaces::run(console_core_places::runtime_or_user());
 
   Ok(root.join(console_core_places::APPLICATION).join("voice"))
 }
 
 pub fn models_path() -> Result<Option<PathBuf>, Never> {
-  let ours = console_core_places::Base::Share.ours()?;
+  let ours = LocalPlaces::run(console_core_places::Base::Share.ours())?;
 
   Ok(ours.map(|ours_2| ours_2.join("voice")))
 }
@@ -911,7 +912,7 @@ mod tests {
   #[test]
   fn the_recording_waits_where_a_session_ending_clears_it() {
     let Ok(runtime) = runtime();
-    let Ok(session) = console_core_places::application_runtime();
+    let Ok(session) = LocalPlaces::run(console_core_places::application_runtime());
     let Ok(kept) = models_path();
 
     match session {

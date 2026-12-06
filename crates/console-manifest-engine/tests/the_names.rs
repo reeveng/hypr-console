@@ -43,13 +43,17 @@ fn crates() -> Result<Vec<String>, Failure> {
   let Ok(root) = root();
   let mut found = Vec::new();
 
-  let entries = std::fs::read_dir(root.join("crates"))?;
+  let entries = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(root.join("crates")),
+  )?;
 
   for entry in entries {
     let entry_2 = entry?;
     let at = entry_2.path();
 
-    let metadata = std::fs::metadata(&at)?;
+    let metadata = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&at),
+    )?;
 
     match (
       metadata.is_dir(),
@@ -67,7 +71,11 @@ fn entries() -> Result<Vec<String>, Failure> {
   let Ok(root) = root();
   let mut found = Vec::new();
 
-  let entries = std::fs::read_dir(root.join("files/usr/share/applications"))?;
+  let entries = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(
+      root.join("files/usr/share/applications"),
+    ),
+  )?;
 
   for entry in entries {
     let entry_2 = entry?;

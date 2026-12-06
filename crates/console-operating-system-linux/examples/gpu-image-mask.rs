@@ -366,9 +366,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       pixels: &pixels,
       cutoff,
     };
-    let cpu = execute::<Filter, _>(
-      "gpu-image-mask",
-      &input,
+    let cpu = console_operating_system_linux::Effect::run(
+      execute::<Filter, _>("gpu-image-mask", &input),
       &mut Driver {
         target: Target::Cpu,
         shaders: Shaders::Separable([None; 2]),
@@ -394,35 +393,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
           Ok(_) => return Err(Box::from("requiring Vulkan must report a bad shader")),
         }
 
-        let recovered = execute::<Filter, _>(
-          "gpu-image-mask",
-          &input,
+        let recovered = console_operating_system_linux::Effect::run(
+          execute::<Filter, _>("gpu-image-mask", &input),
           &mut Driver {
             target: Target::PreferVulkan(device),
             shaders: Shaders::Fused(bad_shader),
             pixels: PhantomData,
           },
         )?;
-        assert!(
-          cpu == recovered,
-          "a failed GPU attempt must publish the CPU result"
-        );
+
+        match (cpu == recovered).then_some(()) {
+          Some(()) => {}
+          None => return Err(Box::from("a failed GPU attempt must publish the CPU result")),
+        }
       }
       _ => {}
     }
 
-    let result = execute::<Filter, _>(
-      "gpu-image-mask",
-      &input,
+    let result = console_operating_system_linux::Effect::run(
+      execute::<Filter, _>("gpu-image-mask", &input),
       &mut Driver {
         target,
         shaders,
         pixels: PhantomData,
       },
     )?;
-    assert!(cpu == result, "effect result for {width}×{height}");
-    assert_eq!(result.exit, Exit::Success);
-    assert_eq!(result.state.len(), pixels.len());
+
+    match (
+      (cpu == result).then_some(()),
+      result.exit,
+      result.state.len().cmp(&pixels.len()),
+    ) {
+      (Some(()), Exit::Success, std::cmp::Ordering::Equal) => {}
+      _mismatched => {
+        return Err(Box::from(format!("the runtime returned an invalid mask for {width}×{height}")));
+      }
+    }
+
     writeln!(
       io::stdout().lock(),
       "{width}×{height} mask matched through the program runtime"

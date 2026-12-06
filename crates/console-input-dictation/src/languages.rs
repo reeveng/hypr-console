@@ -24,6 +24,7 @@
 //! someone.
 
 use console_core_never::Never;
+use console_defaults::LocalDefaults;
 
 pub struct Language {
   pub key: &'static str,
@@ -54,11 +55,11 @@ pub const UNLESS_TOLD: &str = "auto";
 const SETTING: &str = "dictation";
 
 pub fn current() -> Result<String, Never> {
-  console_defaults::current_value(console_defaults::Choice {
+  LocalDefaults::run(console_defaults::current_value(console_defaults::Choice {
     setting: SETTING,
     unless_told: UNLESS_TOLD,
     known: one,
-  })
+  }))
 }
 
 pub fn one(key: &str) -> Result<Option<&'static Language>, Never> {
@@ -66,10 +67,10 @@ pub fn one(key: &str) -> Result<Option<&'static Language>, Never> {
 }
 
 pub fn choose(key: &str) -> Result<(), Never> {
-  console_defaults::set(console_defaults::Setting {
+  LocalDefaults::run(console_defaults::set(console_defaults::Setting {
     key: SETTING,
     value: key,
-  })
+  }))
 }
 
 #[cfg(test)]

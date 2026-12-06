@@ -101,9 +101,9 @@ pub fn season(at: &Coordinates, unix: impl Into<UnixSeconds>) -> Result<Season, 
     _ => Season::Winter,
   };
 
-  match ::core::primitive::bool::then_some(at.latitude.0 >= 0.0, ()) {
-    ::core::option::Option::Some(()) => return Ok(northern),
-    ::core::option::Option::None => {}
+  match at.latitude.0.partial_cmp(&0.0) {
+    Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Greater) => return Ok(northern),
+    Some(std::cmp::Ordering::Less) | None => {}
   }
 
   Ok(match northern {
@@ -121,14 +121,14 @@ pub fn sky(at: &Coordinates, unix: impl Into<UnixSeconds>) -> Result<Sky, Never>
   let when = <_ as ::core::convert::Into<crate::units::UnixSeconds>>::into(unix);
   let now = height(at, when)?;
 
-  match ::core::primitive::bool::then_some(now < TWILIGHT, ()) {
-    ::core::option::Option::Some(()) => return Ok(Sky::Night),
-    ::core::option::Option::None => {}
+  match now.partial_cmp(&TWILIGHT) {
+    Some(std::cmp::Ordering::Less) => return Ok(Sky::Night),
+    Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Greater) | None => {}
   }
 
-  match ::core::primitive::bool::then_some(now > RISEN, ()) {
-    ::core::option::Option::Some(()) => return Ok(Sky::Day),
-    ::core::option::Option::None => {}
+  match now.partial_cmp(&RISEN) {
+    Some(std::cmp::Ordering::Greater) => return Ok(Sky::Day),
+    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) | None => {}
   }
 
   let before = height(at, UnixSeconds(when.0 - 900.0))?;

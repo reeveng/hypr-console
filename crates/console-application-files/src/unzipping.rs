@@ -56,9 +56,9 @@ pub fn named_for(archive: &str) -> Result<String, Never> {
   let named = stem.trim();
 
   Ok(
-    match ::core::primitive::bool::then_some(named.is_empty(), ()) {
-      ::core::option::Option::Some(()) => archive.trim().to_string(),
-      ::core::option::Option::None => named.to_string(),
+    match named.len() {
+      0 => archive.trim().to_string(),
+      1.. => named.to_string(),
     },
   )
 }

@@ -54,6 +54,7 @@ fn after_preamble(body: &[u8]) -> Result<CMap, ParseError> {
   without_bases(&data)
 }
 
+#[cfg(test)]
 fn cids(cmap: &CMap, codes: &[(u32, u8, Option<u32>)]) -> Result<(), Never> {
   for (code, width, expected) in codes {
     assert_eq!(
@@ -66,6 +67,7 @@ fn cids(cmap: &CMap, codes: &[(u32, u8, Option<u32>)]) -> Result<(), Never> {
   Ok(())
 }
 
+#[cfg(test)]
 fn characters(cmap: &CMap, codes: &[(u32, Option<char>)]) -> Result<(), Never> {
   for (code, expected) in codes {
     assert_eq!(
@@ -78,6 +80,7 @@ fn characters(cmap: &CMap, codes: &[(u32, Option<char>)]) -> Result<(), Never> {
   Ok(())
 }
 
+#[cfg(test)]
 fn text(cmap: &CMap, code: u32, expected: &str) -> Result<(), Never> {
   assert_eq!(
     cmap.lookup_bf_string(code),

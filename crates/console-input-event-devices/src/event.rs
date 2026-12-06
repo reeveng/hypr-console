@@ -6,6 +6,8 @@
 //! neither read nor written. Nothing here decides anything by it, and uinput
 //! stamps what it is handed with its own clock whatever it said.
 
+use alloc::vec::Vec;
+
 use console_core_never::Never;
 
 use crate::codes::{EventType, SynchronizationCode};
@@ -74,9 +76,12 @@ fn event_in(bytes: &[u8; 24]) -> Result<InputEvent, Never> {
 
 #[cfg(test)]
 mod tests {
+  use alloc::boxed::Box;
+  use alloc::vec;
+
   use super::*;
   use crate::keys::KeyCode;
-  use std::error::Error;
+  use core::error::Error;
 
   #[test]
   fn an_event_reads_back_as_itself() {

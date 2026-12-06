@@ -112,9 +112,11 @@ impl std::fmt::Display for Unread {
 impl std::error::Error for Unread {}
 
 pub fn metadata(path: &Path) -> Result<Metadata, Unread> {
-  let mut reader = std::fs::File::open(path)
-    .map_err(FileParseError::Open)
-    .map_err(Unread::File)?;
+  let mut reader = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::open_read_only(path),
+  )
+  .map_err(FileParseError::Open)
+  .map_err(Unread::File)?;
   let file = console_core_audio_metadata::read(&mut reader, path).map_err(Unread::File)?;
   let mut items: Vec<(String, String)> = Vec::new();
   let Ok(primary) = file.primary_tag();
@@ -403,11 +405,15 @@ pub(crate) mod tests {
 
   #[test]
   fn a_song_on_disk_says_its_title_artist_and_length() -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::fresh("music-player-tags")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("music-player-tags"),
+    )?;
     let song = folder.join("song.wav");
     let Ok(silence) = a_second_of_silence();
 
-    console_core_atomic_writes::whole(&song, &silence)?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &song, &silence,
+    ))?;
 
     let Ok(mut tag) = Tag::new(TagType::Id3v2);
 
@@ -416,7 +422,9 @@ pub(crate) mod tests {
     let Ok(()) = tag.insert_text(ItemKey::AlbumTitle, "Modal Soul".to_string());
     let tagged = console_core_audio_metadata::tagged_wave(&silence, &tag)?;
 
-    console_core_atomic_writes::whole(&song, &tagged)?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &song, &tagged,
+    ))?;
 
     let Ok(playing) = playing(&song);
 

@@ -120,7 +120,10 @@ pub fn drawn(source: &str, within: Size<u32>) -> Result<Pixels, DiagramError> {
 fn rasterized(svg: &str, within: Size<u32>) -> Result<Pixels, DiagramError> {
   let mut options = console_core_scalable_vector_graphics::Options::default();
 
-  let Ok(()) = options.fontdb_mut().load_system_fonts();
+  let Ok(()) =
+    console_core_scalable_vector_graphics::console_core_font_database::LocalFontSources::run(
+      options.fontdb_mut().load_system_fonts(),
+    );
   options.image_href_resolver.resolve_string = Box::new(|_, _| None);
 
   let tree = console_core_scalable_vector_graphics::Tree::from_str(svg, &options)

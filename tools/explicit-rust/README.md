@@ -83,6 +83,12 @@ method can suffice for a synchronous update (EXPLICIT048, 076).
   deterministic and infallible. Reuse existing events and effects from the
   [program contract](../../crates/console-program-contract/src/lib.rs)
   (EXPLICIT039, 041, 044, 077, 105).
+- Service entry points return a typed effect. Use the hosted
+  `Effect<Value, Error, Dependency>` for work driven by the asynchronous
+  runtime and `impl portable::Effect<Value, Error, Dependency>` for work that
+  borrows its inputs or runs on a freestanding target. Supply the services
+  when running the effect. The provider reports the outcome when called,
+  and pure calculations can continue to return `Result` directly.
 - Use `run` or `Machine::transition` to assert the resulting state and effects
   without real I/O. The [guide test](../../crates/console-core-state-machine/tests/the_guide.rs)
   exercises a request sequence with `run`. The
@@ -100,8 +106,8 @@ be made without a local Dylint build.
 
 `just unsafe-rust` checks the repository’s Rust sources with the compiler lexer.
 It covers source gated by features or target architecture as well as standalone
-packages, build scripts, benchmarks, and lint fixtures. The kernel, kernel
-handles, and kernel heap crates are outside the inventory. CI checks the
+packages, build scripts, benchmarks, and lint fixtures. `console-kernel` is
+the only crate outside the inventory. CI checks the
 exception list against the base revision and rejects additions. After removing
 an exception, refresh the list with
 `just unsafe-rust --inventory > tools/unsafe-rust-baseline.txt`.
@@ -118,9 +124,9 @@ process, and login boundaries.
 ## The rules
 
     EXPLICIT001  a failure met is a failure said
-    EXPLICIT002  infallible fns return Result<T, Never>
+    EXPLICIT002  functions declare their outcome through Result or Effect
     EXPLICIT003  Result<T, !> is forbidden; the name is Never
-    EXPLICIT004  unwrap / expect / panic / todo / unimplemented / unreachable
+    EXPLICIT004  unwrap / expect / panic / todo / unimplemented / unreachable, plus assertions in fallible production functions
     EXPLICIT005  fallible values must be handled or propagated
     EXPLICIT006  Option is for `may not exist`, not for errors
     EXPLICIT007  name boolean function results with enums, including inside Option and Result
@@ -135,7 +141,7 @@ process, and login boundaries.
     EXPLICIT016  no wildcard arm on a match over an enum, foreign ones included
     EXPLICIT017  `?` stands alone: the whole of a statement, never buried
     EXPLICIT018  an `allow` carries its reason, in the attribute
-    EXPLICIT019  no `if`, match guards, or boolean matches
+    EXPLICIT019  no `if`, match guards, boolean matches, or presence-only `Option` matches
     EXPLICIT020  no comments; a `//!` head and a `// SAFETY:` are the two that stay
     EXPLICIT021  no waiting on the clock; ask for the thing, and keep asking
     EXPLICIT022  no settling on a number of seconds on the handheld; ask it
@@ -173,7 +179,7 @@ process, and login boundaries.
     EXPLICIT054  no `loop`; walk a list, an iterator or a source of events
     EXPLICIT055  an iterator with no end in it is a loop with no bound
     EXPLICIT056  a std call that panics without looking like it, including zero steps and wrapping division
-    EXPLICIT057  a wait with no deadline; the end is said at the wait
+    EXPLICIT057  a blocking read or wait needs a deadline, including child process waits
     EXPLICIT058  an `unsafe` is held to where it is written
     EXPLICIT059  the unchecked spellings are promises, not shortcuts
     EXPLICIT060  a discarded fault with nothing said at the discard
@@ -203,8 +209,8 @@ process, and login boundaries.
     EXPLICIT084  a path asked whether it is there before it is used
     EXPLICIT085  a name kept in a directory everybody can write to
     EXPLICIT086  a name joined to a path that nobody checked for climbing
-    EXPLICIT087  a read to the end of a stream with no end said
-    EXPLICIT088  a buffer sized by a number that arrived
+    EXPLICIT087  stream reads, whole-file reads of runtime paths, and child output capture need byte limits
+    EXPLICIT088  allocation, stream, and decoder limits need an independently bounded size
     EXPLICIT089  text made out of what was not text, lossily
     EXPLICIT090  a descriptor held as a number
     EXPLICIT091  a descriptor made without `CLOEXEC`
@@ -223,6 +229,44 @@ process, and login boundaries.
     EXPLICIT104  a secret typed out in the source
     EXPLICIT105  a machine handler waiting for external work
     EXPLICIT106  an import renamed with `as`
+    EXPLICIT107  filesystem archive extraction needs a confined destination and expanded-output budgets
+
+## Security checks from CVE patterns
+
+| Weakness family | Applicable checks |
+| --- | --- |
+| Memory safety and initialization | Unsafe source inventory and EXPLICIT012, 014, 058, 059, 074, and 096 cover common unsafe, bounds, layout, and initialization operations. Backing storage and user-buffer harnesses verify model-specific invariants. |
+| Resource exhaustion, crashes, and leaks | EXPLICIT004 catches assertions in fallible production functions. EXPLICIT049, 055–057, 087–088, 097, and 103 cover recursion, loops, waits, panicking APIs, bytes, channels, and threads. The DEFLATE harnesses check output budget arithmetic and failure before writes. |
+| Input validation, parsing, and numeric errors | EXPLICIT010–011, 014–015, 037, 045, 051, 064–065, 070, 074, 088–089, and 098 cover checked representations, arithmetic, input limits, and decoding. Use parser harnesses to check format-specific rejection and round trips. |
+| Authorization, authentication, and permissions | EXPLICIT047, 082–086, 091–093, 100–102, and 107 cover permission boundaries, descriptors, privilege, TLS, paths, and writes. The kernel authority harnesses check rights attenuation and revocation where they are modeled. |
+| Error handling and state management | EXPLICIT001, 004–006, 017, 038, 048, 060–063, 076, and 105 cover error propagation and state ownership. State-machine harnesses check interleavings and bounded transitions. |
+| Cryptography and data authenticity | EXPLICIT077, 094, 100, and 104 cover ambient randomness, secret representation, certificate verification, and embedded credentials. Protocol and cryptographic guarantees depend on the verification API and its trust model. |
+| Concurrency and synchronization | EXPLICIT035, 043, 057, 068–069, 095, 097, 103, and 105 cover thread lifetime, shared state, waits, queues, and event-handler boundaries. Interleaving harnesses check ownership, cancellation, and recovery. |
+| Injection and unsafe interpretation | EXPLICIT036, 064, 082, 089, 093, and 098 cover program selection, shell command construction, inherited environments, and typed decoding. Escaping and validation rules are specific to the interpreter. |
+| Paths, links, and filesystem boundaries | EXPLICIT040, 083–087, 099, 101–102, and 107 cover atomic writes, path traversal, temporary paths, whole-file reads, permissions, and archive extraction. Confinement is enforced by the extraction backend. |
+| Information exposure and side channels | EXPLICIT012, 058–059, 094, 096, and 104 cover unsafe reads and secret handling. Kernel confidentiality harnesses check explicit data-flow properties such as clearing reused backing storage. |
+| Network request routing and framing | EXPLICIT057, 064, 087–088, 099, and 100 cover deadlines, typed inputs, frame and allocation limits, address representation, and peer verification. Request routing and redirect policy belong at the network boundary. |
+| Dependencies and external code trust | EXPLICIT036, 078, 080, 093, and 100 identify external programs, constrain macros and environment inheritance, and protect peer verification. Dependency advisory scans and artifact verification cover different parts of this family. |
+
+EXPLICIT087 checks standard whole-file reads when the path is supplied at
+runtime. Fixed paths cover sources the code names directly. Its process rule
+flags raw output capture through `Command::output` and `Child::wait_with_output`.
+EXPLICIT057 separately checks blocking waits, with `Child::try_wait` available
+to deadline-aware callers. EXPLICIT088 checks DEFLATE and zlib size arguments
+and LZW `Parameters::output_limit`. EXPLICIT107 recognizes filesystem extraction
+through tar and ZIP library APIs and literal extraction options on known tar
+and 7-Zip commands. It follows command construction within a function. These
+checks use source and type information, so independently enforced bounds in
+another function or process need a concrete local lint expectation.
+
+`just kani-laws --list` lists workspace library packages containing Kani proof
+harnesses. `just kani-laws` runs that set with Cargo Kani and reports package
+failures. Scope it with `just kani-laws console-core-deflate` or pass options to
+every package with `just kani-laws --all --output-format=terse --jobs 2`.
+Kani checks the properties and input bounds in each harness. Packages can add
+their own laws in `proofs/` and register them from the library under `cfg(kani)`.
+For Kani 0.68, the AV1 and other `zerocopy`-dependent builds require the
+[allocator compatibility flag documented with the AV1 proofs](../../crates/console-core-video-decoding-aomedia-video-1/proofs/intra_prediction.rs).
 
 All of them are written. Each is one crate with a `ui/` case beside it.
 
@@ -470,9 +514,9 @@ enum Threshold {
 
 impl From<bool> for Threshold {
   fn from(above: bool) -> Self {
-    match bool::then_some(above, ()) {
-      Some(()) => Self::Above,
-      None => Self::AtOrBelow,
+    match above {
+      true => Self::Above,
+      false => Self::AtOrBelow,
     }
   }
 }
@@ -484,6 +528,10 @@ let label = match Threshold::from(reading > limit) {
   Threshold::AtOrBelow => "within limit",
 };
 ```
+
+Use the same conversion when a decision only checks for the presence of an
+`Option`, including matches on `Some(_)` or `Some(())` and `None`. Match
+on the `Option` directly when a pattern needs to extract or inspect its payload.
 
 The optimizer can eliminate the temporary enum when it sees both the
 conversion and the match.
@@ -505,10 +553,8 @@ use `Ordering` at runtime.
 Use a domain enum for a decision that comes from a boolean API. A standard
 `From<bool>` implementation can map `true` and `false` directly to two
 distinct unit variants. Match the resulting enum in the caller.
-Set `explicit019_structural_only = true` to apply direct matches and leave
-opaque predicates for a domain enum. The standalone lint can also fix a plain
-predicate by using `bool::then_some(predicate, ())`. Guards and branches with
-uncertain drop scopes or conditional types can require manual edits.
+Opaque predicates require a domain enum. Guards and branches with uncertain
+drop scopes or conditional types can require manual edits.
 
 Run `just explicit-rust fix-all` to apply Dylint's machine-applicable
 suggestions repeatedly across all workspace targets and features, including
@@ -516,10 +562,12 @@ the kernel for `x86_64-unknown-uefi`. It backs up edited sources, checks each
 batch with the compiler, and captures a fresh inventory to find newly
 available fixes. The final report includes findings that still need review.
 The command succeeds when the automatic queue is empty.
-By default the recipe uses structural branch rewrites and the reviewed
-domain enum mappings for Type 1 token classification, AV1 rectangular
-transform scaling, superblock size, ADST row order, and the DC shortcut. Set
-`DYLINT_TOML` or supply a root `dylint.toml` to choose a different configuration.
+The recipe uses the reviewed domain enum mappings for Type 1 token
+classification, AV1 rectangular transform scaling, superblock size, ADST row
+order, and the DC shortcut. A fix that converts a boolean to a configured
+enum requires an existing `From<bool>` implementation with the configured
+mapping. Set `DYLINT_TOML` or supply a root `dylint.toml` to choose a different
+configuration.
 Use `--package PACKAGE` to focus the edits or `--exclude PACKAGE` when a
 package's native prerequisites are unavailable.
 
@@ -546,7 +594,7 @@ final catch-alls over `Option`, `Result`, `Ordering`, `FpCategory`, and
 supported local enums (016),
 redundant `Some(value?)` and `Ok(value?)` returns, shared borrows, and
 fallible compound-assignment operands (017),
-boolean matches, boolean chains, and selected `if let` branches (019), supported
+structural boolean matches and selected `if let` branches (019), supported
 `Option`, `Result`, and supported local enum binding patterns in Rust 2024 (023),
 eager `Option` fallbacks and explicit default values (033), missing
 `#[must_use]` annotations (034), standard `.into()`

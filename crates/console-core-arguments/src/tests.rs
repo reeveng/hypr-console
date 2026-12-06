@@ -466,6 +466,7 @@ fn a_line_with_no_subcommand_is_missing_the_subcommand_before_its_operands()
   Ok(())
 }
 
+#[cfg(feature = "std")]
 #[test]
 fn run_main_runs_what_the_words_ask_and_ends_on_a_refusal_or_a_fault_without_it() {
   let decide = |words: &[String]| read(&PLAIN, words).map(|line| line.presence(YES));

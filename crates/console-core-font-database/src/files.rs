@@ -25,8 +25,11 @@ use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use console_concurrency::{Cores, for_each};
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, LocalFiles, Reader, Writer};
 use console_core_iteration::Step;
 use console_core_never::Never;
+use console_core_places::{LocalPlaces, Locations};
 
 use crate::{Database, Emptiness, FaceInfo, Source, faces};
 #[cfg(feature = "memmap")]
@@ -63,32 +66,106 @@ enum Visit {
 
 impl From<bool> for Visit {
   fn from(first_visit: bool) -> Self {
-    match bool::then_some(first_visit, ()) {
-      Some(()) => Self::First,
-      None => Self::Repeated,
+    match first_visit {
+      true => Self::First,
+      false => Self::Repeated,
     }
   }
 }
 
 struct Walk<'a> {
   files: Vec<PathBuf>,
-  pending: Vec<std::fs::ReadDir>,
+  pending: Vec<filesystem::ReadDir>,
   seen: &'a mut Seen,
 }
 
-impl Database {
-  pub fn load_font_file<P: AsRef<Path>>(&mut self, path: P) -> Result<(), std::io::Error> {
-    let file_path = path.as_ref();
-    let read = read_faces(file_path)?;
-    let Ok(()) = self.record_faces(file_path, read);
+pub trait FontSources {
+  type Files: FileSystem + Reader + Writer;
+  type Places: Locations;
 
-    Ok(())
+  fn files(&mut self) -> &mut Self::Files;
+
+  fn places(&mut self) -> &mut Self::Places;
+
+  fn read_faces(
+    &mut self,
+    paths: &[PathBuf],
+  ) -> Result<Vec<std::io::Result<Vec<FaceInfo>>>, Never>;
+
+  #[cfg(feature = "fontconfig")]
+  fn configuration_file(&mut self) -> Result<Option<PathBuf>, Never>;
+}
+
+pub struct LocalFontSources {
+  files: LocalFiles,
+  places: LocalPlaces,
+}
+
+impl LocalFontSources {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self::default())
+  }
+}
+
+impl Default for LocalFontSources {
+  fn default() -> Self {
+    Self {
+      files: LocalFiles,
+      places: LocalPlaces,
+    }
+  }
+}
+
+impl FontSources for LocalFontSources {
+  type Files = LocalFiles;
+  type Places = LocalPlaces;
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.files
   }
 
-  pub fn load_fonts_dir<P: AsRef<Path>>(&mut self, dir: P) -> Result<(), Never> {
-    let mut seen = Seen::new();
+  fn places(&mut self) -> &mut Self::Places {
+    &mut self.places
+  }
 
-    self.load_fonts_dir_impl(dir.as_ref(), &mut seen)
+  fn read_faces(
+    &mut self,
+    paths: &[PathBuf],
+  ) -> Result<Vec<std::io::Result<Vec<FaceInfo>>>, Never> {
+    read_files(paths)
+  }
+
+  #[cfg(feature = "fontconfig")]
+  fn configuration_file(&mut self) -> Result<Option<PathBuf>, Never> {
+    crate::system::configuration_file()
+  }
+}
+
+impl Database {
+  #[must_use]
+  pub fn load_font_file<Dependency: FontSources>(
+    &mut self,
+    path: impl AsRef<Path>,
+  ) -> impl Effect<(), std::io::Error, Dependency> {
+    move |sources: &mut Dependency| {
+      let file_path = path.as_ref();
+      let read = read_faces(file_path, sources.files())?;
+      let Ok(()) = self.record_faces(file_path, read);
+
+      Ok(())
+    }
+  }
+
+  #[must_use]
+  pub fn load_fonts_dir<Dependency: FontSources>(
+    &mut self,
+    dir: impl AsRef<Path>,
+  ) -> impl Effect<(), Never, Dependency> {
+    move |sources: &mut Dependency| {
+      let mut seen = Seen::new();
+
+      self.load_fonts_dir_impl(dir.as_ref(), &mut seen, sources)
+    }
   }
 
   fn record_faces(&mut self, path: &Path, read: Vec<FaceInfo>) -> Result<(), Never> {
@@ -105,10 +182,15 @@ impl Database {
     Ok(())
   }
 
-  pub(crate) fn load_fonts_dir_impl(&mut self, dir: &Path, seen: &mut Seen) -> Result<(), Never> {
-    let Ok(files) = font_files(dir, seen);
+  pub(crate) fn load_fonts_dir_impl(
+    &mut self,
+    dir: &Path,
+    seen: &mut Seen,
+    sources: &mut impl FontSources,
+  ) -> Result<(), Never> {
+    let Ok(files) = font_files(dir, seen, sources.files());
 
-    self.load_files(&files)
+    self.load_files(&files, sources)
   }
 
   #[cfg(unix)]
@@ -116,10 +198,11 @@ impl Database {
     &mut self,
     dir: &Path,
     seen: &mut Seen,
+    sources: &mut impl FontSources,
   ) -> Result<(), Never> {
-    let Ok(files) = font_files(dir, seen);
+    let Ok(files) = font_files(dir, seen, sources.files());
 
-    match crate::catalog::load(dir, &files) {
+    match crate::catalog::load(dir, &files, sources) {
       Ok(Some(fonts)) => {
         for (path, faces) in files.iter().zip(fonts) {
           let Ok(()) = self.record_faces(path, faces);
@@ -127,14 +210,14 @@ impl Database {
 
         Ok(())
       }
-      Ok(None) => self.load_files(&files),
+      Ok(None) => self.load_files(&files, sources),
       Err(fault) => {
         console_core_logging::debug!(
           "Using an uncached font scan for '{}': {fault}",
           dir.display()
         );
 
-        self.load_files(&files)
+        self.load_files(&files, sources)
       }
     }
   }
@@ -144,12 +227,17 @@ impl Database {
     &mut self,
     dir: &Path,
     seen: &mut Seen,
+    sources: &mut impl FontSources,
   ) -> Result<(), Never> {
-    self.load_fonts_dir_impl(dir, seen)
+    self.load_fonts_dir_impl(dir, seen, sources)
   }
 
-  fn load_files(&mut self, files: &[PathBuf]) -> Result<(), Never> {
-    let Ok(answers) = read_files(files);
+  fn load_files(
+    &mut self,
+    files: &[PathBuf],
+    sources: &mut impl FontSources,
+  ) -> Result<(), Never> {
+    let Ok(answers) = sources.read_faces(files);
 
     for (path, answer) in files.iter().zip(answers) {
       match answer {
@@ -162,9 +250,19 @@ impl Database {
   }
 
   #[cfg(feature = "memmap")]
-  pub fn make_shared_face_data(
+  #[must_use]
+  pub fn make_shared_face_data<Dependency: FontSources>(
     &mut self,
     id: crate::ID,
+  ) -> impl Effect<Option<(SharedFontData, u32)>, Never, Dependency> {
+    move |sources: &mut Dependency| self.share_face_data(id, sources.files())
+  }
+
+  #[cfg(feature = "memmap")]
+  fn share_face_data(
+    &mut self,
+    id: crate::ID,
+    files: &mut impl FileSystem,
   ) -> Result<Option<(SharedFontData, u32)>, Never> {
     let Ok(found) = self.faces.get(id);
     let face_info = match found {
@@ -178,7 +276,7 @@ impl Database {
       }
       Source::File(path) => path.clone(),
     };
-    let data = match std::fs::read(&path) {
+    let data = match filesystem::read(&path).run(files) {
       Ok(data) => data,
       Err(fault) => {
         console_core_logging::warn!("Cannot read shared font '{}': {}", path.display(), fault);
@@ -233,8 +331,12 @@ impl Database {
   }
 }
 
-fn font_files(dir: &Path, seen: &mut Seen) -> Result<Vec<PathBuf>, Never> {
-  let directory = match std::fs::read_dir(dir) {
+fn font_files(
+  dir: &Path,
+  seen: &mut Seen,
+  files: &mut impl FileSystem,
+) -> Result<Vec<PathBuf>, Never> {
+  let directory = match filesystem::read_directory(dir).run(files) {
     Ok(directory) => directory,
     Err(fault) => {
       console_core_logging::debug!("Skipping font directory '{}': {fault}", dir.display());
@@ -248,8 +350,15 @@ fn font_files(dir: &Path, seen: &mut Seen) -> Result<Vec<PathBuf>, Never> {
     seen,
   };
 
-  Ok(match console_core_iteration::iterate(walk, step) {
-    Ok(files) => files,
+  let walked = console_core_iteration::iterate((walk, files), |(current, files_2)| {
+    let Ok(next) = step(current, files_2);
+    Ok(match next {
+      Step::Again(next_2) => Step::Again((next_2, files_2)),
+      Step::Halt(paths) => Step::Halt(paths),
+    })
+  });
+  Ok(match walked {
+    Ok(files_3) => files_3,
     Err(endless) => {
       console_core_logging::error!(
         "Font directory walk under '{}' ended: {endless}",
@@ -261,30 +370,36 @@ fn font_files(dir: &Path, seen: &mut Seen) -> Result<Vec<PathBuf>, Never> {
   })
 }
 
-pub(crate) fn read_files(
-  files: &[PathBuf],
-) -> Result<Vec<std::io::Result<Vec<FaceInfo>>>, Never> {
+fn read_files(files: &[PathBuf]) -> Result<Vec<std::io::Result<Vec<FaceInfo>>>, Never> {
   let Ok(cores) = Cores::limited(NonZeroU32::MIN.saturating_add(3));
 
-  Ok(match for_each(cores, files, |path| read_faces(path)) {
-    Ok(answers) => answers,
-    Err(fault) => {
-      console_core_logging::warn!("Loading fonts concurrently: {fault}");
+  Ok(
+    match for_each(cores, files, |path| read_faces(path, &mut LocalFiles)) {
+      Ok(answers) => answers,
+      Err(fault) => {
+        console_core_logging::warn!("Loading fonts concurrently: {fault}");
 
-      files.iter().map(|path| read_faces(path)).collect()
-    }
-  })
+        files
+          .iter()
+          .map(|path| read_faces(path, &mut LocalFiles))
+          .collect()
+      }
+    },
+  )
 }
 
-fn read_faces(path: &Path) -> std::io::Result<Vec<FaceInfo>> {
-  let data = std::fs::read(path)?;
+fn read_faces(path: &Path, files: &mut impl FileSystem) -> std::io::Result<Vec<FaceInfo>> {
+  let data = filesystem::read(path).run(files)?;
   let source = Source::File(path.to_path_buf());
   let Ok(read) = faces::read(&source, &data, &format_args!("'{}'", path.display()));
 
   Ok(read)
 }
 
-fn step(mut walk: Walk) -> Result<Step<Walk, Vec<PathBuf>>, Never> {
+fn step<'walk>(
+  mut walk: Walk<'walk>,
+  files: &mut impl FileSystem,
+) -> Result<Step<Walk<'walk>, Vec<PathBuf>>, Never> {
   let next = match walk.pending.last_mut() {
     Some(directory) => directory.next(),
     None => return Ok(Step::Halt(walk.files)),
@@ -292,7 +407,7 @@ fn step(mut walk: Walk) -> Result<Step<Walk, Vec<PathBuf>>, Never> {
 
   match next {
     Some(Ok(entry)) => {
-      let Ok(()) = visit(&mut walk, entry);
+      let Ok(()) = visit(&mut walk, entry, files);
     }
     Some(Err(fault)) => {
       console_core_logging::debug!("Skipping unreadable font directory entry: {}", fault)
@@ -305,8 +420,12 @@ fn step(mut walk: Walk) -> Result<Step<Walk, Vec<PathBuf>>, Never> {
   Ok(Step::Again(walk))
 }
 
-fn visit(walk: &mut Walk, entry: std::fs::DirEntry) -> Result<(), Never> {
-  let Ok(reached) = reach(entry, walk.seen);
+fn visit(
+  walk: &mut Walk,
+  entry: filesystem::DirectoryEntry,
+  files: &mut impl FileSystem,
+) -> Result<(), Never> {
+  let Ok(reached) = reach(entry, walk.seen, files);
   let (path, kind) = match reached {
     Some(reached_2) => reached_2,
     None => return Ok(()),
@@ -321,7 +440,7 @@ fn visit(walk: &mut Walk, entry: std::fs::DirEntry) -> Result<(), Never> {
         Extension::Other => {}
       }
     }
-    EntryKind::Directory => match std::fs::read_dir(&path) {
+    EntryKind::Directory => match filesystem::read_directory(&path).run(files) {
       Ok(directory) => walk.pending.push(directory),
       Err(fault) => {
         console_core_logging::debug!("Skipping font directory '{}': {}", path.display(), fault)
@@ -349,8 +468,9 @@ fn font_extension(path: &Path) -> Result<Extension, Never> {
 }
 
 fn reach(
-  entry: std::fs::DirEntry,
+  entry: filesystem::DirectoryEntry,
   seen: &mut Seen,
+  files: &mut impl FileSystem,
 ) -> Result<Option<(PathBuf, EntryKind)>, Never> {
   let path = entry.path();
   let file_type = match entry.file_type() {
@@ -363,7 +483,7 @@ fn reach(
   };
 
   match EntryKind::from(file_type) {
-    EntryKind::Link => followed(path, seen),
+    EntryKind::Link => followed(path, seen, files),
     kind @ (EntryKind::File | EntryKind::Directory | EntryKind::Other) => {
       match Emptiness::from(seen.is_empty()) {
         Emptiness::Empty => Ok(Some((path, kind))),
@@ -376,8 +496,12 @@ fn reach(
   }
 }
 
-fn followed(link: PathBuf, seen: &mut Seen) -> Result<Option<(PathBuf, EntryKind)>, Never> {
-  let target = match std::fs::metadata(&link) {
+fn followed(
+  link: PathBuf,
+  seen: &mut Seen,
+  files: &mut impl FileSystem,
+) -> Result<Option<(PathBuf, EntryKind)>, Never> {
+  let target = match filesystem::metadata(&link).run(files) {
     Ok(target) => target,
     Err(fault) => {
       console_core_logging::debug!("Cannot follow font link '{}': {}", link.display(), fault);
@@ -385,7 +509,7 @@ fn followed(link: PathBuf, seen: &mut Seen) -> Result<Option<(PathBuf, EntryKind
       return Ok(None);
     }
   };
-  let canonical = match std::fs::canonicalize(&link) {
+  let canonical = match filesystem::canonicalize(&link).run(files) {
     Ok(canonical) => canonical,
     Err(fault) => {
       console_core_logging::debug!("Cannot resolve font link '{}': {}", link.display(), fault);
@@ -400,18 +524,21 @@ fn followed(link: PathBuf, seen: &mut Seen) -> Result<Option<(PathBuf, EntryKind
   })
 }
 
-pub(crate) fn with_file_data<P, T>(path: &Path, p: P) -> Result<Option<T>, Never>
-where
-  P: FnOnce(&[u8]) -> T,
-{
-  let read = std::fs::read(path);
+#[must_use]
+pub(crate) fn with_file_data<Value, Dependency: FileSystem>(
+  path: &Path,
+  use_data: impl FnOnce(&[u8]) -> Value,
+) -> impl Effect<Option<Value>, Never, Dependency> {
+  move |files: &mut Dependency| {
+    let read = filesystem::read(path).run(files);
 
-  Ok(match read {
-    Ok(data) => Some(p(&data)),
-    Err(fault) => {
-      console_core_logging::warn!("Cannot read font '{}': {}", path.display(), fault);
+    Ok(match read {
+      Ok(data) => Some(use_data(&data)),
+      Err(fault) => {
+        console_core_logging::warn!("Cannot read font '{}': {}", path.display(), fault);
 
-      None
-    }
-  })
+        None
+      }
+    })
+  }
 }

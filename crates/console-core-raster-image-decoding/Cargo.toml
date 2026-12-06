@@ -6,14 +6,18 @@ rust-version.workspace = true
 license.workspace = true
 description = "Shared format selection and pixel decoding for raster images."
 
+[features]
+default = ["std"]
+std = ["console-core-joint-photographic-experts-group-files/std", "console-core-webp-files/std"]
+
 [dependencies]
 console-core-geometry.workspace = true
 console-core-graphics-interchange-format-files.workspace = true
-console-core-joint-photographic-experts-group-files.workspace = true
+console-core-joint-photographic-experts-group-files = { path = "../console-core-joint-photographic-experts-group-files", default-features = false }
 console-core-picture-sizes.workspace = true
 console-core-pixel-buffers.workspace = true
 console-core-portable-network-graphics-files.workspace = true
-console-core-webp-files.workspace = true
+console-core-webp-files = { path = "../console-core-webp-files", default-features = false }
 
 [lints]
 workspace = true

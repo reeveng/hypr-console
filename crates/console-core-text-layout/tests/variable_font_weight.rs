@@ -9,9 +9,12 @@ fn variable_font_all_weights_match() -> Result<(), Box<dyn std::error::Error>> {
   let repo_dir = env!("CARGO_MANIFEST_DIR");
   let fonts_path = PathBuf::from(&repo_dir).join("fonts");
 
-  let Ok(mut font_system) = FontSystem::new();
+  let Ok(mut font_system) =
+    console_core_text_layout::LocalFontEnvironment::run(FontSystem::new());
   let Ok(db_mut) = font_system.db_mut();
-  let Ok(()) = db_mut.load_font_data(match std::fs::read(fonts_path.join("InterVariable.ttf")) {
+  let Ok(()) = db_mut.load_font_data(match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(fonts_path.join("InterVariable.ttf")),
+    ) {
     Ok(value) => value,
     Err(error) => return Err(Box::new(error)),
   });

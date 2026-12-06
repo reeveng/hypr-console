@@ -14,6 +14,7 @@
 //! writers swap the two. That is what the fork did, and a picture it read is
 //! a picture this reads.
 
+use alloc::{vec, vec::Vec};
 use console_core_computer_concepts::Bit;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};

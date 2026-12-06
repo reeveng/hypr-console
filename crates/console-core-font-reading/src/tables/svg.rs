@@ -2,7 +2,7 @@
 
 use core::cmp::Ordering;
 
-include!("../../generated/generated_svg.rs");
+include!("../../../../generated/console-core-font-reading/generated_svg.rs");
 
 impl<'a> Svg<'a> {
   pub fn glyph_data(&self, glyph_id: GlyphId) -> Result<Option<&'a [u8]>, ReadError> {

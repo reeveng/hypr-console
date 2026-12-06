@@ -18,12 +18,15 @@ use console_core_shapes::Pixels;
 
 use console_core_pixel_buffers::BYTES_PER_PIXEL;
 
-use crate::{PictureError, fit_within};
+use crate::{PictureError, PictureSources, fit_within};
 
-pub(crate) fn measured(at: &Path) -> Result<Option<Size<u32>>, PictureError> {
+pub(crate) fn measured(
+  at: &Path,
+  sources: &mut impl PictureSources,
+) -> Result<Option<Size<u32>>, PictureError> {
   let Ok(mut asking) = Program::Ffprobe.command();
 
-  let said = asking
+  asking
     .args([
       "-v",
       "error",
@@ -33,13 +36,14 @@ pub(crate) fn measured(at: &Path) -> Result<Option<Size<u32>>, PictureError> {
       "stream=width,height",
     ])
     .args(["-of", "csv=p=0"])
-    .arg(at)
-    .output()
+    .arg(at);
+  let said = sources
+    .capture(&mut asking)
     .map_err(|fault| PictureError::Query("ffprobe", fault))?;
 
-  match ::core::primitive::bool::then_some(said.status.success(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(None),
+  match said.status.code() {
+    Some(0) => {}
+    Some(_) | None => return Ok(None),
   }
 
   let stdout = match std::str::from_utf8(&said.stdout) {
@@ -76,8 +80,12 @@ pub(crate) fn measured(at: &Path) -> Result<Option<Size<u32>>, PictureError> {
   }
 }
 
-pub(crate) fn fitted(at: &Path, within: Size<u32>) -> Result<Option<Pixels>, PictureError> {
-  let measured = measured(at)?;
+pub(crate) fn fitted(
+  at: &Path,
+  within: Size<u32>,
+  sources: &mut impl PictureSources,
+) -> Result<Option<Pixels>, PictureError> {
+  let measured = measured(at, sources)?;
 
   let had = match measured {
     Some(had) => had,
@@ -89,7 +97,7 @@ pub(crate) fn fitted(at: &Path, within: Size<u32>) -> Result<Option<Pixels>, Pic
     width: wide,
     height: tall,
   } = made;
-  let drawn = drawn(at, &format!("scale={wide}:{tall}"))?;
+  let drawn = drawn(at, &format!("scale={wide}:{tall}"), sources)?;
 
   match drawn {
     Some(bytes) => pixels(at, (made, bytes)),
@@ -97,8 +105,12 @@ pub(crate) fn fitted(at: &Path, within: Size<u32>) -> Result<Option<Pixels>, Pic
   }
 }
 
-pub(crate) fn squared(at: &Path, size: Size<u32>) -> Result<Option<Pixels>, PictureError> {
-  let measured = measured(at)?;
+pub(crate) fn squared(
+  at: &Path,
+  size: Size<u32>,
+  sources: &mut impl PictureSources,
+) -> Result<Option<Pixels>, PictureError> {
+  let measured = measured(at, sources)?;
 
   let had = match measured {
     Some(had) => had,
@@ -115,6 +127,7 @@ pub(crate) fn squared(at: &Path, size: Size<u32>) -> Result<Option<Pixels>, Pict
   let drawn = drawn(
     at,
     &format!("crop={side}:{side}:{left}:{top},scale={wide}:{tall}"),
+    sources,
   )?;
 
   match drawn {
@@ -123,22 +136,27 @@ pub(crate) fn squared(at: &Path, size: Size<u32>) -> Result<Option<Pixels>, Pict
   }
 }
 
-fn drawn(at: &Path, filter: &str) -> Result<Option<Vec<u8>>, PictureError> {
+fn drawn(
+  at: &Path,
+  filter: &str,
+  sources: &mut impl PictureSources,
+) -> Result<Option<Vec<u8>>, PictureError> {
   let Ok(mut asking) = Program::Ffmpeg.command();
 
-  let said = asking
+  asking
     .args(["-v", "error", "-i"])
     .arg(at)
     .args(["-vf", filter, "-frames:v", "1"])
     .args(["-f", "rawvideo", "-pix_fmt", "rgba", "-"])
-    .stderr(Stdio::piped())
-    .output()
+    .stderr(Stdio::piped());
+  let said = sources
+    .capture(&mut asking)
     .map_err(|fault| PictureError::Query("ffmpeg", fault))?;
 
   Ok(
-    match ::core::primitive::bool::then_some(said.status.success(), ()) {
-      ::core::option::Option::Some(()) => Some(said.stdout),
-      ::core::option::Option::None => None,
+    match said.status.code() {
+      Some(0) => Some(said.stdout),
+      Some(_) | None => None,
     },
   )
 }
@@ -174,7 +192,7 @@ mod tests {
   #[test]
   fn a_file_ffmpeg_cannot_read_is_no_picture() -> Result<(), Never> {
     let at = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-    let measured = measured(&at);
+    let measured = measured(&at, &mut crate::LocalPictureSources);
 
     assert!(matches!(measured, Ok(None)), "{measured:?}");
 

@@ -1,3 +1,4 @@
+use console_core_atomic_writes::LocalFiles;
 use std::collections::HashSet;
 use std::fmt::Write;
 use std::path::{Component, Path, PathBuf};
@@ -346,25 +347,31 @@ fn written_tag() -> Result<Tag, Never> {
 
 fn every_write() -> Result<String, Failure> {
   let Ok(folder) = fixtures();
-  let scratch = console_core_temporary_directories::fresh("audio-metadata-the-songs")?;
+  let scratch = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh("audio-metadata-the-songs"),
+  )?;
   let Ok(tag) = written_tag();
   let mut said = String::new();
 
   for song in WRITTEN_INTO {
     let at = fixture_path(&scratch, song)?;
     let fixture = fixture_path(&folder, song)?;
-    let original = std::fs::read(fixture)?;
+    let original = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(fixture),
+    )?;
 
-    console_core_atomic_writes::whole(&at, &original)?;
+    LocalFiles::run(console_core_atomic_writes::whole(&at, &original))?;
 
     writeln!(said, "== written into {song}")?;
 
     match console_core_audio_metadata::tagged_wave(&original, &tag) {
-      Ok(changed) => console_core_atomic_writes::whole(&at, &changed)?,
+      Ok(changed) => LocalFiles::run(console_core_atomic_writes::whole(&at, &changed))?,
       Err(fault) => writeln!(said, "unwritten: {fault}")?,
     }
 
-    let after = std::fs::read(&at)?;
+    let after = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(&at),
+    )?;
 
     writeln!(said, "bytes {}", after.len())?;
     read_in_any_order(&at, &mut said)?;

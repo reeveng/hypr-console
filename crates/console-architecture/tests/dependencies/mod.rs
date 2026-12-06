@@ -15,7 +15,7 @@ use cargo_metadata::MetadataCommand;
 use console_core_directory_listing::Descend;
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_repository::sources::{self, Spelled, Word};
+use console_repository::sources::{self, LocalSources, Spelled, Word};
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -24,7 +24,6 @@ const OWNERS: &[(&str, &[Program])] = &[
     "console-default-applications",
     &[Program::XdgOpen, Program::XdgMime, Program::XdgSettings],
   ),
-  ("console-gio", &[Program::Gio]),
   (
     "console-compositor",
     &[Program::Hyprctl, Program::Hyprland, Program::StartHyprland],
@@ -45,7 +44,15 @@ const OWNERS: &[(&str, &[Program])] = &[
     ],
   ),
   ("console-boot-entries", &[Program::Bootctl]),
-  ("console-operating-system-linux", &[Program::NotifySend]),
+  (
+    "console-operating-system-linux",
+    &[
+      Program::Calendar,
+      Program::Gio,
+      Program::Grim,
+      Program::NotifySend,
+    ],
+  ),
   ("console-bus", &[Program::Busctl, Program::Gdbus]),
 ];
 
@@ -119,22 +126,26 @@ impl<'a> CommandWords<'a> {
 
 #[test]
 fn only_the_backends_use_their_external_program_variants() -> Result<(), Failure> {
-  let root = console_repository::root()?;
+  let root = console_repository::LocalFiles::run(console_repository::root())?;
   let packages = root.join("crates");
   let Ok(references) = references();
   let without_tests: BTreeSet<_> = INLINE_TEST_MODULES.iter().map(Path::new).collect();
   let mut violations = BTreeSet::new();
-  let crates = std::fs::read_dir(&packages)?;
+  let crates = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(&packages),
+  )?;
 
   for entry in crates {
     let directory = entry?;
     let at = directory.path();
     let package = directory.file_name();
-    let Ok(files) = sources::under(&at.join("src"));
+    let Ok(files) = LocalSources::run(sources::under(&at.join("src")));
 
     for source in files {
       let relative = source.strip_prefix(&packages)?;
-      let text = std::fs::read_to_string(&source)?;
+      let text = console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::read_text(&source),
+      )?;
       let live = match without_tests.contains(relative).then_some(()) {
         Some(()) => text
           .split_once("\nmod tests {")
@@ -222,7 +233,7 @@ fn literal_program_arguments(code: &str) -> Result<CommandWords<'_>, Never> {
 
 #[test]
 fn the_wayland_backend_owns_direct_protocol_dependencies() -> Result<(), Failure> {
-  let root = console_repository::root()?;
+  let root = console_repository::LocalFiles::run(console_repository::root())?;
   let mut metadata = MetadataCommand::new();
   let workspace = metadata.current_dir(root).no_deps().exec()?;
   let mut violations = BTreeSet::new();
@@ -264,7 +275,7 @@ fn the_wayland_backend_owns_direct_protocol_dependencies() -> Result<(), Failure
 
 #[test]
 fn first_party_applications_use_the_panel_user_interface() -> Result<(), Failure> {
-  let root = console_repository::root()?;
+  let root = console_repository::LocalFiles::run(console_repository::root())?;
   let mut metadata = MetadataCommand::new();
   let workspace = metadata.current_dir(root).no_deps().exec()?;
   let mut violations = BTreeSet::new();
@@ -318,7 +329,7 @@ const CRATE_FACADES: &[(&str, &str)] = &[
 
 #[test]
 fn component_crates_are_imported_through_their_facades() -> Result<(), Failure> {
-  let root = console_repository::root()?;
+  let root = console_repository::LocalFiles::run(console_repository::root())?;
   let workspace = MetadataCommand::new().current_dir(&root).no_deps().exec()?;
   let mut checked = BTreeSet::new();
   let mut violations = BTreeSet::new();
@@ -329,7 +340,9 @@ fn component_crates_are_imported_through_their_facades() -> Result<(), Failure> 
   }
 
   for directory in [root.join("crates"), root.join("forks"), root.join("tools")] {
-    let entries = std::fs::read_dir(directory)?;
+    let entries = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_directory(directory),
+    )?;
 
     'manifests: for item in entries {
       let entry = item?;
@@ -340,7 +353,9 @@ fn component_crates_are_imported_through_their_facades() -> Result<(), Failure> 
         None => {}
       }
 
-      match std::fs::read_to_string(&manifest) {
+      match console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::read_text(&manifest),
+      ) {
         Ok(_manifest) => {}
         Err(fault) => match matches!(
           fault.kind(),
@@ -421,7 +436,7 @@ const VM_COMMANDS: &[(&str, Program, &str)] = &[
 
 #[test]
 fn shipped_commands_use_the_same_backends() -> Result<(), Failure> {
-  let root = console_repository::root()?;
+  let root = console_repository::LocalFiles::run(console_repository::root())?;
   let mut files = Vec::new();
   configuration_files(&root.join("files"), &mut files)?;
   configuration_files(&root.join("nix"), &mut files)?;
@@ -438,7 +453,9 @@ fn shipped_commands_use_the_same_backends() -> Result<(), Failure> {
   for file in files {
     let relative = file.strip_prefix(&root)?;
     let Ok(language) = ConfigurationLanguage::from_path(&file);
-    let contents = std::fs::read_to_string(&file)?;
+    let contents = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&file),
+    )?;
 
     'commands: for (line, text) in (1_u64..).zip(contents.lines()) {
       let Ok(candidate) = command_text(language, text, &references);
@@ -514,7 +531,9 @@ fn shipped_commands_use_the_same_backends() -> Result<(), Failure> {
 }
 
 fn configuration_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), Failure> {
-  let Ok(entries) = console_core_directory_listing::recursive(directory, |_| Descend::Into);
+  let Ok(entries) = console_core_directory_listing::LocalDirectories::run(
+    console_core_directory_listing::recursive(directory, |_| Descend::Into),
+  );
 
   for entry in entries {
     let path = entry?;

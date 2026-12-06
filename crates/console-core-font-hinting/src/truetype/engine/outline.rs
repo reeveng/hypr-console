@@ -117,8 +117,9 @@ impl Engine<'_> {
     }
 
     let point_disp = gs.point_displacement(opcode)?;
-    let start = match ::core::primitive::bool::then_some(contour_ix != 0, ()) {
-      ::core::option::Option::Some(()) => u64::wrapping_add(
+    let start = match contour_ix {
+      0 => 0,
+      _ => u64::wrapping_add(
         {
           let Ok(value) = console_core_number_conversion::wrapped::<_, u64>({
             let answer = {
@@ -132,7 +133,6 @@ impl Engine<'_> {
         },
         1,
       ),
-      ::core::option::Option::None => 0,
     };
     let Ok(end) = console_core_number_conversion::fitted::<_, u64>(match gs.zp2 {
       ZonePointer::Twilight => {
@@ -401,8 +401,9 @@ impl Engine<'_> {
       ::core::option::Option::None => {}
     }
 
-    let distance = match ::core::primitive::bool::then_some((opcode & 1) != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    let distance = match opcode & 1 {
+      0 => F26Dot6::ZERO,
+      _ => {
         let Ok(cur_dist) = gs.project(
           {
             let answer = {
@@ -421,7 +422,6 @@ impl Engine<'_> {
           distance
         }
       }
-      ::core::option::Option::None => F26Dot6::ZERO,
     };
     gs.move_point(gs.zp0, p, distance)?;
     gs.rp0 = p;
@@ -620,9 +620,9 @@ impl Engine<'_> {
       ::core::option::Option::None => {}
     }
 
-    let rounding = match ::core::primitive::bool::then_some((opcode & 4) != 0, ()) {
-      ::core::option::Option::Some(()) => gs.round(original_distance),
-      ::core::option::Option::None => Ok(original_distance),
+    let rounding = match opcode & 4 {
+      0 => Ok(original_distance),
+      _ => gs.round(original_distance),
     };
     let mut distance = rounding?;
 
@@ -706,9 +706,9 @@ impl Engine<'_> {
       ::core::option::Option::None => {}
     }
 
-    let mut cvt_distance = match ::core::primitive::bool::then_some(n == 0, ()) {
-      ::core::option::Option::Some(()) => F26Dot6::ZERO,
-      ::core::option::Option::None => self.cvt.get(u64::wrapping_sub(n, 1))?,
+    let mut cvt_distance = match n {
+      0 => F26Dot6::ZERO,
+      _ => self.cvt.get(u64::wrapping_sub(n, 1))?,
     };
 
     let Ok(width_difference) = cvt_distance.wrapping_sub(gs.single_width);
@@ -1192,9 +1192,9 @@ impl Engine<'_> {
 
   pub(super) fn op_iup(&mut self, opcode: u8) -> OpResult {
     let gs = &mut self.graphics;
-    let axis = match ::core::primitive::bool::then_some((opcode & 1) != 0, ()) {
-      ::core::option::Option::Some(()) => CoordAxis::X,
-      ::core::option::Option::None => CoordAxis::Y,
+    let axis = match opcode & 1 {
+      0 => CoordAxis::Y,
+      _ => CoordAxis::X,
     };
     let mut run = true;
 

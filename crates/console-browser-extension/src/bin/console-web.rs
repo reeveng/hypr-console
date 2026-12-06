@@ -16,11 +16,13 @@
 //! packing the same files again under a new number every apply would be the
 //! browser taking a new add-on every time the machine was told to catch up.
 
+use console_core_places::LocalPlaces;
 use std::path::Path;
 use std::process::ExitCode;
 
 use console_browser_extension::{PALETTE, source, stamp};
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes, read};
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
 use console_core_never::Never;
 
@@ -50,7 +52,7 @@ fn main() -> ExitCode {
   };
   let Ok(always) = line.presence(ALWAYS);
 
-  let Ok(said) = console_core_places::home();
+  let Ok(said) = LocalPlaces::run(console_core_places::home());
 
   let home = match said {
     Some(home) => home,
@@ -63,7 +65,7 @@ fn main() -> ExitCode {
 
   let at = home.join(PALETTE);
 
-  let original = match std::fs::read_to_string(&at) {
+  let original = match LocalFiles::run(console_core_atomic_writes::read_text(&at)) {
     Ok(css) => css,
     Err(_unreadable) => {
       eprintln!("{}: no palette to dress the add-on in", at.display());
@@ -87,7 +89,11 @@ fn main() -> ExitCode {
   let Ok(held) = note_beside(&stamped);
 
   let packed_already = always == Presence::Absent
-    && match std::fs::File::open(&xpi).and_then(|file| file.metadata()) {
+    && match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::open_read_only(&xpi),
+    )
+    .and_then(|file| file.metadata())
+    {
       Ok(info) => info.is_file(),
       Err(_packed_extension_unavailable) => false,
     }
@@ -111,7 +117,7 @@ fn main() -> ExitCode {
   let Ok(files) = source::every(&version, source::Palette(&palette));
   let Ok(made) = console_browser_extension::pack::zip(&files);
 
-  match console_core_atomic_writes::whole_with_folders(&xpi, &made) {
+  match LocalFiles::run(console_core_atomic_writes::whole_with_folders(&xpi, &made)) {
     Ok(()) => {}
     Err(why) => {
       eprintln!("{}: {why}", xpi.display());
@@ -124,7 +130,10 @@ fn main() -> ExitCode {
     version: version.clone(),
   });
 
-  match console_core_atomic_writes::whole_with_folders(&stamped, note.as_bytes()) {
+  match LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+    &stamped,
+    note.as_bytes(),
+  )) {
     Ok(()) => {}
     Err(why) => {
       eprintln!("{}: {why}", stamped.display());
@@ -137,7 +146,7 @@ fn main() -> ExitCode {
 }
 
 fn note_beside(at: &Path) -> Result<Option<stamp::Stamp>, Never> {
-  let Ok(said) = console_core_atomic_writes::read(at);
+  let Ok(said) = LocalFiles::run(console_core_atomic_writes::read(at));
 
   Ok(match said {
     Stored::Text(said_2) => {
@@ -158,23 +167,26 @@ fn note_beside(at: &Path) -> Result<Option<stamp::Stamp>, Never> {
 }
 
 fn packed_version(at: &Path) -> Result<Option<String>, Never> {
-  Ok(match std::fs::read(at) {
-    Ok(bytes) => {
-      let Ok(said) = stamp::version_of(&bytes);
+  Ok(
+    match LocalFiles::run(console_core_atomic_writes::read_bytes(at)) {
+      Ok(bytes) => {
+        let Ok(said) = stamp::version_of(&bytes);
 
-      said
-    }
-    Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => None,
-        ::core::option::Option::None => {
-          eprintln!(
-            "{}: reading the packed add-on for its version: {fault}",
-            at.display()
-          );
-          None
+        said
+      }
+      Err(fault) => {
+        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
+        {
+          ::core::cmp::Ordering::Equal => None,
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+            eprintln!(
+              "{}: reading the packed add-on for its version: {fault}",
+              at.display()
+            );
+            None
+          }
         }
       }
-    }
-  })
+    },
+  )
 }

@@ -8,7 +8,7 @@ use console_core_number_conversion::fitted;
 use wayland_client::backend::WaylandError;
 use wayland_client::protocol::wl_pointer::{Axis, AxisSource, ButtonState};
 use wayland_client::protocol::{wl_output, wl_registry, wl_seat};
-use wayland_client::{ConnectError, Connection, Dispatch, DispatchError, QueueHandle};
+use wayland_client::{ConnectError, Connection, Dispatch, DispatchError, Proxy, QueueHandle};
 use wayland_protocols::xdg::xdg_output::zv1::client::{
   zxdg_output_manager_v1::ZxdgOutputManagerV1, zxdg_output_v1, zxdg_output_v1::ZxdgOutputV1,
 };
@@ -68,8 +68,17 @@ pub struct Pointer {
 }
 
 impl Pointer {
-  pub fn connect() -> Result<Self, Error> {
-    let connection = crate::connect().map_err(Error::Connect)?;
+  #[must_use]
+  pub fn connect<ConnectionService: crate::Connections>()
+  -> impl crate::Effect<Self, Error, ConnectionService> {
+    move |wayland: &mut ConnectionService| {
+      let connection = crate::Effect::run(crate::connect(), wayland).map_err(Error::Connect)?;
+
+      Self::initialize(connection)
+    }
+  }
+
+  fn initialize(connection: Connection) -> Result<Self, Error> {
     let mut queue = connection.new_event_queue();
     let hand = queue.handle();
     let _registry = connection.display().get_registry(&hand, ());
@@ -221,33 +230,26 @@ impl Dispatch<ZxdgOutputV1, ()> for Found {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "Wayland requires an event dispatch implementation for each bound proxy; these proxies have identical empty handlers and need only supply their types"
-  )
-)]
-macro_rules! says_nothing {
-    ($($what:ty),*) => {
-        $(impl Dispatch<$what, ()> for Found {
-            fn event(
-                _: &mut Self,
-                _: &$what,
-                _: <$what as wayland_client::Proxy>::Event,
-                _: &(),
-                _: &Connection,
-                _: &QueueHandle<Self>,
-            ) {
-            }
-        })*
-    };
-}
+trait IgnoredEvents: Proxy {}
 
-says_nothing!(
-  ZwlrVirtualPointerManagerV1,
-  ZwlrVirtualPointerV1,
-  ZxdgOutputManagerV1,
-  wl_seat::WlSeat,
-  wl_output::WlOutput
-);
+impl IgnoredEvents for ZwlrVirtualPointerManagerV1 {}
+
+impl IgnoredEvents for ZwlrVirtualPointerV1 {}
+
+impl IgnoredEvents for ZxdgOutputManagerV1 {}
+
+impl IgnoredEvents for wl_seat::WlSeat {}
+
+impl IgnoredEvents for wl_output::WlOutput {}
+
+impl<Object: IgnoredEvents> Dispatch<Object, ()> for Found {
+  fn event(
+    _: &mut Self,
+    _: &Object,
+    _: Object::Event,
+    _: &(),
+    _: &Connection,
+    _: &QueueHandle<Self>,
+  ) {
+  }
+}

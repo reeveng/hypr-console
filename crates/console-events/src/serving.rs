@@ -97,9 +97,14 @@ use console_core_effect::{Cause, Clock, Exit, Layer, LiveClock, acquire_release}
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index};
+use console_core_time::monotonic_time;
 use console_core_tracing::{Descriptor, Observation, Span, log};
+use console_operating_system_linux::Effect;
 use console_operating_system_linux::latch::{self, Latch};
+pub use console_operating_system_linux::unix_stream::LocalSocket;
+use console_operating_system_linux::unix_stream::{Connector, Listeners};
 use console_program_contract::{Change, EventGroup};
+use console_waiting::clock::SystemMonotonicClock;
 use rustix::event::{Nsecs, PollFd, PollFlags, Secs, Timespec, poll};
 
 use crate::Unserved;
@@ -371,92 +376,96 @@ enum Publication {
   Queued,
 }
 
-pub fn serve(
+#[must_use]
+pub fn serve<Dependency: Connector + Listeners>(
   socket: &Path,
   holding: impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed>,
-) -> Result<(), Unserved> {
+) -> impl Effect<(), Unserved, Dependency> {
   serve_traced(socket, holding, Trace::Quiet)
 }
 
-pub fn serve_traced(
+#[must_use]
+pub fn serve_traced<Dependency: Connector + Listeners>(
   socket: &Path,
   holding: impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed>,
   trace: Trace,
-) -> Result<(), Unserved> {
-  let Ok(clock) = LiveClock::started();
-  let ended = scoped(
-    socket,
-    holding,
-    trace,
-    &clock,
-    None,
-    None::<(Descriptor, fn(Observation))>,
-  );
+) -> impl Effect<(), Unserved, Dependency> {
+  move |sockets: &mut Dependency| {
+    let Ok(clock) = LiveClock::started();
+    let ended = scoped(
+      socket,
+      holding,
+      trace,
+      &clock,
+      None,
+      None::<(Descriptor, fn(Observation))>,
+      sockets,
+    );
 
-  match ended {
-    Exit::Success(()) | Exit::Failure(Cause::Interrupt) => Ok(()),
-    Exit::Failure(Cause::Fail(fault)) => Err(fault),
-    Exit::Failure(cause) => Err(Unserved::Scope(Box::new(cause))),
+    match ended {
+      Exit::Success(()) | Exit::Failure(Cause::Interrupt) => Ok(()),
+      Exit::Failure(Cause::Fail(fault)) => Err(fault),
+      Exit::Failure(cause) => Err(Unserved::Scope(Box::new(cause))),
+    }
   }
 }
 
 #[doc = "Serve until the owner signals the stop descriptor, then release clients, sources and the socket."]
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the relay reports its stop and cleanup through Exit"
-  )
-)]
-pub fn serve_until(
+pub fn serve_until<Dependency: Connector + Listeners>(
   socket: &Path,
   holding: impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed>,
   trace: Trace,
   clock: &impl Clock,
   stopped: BorrowedFd<'_>,
-) -> Exit<(), Unserved> {
-  scoped(
-    socket,
-    holding,
-    trace,
-    clock,
-    Some(stopped),
-    None::<(Descriptor, fn(Observation))>,
-  )
+) -> impl Effect<(), Cause<Unserved>, Dependency> {
+  move |sockets: &mut Dependency| {
+    outcome(scoped(
+      socket,
+      holding,
+      trace,
+      clock,
+      Some(stopped),
+      None::<(Descriptor, fn(Observation))>,
+      sockets,
+    ))
+  }
 }
 
 #[doc = "Serve with the Linux source, the relay clock and journal tracing."]
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "Exit carries relay shutdown and cleanup outcomes"
-  )
-)]
-pub fn serve_live(
+pub fn serve_live<Dependency: Connector + Listeners>(
   socket: &Path,
   trace: Trace,
   clock: &LiveClock,
   descriptor: Descriptor,
   stopped: Option<BorrowedFd<'_>>,
-) -> Exit<(), Unserved> {
-  let tracing = match trace {
-    Trace::Quiet => None,
-    Trace::Enabled => Some((descriptor, |observation| {
-      let Ok(()) = log(observation);
-    })),
-  };
+) -> impl Effect<(), Cause<Unserved>, Dependency> {
+  move |sockets: &mut Dependency| {
+    let tracing = match trace {
+      Trace::Quiet => None,
+      Trace::Enabled => Some((descriptor, |observation| {
+        let Ok(()) = log(observation);
+      })),
+    };
 
-  scoped(
-    socket,
-    |group, say| sources::hold_with(*clock, group, say),
-    trace,
-    clock,
-    stopped,
-    tracing,
-  )
+    outcome(scoped(
+      socket,
+      |group, say| sources::LocalSources::run(sources::hold_at(*clock, group, say)),
+      trace,
+      clock,
+      stopped,
+      tracing,
+      sockets,
+    ))
+  }
+}
+
+fn outcome(exit: Exit<(), Unserved>) -> Result<(), Cause<Unserved>> {
+  match exit {
+    Exit::Success(()) => Ok(()),
+    Exit::Failure(cause) => Err(cause),
+  }
 }
 
 struct Services<'a, C, H, R>
@@ -478,16 +487,17 @@ where
     reason = "Exit includes worker and listening socket cleanup failures"
   )
 )]
-pub(crate) fn scoped(
+pub(crate) fn scoped<Sockets: Connector + Listeners>(
   socket: &Path,
   holding: impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed>,
   trace: Trace,
   clock: &impl Clock,
   stopped: Option<BorrowedFd<'_>>,
   tracing: Option<(Descriptor, impl Fn(Observation))>,
+  sockets: &mut Sockets,
 ) -> Exit<(), Unserved> {
   let Ok(service_layer) = Layer::scoped(
-    |_: &mut ()| {
+    |_: &mut Sockets| {
       let span = tracing.map(|(descriptor, record)| {
         let Ok(span) = Span::started(clock, record, descriptor);
 
@@ -507,10 +517,10 @@ pub(crate) fn scoped(
       Ok(())
     },
   );
-  service_layer.provide(&mut (), |_, context| {
+  service_layer.provide(sockets, |sockets_2, context| {
     let Ok(services) = context.service();
 
-    Endpoint::provide(socket, |listener| {
+    Endpoint::provide(socket, sockets_2, |listener| {
       let Ok(worker_resource) = acquire_release(
         |_: &mut ()| Ok(Workers::default()),
         |workers: Workers, _exit: &Exit<(), Unserved>| close_workers(workers),
@@ -564,7 +574,7 @@ fn run(
   stopped: Option<BorrowedFd<'_>>,
   workers: &mut Workers,
 ) -> Result<Exit<(), Unserved>, Unserved> {
-  let waking = latch::pipe().map_err(Unserved::Waking)?;
+  let waking = latch::LocalWakeups::run(latch::pipe()).map_err(Unserved::Waking)?;
   let Latch { waiting, saying } = waking;
   let workspace_wake = saying.try_clone().map_err(Unserved::Waking)?;
   let Ok((sources, published)) = publication_channel(saying);
@@ -606,7 +616,7 @@ fn run(
       match watched {
         Watched::Stop => return Ok(Step::Halt(Exit::Failure(Cause::Interrupt))),
         Watched::Latch => {
-          let Ok(()) = latch::drain(&waiting);
+          let Ok(()) = latch::LocalWakeups::run(latch::drain(&waiting));
           serving_2.publishing = Publication::Queued;
           let Ok(()) = workspace_updates(&mut serving_2);
 
@@ -1068,9 +1078,11 @@ fn answer_request(
     Request::GetWorkspace { max_age_ms } => {
       serving.workspace.start(serving.workers)?;
       let latest = &serving.workspace.latest;
-      let current = latest
-        .fresh_at
-        .filter(|stamp| stamp.elapsed() <= Duration::from_millis(u64::from(max_age_ms)));
+      let current = latest.fresh_at.filter(|stamp| {
+        let Ok(now) =
+          console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock);
+        now.saturating_duration_since(*stamp) <= Duration::from_millis(u64::from(max_age_ms))
+      });
       let payload = match current {
         Some(_within_the_limit) => latest.payload.as_str(),
         None => ipc::STALE_PAYLOAD,
@@ -1368,7 +1380,7 @@ mod tests {
   #[test]
   fn asynchronous_publication_resumes_when_a_slot_opens() -> Result<(), Box<dyn std::error::Error>>
   {
-    let wake = latch::pipe()?;
+    let wake = latch::LocalWakeups::run(latch::pipe())?;
     let Ok((say, events)) = publication_channel(wake.saying);
     fill_publications(&say)?;
     let Ok((send, parked)) = wait_for_publication(say);
@@ -1389,7 +1401,7 @@ mod tests {
   #[test]
   fn interrupting_a_blocked_publication_leaves_the_queue_intact()
   -> Result<(), Box<dyn std::error::Error>> {
-    let wake = latch::pipe()?;
+    let wake = latch::LocalWakeups::run(latch::pipe())?;
     let Ok((say, events)) = publication_channel(wake.saying);
     fill_publications(&say)?;
     let Ok((send, parked)) = wait_for_publication(say);
@@ -1455,7 +1467,7 @@ mod tests {
 
   #[test]
   fn stopping_preserves_a_named_source_cleanup_failure() -> io::Result<()> {
-    let stop = latch::pipe()?;
+    let stop = latch::LocalWakeups::run(latch::pipe())?;
     let Ok(worker) = sources::Worker::new(stop.saying, || {
       Exit::Failure(Cause::Sequential(
         Box::new(Cause::Interrupt),

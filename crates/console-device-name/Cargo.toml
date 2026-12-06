@@ -9,8 +9,12 @@ license.workspace = true
 name = "console_device_name"
 path = "src/lib.rs"
 
+[features]
+default = ["std"]
+std = []
+
 [dependencies]
-console-core-external-programs.workspace = true
+console-core-external-programs = { path = "../console-core-external-programs", default-features = false }
 console-core-never.workspace = true
 
 [lints]

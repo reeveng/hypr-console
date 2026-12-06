@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 console-core-geometry.workspace = true
+console-core-state-machine.workspace = true
 console-core-web-engine.workspace = true
 rustix = { workspace = true, features = ["net"] }
 

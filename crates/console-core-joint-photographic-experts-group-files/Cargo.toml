@@ -7,7 +7,7 @@ license.workspace = true
 
 [features]
 default = ["std"]
-std = ["console-core-number-conversion/std"]
+std = []
 
 [dependencies]
 console-core-picture-scaling = { path = "../console-core-picture-scaling", default-features = false }

@@ -463,11 +463,11 @@ where
 
         let Ok(()) = self.record_width_command();
 
-        match ::core::primitive::bool::then_some(stack_len > 1, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::Ord::cmp(&::core::convert::identity(stack_len), &::core::convert::identity(1)) {
+          ::core::cmp::Ordering::Greater => {
             self.handle_seac(SeacMode::Implicit, nesting_depth)?;
           }
-          ::core::option::Option::None => {}
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
         }
 
         return Ok(OperatorFlow::EndChar);

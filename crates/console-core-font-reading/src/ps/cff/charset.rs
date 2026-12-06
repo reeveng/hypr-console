@@ -66,20 +66,20 @@ impl<'a> Charset<'a> {
   pub fn string_id(&self, glyph_id: GlyphId) -> Result<Sid, ReadError> {
     let Ok(gid) = glyph_id.to_u32();
 
-    match ::core::primitive::bool::then_some(gid >= self.num_glyphs, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(gid), &::core::convert::identity(self.num_glyphs)) {
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
         return Err(ReadError::OutOfBounds);
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Less => {}
     }
 
     match &self.kind {
-      CharsetKind::IsoAdobe => match ::core::primitive::bool::then_some(gid <= 228, ()) {
-        ::core::option::Option::Some(()) => Ok(Sid::new({
+      CharsetKind::IsoAdobe => match ::core::cmp::Ord::cmp(&::core::convert::identity(gid), &::core::convert::identity(228)) {
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ok(Sid::new({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(gid);
           migrated_value
         })),
-        ::core::option::Option::None => Err(ReadError::OutOfBounds),
+        ::core::cmp::Ordering::Greater => Err(ReadError::OutOfBounds),
       },
       CharsetKind::Expert => {
         let Ok(value_14) = console_core_number_conversion::index({
@@ -119,9 +119,9 @@ impl<'a> Charset<'a> {
     let sid = value_13;
 
     match &self.kind {
-      CharsetKind::IsoAdobe => match ::core::primitive::bool::then_some(sid <= 228, ()) {
-        ::core::option::Option::Some(()) => Ok(GlyphId::from(sid)),
-        ::core::option::Option::None => Err(ReadError::OutOfBounds),
+      CharsetKind::IsoAdobe => match ::core::cmp::Ord::cmp(&::core::convert::identity(sid), &::core::convert::identity(228)) {
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ok(GlyphId::from(sid)),
+        ::core::cmp::Ordering::Greater => Err(ReadError::OutOfBounds),
       },
       CharsetKind::Expert => EXPERT_CHARSET
         .iter()
@@ -204,9 +204,9 @@ impl Format0<'_> {
       migrated_value
     };
 
-    match ::core::primitive::bool::then_some(gid == 0, ()) {
-      ::core::option::Option::Some(()) => Ok(Sid::new(0)),
-      ::core::option::Option::None => {
+    match gid {
+      0 => Ok(Sid::new(0)),
+      _ => {
         let Ok(value_25) =
           console_core_number_conversion::index(::core::primitive::u64::wrapping_sub(gid, 1));
 
@@ -227,11 +227,11 @@ impl Format0<'_> {
   fn glyph_id(&self, string_id: Sid) -> Result<GlyphId, ReadError> {
     let Ok(value_20) = string_id.to_u16();
 
-    match ::core::primitive::bool::then_some(value_20 == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match value_20 {
+      0 => {
         return Ok(GlyphId::NOTDEF);
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let Ok(glyph) = self.glyph();
@@ -292,11 +292,11 @@ fn string_id_from_ranges<T: CharsetRange>(
 ) -> Result<Sid, ReadError> {
   let Ok(mut gid) = glyph_id.to_u32();
 
-  match ::core::primitive::bool::then_some(gid == 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match gid {
+    0 => {
       return Ok(Sid::new(0));
     }
-    ::core::option::Option::None => {}
+    _ => {}
   }
 
   gid = ::core::primitive::u32::wrapping_sub(gid, 1);
@@ -307,8 +307,8 @@ fn string_id_from_ranges<T: CharsetRange>(
       .checked_add(::core::primitive::u32::wrapping_add(range.n_left(), 1))
       .ok_or(ReadError::OutOfBounds)?;
 
-    match ::core::primitive::bool::then_some(gid < next_end, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(gid), &::core::convert::identity(next_end)) {
+      ::core::cmp::Ordering::Less => {
         return ::core::primitive::u32::wrapping_sub(gid, end)
           .checked_add(range.first())
           .and_then(|sid| match sid.try_into() {
@@ -318,7 +318,7 @@ fn string_id_from_ranges<T: CharsetRange>(
           .ok_or(ReadError::OutOfBounds)
           .map(Sid::new);
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
     }
 
     end = next_end;
@@ -338,11 +338,11 @@ fn glyph_id_from_ranges<T: CharsetRange>(
     migrated_value
   };
 
-  match ::core::primitive::bool::then_some(sid == 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match sid {
+    0 => {
       return Ok(GlyphId::NOTDEF);
     }
-    ::core::option::Option::None => {}
+    _ => {}
   }
 
   let mut gid = 1u32;
@@ -511,15 +511,15 @@ where
   }
 
   fn next(&mut self) -> core::result::Result<Option<(GlyphId, Sid)>, console_core_never::Never> {
-    match ::core::primitive::bool::then_some(self.gid >= self.num_glyphs, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(self.gid), &::core::convert::identity(self.num_glyphs)) {
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Less => {}
     }
 
-    match ::core::primitive::bool::then_some(self.gid == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match self.gid {
+      0 => {
         match (1, &mut self.gid) {
           (explicit_arithmetic_amount, explicit_arithmetic_place) => {
             *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
@@ -533,7 +533,7 @@ where
 
         return Ok(Some((value_11, Sid::new(0))));
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let gid = ::core::primitive::u32::wrapping_sub(self.gid, 1);

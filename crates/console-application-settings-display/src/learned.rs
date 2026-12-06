@@ -35,6 +35,7 @@
 
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -240,7 +241,7 @@ pub enum Standing {
 
 pub fn load(home: &Path) -> Result<Standing, Never> {
   let Ok(at) = at(home);
-  let Ok(held) = console_core_atomic_writes::read(&at);
+  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at));
 
   Ok(match held {
     Stored::Text(said) => {
@@ -294,7 +295,7 @@ pub fn asked_at(home: &Path) -> Result<PathBuf, Never> {
 
 pub fn following(home: &Path) -> Result<Following, Never> {
   let Ok(at) = asked_at(home);
-  let Ok(held) = console_core_atomic_writes::read(&at);
+  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at));
 
   Ok(match held {
     Stored::Text(said) => Following::read(&said)?,
@@ -307,5 +308,5 @@ pub fn keep(home: &Path, levels: &Levels) -> Result<(), console_core_atomic_writ
   let Ok(at) = at(home);
   let Ok(written) = levels.serialize();
 
-  console_core_atomic_writes::whole(&at, written.as_bytes())
+  LocalFiles::run(console_core_atomic_writes::whole(&at, written.as_bytes()))
 }

@@ -13,7 +13,7 @@
 //! know or care which side of this socket drew it -- which is the point.
 
 use std::error::Error;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
@@ -23,14 +23,16 @@ use console_core_never::Never;
 
 use console_panel_user_interface::handoff::{self, DrawnBy, Request};
 use console_waiting::clock::LiveClock;
-use console_waiting::{Schedule, until_some_handed_on_result};
+use console_waiting::{Schedule, until_some_handed_result};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 
 const DRAWN_AND_GONE: &[u8] = b"accepted\ndrawn\ngone\n";
 
 fn somewhere(named: &str) -> Result<PathBuf, console_core_temporary_directories::Unmade> {
-  let at = console_core_temporary_directories::fresh(&format!("panels-{named}"))?;
+  let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh(&format!("panels-{named}")),
+  )?;
 
   Ok(at.join("host.sock"))
 }
@@ -82,8 +84,8 @@ fn a_host(named: &str, answer: &'static [u8]) -> Result<Host, Box<dyn Error>> {
 fn answer_one(mut listening: UnixListener, answer: &[u8]) -> io::Result<Request> {
   let Ok(mut clock) = LiveClock::started();
   let Ok(schedule) = Schedule::of(PATIENCE);
-  let accepted = until_some_handed_on_result(&mut clock, schedule, &mut listening, |door| {
-    match door.accept() {
+  let accepted = console_waiting::Effect::run(
+    until_some_handed_result(schedule, &mut listening, |door| match door.accept() {
       Ok((stream, _address)) => Ok(Some(stream)),
       Err(fault) => match bool::then_some(
         [io::ErrorKind::WouldBlock, io::ErrorKind::Interrupted].contains(&fault.kind()),
@@ -92,16 +94,22 @@ fn answer_one(mut listening: UnixListener, answer: &[u8]) -> io::Result<Request>
         Some(()) => Ok(None),
         None => Err(fault),
       },
-    }
-  })?;
+    }),
+    &mut clock,
+  )?;
   let mut stream = accepted.ok_or(io::ErrorKind::TimedOut)?;
   stream.set_read_timeout(Some(PATIENCE))?;
   stream.set_write_timeout(Some(PATIENCE))?;
   let reader = stream.try_clone()?;
   let mut reading = BufReader::new(reader);
-  let mut line = String::new();
-  reading.read_line(&mut line)?;
-
+  let Ok(mut frame) = console_core_bounded_reads::Line::new(
+    handoff::REQUEST_BYTES,
+    console_core_bounded_reads::LineEnding::Required,
+  );
+  let arrived = console_core_bounded_reads::Effect::run(frame.read(), &mut reading)?;
+  let text = arrived.ok_or(io::ErrorKind::UnexpectedEof)?;
+  let line = std::str::from_utf8(text)
+    .map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault))?;
   let Ok(asked) = handoff::read(line.trim_end());
   let request = asked.ok_or(io::ErrorKind::InvalidData)?;
   stream.write_all(answer)?;
@@ -115,7 +123,7 @@ fn an_old_hosts_drawn_reply_cannot_claim_presentation_completion() -> Result<(),
   let Ok(words) = arguments(&[]);
 
   assert_eq!(
-    handoff::stood_in_at(&host.at, "launcher", &words),
+    handoff::LocalHandoff::run(handoff::stood_in_at(&host.at, "launcher", &words)),
     Ok(DrawnBy::Here)
   );
 
@@ -131,7 +139,7 @@ fn cancellation_before_presentation_does_not_reopen_the_panel_locally()
   let Ok(words) = arguments(&[]);
 
   assert_eq!(
-    handoff::stood_in_at(&host.at, "launcher", &words),
+    handoff::LocalHandoff::run(handoff::stood_in_at(&host.at, "launcher", &words)),
     Ok(DrawnBy::ByTheHost)
   );
 
@@ -146,7 +154,7 @@ fn acceptance_does_not_mean_the_host_finished_drawing() -> Result<(), Box<dyn Er
   let Ok(words) = arguments(&[]);
 
   assert_eq!(
-    handoff::stood_in_at(&host.at, "launcher", &words),
+    handoff::LocalHandoff::run(handoff::stood_in_at(&host.at, "launcher", &words)),
     Ok(DrawnBy::Here)
   );
 
@@ -161,7 +169,7 @@ fn a_failed_drawing_is_left_to_the_requester() -> Result<(), Box<dyn Error>> {
   let Ok(words) = arguments(&[]);
 
   assert_eq!(
-    handoff::stood_in_at(&host.at, "launcher", &words),
+    handoff::LocalHandoff::run(handoff::stood_in_at(&host.at, "launcher", &words)),
     Ok(DrawnBy::Here)
   );
 
@@ -176,7 +184,7 @@ fn a_panel_with_no_host_draws_itself() -> Result<(), Box<dyn Error>> {
   let Ok(words) = arguments(&[]);
 
   assert_eq!(
-    handoff::stood_in_at(&at, "launcher", &words),
+    handoff::LocalHandoff::run(handoff::stood_in_at(&at, "launcher", &words)),
     Ok(DrawnBy::Here),
     "a host that is down has to be a panel that is slower, not a button that does nothing"
   );
@@ -190,7 +198,7 @@ fn a_host_that_draws_it_is_a_panel_that_does_not() -> Result<(), Box<dyn Error>>
   let Ok(words) = arguments(&["--keep"]);
 
   assert_eq!(
-    handoff::stood_in_at(&host.at, "launcher", &words),
+    handoff::LocalHandoff::run(handoff::stood_in_at(&host.at, "launcher", &words)),
     Ok(DrawnBy::ByTheHost),
     "drawn twice is two menus over each other"
   );
@@ -206,7 +214,7 @@ fn a_requester_keeps_the_first_drawing_when_the_host_hangs_up() -> Result<(), Bo
   let Ok(words) = arguments(&[]);
 
   assert_eq!(
-    handoff::stood_in_at(&host.at, "launcher", &words),
+    handoff::LocalHandoff::run(handoff::stood_in_at(&host.at, "launcher", &words)),
     Ok(DrawnBy::ByTheHost)
   );
   let _request_was_answered = host.request()?;
@@ -219,7 +227,8 @@ fn what_was_typed_is_what_the_host_is_asked_for() -> Result<(), Box<dyn Error>> 
   let host = a_host("arguments", DRAWN_AND_GONE)?;
   let Ok(words) = arguments(&["Game Mode"]);
 
-  let ::core::result::Result::Ok(_) = handoff::stood_in_at(&host.at, "settings-panel", &words);
+  let ::core::result::Result::Ok(_) =
+    handoff::LocalHandoff::run(handoff::stood_in_at(&host.at, "settings-panel", &words));
   let asked = host.request()?;
 
   assert_eq!(asked.who, "settings-panel");
@@ -241,7 +250,7 @@ fn a_host_that_goes_away_before_it_draws_leaves_the_panel_to_draw() -> Result<()
   let Ok(words) = arguments(&[]);
 
   assert_eq!(
-    handoff::stood_in_at(&host.at, "launcher", &words),
+    handoff::LocalHandoff::run(handoff::stood_in_at(&host.at, "launcher", &words)),
     Ok(DrawnBy::Here),
     "a host that died between accepting and drawing is a press that answered nothing"
   );

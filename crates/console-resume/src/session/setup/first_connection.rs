@@ -103,9 +103,9 @@ enum Panel {
 
 impl From<bool> for Panel {
   fn from(built_in: bool) -> Self {
-    match built_in.then_some(()) {
-      Some(()) => Self::BuiltIn,
-      None => Self::External,
+    match built_in {
+      true => Self::BuiltIn,
+      false => Self::External,
     }
   }
 }
@@ -217,31 +217,32 @@ fn settled(
   id: i64,
 ) -> Result<Option<Live>, Unresumed> {
   let Ok(patience) = Schedule::asking_every(DISPLAY_WAIT, DISPLAY_POLL);
-  let Ok(current) = console_waiting::until_some(patience, || {
-    let live = match Live::read() {
-      Ok(live) => {
-        let Ok(observed) = live.topology();
+  let Ok(current) =
+    console_waiting::clock::LiveClock::run(console_waiting::until_some(patience, || {
+      let live = match Live::read() {
+        Ok(live) => {
+          let Ok(observed) = live.topology();
 
-        match bool::then_some(&observed == topology, ()) {
-          Some(()) => live,
-          None => return Ok(Some(Err(Unresumed::DisplaysChanged))),
+          match bool::then_some(&observed == topology, ()) {
+            Some(()) => live,
+            None => return Ok(Some(Err(Unresumed::DisplaysChanged))),
+          }
         }
-      }
-      Err(fault) => return Ok(Some(Err(fault))),
-    };
-    let expected = Mode {
-      size: rule.mode,
-      refresh: rule.refresh,
-    };
-    let changed = live.outputs.iter().any(|(_, output)| {
-      let Ok(mode) = output.current_mode();
-      let Ok(agreement) = mode.matches(expected);
-      output.id == id
-        && agreement == ModeMatch::Same
-        && (output.scale.0 - rule.scale.0).abs() < 0.0001
-    });
-    Ok(changed.then_some(Ok(live)))
-  });
+        Err(fault) => return Ok(Some(Err(fault))),
+      };
+      let expected = Mode {
+        size: rule.mode,
+        refresh: rule.refresh,
+      };
+      let changed = live.outputs.iter().any(|(_, output)| {
+        let Ok(mode) = output.current_mode();
+        let Ok(agreement) = mode.matches(expected);
+        output.id == id
+          && agreement == ModeMatch::Same
+          && (output.scale.0 - rule.scale.0).abs() < 0.0001
+      });
+      Ok(changed.then_some(Ok(live)))
+    }));
 
   current.transpose()
 }
@@ -386,13 +387,16 @@ pub(super) fn notify(notice: Notice) -> Result<Option<Detached>, Never> {
   };
   let Ok(mut command) = options.command(&summary, Some(&body));
 
-  Ok(match console_program_lifetime::let_go(&mut command) {
-    Ok(child) => Some(child),
-    Err(fault) => {
-      console_core_logging::warn!("console-resume: showing the display setup prompt: {fault}");
-      None
-    }
-  })
+  Ok(
+    match console_program_lifetime::Effect::run(console_program_lifetime::let_go(), &mut command)
+    {
+      Ok(child) => Some(child),
+      Err(fault) => {
+        console_core_logging::warn!("console-resume: showing the display setup prompt: {fault}");
+        None
+      }
+    },
+  )
 }
 
 #[cfg(test)]

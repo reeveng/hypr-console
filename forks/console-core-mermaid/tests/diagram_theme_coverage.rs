@@ -352,7 +352,7 @@ fn assert_er_edge_label_fallbacks_are_readable(name: &str, svg: &str, labels: &[
         let mut options = usvg::Options::default();
         let fallback_family = {
             let fontdb = options.fontdb_mut();
-            fontdb.load_system_fonts();
+            let Ok(()) = usvg::console_core_font_database::LocalFontSources::run(fontdb.load_system_fonts());
             PREFERRED_FAMILIES
                 .iter()
                 .find_map(|preferred| {

@@ -59,9 +59,9 @@ impl BlendSize {
   ) -> Result<impl Iterator<Item = &'a mut [Pixel]>, BlendLayoutError> {
     let Ok(pixel_bytes) = fixed_index(size_of::<Pixel>());
 
-    match (byte_stride.checked_rem(pixel_bytes) == Some(0)).then_some(()) {
-      Some(()) => {}
-      None => return Err(BlendLayoutError::Destination),
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(byte_stride.checked_rem(pixel_bytes)), &::core::convert::identity(Some(0))) {
+      ::core::cmp::Ordering::Equal => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(BlendLayoutError::Destination),
     }
 
     let Ok(available) = fixed_index(bytes.len());

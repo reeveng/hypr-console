@@ -73,16 +73,16 @@ impl Stack {
   }
 
   pub fn verify_exact_len(&self, len: u64) -> Result<(), Error> {
-    match ::core::primitive::bool::then_some(self.top != len, ()) {
-      ::core::option::Option::Some(()) => Err(Error::StackUnderflow),
-      ::core::option::Option::None => Ok(()),
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(self.top), &::core::convert::identity(len)) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Error::StackUnderflow),
+      ::core::cmp::Ordering::Equal => Ok(()),
     }
   }
 
   pub fn verify_at_least_len(&self, len: u64) -> Result<(), Error> {
-    match ::core::primitive::bool::then_some(self.top < len, ()) {
-      ::core::option::Option::Some(()) => Err(Error::StackUnderflow),
-      ::core::option::Option::None => Ok(()),
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(self.top), &::core::convert::identity(len)) {
+      ::core::cmp::Ordering::Less => Err(Error::StackUnderflow),
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => Ok(()),
     }
   }
 
@@ -159,11 +159,11 @@ impl Stack {
   }
 
   pub fn set(&mut self, index: u64, number: impl Into<Number>) -> Result<(), Error> {
-    match ::core::primitive::bool::then_some(index >= self.top, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(index), &::core::convert::identity(self.top)) {
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
         return Err(Error::StackOverflow);
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Less => {}
     }
 
     let Ok((value, kind)) =
@@ -276,8 +276,8 @@ impl Stack {
     )
   )]
   pub fn apply_delta_prefix_sum(&mut self) {
-    match ::core::primitive::bool::then_some(self.top > 1, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(self.top), &::core::convert::identity(1)) {
+      ::core::cmp::Ordering::Greater => {
         let mut sum = Fixed::ZERO;
         let Ok(used) = index(self.top);
 
@@ -306,7 +306,7 @@ impl Stack {
           *kind = NumberKind::Fixed;
         }
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
     }
   }
 
@@ -318,11 +318,11 @@ impl Stack {
       migrated_value
     };
 
-    match ::core::primitive::bool::then_some(target_value_count > self.top, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(target_value_count), &::core::convert::identity(self.top)) {
+      ::core::cmp::Ordering::Greater => {
         return Err(Error::StackUnderflow);
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
     }
 
     let region_count = blend_state.region_count()?;
@@ -332,11 +332,11 @@ impl Stack {
       ::core::primitive::u64::wrapping_add(region_count, 1),
     );
 
-    match ::core::primitive::bool::then_some(self.len() < operand_count, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(self.len()), &::core::convert::identity(operand_count)) {
+      ::core::cmp::Ordering::Less => {
         return Err(Error::StackUnderflow);
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
     }
 
     let start = ::core::primitive::u64::wrapping_sub(self.len(), operand_count);
@@ -378,11 +378,11 @@ impl Stack {
     for (region_ix, maybe_scalar) in scalars.enumerate() {
       let scalar = maybe_scalar?;
 
-      match ::core::primitive::bool::then_some(scalar == Fixed::ZERO, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(scalar), &::core::convert::identity(Fixed::ZERO)) {
+        ::core::cmp::Ordering::Equal => {
           continue;
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
       }
 
       for (value_ix, value) in values_2.iter_mut().enumerate() {
@@ -475,8 +475,8 @@ impl Stack {
   }
 
   fn pop(&mut self) -> Result<u64, Error> {
-    match ::core::primitive::bool::then_some(self.top > 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(self.top), &::core::convert::identity(0)) {
+      ::core::cmp::Ordering::Greater => {
         match (1, &mut self.top) {
           (explicit_arithmetic_amount, explicit_arithmetic_place) => {
             *explicit_arithmetic_place = ::core::primitive::u64::wrapping_sub(
@@ -488,7 +488,7 @@ impl Stack {
 
         Ok(self.top)
       }
-      ::core::option::Option::None => Ok(0),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ok(0),
     }
   }
 }

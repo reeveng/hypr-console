@@ -44,11 +44,14 @@ impl<T: fmt::Display, const MIN: u128, const MAX: u128> fmt::Display for InRange
 }
 
 impl<const MIN: u128, const MAX: u128> InRange<u8, MIN, MAX> {
-  pub const fn constant(value: u8) -> Result<Self, Never> {
-    let wide_value =
-      console_core_number_conversion::const_wrapped_integer!(unsigned u8 => u128, value);
-    assert!(wide_value >= MIN && wide_value <= MAX);
-    Ok(Self(value))
+  pub const fn constant<const VALUE: u8>() -> Result<Self, Never> {
+    const {
+      let wide_value =
+        console_core_number_conversion::const_wrapped_integer!(unsigned u8 => u128, VALUE);
+      assert!(wide_value >= MIN && wide_value <= MAX);
+    }
+
+    Ok(Self(VALUE))
   }
 }
 
@@ -58,6 +61,13 @@ impl<const MAX: u128> InRange<u16, 0, MAX> {
     expect(
       explicit011_no_as_cast,
       reason = "the compile-time scan table range check widens a u16 exactly, and From is unavailable in constant evaluation"
+    )
+  )]
+  #[cfg_attr(
+    dylint_lib = "explicit004_no_panic",
+    expect(
+      explicit004_no_panic,
+      reason = "only constant scan tables call this private decoder helper, so an invalid coefficient fails compilation"
     )
   )]
   pub const fn new_array<const N: usize>(coefficients: [u16; N]) -> Result<[Self; N], Never> {

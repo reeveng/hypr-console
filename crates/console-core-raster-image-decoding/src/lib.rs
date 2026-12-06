@@ -4,6 +4,9 @@
 //! Embedded JPEGs use their stored orientation and GIFs use the first frame's
 //! rectangle. Standalone JPEGs honor orientation and can decode at reduced size.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
 use console_core_geometry::Size;
 use console_core_pixel_buffers::PackedPixels;
 
@@ -19,8 +22,8 @@ pub enum DecodeError {
   Webp(console_core_webp_files::WebpError),
 }
 
-impl std::fmt::Display for DecodeError {
-  fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for DecodeError {
+  fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     match self {
       Self::Jpeg(error) => write!(out, "JPEG: {error}"),
       Self::Png(error) => write!(out, "PNG: {error}"),
@@ -30,7 +33,7 @@ impl std::fmt::Display for DecodeError {
   }
 }
 
-impl std::error::Error for DecodeError {}
+impl core::error::Error for DecodeError {}
 
 pub enum DecodeMode<'a> {
   Embedded,

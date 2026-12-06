@@ -4,23 +4,23 @@
 
 #[cfg(feature = "serde")]
 mod dump {
+  use console_core_atomic_writes::{LocalFiles, filesystem};
   use console_core_font_configuration::{ConfigPart, parse_config_parts};
   use std::ffi::OsStr;
-  use std::fs;
   use std::io;
   use std::path::{Path, PathBuf};
 
   type Failure = Box<dyn std::error::Error>;
 
   fn parse(path: &Path) -> Result<Vec<ConfigPart>, Failure> {
-    let text = fs::read_to_string(path)?;
+    let text = LocalFiles::run(filesystem::read_text(path))?;
     parse_config_parts(&text).map_err(Failure::from)
   }
 
   fn regenerate(directory: &Path) -> Result<(), Failure> {
     let mut paths = Vec::new();
 
-    let entries = fs::read_dir(directory)?;
+    let entries = LocalFiles::run(filesystem::read_directory(directory))?;
 
     for entry in entries {
       let entry_2 = entry?;
@@ -45,7 +45,10 @@ mod dump {
         output.push(b'\n');
         let mut destination = path.as_os_str().to_os_string();
         destination.push(".json");
-        console_core_atomic_writes::whole(Path::new(&destination), &output)?;
+        LocalFiles::run(console_core_atomic_writes::whole(
+          Path::new(&destination),
+          &output,
+        ))?;
         Ok(())
       };
       write().map_err(|fault| format!("{}: {fault}", path.display()))?;

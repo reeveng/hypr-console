@@ -46,9 +46,9 @@ pub(crate) enum Identity {
 
 impl From<bool> for Identity {
   fn from(same: bool) -> Self {
-    match bool::then_some(same, ()) {
-      Some(()) => Self::Same,
-      None => Self::Distinct,
+    match same {
+      true => Self::Same,
+      false => Self::Distinct,
     }
   }
 }
@@ -61,9 +61,9 @@ pub(crate) enum Validity {
 
 impl From<bool> for Validity {
   fn from(valid: bool) -> Self {
-    match bool::then_some(valid, ()) {
-      Some(()) => Self::Valid,
-      None => Self::Invalid,
+    match valid {
+      true => Self::Valid,
+      false => Self::Invalid,
     }
   }
 }

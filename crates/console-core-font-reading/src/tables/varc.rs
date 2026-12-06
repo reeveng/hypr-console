@@ -5,7 +5,7 @@ use super::variations::PackedDeltas;
 pub use crate::ps::cff::index::Index2;
 use crate::types::{F2Dot14, Matrix};
 
-include!("../../generated/generated_varc.rs");
+include!("../../../../generated/console-core-font-reading/generated_varc.rs");
 
 trait Get<'a> {
   fn get(self, nth: u64) -> Result<&'a [u8], ReadError>;
@@ -71,11 +71,11 @@ impl SparseVariationRegion<'_> {
     for axis in region_axes {
       let Ok(peak) = axis.peak();
 
-      match ::core::primitive::bool::then_some(peak == F2Dot14::ZERO, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(peak), &::core::convert::identity(F2Dot14::ZERO)) {
+        ::core::cmp::Ordering::Equal => {
           continue;
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
       }
 
       let axis_index = {
@@ -91,18 +91,18 @@ impl SparseVariationRegion<'_> {
         ::core::option::Option::None => F2Dot14::ZERO,
       };
 
-      match ::core::primitive::bool::then_some(coord == peak, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(coord), &::core::convert::identity(peak)) {
+        ::core::cmp::Ordering::Equal => {
           continue;
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
       }
 
-      match ::core::primitive::bool::then_some(coord == F2Dot14::ZERO, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(coord), &::core::convert::identity(F2Dot14::ZERO)) {
+        ::core::cmp::Ordering::Equal => {
           return 0.0;
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
       }
 
       let Ok(start) = axis.start();
@@ -444,15 +444,15 @@ impl<'a> VarcComponent<'a> {
 
     let reserved = raw_flags & VarcFlags::RESERVED_MASK.bits;
 
-    match ::core::primitive::bool::then_some(reserved != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match reserved {
+      0 => {},
+      _ => {
         let num_reserved = reserved.count_ones();
 
         for _ in 0..num_reserved {
           cursor.read_u32_var()?;
         }
       }
-      ::core::option::Option::None => {}
     }
 
     Ok(VarcComponent {

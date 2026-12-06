@@ -46,11 +46,12 @@
 
 use std::collections::BTreeMap;
 use std::io::IsTerminal;
-use std::time::Instant;
+use std::sync::Mutex;
 
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes, ValidationError};
 use console_core_never::Never;
-use console_response_times::{Note, Wait, Waiting};
+use console_core_time::monotonic_time;
+use console_response_times::{LocalTiming, Note, Wait, Waiting};
 use console_test_checks::{CHECKS, Unchecked, select};
 use console_test_stages::checking::{self, Check, How, Stage};
 use console_test_stages::desktop::Desktop;
@@ -60,6 +61,7 @@ use console_test_stages::lasting::{self, Ahead};
 use console_test_stages::putting_back;
 use console_test_stages::stopping::{self, Stop};
 use console_test_stages::watching;
+use console_waiting::clock::SystemMonotonicClock;
 
 const NONE_OF_THEM: u32 = 0;
 
@@ -233,9 +235,9 @@ fn say(
   let tally = counted.entry(name).or_insert(0);
   *tally = tally.saturating_add(1);
 
-  let aside = match ::core::primitive::bool::then_some(why.is_empty(), ()) {
-    ::core::option::Option::Some(()) => String::new(),
-    ::core::option::Option::None => format!("{}{why}{}", ink.dim, ink.off),
+  let aside = match why.len() {
+    0 => String::new(),
+    1.. => format!("{}{why}{}", ink.dim, ink.off),
   };
   let Ok(mark) = ink.mark(&how);
 
@@ -247,7 +249,10 @@ fn say(
 fn kept_up(host: &str, touching: DryRun) -> Result<Option<console_awake::Staying>, Never> {
   let asked = match touching {
     DryRun::Pretend => return Ok(None),
-    DryRun::Really => console_awake::taking_on(host, console_awake::InhibitReason::FromChecking),
+    DryRun::Really => console_awake::LocalInhibitor::run(console_awake::taking_on(
+      host,
+      console_awake::InhibitReason::FromChecking,
+    )),
   };
   let Ok(asked_2) = asked;
 
@@ -263,7 +268,7 @@ fn kept_up(host: &str, touching: DryRun) -> Result<Option<console_awake::Staying
 
 fn check_with_progress(
   stage: &mut Device<'_>,
-  watch: &std::sync::Mutex<watching::Watching>,
+  watch: &Mutex<watching::Watching>,
   ordered: Vec<&'static Check>,
   ahead: &mut Ahead,
   lengths: &mut lasting::Lengths,
@@ -271,7 +276,7 @@ fn check_with_progress(
   ink: &Ansi,
 ) -> Result<(u32, Vec<String>), Never> {
   let mut progress = (stage, ahead, lengths, counted);
-  let Ok(((passed, failed), drawing_fault)) = watching::while_drawing(
+  let drawing = watching::while_drawing(
     watch,
     &mut progress,
     |(device, estimate, durations, tally)| {
@@ -282,11 +287,12 @@ fn check_with_progress(
         let Ok(()) = watching::on(watch, estimate, check.name);
         let Ok(()) = watching::show_progress(device, estimate, check.name);
 
-        let started = Instant::now();
+        let Ok(started) = SystemMonotonicClock::run(monotonic_time());
         let Ok(timing) = timing(check);
         let Ok(how) = checking::device(check, device);
         let Ok(()) = timed(timing, DEVICE, &how);
-        let took = started.elapsed();
+        let Ok(finished) = SystemMonotonicClock::run(monotonic_time());
+        let took = finished.saturating_duration_since(started);
         let Ok(stop) = stopping::stop_state();
 
         match stop {
@@ -324,13 +330,14 @@ fn check_with_progress(
       (passed_count, failed_names)
     },
   );
+  let Ok(((passed, failed), drawing_fault)) = watching::LocalDrawing::run(drawing);
 
   match drawing_fault {
     Some(watching::DrawingFault::Start(fault)) => {
       eprintln!("console-check: could not start terminal progress: {fault}");
     }
-    Some(watching::DrawingFault::Panic) => {
-      eprintln!("console-check: the terminal progress worker panicked");
+    Some(watching::DrawingFault::Panic(fault)) => {
+      eprintln!("console-check: the terminal progress worker {fault}");
     }
     None => {}
   }
@@ -414,9 +421,9 @@ fn on_the_device(
   let Ok(many) = console_core_number_conversion::fitted::<_, u32>(ordered.len());
   let Ok(starting) = watching::starting(many, &ahead);
   let Ok(card) = watching::notify(&mut stage, &starting);
-  let began = Instant::now();
-  let Ok(watch_state) = watching::Watching::of(many);
-  watch = std::sync::Mutex::new(watch_state);
+  let Ok(began) = SystemMonotonicClock::run(monotonic_time());
+  let Ok(watch_state) = watching::Watching::of(many, began);
+  watch = Mutex::new(watch_state);
   let Ok(()) = stage.set_watching(&watch);
   let Ok((passed, failed)) = check_with_progress(
     &mut stage,
@@ -443,7 +450,13 @@ fn on_the_device(
 
   let Ok(()) = watching::done_showing(&mut stage);
   let Ok(()) = lasting::keep(&mut stage, &lengths);
-  let Ok(ended) = watching::ended(passed, &failed, began.elapsed(), card);
+  let Ok(finished) = SystemMonotonicClock::run(monotonic_time());
+  let Ok(ended) = watching::ended(
+    passed,
+    &failed,
+    finished.saturating_duration_since(began),
+    card,
+  );
   let ::core::result::Result::Ok(_) = watching::notify(&mut stage, &ended);
 
   match ::core::primitive::bool::then_some(asked.dry_run, ()) {
@@ -474,10 +487,10 @@ fn here(check: &Check) -> Result<How, Unchecked> {
 }
 
 fn timing(check: &Check) -> Result<Waiting, Never> {
-  Waiting::here(Wait {
+  LocalTiming::run(Waiting::here(Wait {
     who: "check",
     what: check.name,
-  })
+  }))
 }
 
 fn timed(mut timing: Waiting, stage: &str, how: &How) -> Result<(), Never> {
@@ -494,7 +507,7 @@ fn timed(mut timing: Waiting, stage: &str, how: &How) -> Result<(), Never> {
         said: went,
       });
 
-      timing.finish()
+      LocalTiming::run(timing.finish())
     }
     How::Skipped(_) | How::Would => Ok(()),
   }
@@ -511,9 +524,9 @@ fn run(asked: Arguments, ink: &Ansi) -> Result<std::process::ExitCode, Unchecked
     }
   };
 
-  match ::core::primitive::bool::then_some(checks.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Err(Unchecked::NoSuchCheck),
-    ::core::option::Option::None => {}
+  match checks.len() {
+    0 => return Err(Unchecked::NoSuchCheck),
+    1.. => {}
   }
 
   match ::core::primitive::bool::then_some(asked.list, ()) {
@@ -544,7 +557,10 @@ fn run(asked: Arguments, ink: &Ansi) -> Result<std::process::ExitCode, Unchecked
     }
     DESKTOP => {
       let marker = std::path::Path::new("/etc").join("console-test-vm");
-      let _ = std::fs::read_to_string(marker).map_err(|_| {
+      let _ = console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::read_text(marker),
+      )
+      .map_err(|_| {
         Unchecked::Machine(std::io::Error::other(
           "run desktop checks with just test e2e-desktop",
         ))
@@ -562,7 +578,10 @@ fn run(asked: Arguments, ink: &Ansi) -> Result<std::process::ExitCode, Unchecked
       let Ok(()) = stage.close();
     }
     _ => {
-      let Ok(cores) = console_operating_system_linux::cpu::cores();
+      let Ok(cores) = console_operating_system_linux::Effect::run(
+        console_operating_system_linux::cpu::cores(),
+        &mut console_operating_system_linux::cpu::LocalTopology,
+      );
       let ran = console_concurrency::map(cores, &checks, |check| here(check));
       let ran_2 = ran.map_err(Unchecked::Concurrently)?;
 
@@ -589,7 +608,7 @@ fn run(asked: Arguments, ink: &Ansi) -> Result<std::process::ExitCode, Unchecked
     many("skipped")
   );
 
-  let Ok(()) = console_response_times::flush();
+  let Ok(()) = console_response_times::LocalJournal::run(console_response_times::flush());
 
   Ok(match many("failed") {
     0 => std::process::ExitCode::SUCCESS,

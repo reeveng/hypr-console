@@ -100,9 +100,9 @@ enum Verdict {
 
 impl From<bool> for Verdict {
   fn from(consistent: bool) -> Self {
-    match bool::then_some(consistent, ()) {
-      Some(()) => Self::Accepted,
-      None => Self::Rejected,
+    match consistent {
+      true => Self::Accepted,
+      false => Self::Rejected,
     }
   }
 }

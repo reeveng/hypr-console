@@ -5,7 +5,9 @@
 //! The response is the reciprocal of the natural angular frequency. A zero
 //! response settles immediately.
 
-use std::time::Duration;
+#![forbid(unsafe_code)]
+
+use core::time::Duration;
 
 use console_core_never::Never;
 

@@ -25,9 +25,8 @@
 //! the only one [`Over::Again`] means anything to. Answering both down one path
 //! is how repeating a track comes to eat the button.
 //!
-//! The shuffle is seeded so a test can press it. What seeds it is the clock, at
-//! the call site: a player that shuffled the same way every morning would be
-//! worse than one no one can check.
+//! The caller supplies the shuffle seed. The player draws it from the host, and
+//! a test can replay the shuffle with a fixed seed.
 
 use crate::queue::Placement;
 use console_core_never::Never;
@@ -381,9 +380,9 @@ impl Playlist {
   }
 
   pub fn onward(&mut self) -> Result<Moved, Never> {
-    match ::core::primitive::bool::then_some(self.order.is_empty(), ()) {
-      ::core::option::Option::Some(()) => return Ok(Moved::No),
-      ::core::option::Option::None => {}
+    match self.order.len() {
+      0 => return Ok(Moved::No),
+      1.. => {}
     }
 
     let Ok(many) = fitted::<_, u32>(self.order.len());
@@ -400,9 +399,9 @@ impl Playlist {
   }
 
   pub fn back(&mut self) -> Result<Moved, Never> {
-    match ::core::primitive::bool::then_some(self.order.is_empty(), ()) {
-      ::core::option::Option::Some(()) => return Ok(Moved::No),
-      ::core::option::Option::None => {}
+    match self.order.len() {
+      0 => return Ok(Moved::No),
+      1.. => {}
     }
 
     match ::core::primitive::bool::then_some(self.at > 0, ()) {
@@ -420,9 +419,9 @@ impl Playlist {
   }
 
   pub fn finished(&mut self) -> Result<Moved, Never> {
-    match ::core::primitive::bool::then_some(self.order.is_empty(), ()) {
-      ::core::option::Option::Some(()) => return Ok(Moved::No),
-      ::core::option::Option::None => {}
+    match self.order.len() {
+      0 => return Ok(Moved::No),
+      1.. => {}
     }
 
     match self.over {

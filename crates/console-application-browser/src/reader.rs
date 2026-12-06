@@ -1,9 +1,11 @@
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_color::{Hue, Oklch};
 use console_core_fonts::{Font, TextStyle, Weight};
 use console_core_geometry::{Point, Size};
 use console_core_initialization_files::{Key, Under, field};
 use console_core_never::Never;
 use console_core_places::Base;
+use console_core_places::LocalPlaces;
 use console_input_key_symbols::Keysym;
 use console_panel_user_interface::ui::painting::{self, Frame, Run};
 use console_panel_user_interface::ui::shapes::{Edge, Panel, Round, Shape, Text};
@@ -51,7 +53,7 @@ pub enum TextSize {
 
 pub fn desktop_font() -> Result<Font, Never> {
   let Ok(fallback) = TextStyle::Body.font();
-  let Ok(configuration) = Base::Configuration.user();
+  let Ok(configuration) = LocalPlaces::run(Base::Configuration.user());
   let config = match configuration {
     Some(config) => config,
     None => return Ok(fallback),
@@ -61,13 +63,12 @@ pub fn desktop_font() -> Result<Font, Never> {
     config.join("gtk-4.0/settings.ini"),
     config.join("gtk-3.0/settings.ini"),
   ] {
-    let settings = match std::fs::read_to_string(path) {
+    let settings = match LocalFiles::run(filesystem::read_text(path)) {
       Ok(settings) => settings,
       Err(fault) => {
-        match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ())
-        {
-          ::core::option::Option::Some(()) => continue,
-          ::core::option::Option::None => {
+        match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+          std::cmp::Ordering::Equal => continue,
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
             console_core_logging::debug!("reading browser reader font settings: {fault}");
             continue;
           }

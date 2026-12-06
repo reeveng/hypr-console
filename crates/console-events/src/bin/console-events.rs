@@ -4,14 +4,15 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes, read, run_main};
-use console_core_effect::{Cause, Classified, Exit, LiveClock, Recovery};
-use console_core_logging::{LogDestination, Severity, install};
+use console_core_effect::{Cause, Classified, LiveClock, Recovery};
+use console_core_logging::{LocalLogging, LogDestination, Severity, install};
 use console_core_never::Never;
 use console_core_tracing::{Descriptor, SpanId};
 use console_events::ipc::{Client, Reply, Request, Trace};
 use console_events::{Unserved, place, serving};
+use console_operating_system_linux::systemd::LocalSystemd;
 use console_operating_system_linux::{
-  program_lifetime::{StopSocket, stop_and_wait},
+  program_lifetime::{LocalStopControls, StopSocket, stop_and_wait},
   systemd,
 };
 use rustix::process::Pid;
@@ -62,7 +63,7 @@ fn main() -> ExitCode {
       let Ok(tracing) = line.presence(TRACE);
       let trace = match tracing {
         Presence::Present => {
-          install(&RELAY_LOG)?;
+          LocalLogging::run(install(&RELAY_LOG))?;
 
           Trace::Enabled
         }
@@ -80,7 +81,7 @@ fn main() -> ExitCode {
         }
         (Presence::Absent, mode, None) => {
           match trace {
-            Trace::Quiet => install(&RELAY_LOG)?,
+            Trace::Quiet => LocalLogging::run(install(&RELAY_LOG))?,
             Trace::Enabled => {}
           }
 
@@ -140,29 +141,29 @@ fn serve(
   clock: &LiveClock,
   descriptor: Descriptor,
 ) -> Result<(), Unserved> {
-  let socket = place::socket()?;
+  let socket = console_core_places::LocalPlaces::run(place::socket())?;
   let stop = match managed {
     Presence::Absent => None,
     Presence::Present => {
-      let control =
-        systemd::stop_socket_path(rustix::process::getpid()).map_err(Unserved::Control)?;
-      let stop = StopSocket::bind(&control).map_err(Unserved::Control)?;
+      let control = LocalSystemd::run(systemd::stop_socket_path(rustix::process::getpid()))
+        .map_err(Unserved::Control)?;
+      let stop = LocalStopControls::run(StopSocket::bind(&control)).map_err(Unserved::Control)?;
 
       Some(stop)
     }
   };
-  let ended = serving::serve_live(
+  let ended = serving::LocalSocket::run(serving::serve_live(
     &socket,
     trace,
     clock,
     descriptor,
     stop.as_ref().map(AsFd::as_fd),
-  );
+  ));
 
   match ended {
-    Exit::Success(()) | Exit::Failure(Cause::Interrupt) => Ok(()),
-    Exit::Failure(Cause::Fail(fault)) => Err(fault),
-    Exit::Failure(cause) => Err(Unserved::Scope(Box::new(cause))),
+    Ok(()) | Err(Cause::Interrupt) => Ok(()),
+    Err(Cause::Fail(fault)) => Err(fault),
+    Err(cause) => Err(Unserved::Scope(Box::new(cause))),
   }
 }
 
@@ -175,13 +176,17 @@ fn stop(pid: &str) -> io::Result<()> {
   let number = pid.parse::<u32>().map_err(io::Error::other)?;
   let raw = i32::try_from(number).map_err(io::Error::other)?;
   let main = Pid::from_raw(raw).ok_or(io::ErrorKind::InvalidInput)?;
-  let control = systemd::stop_socket_path(main)?;
+  let control = LocalSystemd::run(systemd::stop_socket_path(main))?;
 
-  stop_and_wait(&control, main, Duration::from_secs(4))
+  LocalStopControls::run(stop_and_wait(&control, main, Duration::from_secs(4)))
 }
 
 fn probe(trace: Trace) -> Result<(), Box<dyn std::error::Error>> {
-  let reply = Client::request_session(Request::Ping, Duration::from_secs(1), trace)?;
+  let reply = console_events::ipc::LocalEvents::run(Client::request_session(
+    Request::Ping,
+    Duration::from_secs(1),
+    trace,
+  ))?;
 
   match reply {
     Reply::Pong => {

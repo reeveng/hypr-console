@@ -37,12 +37,13 @@
 
 use crate::Unmapped;
 use crate::rows::{Choice, PUT_BACK_SURE, PUT_BACK_YES, Part, choices, every, parts, row, rows};
-use crate::table;
+use crate::table::{self, LocalMappings};
 use crate::update::{Empty, MappingEffect, MappingEvent, Setting, Setup};
 use console_button_guide::guide::{Section, in_front, reference};
 use console_core_arguments::{Command, Operands, Presence, Takes, read};
 use console_core_never::Never;
 use console_core_number_conversion::index;
+use console_core_places::LocalPlaces;
 use console_core_state_machine::{Machine, Transition};
 use console_input_bindings::bound::{Binding, EVERY, Input};
 use console_input_controller::actions::{MappedAction, Table};
@@ -73,18 +74,18 @@ fn carry(
 ) -> Result<(), Never> {
   match effect {
     Effect::Custom(MappingEffect::Notify(said)) => {
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Controller Mapping"),
         said,
         None,
-      );
+      ));
     }
     Effect::Notify(notice) => {
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Controller Mapping"),
         &notice.summary,
         notice.body.as_deref(),
-      );
+      ));
     }
 
     Effect::Custom(MappingEffect::Sure) => {
@@ -142,16 +143,22 @@ fn carry(
       showing.run(task);
     }
 
-    Effect::Write(writing) => match table::write_contents(&writing.path, &writing.contents) {
-      Ok(()) => {}
-      Err(fault) => {
-        let Ok(()) = console_notifications::notify(
-          console_notifications::Application("Controller Mapping"),
-          "Could not save controller mappings",
-          Some(&fault.to_string()),
-        );
+    Effect::Write(writing) => {
+      match console_core_atomic_writes::LocalFiles::run(table::write_contents(
+        writing.path.as_ref(),
+        &writing.contents,
+      )) {
+        Ok(()) => {}
+        Err(fault) => {
+          let Ok(()) =
+            console_notifications::LocalNotifications::run(console_notifications::notify(
+              console_notifications::Application("Controller Mapping"),
+              "Could not save controller mappings",
+              Some(&fault.to_string()),
+            ));
+        }
       }
-    },
+    }
 
     Effect::Stream(_)
     | Effect::Fork(_)
@@ -168,20 +175,18 @@ fn carry(
 }
 
 fn wrote_initial(writing: &FileWrite) -> Result<(), Unmapped> {
+  use console_core_atomic_writes::LocalFiles;
   use console_core_atomic_writes::Unwritten;
 
-  match console_core_atomic_writes::whole_in_new_file_with_folders(
-    &writing.path,
+  match LocalFiles::run(console_core_atomic_writes::whole_in_new_file_with_folders(
+    writing.path.as_ref(),
     writing.contents.as_ref(),
-  ) {
+  )) {
     Ok(()) => Ok(()),
     Err(Unwritten::Moving(at, fault)) => {
-      match ::core::primitive::bool::then_some(
-        fault.kind() == std::io::ErrorKind::AlreadyExists,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Ok(()),
-        ::core::option::Option::None => Err(Unmapped::Writing(Unwritten::Moving(at, fault))),
+      match fault.kind().cmp(&std::io::ErrorKind::AlreadyExists) {
+        ::core::cmp::Ordering::Equal => Ok(()),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Unmapped::Writing(Unwritten::Moving(at, fault))),
       }
     }
     Err(fault) => Err(Unmapped::Writing(fault)),
@@ -189,7 +194,7 @@ fn wrote_initial(writing: &FileWrite) -> Result<(), Unmapped> {
 }
 
 fn putting_back() -> Result<Setting, Never> {
-  let Ok(at) = table::at();
+  let Ok(at) = console_core_places::LocalPlaces::run(table::at());
 
   Ok(match at {
     Some(at_2) => Setting::Set { at: at_2 },
@@ -234,22 +239,22 @@ fn changing(part: &Part) -> Result<Row, Never> {
 }
 
 fn removed(part: &Part, binding: &Binding, showing: &dyn Showing) -> Result<(), Never> {
-  let changed = table::change(|jobs| {
+  let changed = LocalMappings::run(table::change(|jobs| {
     let Ok(current) = Table::of(jobs);
     let Ok(every) = every(&current);
     let Ok(()) = jobs.remove(&every, &part.slug, binding);
 
     Ok(table::Change::Save(()))
-  });
+  }));
 
   match changed {
     Ok(()) => showing.refresh(),
     Err(fault) => {
-      let Ok(()) = console_notifications::notify(
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         console_notifications::Application("Controller Mapping"),
         "Could not remove the controller binding",
         Some(&fault.to_string()),
-      );
+      ));
     }
   }
 
@@ -273,8 +278,8 @@ fn add_special_workspace() -> Result<Row, Never> {
 }
 
 fn one_input(on: Input) -> Result<Vec<Row>, Never> {
-  let Ok(table) = table::table();
-  let Ok(front) = table::front();
+  let Ok(table) = LocalMappings::run(table::table());
+  let Ok(front) = LocalMappings::run(table::front());
   let Ok(mut parts) = parts(&table, &front, on);
   let Ok(back) = puts_it_all_back();
 
@@ -313,7 +318,7 @@ fn pages() -> Result<Vec<Page>, Never> {
     pages.push(page);
   }
 
-  let Ok(table) = table::table();
+  let Ok(table) = LocalMappings::run(table::table());
   let Ok(reference) = reference(&table);
 
   for section in reference {
@@ -351,7 +356,7 @@ fn first_time(argv: &[String]) -> Result<Presence, Never> {
 }
 
 fn opening(argv: &[String]) -> Result<Setting, Never> {
-  let Ok(at) = table::at();
+  let Ok(at) = console_core_places::LocalPlaces::run(table::at());
   let Ok(first) = first_time(argv);
 
   Ok(match at {
@@ -413,7 +418,7 @@ pub fn card(argv: &[String]) -> Result<Card, Never> {
 }
 
 fn opens_on() -> Result<String, Never> {
-  let Ok(home) = console_core_places::home();
+  let Ok(home) = LocalPlaces::run(console_core_places::home());
 
   let Ok(on) = match home {
     Some(home_2) => console_input_bindings::active::read(&home_2),

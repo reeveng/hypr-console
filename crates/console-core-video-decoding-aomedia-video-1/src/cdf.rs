@@ -261,7 +261,10 @@ const fn cdf0d<const P: usize, const N: usize>(
   probs: [u16; P],
 ) -> core::result::Result<[u16; N], console_core_never::Never> {
   Ok({
-    assert!(P < N);
+    const {
+      assert!(P < N);
+    };
+
     let mut cdf0d = [0; N];
     const_for!(i in 0..P => {
       cdf0d[i] = (32768 - probs[i]) & !32768;

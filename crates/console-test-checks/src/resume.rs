@@ -74,6 +74,8 @@
 //! and if the file never comes the check says the session was never written,
 //! which is a true sentence about the feature.
 
+use console_core_internal_programs::LocalInternalPrograms;
+use console_core_places::LocalPlaces;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -140,8 +142,10 @@ pub const NOT_TWICE: Check = Check {
 };
 
 fn ours(name: &str) -> Result<PathBuf, Unchecked> {
-  console_core_temporary_directories::fresh(&format!("resume-{name}"))
-    .map_err(Unchecked::Temporary)
+  console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh(&format!("resume-{name}")),
+  )
+  .map_err(Unchecked::Temporary)
 }
 
 fn resume_command(at: &Path, how_often: Duration) -> Result<String, Never> {
@@ -167,7 +171,7 @@ fn after_file(there: &Path, then: &str) -> Result<String, Never> {
 }
 
 fn marked() -> Result<PathBuf, Unchecked> {
-  let Ok(runtime) = console_core_places::runtime();
+  let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
 
   let runtime_3 = match runtime {
     Some(runtime_2) => runtime_2,
@@ -180,7 +184,9 @@ fn marked() -> Result<PathBuf, Unchecked> {
 fn marks() -> Result<BTreeSet<PathBuf>, Unchecked> {
   let at = marked()?;
 
-  let read = match std::fs::read_dir(&at) {
+  let read = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(&at),
+  ) {
     Ok(read) => read,
     Err(_nothing_has_been_put_back_here) => return Ok(BTreeSet::new()),
   };
@@ -196,14 +202,21 @@ fn unmark(before: &BTreeSet<PathBuf>, checked: CheckResult) -> CheckResult {
   let mut cleared = checked;
 
   for at in after.difference(before) {
-    cleared = after_removal(cleared, at, std::fs::remove_file(at));
+    cleared = after_removal(
+      cleared,
+      at,
+      console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::remove_file(at),
+      ),
+    );
   }
 
   cleared
 }
 
 fn refused(_stage: &mut Here) -> CheckResult {
-  let Ok(keeper) = console_core_internal_programs::beside_this_program(KEEPER);
+  let Ok(keeper) =
+    LocalInternalPrograms::run(console_core_internal_programs::beside_this_program(KEEPER));
   let at = ours("refused")?;
 
   let mut command = Command::new(&keeper);
@@ -216,26 +229,39 @@ fn refused(_stage: &mut Here) -> CheckResult {
     .stdout(Stdio::null())
     .stderr(Stdio::null());
 
-  let mut running =
-    match console_operating_system_linux::program_lifetime::alongside(&mut command) {
-      Ok(running) => running,
-      Err(fault) => return failed(format!("{}: {fault}", keeper.display())),
-    };
+  let mut running = match console_operating_system_linux::Effect::run(
+    console_operating_system_linux::program_lifetime::alongside(),
+    &mut command,
+  ) {
+    Ok(running) => running,
+    Err(fault) => return failed(format!("{}: {fault}", keeper.display())),
+  };
 
   let Ok(patience) = Schedule::asking_every(REFUSING, ASKING);
 
-  let Ok(waited) = console_waiting::until_handed(patience, &mut running, |running_2| {
-    let Ok(still) = running_2.still();
+  let Ok(waited) = console_waiting::clock::LiveClock::run(console_waiting::until_handed(
+    patience,
+    &mut running,
+    |running_2| {
+      let Ok(still) =
+        console_operating_system_linux::program_lifetime::LocalChildren::run(running_2.still());
 
-    Ok(match still {
-      Still::Ended => Ready::Yes,
-      Still::Running => Ready::NotYet,
-    })
-  });
+      Ok(match still {
+        Still::Ended => Ready::Yes,
+        Still::Running => Ready::NotYet,
+      })
+    },
+  ));
 
   let done = ended(running, waited);
 
-  after_removal(done, &at, std::fs::remove_dir_all(&at))
+  after_removal(
+    done,
+    &at,
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&at),
+    ),
+  )
 }
 
 fn ended(mut running: BoundToParent, waited: Outcome) -> CheckResult {
@@ -246,10 +272,11 @@ fn ended(mut running: BoundToParent, waited: Outcome) -> CheckResult {
       REFUSING.as_secs()
     )),
     Outcome::Happened => {
-      let how = match running.wait() {
-        Ok(how) => how,
-        Err(fault) => return failed(format!("what {KEEPER} ended as: {fault}")),
-      };
+      let how =
+        match console_operating_system_linux::program_lifetime::LiveClock::run(running.wait()) {
+          Ok(how) => how,
+          Err(fault) => return failed(format!("what {KEEPER} ended as: {fault}")),
+        };
 
       match ::core::primitive::bool::then_some(how.success(), ()) {
         ::core::option::Option::Some(()) => failed(format!(
@@ -314,7 +341,13 @@ fn with_a_terminal(
   let done = then(stage, &at);
   let cleared = unmark(&before, done);
 
-  after_removal(cleared, &at, std::fs::remove_dir_all(&at))
+  after_removal(
+    cleared,
+    &at,
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&at),
+    ),
+  )
 }
 
 fn again(stage: &mut Desktop) -> CheckResult {

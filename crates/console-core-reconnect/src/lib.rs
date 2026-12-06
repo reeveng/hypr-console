@@ -15,14 +15,8 @@
 //! because how long a handheld waits before it wakes to ask again is one
 //! decision, and four copies of it is four answers waiting to disagree.
 //!
-//! The waiting has two shapes because a caller has two. [`keep`] is the whole
-//! of it for a program with a thread to spare: hand it a round and it is made
-//! again forever. A program already inside a loop of someone else's -- a
-//! panel's, which is glib's -- cannot be handed a thread and has to do its own
-//! awaiting, so [`schedule`] is the same decision without the thread: its
-//! driver says how long before the next try, given how long the last one
-//! stood. `keep` steps that same driver, which is what stops the two from
-//! drifting.
+//! A driver can run [`retry`] with its own clock and interruptible wait, or
+//! use [`schedule`] to decide when its event loop should try again.
 //!
 //! The decision itself is a `console_core_schedules::Schedule`: a second,
 //! twice as long after every try that falls straight over, never longer than a
@@ -36,8 +30,6 @@ use console_core_never::Never;
 use console_core_schedules::{Decision, Elapsed, Schedule};
 use core::ops::ControlFlow;
 use core::time::Duration;
-#[cfg(feature = "host")]
-use std::time::Instant;
 
 pub const FIRST: Duration = Duration::from_secs(1);
 
@@ -61,39 +53,6 @@ pub fn schedule() -> Result<Schedule, Never> {
   let Ok(growing) = Schedule::exponential(FIRST, LONGEST);
 
   growing.reset_after(STOOD)
-}
-
-#[cfg(feature = "host")]
-pub fn keep(once: impl FnMut() -> Round + Send + 'static) -> Result<(), Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit035_no_loose_thread",
-    allow(
-      explicit035_no_loose_thread,
-      reason = "this crate is what a subscription made again is, and the thread is the making: it runs until the caller's own round says Halt or the program ends, which is what `keep` is asked for. There is nothing above it to hold a handle, and the word this rule asks for is the name of the function"
-    )
-  )]
-  let _ = std::thread::spawn(move || {
-    let Ok(started) = now();
-
-    let Ok(()) = retry(
-      once,
-      || Ok(started.elapsed()),
-      |again| {
-        #[cfg_attr(
-          dylint_lib = "explicit021_no_sleeping",
-          allow(
-            explicit021_no_sleeping,
-            reason = "the waiting between two tries is what this crate is: the far end is not there, nothing will say when it comes back, and asking without a gap is a handheld warm in someone hands"
-          )
-        )]
-        std::thread::sleep(again);
-
-        Wait::Elapsed
-      },
-    );
-  });
-
-  Ok(())
 }
 
 #[doc = "Run on the caller's worker with its monotonic clock and interruptible wait."]
@@ -192,25 +151,9 @@ pub fn retry_scheduled<Context, A, E>(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit039_no_reading_the_clock",
-  allow(
-    explicit039_no_reading_the_clock,
-    reason = "the gap before the next try is measured from how long the last one took, which is this crate measuring its own waiting rather than deciding anything from the clock"
-  )
-)]
-#[cfg(feature = "host")]
-fn now() -> Result<Instant, Never> {
-  Ok(Instant::now())
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
-  #[cfg(feature = "host")]
-  use std::error::Error;
-  #[cfg(feature = "host")]
-  use std::sync::mpsc::RecvTimeoutError;
 
   const FELL_OVER: Elapsed = Elapsed {
     total: Duration::ZERO,
@@ -330,41 +273,21 @@ mod tests {
     assert_eq!(nearly, Decision::Continue(FIRST.saturating_mul(2)));
   }
 
-  #[cfg(feature = "host")]
   #[test]
-  fn something_that_ends_is_done_again() -> Result<(), Box<dyn Error>> {
-    let (say, heard) = std::sync::mpsc::sync_channel(1);
-    let Ok(()) = keep(move || match say.send(()) {
-      Ok(()) => Round::Another,
-      Err(_nobody_is_listening) => Round::Finished,
-    });
+  fn retry_stops_when_the_owner_interrupts_backoff() {
+    let attempts = core::cell::Cell::new(0_u8);
+    let Ok(()) = retry(
+      || {
+        attempts.set(attempts.get().saturating_add(1));
+        Round::Another
+      },
+      || Ok(Duration::ZERO),
+      |gap| {
+        assert_eq!(gap, FIRST);
+        Wait::Interrupted
+      },
+    );
 
-    for turn in 1..=3 {
-      heard
-        .recv_timeout(Duration::from_secs(10))
-        .map_err(|_| format!("turn {turn} of 3"))?;
-    }
-
-    Ok(())
-  }
-
-  #[cfg(feature = "host")]
-  #[test]
-  fn something_that_says_it_is_done_is_left_alone() -> Result<(), Box<dyn Error>> {
-    let (say, heard) = std::sync::mpsc::sync_channel(1);
-    let Ok(()) = keep(move || {
-      let _heard_or_gone = say.send(());
-
-      Round::Finished
-    });
-
-    heard
-      .recv_timeout(Duration::from_secs(5))
-      .map_err(|_| "the one turn")?;
-
-    match heard.recv_timeout(Duration::from_secs(3)) {
-      Ok(()) => Err(Box::from("it went round again after saying it was done")),
-      Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => Ok(()),
-    }
+    assert_eq!(attempts.get(), 1);
   }
 }

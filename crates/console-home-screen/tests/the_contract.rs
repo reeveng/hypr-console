@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 use console_repository::RelativePath;
 
 fn root() -> Result<PathBuf, std::io::Error> {
-  let Ok(workspace) = console_repository::above(Path::new(env!("CARGO_MANIFEST_DIR")));
+  let Ok(workspace) = console_repository::LocalFiles::run(console_repository::above(Path::new(
+    env!("CARGO_MANIFEST_DIR"),
+  )));
 
   workspace.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
 }
@@ -23,7 +25,9 @@ fn read(what: &str) -> Result<String, Box<dyn Error>> {
   let name = RelativePath::new(Path::new(what))?;
   let at = root.join(name);
 
-  let said = match std::fs::read_to_string(&at) {
+  let said = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(&at),
+  ) {
     Ok(said) => said,
     Err(fault) => return Err(Box::from(format!("{}: {fault}", at.display()))),
   };
@@ -89,10 +93,14 @@ fn the_desktops_own_applications_are_on_this_machine() -> Result<(), Box<dyn Err
   let entries = root.join("files/usr/share/applications");
   let mut said = String::new();
 
-  let files = std::fs::read_dir(&entries)?;
+  let files = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(&entries),
+  )?;
 
   for file in files.flatten() {
-    let entry = std::fs::read_to_string(file.path())?;
+    let entry = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(file.path()),
+    )?;
 
     said.push_str(&entry);
   }
@@ -110,11 +118,10 @@ fn the_desktops_own_applications_are_on_this_machine() -> Result<(), Box<dyn Err
 #[test]
 fn the_room_left_for_the_bar_is_what_the_bar_reserves() -> Result<(), Box<dyn Error>> {
   let surface = read("crates/console-home-screen/src/bin/console-home.rs")?;
+  let bar = read("crates/console-status-bar/src/bin/console-bar.rs")?;
 
-  assert!(
-    surface.contains("console_status_bar::showing::Fitting::of_em()"),
-    "the surface clears a number of its own rather than the bar's own height"
-  );
+  assert!(surface.contains("room: Room::Around"));
+  assert!(bar.contains("room: Room::Reserves"));
   assert!(
     !surface.contains("surface.resize("),
     "a surface held by all four edges was given a size, and the compositor centres a size \

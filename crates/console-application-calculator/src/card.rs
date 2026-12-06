@@ -16,7 +16,7 @@
 use console_application_calculator_configuration::Format;
 use console_core_arguments::{Command, Operands};
 use console_core_never::Never;
-use console_core_state_machine::{Machine, Queue};
+use console_core_state_machine::Machine;
 use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::icons::Icon;
 use console_panel_user_interface::page::{
@@ -24,34 +24,13 @@ use console_panel_user_interface::page::{
 };
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::sum::{Key, Operator, Sum};
+use crate::sum::{Calculator, Key, Operator, Sum};
 
 pub const WHO: &str = "calculator";
 
 const DOOR: &str = "calculator";
 
 const TITLE: &str = "Calculator";
-
-struct Calculator;
-
-impl Machine for Calculator {
-  type Input = ();
-  type State = Sum;
-  type Request = Key;
-  type Effect = Never;
-
-  fn initialize(
-    _input: &(),
-    _previous: Option<Sum>,
-    _effects: &mut Queue<Never>,
-  ) -> Result<Sum, Never> {
-    Ok(Sum::default())
-  }
-
-  fn handle(sum: Sum, key: Key, _effects: &mut Queue<Never>) -> Result<Sum, Never> {
-    sum.press(key)
-  }
-}
 
 #[derive(Clone)]
 #[cfg_attr(
@@ -162,7 +141,7 @@ pub fn card_with_format(format: Format) -> Result<Card, Never> {
   Card::new(move || {
     let Ok(initial) = rows_for(&held, Sum::default(), format);
     let reading = held.clone();
-    let Ok(rows) = Rows::computed(move || {
+    let Ok(rows) = Rows::immediate(move || {
       let Ok(rows) = rows(&reading, format);
 
       rows

@@ -21,7 +21,6 @@ console-core-deflate.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-ogg-pages.workspace = true
-data-encoding = "2.11.1"
 
 [dev-dependencies]
 console-core-atomic-writes.workspace = true

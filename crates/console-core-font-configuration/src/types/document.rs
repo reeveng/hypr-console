@@ -23,6 +23,8 @@ use crate::{
   SelectFont,
 };
 
+use console_core_atomic_writes::filesystem::FileSystem;
+use console_core_atomic_writes::{Effect, filesystem};
 use console_core_iteration::{Endless, Step};
 use console_core_never::Never;
 use std::collections::HashSet;
@@ -116,9 +118,9 @@ enum MergeVisit {
 
 impl From<bool> for MergeVisit {
   fn from(first_visit: bool) -> Self {
-    match bool::then_some(first_visit, ()) {
-      Some(()) => Self::First,
-      None => Self::Repeated,
+    match first_visit {
+      true => Self::First,
+      false => Self::Repeated,
     }
   }
 }
@@ -153,20 +155,31 @@ enum Next {
   Empty,
 }
 
-struct Merging<'a> {
+struct Merging<'a, Dependency> {
   config: &'a mut FontConfig,
   bases: &'a Bases,
+  files: &'a mut Dependency,
   stack: Vec<Frame>,
 }
 
 impl FontConfig {
-  pub fn merge_config<P: AsRef<Path> + ?Sized>(
-    &mut self,
-    config_path: &P,
-    bases: &Bases,
-  ) -> Result<(), Error> {
+  #[must_use]
+  pub fn merge_config<'merge, Dependency: FileSystem>(
+    &'merge mut self,
+    config_path: &'merge (impl AsRef<Path> + ?Sized),
+    bases: &'merge Bases,
+  ) -> impl Effect<(), Error, Dependency> + 'merge {
     let path = config_path.as_ref();
-    let opened = self.open(path)?;
+    move |files: &mut Dependency| self.merge(path, bases, files)
+  }
+
+  fn merge(
+    &mut self,
+    path: &Path,
+    bases: &Bases,
+    files: &mut impl FileSystem,
+  ) -> Result<(), Error> {
+    let opened = self.open(path, files)?;
     let parts = match opened {
       Opened::Read(parts) => parts,
       Opened::AlreadyMerged => return Ok(()),
@@ -179,6 +192,7 @@ impl FontConfig {
     let merging = Merging {
       config: self,
       bases,
+      files,
       stack: Vec::from([asked]),
     };
 
@@ -188,15 +202,15 @@ impl FontConfig {
     }
   }
 
-  fn open(&mut self, path: &Path) -> Result<Opened, Error> {
-    let canonical = std::fs::canonicalize(path)?;
+  fn open(&mut self, path: &Path, files: &mut impl FileSystem) -> Result<Opened, Error> {
+    let canonical = filesystem::canonicalize(path).run(files)?;
 
     match MergeVisit::from(self.config_files.insert(canonical)) {
       MergeVisit::First => {}
       MergeVisit::Repeated => return Ok(Opened::AlreadyMerged),
     }
 
-    let config = std::fs::read_to_string(path)?;
+    let config = filesystem::read_text(path).run(files)?;
     let options = roxmltree::ParsingOptions {
       dtd: roxmltree::Dtd::Allow,
       ..Default::default()
@@ -207,18 +221,22 @@ impl FontConfig {
     Ok(Opened::Read(parts.collect()))
   }
 
-  fn opened_include(&mut self, include_path: &Path) -> Result<Included, Error> {
-    let metadata = std::fs::metadata(include_path)?;
+  fn opened_include(
+    &mut self,
+    include_path: &Path,
+    files: &mut impl FileSystem,
+  ) -> Result<Included, Error> {
+    let metadata = filesystem::metadata(include_path).run(files)?;
     let file_type = metadata.file_type();
 
     match ConfigEntry::from(file_type) {
       ConfigEntry::File => {
-        let opened = self.open(include_path)?;
+        let opened = self.open(include_path, files)?;
 
         Ok(Included::File(opened))
       }
       ConfigEntry::Directory => {
-        let members = members_of(include_path)?;
+        let members = members_of(include_path, files)?;
 
         Ok(Included::Directory(members))
       }
@@ -227,7 +245,9 @@ impl FontConfig {
   }
 }
 
-fn step(mut merging: Merging) -> Result<Step<Merging, Result<(), Error>>, Never> {
+fn step<Dependency: FileSystem>(
+  mut merging: Merging<'_, Dependency>,
+) -> Result<Step<Merging<'_, Dependency>, Result<(), Error>>, Never> {
   let Ok(next) = take_next(&mut merging.stack);
 
   match next {
@@ -276,7 +296,7 @@ fn take_next(stack: &mut [Frame]) -> Result<Next, Never> {
   })
 }
 
-impl Merging<'_> {
+impl<Dependency: FileSystem> Merging<'_, Dependency> {
   fn apply(&mut self, part: ConfigPart, config_path: &Path) -> Result<(), Never> {
     match part {
       ConfigPart::Alias(alias) => self.config.aliases.push(alias),
@@ -324,7 +344,9 @@ impl Merging<'_> {
   }
 
   fn include(&mut self, inclusion: Inclusion) -> Result<(), Never> {
-    let opened = self.config.opened_include(&inclusion.include_path);
+    let opened = self
+      .config
+      .opened_include(&inclusion.include_path, self.files);
     let include_path = inclusion.include_path.clone();
     let origin = Origin::Included(inclusion);
 
@@ -349,7 +371,7 @@ impl Merging<'_> {
   }
 
   fn member(&mut self, member: PathBuf) -> Result<(), Never> {
-    match self.config.open(&member) {
+    match self.config.open(&member, self.files) {
       Ok(Opened::Read(parts)) => self.stack.push(Frame {
         origin: Origin::Member(member.clone()),
         path: member,
@@ -365,8 +387,8 @@ impl Merging<'_> {
   }
 }
 
-fn members_of(directory: &Path) -> Result<Vec<PathBuf>, Error> {
-  let listing = std::fs::read_dir(directory)?;
+fn members_of(directory: &Path, files: &mut impl FileSystem) -> Result<Vec<PathBuf>, Error> {
+  let listing = filesystem::read_directory(directory).run(files)?;
   let mut members = Vec::new();
 
   for entry in listing {

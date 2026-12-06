@@ -68,9 +68,9 @@ pub fn networks(said: &str) -> Result<Vec<Network>, Never> {
       _ => continue,
     };
 
-    match ::core::primitive::bool::then_some(name.is_empty(), ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+    match name.len() {
+      0 => continue,
+      1.. => {}
     }
 
     let signal_2 = signal_of(signal)?;
@@ -299,9 +299,9 @@ pub fn password(said: &str) -> Result<Option<String>, Never> {
   };
 
   Ok(
-    match ::core::primitive::bool::then_some(line.is_empty(), ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(line.to_string()),
+    match line.len() {
+      0 => None,
+      1.. => Some(line.to_string()),
     },
   )
 }
@@ -347,9 +347,9 @@ pub fn joined(name: &str, answer: &Answer) -> Result<Notification, Never> {
 
       Notification {
         summary: format!("Couldn't connect to {name}"),
-        body: match ::core::primitive::bool::then_some(body.is_empty(), ()) {
-          ::core::option::Option::Some(()) => None,
-          ::core::option::Option::None => Some(body.to_string()),
+        body: match body.len() {
+          0 => None,
+          1.. => Some(body.to_string()),
         },
       }
     }

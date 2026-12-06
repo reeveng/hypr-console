@@ -6,6 +6,8 @@
 //! spring segment starts with the current scale and velocity so a new gesture
 //! can redirect the animation smoothly.
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_places::LocalPlaces;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::process::Command;
@@ -46,12 +48,14 @@ pub(super) fn prepare(command: &mut Command) -> io::Result<()> {
   match PLUGIN.is_empty().then_some(()) {
     Some(()) => Ok(()),
     None => {
-      let Ok(runtime) = console_core_places::runtime();
+      let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
       let directory = runtime.ok_or(io::ErrorKind::NotFound)?;
       let plugin = directory.join("console-cursor").join("console-cursor.so");
       let worker = std::env::current_exe()?;
-      console_core_atomic_writes::whole_with_folders(&plugin, PLUGIN)
-        .map_err(io::Error::other)?;
+      LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+        &plugin, PLUGIN,
+      ))
+      .map_err(io::Error::other)?;
       command
         .env("CONSOLE_CURSOR_PLUGIN", plugin)
         .env("CONSOLE_CURSOR_WORKER", worker);
@@ -400,24 +404,27 @@ impl Frames {
     sockopt::set_socket_timeout(&output, sockopt::Timeout::Send, Some(SEND_TIMEOUT))?;
     let mut connection = Some(ScaleSocket(output));
     let (report, faults) = sync_channel(1);
-    let writer = LatestValue::start("console-cursor-writer".to_owned(), move |scale| {
-      let outbound = match &connection {
-        Some(connected) => &connected.0,
-        None => return Ok(()),
-      };
+    let writer = console_concurrency::HostWorkers::run(LatestValue::start(
+      "console-cursor-writer".to_owned(),
+      move |scale| {
+        let outbound = match &connection {
+          Some(connected) => &connected.0,
+          None => return Ok(()),
+        };
 
-      match publish(outbound, scale) {
-        Ok(Output::Sent) => return Ok(()),
-        Ok(Output::Closed) => {}
-        Err(fault) => {
-          let _reader_may_have_closed = report.try_send(fault);
+        match publish(outbound, scale) {
+          Ok(Output::Sent) => return Ok(()),
+          Ok(Output::Closed) => {}
+          Err(fault) => {
+            let _reader_may_have_closed = report.try_send(fault);
+          }
         }
-      }
 
-      connection = None;
+        connection = None;
 
-      Ok(())
-    })?;
+        Ok(())
+      },
+    ))?;
 
     Ok(Self { writer, faults })
   }

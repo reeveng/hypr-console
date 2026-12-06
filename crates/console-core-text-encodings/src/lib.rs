@@ -87,8 +87,15 @@
 //! the caller that wants to mark a name nobody wrote in UTF-8. Valid UTF-8 comes
 //! back borrowed, so the case that is nearly every case costs nothing.
 
-use std::borrow::Cow;
-use std::str::Utf8Error;
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::borrow::Cow;
+use alloc::string::String;
+
+use core::str::Utf8Error;
 
 use console_core_computer_concepts::ByteOrder;
 use console_core_never::Never;
@@ -184,7 +191,7 @@ fn utf_16(after: &[u8], order: ByteOrder) -> Result<Decoded<'_>, Never> {
 }
 
 pub fn decode(unit: &[u8]) -> Result<Decoded<'_>, Never> {
-  let fault = match std::str::from_utf8(unit) {
+  let fault = match core::str::from_utf8(unit) {
     Ok(text) => {
       return Ok(Decoded {
         text: Cow::Borrowed(text),
@@ -206,7 +213,7 @@ fn cut_short(unit: &[u8], fault: Utf8Error) -> Result<Decoded<'_>, Never> {
     None => return windows_1252_throughout(unit),
   };
 
-  let before = match std::str::from_utf8(whole) {
+  let before = match core::str::from_utf8(whole) {
     Ok(before) => before,
     Err(_not_utf8_after_all) => return windows_1252_throughout(unit),
   };

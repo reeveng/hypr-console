@@ -7,13 +7,12 @@ use std::cmp::Ordering;
 use console_core_audio_decoding_free_lossless_audio_codec_and_vorbis_headers::flac::metadata::{
   MetadataBlockHeader, MetadataBlockType, StreamInfo, read_comment_block, read_picture_block,
 };
-use console_core_audio_decoding_free_lossless_audio_codec_and_vorbis_headers::flac::read_coded_number;
-use console_core_audio_decoding_interfaces::codecs::{
-  CODEC_TYPE_FLAC, CodecParameters, PacketIntegrity, VerificationCheck,
+use console_core_audio_decoding_free_lossless_audio_codec_and_vorbis_headers::flac::{
+  read_block_size, read_coded_number,
 };
+use console_core_audio_decoding_interfaces::codecs::CodecParameters;
 use console_core_audio_decoding_interfaces::errors::{Result, decode_error};
 use console_core_audio_decoding_interfaces::meta::MetadataBuilder;
-use console_core_audio_decoding_interfaces::units::TimeBase;
 use console_core_byte_streams::{BufReader, MonitorStream, ReadBytes};
 use console_core_checksums::crc8::Crc8Ccitt;
 use console_core_number_conversion::fitted;
@@ -78,35 +77,7 @@ pub fn detect(buf: &[u8]) -> Result<Option<FlacMapper>> {
   }
 
   let extra_data = reader.read_boxed_slice_exact(u64::from(header.block_len))?;
-  let Ok(mut extra) = BufReader::new(&extra_data);
-  let stream_info = StreamInfo::read(&mut extra)?;
-  let time_base = TimeBase::new(1, stream_info.sample_rate)?;
-  let Ok(mut codec_params) = CodecParameters::new();
-
-  let Ok(_configured_for_codec) = codec_params.for_codec(CODEC_TYPE_FLAC);
-  let Ok(_configured_with_packet_data_integrity) =
-    codec_params.with_packet_data_integrity(PacketIntegrity::Guaranteed);
-  let Ok(_configured_with_extra_data) = codec_params.with_extra_data(extra_data);
-  let Ok(_configured_with_sample_rate) = codec_params.with_sample_rate(stream_info.sample_rate);
-  let Ok(_configured_with_time_base) = codec_params.with_time_base(time_base);
-  let Ok(_configured_with_bits_per_sample) =
-    codec_params.with_bits_per_sample(stream_info.bits_per_sample);
-  let Ok(_configured_with_channels) = codec_params.with_channels(stream_info.channels);
-
-  match stream_info.md5 {
-    Some(md5) => {
-      let Ok(_configured_with_verification_code) =
-        codec_params.with_verification_code(VerificationCheck::Md5(md5));
-    }
-    None => {}
-  }
-
-  match stream_info.n_samples {
-    Some(n_frames) => {
-      let Ok(_configured_with_n_frames) = codec_params.with_n_frames(n_frames);
-    }
-    None => {}
-  }
+  let (_stream_info, codec_params) = StreamInfo::read_with_codec_parameters(extra_data)?;
 
   Ok(Some(FlacMapper { codec_params }))
 }
@@ -132,38 +103,6 @@ fn check_sample_number<B: ReadBytes>(reader: &mut B) -> Result<()> {
       Ordering::Less | Ordering::Equal => Ok(()),
     },
     None => decode_error("ogg: sample sequence number is not valid"),
-  }
-}
-
-fn block_size<B: ReadBytes>(reader: &mut B, encoded: u16) -> Result<u64> {
-  match encoded {
-    0x1 => Ok(192),
-    0x2 => Ok(576),
-    0x3 => Ok(1152),
-    0x4 => Ok(2304),
-    0x5 => Ok(4608),
-    0x6 => {
-      let size = reader.read_u8()?;
-
-      Ok(u64::from(size).saturating_add(1))
-    }
-    0x7 => {
-      let coded = reader.read_be_u16()?;
-
-      match coded {
-        0xffff => decode_error("ogg (flac): block size not allowed to be greater than 65535"),
-        coded_2 => Ok(u64::from(coded_2).saturating_add(1)),
-      }
-    }
-    0x8 => Ok(256),
-    0x9 => Ok(512),
-    0xa => Ok(1024),
-    0xb => Ok(2048),
-    0xc => Ok(4096),
-    0xd => Ok(8192),
-    0xe => Ok(16384),
-    0xf => Ok(32768),
-    _reserved => decode_error("ogg (flac): block size set to reserved value"),
   }
 }
 
@@ -194,7 +133,7 @@ fn frame_duration(buf: &[u8]) -> Result<u64> {
     }
   }
 
-  let block_size = block_size(&mut reader, (desc & 0xf000).wrapping_shr(12))?;
+  let block_size = read_block_size(u32::from((desc & 0xf000).wrapping_shr(12)), &mut reader)?;
 
   match (desc & 0x0f00).wrapping_shr(8) {
     0xc => {
@@ -212,7 +151,7 @@ fn frame_duration(buf: &[u8]) -> Result<u64> {
   let crc8_expected = rest.read_u8()?;
 
   match crc8_expected.cmp(&crc8_computed) {
-    Ordering::Equal => Ok(block_size),
+    Ordering::Equal => Ok(u64::from(block_size)),
     Ordering::Less | Ordering::Greater => {
       decode_error("ogg (flac): computed frame header CRC does not match expected CRC")
     }

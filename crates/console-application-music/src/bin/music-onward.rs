@@ -33,10 +33,10 @@ fn main() -> ExitCode {
 
   match song {
     Some(song_2) => {
-      let Ok(()) = player::onward(&song_2);
+      let Ok(()) = player::LocalPlayer::run(player::onward(&song_2));
     }
     None => {
-      let Ok(_) = player::onward_only();
+      let Ok(_) = player::LocalPlayer::run(player::onward_only());
     }
   }
 

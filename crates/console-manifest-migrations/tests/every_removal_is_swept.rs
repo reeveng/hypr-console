@@ -126,17 +126,19 @@ fn manifest_entries(said: &str) -> Result<BTreeMap<String, Section>, Box<dyn Err
 fn git(root: &Path, arguments: &[&str]) -> Result<String, Unread> {
   let Ok(name) = Program::Git.name();
   let asked = arguments.join(" ");
-  let said = Command::new(name)
-    .current_dir(root)
-    .args(arguments)
-    .output()
+  let said = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    Command::new(name)
+      .current_dir(root)
+      .args(arguments),
+  )
     .map_err(|fault| Unread::Unstarted(asked.clone(), fault))?;
 
-  match ::core::primitive::bool::then_some(said.status.success(), ()) {
-    ::core::option::Option::Some(()) => {
+  match said.status.code() {
+    Some(0) => {
       String::from_utf8(said.stdout).map_err(|fault| Unread::NotText(asked, fault))
     }
-    ::core::option::Option::None => {
+    Some(_) | None => {
       let diagnostic = match String::from_utf8(said.stderr) {
         Ok(text) => text.trim().to_string(),
         Err(fault) => format!("{:?}", fault.as_bytes()),
@@ -208,8 +210,10 @@ fn now(root: &Path) -> Result<BTreeSet<String>, Box<dyn Error>> {
 
   for file in FILES {
     let Ok(name) = file.name();
-    let said =
-      std::fs::read_to_string(root.join(file)).map_err(|fault| format!("{name}: {fault}"))?;
+    let said = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(root.join(file)),
+    )
+    .map_err(|fault| format!("{name}: {fault}"))?;
     let Ok(read) = read_as(file, &said);
     let entries = manifest_entries(&read).map_err(|fault| format!("{name}: {fault}"))?;
 
@@ -221,14 +225,17 @@ fn now(root: &Path) -> Result<BTreeSet<String>, Box<dyn Error>> {
 
 #[test]
 fn nothing_has_left_the_manifest_with_no_migration_and_no_reason() -> Result<(), Box<dyn Error>> {
-  let root = console_repository::root().map_err(|why| format!("the top of the tree: {why}"))?;
+  let root = console_repository::LocalFiles::run(console_repository::root())
+    .map_err(|why| format!("the top of the tree: {why}"))?;
   let now = now(&root)?;
   let ever = ever(&root).map_err(|why| format!("what the manifest has carried: {why}"))?;
 
   let Ok(under) = sweeping::beside(&root);
   let Ok(swept) = sweeping::all_claimed(EVERY);
 
-  let on_purpose = match std::fs::read_to_string(under.join(ON_PURPOSE)) {
+  let on_purpose = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(under.join(ON_PURPOSE)),
+  ) {
     Ok(said) => {
       let Ok(on_purpose) = sweeping::on_purpose(&said);
 
@@ -261,7 +268,8 @@ fn nothing_has_left_the_manifest_with_no_migration_and_no_reason() -> Result<(),
 
 #[test]
 fn the_manifest_has_a_history_to_read() -> Result<(), Box<dyn Error>> {
-  let root = console_repository::root().map_err(|why| format!("the top of the tree: {why}"))?;
+  let root = console_repository::LocalFiles::run(console_repository::root())
+    .map_err(|why| format!("the top of the tree: {why}"))?;
   let ever = ever(&root).map_err(|why| format!("what the manifest has carried: {why}"))?;
   let now = now(&root)?;
 
@@ -319,12 +327,16 @@ mod tests {
 fn no_migration_still_says_its_reason_is_unwritten() -> Result<(), std::io::Error> {
   let at = Path::new(env!("CARGO_MANIFEST_DIR")).join(DIRECTORY);
   let mut unsaid: Vec<String> = Vec::new();
-  let migrations = std::fs::read_dir(&at)?;
+  let migrations = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(&at),
+  )?;
 
   for found in migrations.flatten() {
     let path = found.path();
 
-    let said = match std::fs::read_to_string(&path) {
+    let said = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&path),
+    ) {
       Ok(said) => said,
       Err(_it_is_a_directory_or_worse) => continue,
     };

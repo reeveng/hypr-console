@@ -92,9 +92,9 @@ fn main() -> std::process::ExitCode {
       body: body_2,
     },
   );
-  let Ok(()) = journal(&said);
-  let Ok(counting) = StatePath::counting(kind_2);
-  let Ok(again) = counting.again();
+  let Ok(()) = console_notifications::LocalNotifications::run(journal(&said));
+  let Ok(counting) = console_core_places::LocalPlaces::run(StatePath::counting(kind_2));
+  let Ok(again) = console_core_atomic_writes::LocalFiles::run(counting.again());
   let Ok(fault) = fault(
     Content {
       summary: summary_2,
@@ -105,7 +105,7 @@ fn main() -> std::process::ExitCode {
 
   match fault {
     Some(notification) => {
-      let Ok(_) = raise(&notification);
+      let Ok(_) = console_notifications::LocalNotifications::run(raise(&notification));
     }
     None => {}
   }

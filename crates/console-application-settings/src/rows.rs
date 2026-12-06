@@ -22,7 +22,7 @@ pub use console_application_settings_network::rows::{
   LOOK, LOOKING, Opens, SHOW_CODE, bluetooth_rows, meeting_rows, strength, wifi_rows,
 };
 pub use console_application_settings_notifications::rows::notifications_rows;
-pub use console_application_settings_security::rows::{lock_screen, measurements, security_rows};
+pub use console_application_settings_security::rows::{lock_screen, measurements};
 pub use console_application_settings_sound::rows::sound_effects;
 
 #[cfg(test)]
@@ -35,7 +35,7 @@ mod tests {
   use console_application_settings_controls::words::Word;
   use console_core_controls::Switch;
   use console_core_external_programs::Program;
-  use console_core_localization::{Localized, text};
+  use console_core_localization::{LocalLocale, Localized, text};
   use console_core_never::Never;
   use console_core_number_conversion::index;
   use console_default_applications::clock::Clock;
@@ -72,9 +72,8 @@ mod tests {
   fn grid() -> Result<Vec<Row>, Never> {
     let Ok(rows) = nothing();
     let Ok(columns) = nothing();
-    let Ok(size) = nothing();
 
-    home_rows(Shape::USUAL, rows, columns, size)
+    home_rows(Shape::USUAL, rows, columns)
   }
 
   fn opening(_: u32, _: &str) -> Result<Handler, Never> {
@@ -463,14 +462,7 @@ mod tests {
       named_first.naming,
       "the name is a row the highlight can land on"
     );
-    assert_eq!(
-      shape,
-      [
-        Word::Columns.english(),
-        Word::Rows.english(),
-        Word::IconSize.english()
-      ]
-    );
+    assert_eq!(shape, [Word::Columns.english(), Word::Rows.english()]);
 
     Ok(())
   }
@@ -479,31 +471,21 @@ mod tests {
   fn the_home_screens_rows_say_what_they_are_at_and_can_all_be_moved() -> Result<(), Failure> {
     let Ok(wide) = Shape::USUAL.with_columns(7);
 
-    let Ok(deep) = wide.with_rows(4);
-
-    let Ok(shape) = deep.sized(console_home_screen::shape::Size::Bigger);
+    let Ok(shape) = wide.with_rows(4);
 
     let Ok(across) = nothing();
     let Ok(down) = nothing();
-    let Ok(size) = nothing();
-    let Ok(rows) = home_rows(shape, across, down, size);
+    let Ok(rows) = home_rows(shape, across, down);
     let moved: Vec<&str> = rows
       .iter()
       .filter(|row| row.level.is_some())
       .map(|row| row.aside.as_str())
       .collect();
-    let (_sizes, chosen) = offered(&rows, &Word::IconSize.english())?;
-    let larger = Word::SizeLarger.english();
 
     assert_eq!(
       moved,
       ["7", "4"],
       "one of them cannot be moved or says nothing"
-    );
-    assert_eq!(
-      chosen,
-      Some(larger.as_str()),
-      "the icons are not at the size chosen"
     );
 
     Ok(())
@@ -668,7 +650,7 @@ mod tests {
   fn the_languages_are_a_list_under_the_tab_like_the_engines() -> Result<(), Failure> {
     let Ok(rows) = listening_for("auto");
     let Ok(tab) = the_language();
-    let Ok(listens) = text(&Word::DictationLanguage);
+    let Ok(listens) = LocalLocale::run(text(&Word::DictationLanguage));
     let back = at(&rows, 0)?;
     let named = at(&rows, 1)?;
 
@@ -694,10 +676,10 @@ mod tests {
   fn the_language_tab_is_three_rows_that_open_and_one_that_says_what_it_does_not_do()
   -> Result<(), Failure> {
     let Ok(rows) = language();
-    let Ok(words) = text(&Word::PreferredLanguage);
-    let Ok(types) = text(&Word::Keyboards);
-    let Ok(listens) = text(&Word::DictationLanguage);
-    let Ok(english) = text(&Word::EnglishOnly);
+    let Ok(words) = LocalLocale::run(text(&Word::PreferredLanguage));
+    let Ok(types) = LocalLocale::run(text(&Word::Keyboards));
+    let Ok(listens) = LocalLocale::run(text(&Word::DictationLanguage));
+    let Ok(english) = LocalLocale::run(text(&Word::EnglishOnly));
     let three = part(&rows, (0, 3))?;
     let Ok(said) = says(three);
 
@@ -839,7 +821,7 @@ mod tests {
   #[test]
   fn the_machines_name_is_a_row_that_asks_rather_than_one_that_opens() {
     let Ok(row) = called_row("legion");
-    let Ok(asks) = text(&Word::Name);
+    let Ok(asks) = LocalLocale::run(text(&Word::Name));
 
     assert_eq!(row.says, asks);
     assert_eq!(row.aside, "legion");

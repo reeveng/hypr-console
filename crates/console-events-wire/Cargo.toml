@@ -8,6 +8,10 @@ license.workspace = true
 [package.metadata.console]
 portable = true
 
+[features]
+default = ["std"]
+std = []
+
 [dependencies]
 console-core-never.workspace = true
 

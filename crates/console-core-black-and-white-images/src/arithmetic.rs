@@ -1,3 +1,6 @@
+use alloc::vec;
+use alloc::vec::Vec;
+
 use console_core_mq_decoding::{Context, Decoder};
 use console_core_number_conversion::index;
 

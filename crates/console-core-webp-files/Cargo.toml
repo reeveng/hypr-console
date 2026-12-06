@@ -8,9 +8,13 @@ license.workspace = true
 [package.metadata.console]
 portable = true
 
+[features]
+default = ["std"]
+std = ["console-core-picture-scaling/std"]
+
 [dependencies]
 console-core-bytes.workspace = true
-console-core-picture-scaling.workspace = true
+console-core-picture-scaling = { path = "../console-core-picture-scaling", default-features = false }
 console-core-pixel-buffers.workspace = true
 console-core-boolean-decoding.workspace = true
 console-core-geometry.workspace = true

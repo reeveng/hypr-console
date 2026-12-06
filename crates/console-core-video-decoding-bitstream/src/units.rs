@@ -9,6 +9,7 @@
 //! front of it instead, in as many bytes as the file's decoder configuration
 //! said, and is walked from one length to the next.
 
+use alloc::vec::Vec;
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -60,7 +61,7 @@ pub fn annexb_nals(stream: &[u8]) -> Result<Vec<&[u8]>, Never> {
   };
 
   let Ok(length) = fitted::<_, u64>(stream.len());
-  let ends = starts().skip(1).chain(std::iter::once(length));
+  let ends = starts().skip(1).chain(core::iter::once(length));
 
   Ok(
     starts()

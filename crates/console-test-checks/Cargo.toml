@@ -20,6 +20,7 @@ console-core-temporary-directories.workspace = true
 console-architecture.workspace = true
 console-awake.workspace = true
 console-concurrency.workspace = true
+console-core-time.workspace = true
 console-core-atomic-writes.workspace = true
 console-input-gamepad.workspace = true
 console-home-screen.workspace = true

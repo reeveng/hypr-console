@@ -79,13 +79,13 @@ fn name(words: &[String]) -> Result<String, ValidationError> {
   let operands = line.exactly(NAME);
   let [name] = operands?;
 
-  match ::core::primitive::bool::then_some(name.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match name.len() {
+    0 => {
       let Ok(refusal) = line.refusal(Reason::MissingOperands(NAME.to_vec()));
 
       Err(refusal)
     }
-    ::core::option::Option::None => Ok(name.clone()),
+    1.. => Ok(name.clone()),
   }
 }
 

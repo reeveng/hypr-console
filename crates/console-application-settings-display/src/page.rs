@@ -2,11 +2,14 @@
 
 use console_compositor::HyprctlError;
 use console_compositor::setup::{Output, Outputs};
+use console_compositor::socket::Connection;
+use console_core_atomic_writes::LocalFiles;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
+use console_core_places::LocalPlaces;
 use console_home_screen::shape::{self, Shape};
 use console_night_light::NightShift;
-use console_panel_user_interface::before::{self, last};
+use console_panel_user_interface::before::{self, LocalObservations, ObservationServices, last};
 use console_panel_user_interface::page::{Level, Page};
 use console_program_contract::{Effect, Event};
 
@@ -20,14 +23,14 @@ use crate::rows::{ScreenScale, screen_rows};
 use crate::{display, light, screen, size, turning};
 
 fn brightness() -> Result<Option<i32>, Never> {
-  let Ok(panel) = screen::here();
+  let Ok(panel) = screen::LocalFiles::run(screen::here());
 
   let panel_2 = match panel {
     Some(matched_panel) => matched_panel,
     ::core::option::Option::None => return Ok(None),
   };
 
-  let Ok(now) = panel_2.now();
+  let Ok(now) = screen::LocalFiles::run(panel_2.now());
 
   Ok(now.map(|now_2| {
     let Ok(points) = panel_2.as_points(now_2);
@@ -43,17 +46,17 @@ fn dim() -> Result<Level, Never> {
       ::core::option::Option::None => screen::Way::Down,
     };
 
-    let Ok(panel) = screen::here();
+    let Ok(panel) = screen::LocalFiles::run(screen::here());
 
     match panel {
       Some(panel_2) => {
-        let Ok(now) = panel_2.now();
+        let Ok(now) = screen::LocalFiles::run(panel_2.now());
 
         match now {
           Some(now_2) => {
             let Ok(going) = panel_2.step_from(now_2, way);
 
-            let ::core::result::Result::Ok(_) = panel_2.set(going);
+            let ::core::result::Result::Ok(_) = screen::LocalFiles::run(panel_2.set(going));
           }
           None => {}
         }
@@ -64,7 +67,7 @@ fn dim() -> Result<Level, Never> {
 }
 
 fn warmth() -> Result<NightShift, Never> {
-  let Ok(said) = console_core_places::home();
+  let Ok(said) = LocalPlaces::run(console_core_places::home());
 
   let home = match said {
     Some(home) => home,
@@ -92,10 +95,16 @@ fn warmth() -> Result<NightShift, Never> {
 
 const SCREENS: &str = "screens";
 
-pub fn read_outputs() -> Result<Vec<Output>, HyprctlError> {
-  console_compositor::ask_recorded(Outputs, |answer| {
-    let Ok(()) = before::keep(SCREENS, answer.as_bytes());
-  })
+#[must_use]
+pub fn read_outputs<Compositor: Connection, Observations: ObservationServices>()
+-> impl console_compositor::Effect<Vec<Output>, HyprctlError, (Compositor, Observations)> {
+  |(compositor, observations): &mut (Compositor, Observations)| {
+    let response = console_compositor::ask_recorded(Outputs, move |answer| {
+      let save = before::keep(SCREENS, answer.as_bytes());
+      let Ok(()) = console_compositor::Effect::run(save, observations);
+    });
+    console_compositor::Effect::run(response, compositor)
+  }
 }
 
 fn refreshed_outputs(
@@ -133,7 +142,7 @@ fn room() -> Result<Option<Following>, Never> {
     None => return Ok(None),
   }
 
-  let Ok(home) = console_core_places::home();
+  let Ok(home) = LocalPlaces::run(console_core_places::home());
 
   let home_3 = match home {
     Some(home_2) => home_2,
@@ -222,7 +231,7 @@ fn home_standing() -> Result<console_screen::Shape, Never> {
 }
 
 fn home_at(standing: console_screen::Shape) -> Result<Option<std::path::PathBuf>, Never> {
-  let Ok(said) = console_core_places::home();
+  let Ok(said) = LocalPlaces::run(console_core_places::home());
 
   Ok(match said {
     Some(home) => {
@@ -249,7 +258,7 @@ fn home_shape_at(standing: console_screen::Shape) -> Result<Shape, Never> {
     None => return Ok(usual),
   };
 
-  let Ok(held) = console_core_atomic_writes::read(&at);
+  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at));
 
   Ok(match held {
     console_core_atomic_writes::Stored::Text(said) => {
@@ -292,7 +301,7 @@ pub fn home_set(shape: Shape) -> Result<(), Never> {
 
   let Ok(written) = shape.serialize();
 
-  match console_core_atomic_writes::whole(&at, written.as_bytes()) {
+  match LocalFiles::run(console_core_atomic_writes::whole(&at, written.as_bytes())) {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!("settings-panel: {}: {fault}", at.display());
@@ -319,7 +328,6 @@ fn home_rows(
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
   let across = held.clone();
   let down = held.clone();
-  let sized = held.clone();
   let Ok(shape) = home_shape_at(standing);
 
   let Ok(cross) = adjustment(move |step| {
@@ -342,18 +350,8 @@ fn home_rows(
       },
     );
   });
-  let Ok(resize) = adjustment(move |step| {
-    let Ok(shape_4) = home_shape();
-    let Ok(()) = grid(
-      &sized,
-      SettingsEvent::Sized {
-        shape: shape_4,
-        step,
-      },
-    );
-  });
 
-  crate::rows::home_rows(shape, cross, descend, resize)
+  crate::rows::home_rows(shape, cross, descend)
 }
 
 fn grid(held: &Navigation, heard: SettingsEvent) -> Result<(), Never> {
@@ -421,7 +419,7 @@ pub fn page(
   let Ok(page) = Page::new(title, asked);
 
   let Ok(page_2) = page.meanwhile(move || {
-    let Ok(screens) = last(SCREENS);
+    let Ok(screens) = LocalObservations::run(last(SCREENS));
     let outputs = match console_compositor::read(Outputs, &screens) {
       Ok(outputs) => outputs,
       Err(_missing_or_invalid_cache) => Vec::new(),

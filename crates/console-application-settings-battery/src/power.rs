@@ -3,8 +3,9 @@
 use std::io;
 use std::process::ExitCode;
 
-use console_core_external_programs::Program;
+use console_core_external_programs::{LocalPrograms, Program, Programs};
 use console_core_internal_programs::InternalProgram;
+use console_core_internal_programs::LocalInternalPrograms;
 use console_core_never::Never;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
@@ -157,7 +158,9 @@ pub fn row(request: Request) -> Result<Row, Never> {
   let Ok(word) = request.word();
   let Ok(command) = Command::internal(InternalProgram::SettingsPanel, &[FLAG, word]);
   let Ok(chosen) = Handler::call(move |_| {
-    match console_panel_user_interface::running::start_in_background(&command) {
+    match console_panel_user_interface::running::pressed(
+      console_panel_user_interface::running::start_in_background(&command),
+    ) {
       Ok(()) => ActionOutcome::Close,
       Err(fault) => {
         let Ok(()) = request.report(&fault.to_string());
@@ -200,9 +203,16 @@ impl Request {
     })
   }
 
-  fn perform(self) -> io::Result<()> {
+  #[must_use]
+  fn perform<Dependency: Programs>(
+    self,
+  ) -> impl console_core_external_programs::Effect<(), io::Error, Dependency> {
+    move |programs: &mut Dependency| self.request_power(programs)
+  }
+
+  fn request_power(self, programs: &mut impl Programs) -> io::Result<()> {
     let Ok(mut command) = self.command();
-    let output = command.output()?;
+    let output = programs.capture(&mut command)?;
 
     match output.status.success().then_some(()) {
       Some(()) => Ok(()),
@@ -252,26 +262,41 @@ impl Request {
   fn report(self, body: &str) -> Result<(), Never> {
     let Ok(summary) = self.failure();
 
-    report(APPLICATION, "power-settings", Content { summary, body })
+    console_notifications::LocalNotifications::run(report(
+      APPLICATION,
+      "power-settings",
+      Content { summary, body },
+    ))
   }
 }
 
 fn carry_out(progress: &mut LiveNotification, effect: Effect) -> Result<Reply, Never> {
   Ok(match effect {
     Effect::PauseMusic => {
-      let Ok(()) = progress.update("Pausing music…");
-      let Ok(()) = console_application_music::player::pause();
+      let Ok(()) = console_notifications::saying::Effect::run(
+        LiveNotification::update("Pausing music…"),
+        progress,
+      );
+      let Ok(()) = console_application_music::player::LocalPlayer::run(
+        console_application_music::player::pause(),
+      );
 
       Reply::MusicPauseFinished
     }
     Effect::RequestPower(request) => {
       let Ok(()) = match request {
-        Request::Lock => progress.update("Locking the device…"),
-        Request::Sleep => progress.update("Preparing to sleep…"),
+        Request::Lock => console_notifications::saying::Effect::run(
+          LiveNotification::update("Locking the device…"),
+          progress,
+        ),
+        Request::Sleep => console_notifications::saying::Effect::run(
+          LiveNotification::update("Preparing to sleep…"),
+          progress,
+        ),
         Request::Restart | Request::ShutDown | Request::LogOut => Ok(()),
       };
 
-      Reply::PowerFinished(request.perform())
+      Reply::PowerFinished(LocalPrograms::run(request.perform()))
     }
     Effect::ReportFailure { request, fault } => {
       let Ok(()) = request.report(&fault.to_string());
@@ -282,7 +307,7 @@ fn carry_out(progress: &mut LiveNotification, effect: Effect) -> Result<Reply, N
 }
 
 fn finish(action: &str) -> Result<std::process::Command, Never> {
-  let Ok(mut command) = InternalProgram::Resume.command();
+  let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Resume.command());
   command.args(["finish", "--show-progress", action]);
 
   Ok(command)

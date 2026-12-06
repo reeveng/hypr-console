@@ -274,10 +274,14 @@ pub enum Holding {
 }
 
 pub fn current_binds() -> Result<Holding, Never> {
-  Ok(match console_compositor::ask(console_compositor::Binds) {
-    Ok(these) => Holding::These(these),
-    Err(fault) => Holding::HyprctlError(fault.to_string()),
-  })
+  Ok(
+    match console_compositor::LocalCompositor::run(console_compositor::ask(
+      console_compositor::Binds,
+    )) {
+      Ok(these) => Holding::These(these),
+      Err(fault) => Holding::HyprctlError(fault.to_string()),
+    },
+  )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -480,7 +484,7 @@ pub fn send(sent: &[BindCommand]) -> Result<Went, Never> {
 
   for one in sent {
     let Ok(said) = one.command();
-    let Ok(done) = said.run();
+    let Ok(done) = console_compositor::LocalCompositor::run(said.run());
 
     let Ok(through) = complained(done, &said);
 

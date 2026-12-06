@@ -54,7 +54,7 @@ fn drive<S>(
   turn: impl Fn(&mut S, Turn) -> Result<Action, Never>,
   ready: impl FnOnce() -> Result<(), Never>,
 ) -> Result<(), xhci::Error> {
-  let attached = xhci::open(root, machine)?;
+  let attached = xhci::LocalKeyboardController::run(xhci::open(root, machine))?;
   let mut keyboard = match attached {
     Some(keyboard) => keyboard,
     None => return Ok(()),
@@ -70,7 +70,7 @@ fn drive<S>(
 
   let Ok(()) = ready();
   let input = read(&mut keyboard, &mut state, turn);
-  let closed = keyboard.close();
+  let closed = xhci::LocalKeyboardController::run(keyboard.close());
   let () = closed?;
 
   match mode {
@@ -100,7 +100,8 @@ fn read<S>(
   let mut previous = BootReport::EMPTY;
 
   loop {
-    let pending = keyboard.poll()?;
+    let pending =
+      console_core_state_machine::portable::Effect::run(xhci::Keyboard::poll(), keyboard)?;
     let decoded = match pending {
       Some(bytes) => {
         let Ok(report) = BootReport::read(bytes);
@@ -199,7 +200,7 @@ pub(super) fn present(code: u16, edge: KeyEdge, report: BootReport) -> Result<Ac
 }
 
 pub(super) fn line(message: fmt::Arguments<'_>) -> Result<(), Never> {
-  let Ok(()) = display::print(message);
+  let Ok(()) = display::FirmwareDisplay::run(display::print(message));
   let _written = write!(Serial, "console-kernel: {message}\r\n");
 
   Ok(())

@@ -23,25 +23,27 @@ pub(crate) fn wait<C: Clock, M, E>(
 ) -> Result<Outcome, E> {
   let Ok(schedule) = Schedule::of(patience);
   let mut handed_2 = (handed, &mut question);
-  let found = console_waiting::until_some_handed_on_result(
+  let found = console_waiting::Effect::run(
+    console_waiting::until_some_handed_result(
+      schedule,
+      &mut handed_2,
+      |(handed_3, question_2)| {
+        let Ok(stop) = interrupt();
+
+        match stop {
+          Stop::Requested => return Ok(Some(Outcome::RanOut)),
+          Stop::No => {}
+        }
+
+        let ready = question_2(handed_3)?;
+
+        Ok(match ready {
+          Ready::Yes => Some(Outcome::Happened),
+          Ready::NotYet => None,
+        })
+      },
+    ),
     clock,
-    schedule,
-    &mut handed_2,
-    |(handed_3, question_2)| {
-      let Ok(stop) = interrupt();
-
-      match stop {
-        Stop::Requested => return Ok(Some(Outcome::RanOut)),
-        Stop::No => {}
-      }
-
-      let ready = question_2(handed_3)?;
-
-      Ok(match ready {
-        Ready::Yes => Some(Outcome::Happened),
-        Ready::NotYet => None,
-      })
-    },
   )?;
 
   Ok(match found {

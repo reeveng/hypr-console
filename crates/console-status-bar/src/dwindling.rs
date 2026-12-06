@@ -42,8 +42,8 @@ impl Watching {
       None => return Ok(()),
     };
 
-    let Ok(kept) = StatePath::new(SAID);
-    let Ok(read) = kept.read();
+    let Ok(kept) = console_core_places::LocalPlaces::run(StatePath::new(SAID));
+    let Ok(read) = console_core_atomic_writes::LocalFiles::run(kept.read());
 
     let told = match (completed, read) {
       (Some(action), _) => Some(action),
@@ -65,7 +65,7 @@ impl Watching {
     ) {
       (Some(action), None, _) => self.start(action, number, &kept),
       (Some(_), Some(_), _) | (None, _, None) => Ok(()),
-      (None, _, Some(())) => kept.write(number),
+      (None, _, Some(())) => console_core_atomic_writes::LocalFiles::run(kept.write(number)),
     }
   }
 
@@ -78,7 +78,9 @@ impl Watching {
 
         match action {
           Action::Emergency => Ok(()),
-          Action::Configured(_level) => kept.write(number),
+          Action::Configured(_level) => {
+            console_core_atomic_writes::LocalFiles::run(kept.write(number))
+          }
         }
       }
       None => Ok(()),
@@ -104,7 +106,7 @@ impl Watching {
       None => return Ok(None),
     };
 
-    let Ok(still) = doing.still();
+    let Ok(still) = console_program_lifetime::LocalChildren::run(doing.still());
 
     Ok(match (still, action) {
       (Still::Running, _) => {
@@ -112,13 +114,17 @@ impl Watching {
 
         None
       }
-      (Still::Ended, Action::Emergency) => match doing.wait() {
-        Ok(status) => status.success().then_some(action),
-        Err(fault) => {
-          console_core_logging::warn!("could not collect the emergency battery action: {fault}");
-          None
+      (Still::Ended, Action::Emergency) => {
+        match console_program_lifetime::LocalChildren::run(doing.wait()) {
+          Ok(status) => status.success().then_some(action),
+          Err(fault) => {
+            console_core_logging::warn!(
+              "could not collect the emergency battery action: {fault}"
+            );
+            None
+          }
         }
-      },
+      }
       (Still::Ended, _) => None,
     })
   }
@@ -133,13 +139,15 @@ fn run(action: Action) -> Result<Option<Detached>, Never> {
     .stdout(Stdio::null())
     .stderr(Stdio::null());
 
-  Ok(match let_go(&mut starting) {
-    Ok(child) => Some(child),
-    Err(fault) => {
-      console_core_logging::warn!("{DOES} would not start for {word}: {fault}");
-      None
-    }
-  })
+  Ok(
+    match console_program_lifetime::Effect::run(let_go(), &mut starting) {
+      Ok(child) => Some(child),
+      Err(fault) => {
+        console_core_logging::warn!("{DOES} would not start for {word}: {fault}");
+        None
+      }
+    },
+  )
 }
 
 #[cfg(test)]

@@ -82,10 +82,10 @@ use console_bus::properties::ObjectPath;
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_media_access_control_addresses::Address;
 use console_core_never::Never;
+use console_core_randomness::{Randomness, SystemRandomness};
 use console_core_state_machine::{Machine, Transition};
 use console_notifications::saying::journal;
 use console_waiting::{Ready, Schedule, until_handed};
-use rustix::rand::{GetRandomFlags, getrandom};
 
 const AGENT: &str = "/console/bluetooth/agent";
 
@@ -132,7 +132,10 @@ fn carry(running: Running, effect: Effect) -> Result<Running, Never> {
         | Method::UnregisterAgent => SERVICE_REPLY,
       };
 
-      match bus.call(method, &message, timeout) {
+      match console_bus::connection::Effect::run(
+        Dispatcher::call(method, &message, timeout),
+        &mut bus,
+      ) {
         Ok(_serial) => earlier,
         Err(why) => {
           let Ok(kept) = first(earlier, why);
@@ -141,14 +144,16 @@ fn carry(running: Running, effect: Effect) -> Result<Running, Never> {
         }
       }
     }
-    Effect::Reply(message) => match bus.say(&message) {
-      Ok(_nothing_answers_a_reply) => earlier,
-      Err(why) => {
-        let Ok(kept) = first(earlier, why);
+    Effect::Reply(message) => {
+      match console_bus::connection::Effect::run(Dispatcher::say(&message), &mut &bus) {
+        Ok(_nothing_answers_a_reply) => earlier,
+        Err(why) => {
+          let Ok(kept) = first(earlier, why);
 
-        kept
+          kept
+        }
       }
-    },
+    }
     Effect::ShowCode(line) => {
       println!("{line}");
 
@@ -177,7 +182,7 @@ fn turn(running: Running) -> Result<Step<Running, Outcome>, Never> {
 
       let request = match lost {
         Some(why) => Request::Lost(why),
-        None => match bus.receive() {
+        None => match console_bus::connection::Effect::run(Dispatcher::receive(), &mut bus) {
           Ok(Dispatched::Message(received)) => Request::Received(received),
           Ok(Dispatched::TimedOut(_method)) => Request::Lost(ConnectionError::TimedOut),
           Err(disconnected) => Request::Lost(disconnected.reason),
@@ -222,18 +227,11 @@ fn introduce(bus: Bus, address: Address, pins: Pins) -> Result<Outcome, Never> {
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit077_no_ambient_randomness",
-  allow(
-    explicit077_no_ambient_randomness,
-    reason = "this is the edge the rule asks for: the digits are drawn here, once, and handed into the introduction as its input, so the machine that answers bluez can be pressed with any digits a test likes"
-  )
-)]
 fn chosen() -> Result<Option<PinCode>, Never> {
   let mut drawn = [0u8; 4];
 
-  match getrandom(&mut drawn, GetRandomFlags::empty()) {
-    Ok(_four_bytes_since_getrandom_fills_any_request_this_short_whole) => {}
+  match SystemRandomness.fill(&mut drawn) {
+    Ok(()) => {}
     Err(_no_randomness) => return Ok(None),
   }
 
@@ -272,7 +270,7 @@ fn called_for(
   bus: &mut Bus,
   message: &Message,
 ) -> Result<Result<Message, console_bluetooth_client::errors::Error>, ConnectionError> {
-  let answer = bus.call(message)?;
+  let answer = console_bus::connection::Effect::run(Bus::call(message), bus)?;
 
   Ok(match &answer.fault {
     Some(_named) => {
@@ -345,9 +343,9 @@ fn search(mut bus: Bus) -> Result<Outcome, Never> {
     .map(|radio| radio.path.clone())
     .collect();
 
-  match ::core::primitive::bool::then_some(radios.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Ok(Ok(())),
-    ::core::option::Option::None => {}
+  match radios.len() {
+    0 => return Ok(Ok(())),
+    1.. => {}
   }
 
   let started = radios.iter().try_fold(bus, |mut asking, radio| {
@@ -370,7 +368,11 @@ fn search(mut bus: Bus) -> Result<Outcome, Never> {
   };
 
   let Ok(patience) = Schedule::asking_every(SEARCH, BETWEEN_LOOKS);
-  let Ok(_ended_either_way) = until_handed(patience, &mut searching, still_searching);
+  let Ok(_ended_either_way) = console_waiting::clock::LiveClock::run(until_handed(
+    patience,
+    &mut searching,
+    still_searching,
+  ));
 
   Ok(Ok(()))
 }
@@ -381,7 +383,7 @@ fn said_wrong(error: &Error) -> Result<ExitCode, Never> {
 
   eprintln!("{written}");
 
-  let Ok(()) = journal(&error.to_string());
+  let Ok(()) = console_notifications::LocalNotifications::run(journal(&error.to_string()));
 
   Ok(ExitCode::from(1))
 }
@@ -398,7 +400,10 @@ fn main() -> ExitCode {
     }
   };
 
-  let bus = match Bus::system() {
+  let bus = match console_bus::connection::Effect::run(
+    Bus::system(),
+    &mut console_bus::connection::LocalBus,
+  ) {
     Ok(bus) => bus,
     Err(why) => {
       let Ok(code) = said_wrong(&Error::Unreachable(why.to_string()));

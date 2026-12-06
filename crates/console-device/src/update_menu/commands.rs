@@ -1,26 +1,39 @@
-use std::{borrow::Cow, process::Command};
+use std::borrow::Cow;
+use std::io;
+use std::process::{Command, ExitStatus, Output};
 
 use console_core_never::Never;
+use console_program_lifetime::Effect;
 
 use super::UpdateError;
 
-pub fn output(command: &mut Command) -> Result<String, UpdateError> {
-  let result = command.output()?;
+pub trait UpdateProcesses {
+  fn capture(&mut self, command: &mut Command) -> io::Result<Output>;
 
-  match { ::core::primitive::bool::then_some(!result.status.success(), ()) } {
-    ::core::option::Option::Some(()) => {
-      let Ok(details) = diagnostic(&result.stderr);
-      return Err(UpdateError::from(format!(
-        "{command:?} exited with {}: {details}",
-        result.status
-      )));
+  fn wait(&mut self, command: &mut Command) -> io::Result<ExitStatus>;
+}
+
+#[must_use]
+pub fn output<Dependency: UpdateProcesses>(
+  command: &mut Command,
+) -> impl Effect<String, UpdateError, Dependency> {
+  move |processes: &mut Dependency| {
+    let result = processes.capture(command)?;
+
+    match result.status.success().then_some(()) {
+      Some(()) => {}
+      None => {
+        let Ok(details) = diagnostic(&result.stderr);
+        return Err(UpdateError::from(format!(
+          "{command:?} exited with {}: {details}",
+          result.status
+        )));
+      }
     }
-    ::core::option::Option::None => {}
+
+    let output = String::from_utf8(result.stdout)?;
+    Ok(output.trim().to_owned())
   }
-
-  let output = String::from_utf8(result.stdout)?;
-
-  Ok(output.trim().to_owned())
 }
 
 pub fn diagnostic(bytes: &[u8]) -> Result<Cow<'_, str>, Never> {
@@ -30,13 +43,18 @@ pub fn diagnostic(bytes: &[u8]) -> Result<Cow<'_, str>, Never> {
   })
 }
 
-pub fn checked(command: &mut Command) -> Result<(), UpdateError> {
-  let status = command.status()?;
+#[must_use]
+pub fn checked<Dependency: UpdateProcesses>(
+  command: &mut Command,
+) -> impl Effect<(), UpdateError, Dependency> {
+  move |processes: &mut Dependency| {
+    let status = processes.wait(command)?;
 
-  match { ::core::primitive::bool::then_some(status.success(), ()) } {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => Err(UpdateError::from(format!(
-      "{command:?} exited with {status}"
-    ))),
+    match status.success().then_some(()) {
+      Some(()) => Ok(()),
+      None => Err(UpdateError::from(format!(
+        "{command:?} exited with {status}"
+      ))),
+    }
   }
 }

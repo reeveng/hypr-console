@@ -184,6 +184,93 @@ fn a_completion_settles_only_its_matching_slot_and_refunds_exactly_once() {
 }
 
 #[kani::proof]
+#[kani::unwind(6)]
+fn interleaved_completions_and_cancellations_refund_only_the_live_reservation() {
+  let mut slot = OperationSlot::EMPTY;
+  let Begin {
+    operation,
+    target,
+    replies_from,
+    reserved,
+  } = request();
+  let begin = |reserved| Begin {
+    operation,
+    target,
+    replies_from,
+    reserved,
+  };
+  let prior_reservation = ByteCount(kani::any());
+  let retired = slot.begin(begin(prior_reservation)).unwrap();
+  let Ok(refunded) = slot.cancel(retired);
+  assert_eq!(
+    refunded,
+    Settlement::Complete {
+      value: (),
+      refund: prior_reservation
+    }
+  );
+  let current = slot.begin(begin(reserved)).unwrap();
+  let mut pending = true;
+  let mut completed = false;
+  let mut cancelled = false;
+
+  for _ in 0..5 {
+    let action = kani::any::<u8>() % 5;
+    let Ok(result) = match action {
+      0 => slot.cancel(current),
+      1 => slot.cancel(retired),
+      _ => {
+        let (source, correlation) = match action {
+          2 => (replies_from, current),
+          3 => (replies_from, retired),
+          _ => (Source::Kernel, current),
+        };
+        let Ok(packet) = Envelope::from_context(
+          EventId(kani::any()),
+          source,
+          Completion {
+            correlation,
+            value: (),
+          },
+        );
+        slot.complete(packet)
+      }
+    };
+
+    if pending && (action == 0 || action == 2) {
+      assert_eq!(
+        result,
+        Settlement::Complete {
+          value: (),
+          refund: reserved
+        }
+      );
+      cancelled = action == 0;
+      completed = action == 2;
+      pending = false;
+    } else {
+      assert_eq!(result, Settlement::Ignored);
+    }
+  }
+
+  let Ok(final_cancellation) = slot.cancel(current);
+  assert_eq!(
+    final_cancellation,
+    if pending {
+      Settlement::Complete {
+        value: (),
+        refund: reserved,
+      }
+    } else {
+      Settlement::Ignored
+    }
+  );
+  kani::cover!(cancelled);
+  kani::cover!(completed);
+  kani::cover!(pending);
+}
+
+#[kani::proof]
 fn cancellation_and_reuse_reject_old_completions_and_generation_never_wraps() {
   let request = request();
   let Begin {
@@ -193,7 +280,7 @@ fn cancellation_and_reuse_reject_old_completions_and_generation_never_wraps() {
     reserved,
   } = request;
   let generation: u64 = kani::any();
-  let Ok(pending) = Slot::vacant((), generation);
+  let Ok(pending) = console_core_operation_slots::OperationSlot::vacant((), generation);
   let mut slot = OperationSlot { pending };
   let recreate = || Begin {
     operation,

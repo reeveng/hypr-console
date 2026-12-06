@@ -6,7 +6,7 @@ use bytemuck::AnyBitPattern;
 use core::ops::{Add, AddAssign, Div, Mul, MulAssign, Sub};
 use font_types::{F26Dot6, Point};
 
-include!("../../generated/generated_glyf.rs");
+include!("../../../../generated/console-core-font-reading/generated_glyf.rs");
 
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 pub struct PointMarker(u8);
@@ -556,8 +556,8 @@ impl<'a> PointIter<'a> {
   }
 
   fn advance_flags(&mut self) -> core::result::Result<Option<()>, console_core_never::Never> {
-    match ::core::primitive::bool::then_some(self.flag_repeats == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match self.flag_repeats {
+      0 => {
         self.cur_flags = {
           let read = match match self.flags.read() {
             ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
@@ -580,7 +580,7 @@ impl<'a> PointIter<'a> {
 
         self.flag_repeats = repeats.wrapping_add(1);
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     match (1, &mut self.flag_repeats) {

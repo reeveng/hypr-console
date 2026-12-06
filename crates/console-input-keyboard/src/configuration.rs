@@ -22,7 +22,8 @@
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::index;
-use std::env;
+use console_core_places::Locations;
+use console_core_state_machine::portable::Effect;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Configuration {
@@ -135,17 +136,17 @@ pub enum Error {
 
 pub fn parse(
   arguments: &[String],
-  environment: &impl Fn(&str) -> Option<String>,
+  mut environment: impl FnMut(&str) -> Option<String>,
 ) -> Result<Configuration, Error> {
   let mut configuration = Configuration::default();
-  let Ok(()) = apply_environment(&mut configuration, environment);
+  let Ok(()) = apply_environment(&mut configuration, &mut environment);
   parse_args(&mut configuration, arguments)?;
   Ok(configuration)
 }
 
 fn apply_environment(
   configuration: &mut Configuration,
-  environment: &impl Fn(&str) -> Option<String>,
+  environment: &mut impl FnMut(&str) -> Option<String>,
 ) -> Result<(), Never> {
   match environment("VIRTUAL_KEYBOARD_LAYERS") {
     Some(layers) => configuration.layers = layers.split(',').map(str::to_string).collect(),
@@ -344,22 +345,24 @@ fn parse_color(value: &str) -> Result<Color, Error> {
   Ok(color)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "the keyboard's own settings, and `parse` is handed a reader rather than reaching for one so that a test can answer it without an environment"
-  )
-)]
-pub fn from_environment(arguments: &[String]) -> Result<Configuration, Error> {
-  parse(arguments, &|name| match env::var(name) {
-    Ok(said) => Some(said),
-    Err(env::VarError::NotPresent) => None,
-    Err(env::VarError::NotUnicode(_)) => {
-      eprintln!("{name} is set to something that is not text; going on without it");
-      None
-    }
-  })
+#[must_use]
+pub fn from_environment<Dependency: Locations>(
+  arguments: &[String],
+) -> impl Effect<Configuration, Error, Dependency> {
+  move |locations: &mut Dependency| {
+    parse(arguments, move |name| {
+      let Ok(value) = locations.variable(name);
+      let configured = value?;
+
+      match configured.into_string() {
+        Ok(text) => Some(text),
+        Err(_not_text) => {
+          console_core_logging::warn!("ignoring non-text value for {name}");
+          None
+        }
+      }
+    })
+  }
 }
 
 #[cfg(test)]

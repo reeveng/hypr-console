@@ -15,13 +15,14 @@ mod reading;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader};
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
-use std::process::{ExitCode, Stdio};
+use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
-use console_browser_renderer::{MAX_SIDE, invalid};
+use console_browser_renderer::{Effect, MAX_SIDE, invalid};
+use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::whole;
 use console_core_external_programs::Program;
 use console_core_geometry::{Point, Size};
@@ -31,7 +32,9 @@ use console_core_state_machine::SingleEffectMachine;
 use console_core_web_engine::{
   DownloadState, Event, FrameLayout, READER_SCRIPT, Request, decoded_request, encoded_event,
 };
+use console_operating_system_linux::program_lifetime::LocalPipes;
 use console_operating_system_linux::program_lifetime::{BoundToParent, TimedPipe, alongside};
+use console_operating_system_linux::unix_stream::{MonotonicClock, SystemMonotonicClock};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{FileType, Mode, OFlags, fcntl_setfl, fstat, open};
 use rustix::pipe::{PipeFlags, pipe_with};
@@ -58,13 +61,114 @@ struct Pipe {
   next_id: u64,
 }
 
+trait DebuggingTransport {
+  fn now(&self) -> Result<Instant, Never>;
+
+  fn write(&mut self, pipe: &TimedPipe, bytes: &[u8], wait: Duration) -> io::Result<u32>;
+
+  fn wait_for_input(&mut self, pipe: &File, wait: Duration) -> io::Result<()>;
+}
+
+struct DebuggingPipes {
+  browser_input: OwnedFd,
+  browser_output: OwnedFd,
+  replies: File,
+  requests: TimedPipe,
+}
+
+trait DebuggingProcess: DebuggingTransport {
+  fn prepare_profile(&mut self, profile: &Path) -> io::Result<()>;
+
+  fn pipes(&mut self) -> io::Result<DebuggingPipes>;
+
+  fn start(&mut self, command: &mut Command) -> io::Result<BoundToParent>;
+
+  fn monitor_exit(&mut self, process: Pid) -> io::Result<OwnedFd>;
+
+  fn wait_for_exit(&mut self, monitor: &OwnedFd) -> io::Result<()>;
+
+  fn reap(&mut self, process: &mut BoundToParent) -> io::Result<()>;
+}
+
+struct LocalDebuggingTransport;
+
+impl LocalDebuggingTransport {
+  fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl DebuggingTransport for LocalDebuggingTransport {
+  fn now(&self) -> Result<Instant, Never> {
+    SystemMonotonicClock.now()
+  }
+
+  fn write(&mut self, pipe: &TimedPipe, bytes: &[u8], wait: Duration) -> io::Result<u32> {
+    LocalPipes::run(pipe.write_some(bytes, wait))
+  }
+
+  fn wait_for_input(&mut self, pipe: &File, wait: Duration) -> io::Result<()> {
+    ready_for_input(pipe, wait)
+  }
+}
+
+impl DebuggingProcess for LocalDebuggingTransport {
+  fn prepare_profile(&mut self, profile: &Path) -> io::Result<()> {
+    write_preferences(profile)
+  }
+
+  fn pipes(&mut self) -> io::Result<DebuggingPipes> {
+    let (browser_input, outgoing) = pipe_with(PipeFlags::CLOEXEC)?;
+    let (incoming, browser_output) = pipe_with(PipeFlags::CLOEXEC)?;
+    fcntl_setfl(&incoming, OFlags::NONBLOCK)?;
+    let requests = LocalPipes::run(TimedPipe::new(outgoing))?;
+
+    Ok(DebuggingPipes {
+      browser_input,
+      browser_output,
+      replies: File::from(incoming),
+      requests,
+    })
+  }
+
+  fn start(&mut self, command: &mut Command) -> io::Result<BoundToParent> {
+    Effect::run(alongside(), command)
+  }
+
+  fn monitor_exit(&mut self, process: Pid) -> io::Result<OwnedFd> {
+    pidfd_open(process, PidfdFlags::empty()).map_err(io::Error::from)
+  }
+
+  fn wait_for_exit(&mut self, monitor: &OwnedFd) -> io::Result<()> {
+    let mut watched = [PollFd::new(monitor, PollFlags::IN)];
+    let timeout = Timespec {
+      tv_sec: 2,
+      tv_nsec: 0,
+    };
+
+    match poll(&mut watched, Some(&timeout)) {
+      Ok(0) => Err(io::Error::from(io::ErrorKind::TimedOut)),
+      Ok(_) => Ok(()),
+      Err(fault) => Err(io::Error::from(fault)),
+    }
+  }
+
+  fn reap(&mut self, process: &mut BoundToParent) -> io::Result<()> {
+    console_operating_system_linux::program_lifetime::LiveClock::run(process.wait()).map(drop)
+  }
+}
+
 type Preferences = BTreeMap<String, Box<RawValue>>;
 
 fn write_preferences(profile: &Path) -> io::Result<()> {
   let defaults = profile.join("Default");
-  std::fs::create_dir_all(&defaults)?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    &defaults,
+  ))?;
   let path = defaults.join("Preferences");
-  let mut preferences = match std::fs::read(&path) {
+  let mut preferences = match LocalFiles::run(console_core_atomic_writes::read_bytes(&path)) {
     Ok(bytes) => {
       let previous: &RawValue = serde_json::from_slice(&bytes)?;
       preference_object(previous)?
@@ -77,7 +181,7 @@ fn write_preferences(profile: &Path) -> io::Result<()> {
   set_private_preferences(&mut preferences)?;
   let bytes = serde_json::to_vec(&preferences)?;
 
-  whole(&path, &bytes).map_err(io::Error::other)
+  LocalFiles::run(whole(&path, &bytes)).map_err(io::Error::other)
 }
 
 fn preference_object(raw: &RawValue) -> io::Result<Preferences> {
@@ -178,10 +282,21 @@ mod preference_tests {
 }
 
 impl Pipe {
-  fn start(profile: PathBuf, diagnostics: Diagnostics) -> io::Result<Self> {
-    write_preferences(&profile)?;
-    let (reading, outgoing) = pipe_with(PipeFlags::CLOEXEC)?;
-    let (incoming, writing) = pipe_with(PipeFlags::CLOEXEC)?;
+  #[must_use]
+  fn start<Dependency: DebuggingProcess>(
+    profile: PathBuf,
+    diagnostics: Diagnostics,
+  ) -> impl Effect<Self, io::Error, Dependency> {
+    move |transport: &mut Dependency| Self::start_with(profile, diagnostics, transport)
+  }
+
+  fn start_with(
+    profile: PathBuf,
+    diagnostics: Diagnostics,
+    transport: &mut impl DebuggingProcess,
+  ) -> io::Result<Self> {
+    transport.prepare_profile(&profile)?;
+    let pipes = transport.pipes()?;
     let Ok(mut command) = Program::Sh.command();
     let Ok(chromium) = Program::Chromium.name();
     let stderr = match diagnostics {
@@ -218,17 +333,15 @@ impl Pipe {
       ])
       .arg(profile_flag)
       .env("TZ", "UTC")
-      .stdin(Stdio::from(reading))
-      .stdout(Stdio::from(writing))
+      .stdin(Stdio::from(pipes.browser_input))
+      .stdout(Stdio::from(pipes.browser_output))
       .stderr(stderr);
 
-    fcntl_setfl(&incoming, OFlags::NONBLOCK)?;
-    let outgoing_2 = TimedPipe::new(outgoing)?;
-    let process = alongside(&mut command)?;
+    let process = transport.start(&mut command)?;
 
     Ok(Self {
-      incoming: BufReader::new(File::from(incoming)),
-      outgoing: outgoing_2,
+      incoming: BufReader::new(pipes.replies),
+      outgoing: pipes.requests,
       _process: process,
       message: Vec::new(),
       pending: VecDeque::new(),
@@ -236,7 +349,23 @@ impl Pipe {
     })
   }
 
-  fn send(&mut self, session: Option<&str>, method: &str, parameters: Value) -> io::Result<u64> {
+  #[must_use]
+  fn send<Dependency: DebuggingTransport>(
+    &mut self,
+    session: Option<&str>,
+    method: &str,
+    parameters: Value,
+  ) -> impl Effect<u64, io::Error, Dependency> {
+    move |transport: &mut Dependency| self.send_with(session, method, parameters, transport)
+  }
+
+  fn send_with(
+    &mut self,
+    session: Option<&str>,
+    method: &str,
+    parameters: Value,
+    transport: &mut impl DebuggingTransport,
+  ) -> io::Result<u64> {
     let id = self.next_id;
     let checked_value = id
       .checked_add(1)
@@ -268,7 +397,8 @@ impl Pipe {
     }
 
     wire.push(0);
-    let until = deadline()?;
+    let Ok(now) = transport.now();
+    let until = deadline(now)?;
     let mut remaining = wire.as_slice();
 
     for _ in 0..MESSAGE_LIMIT {
@@ -277,8 +407,9 @@ impl Pipe {
         [_, ..] => {}
       }
 
-      let wait = remaining_time(until)?;
-      let written = self.outgoing.write_some(remaining, wait)?;
+      let Ok(now_2) = transport.now();
+      let wait = remaining_time(until, now_2)?;
+      let written = transport.write(&self.outgoing, remaining, wait)?;
 
       match written {
         0 => return Err(io::Error::from(io::ErrorKind::WriteZero)),
@@ -298,7 +429,19 @@ impl Pipe {
     }
   }
 
-  fn read(&mut self, until: Instant) -> io::Result<Message> {
+  #[must_use]
+  fn read<Dependency: DebuggingTransport>(
+    &mut self,
+    until: Instant,
+  ) -> impl Effect<Message, io::Error, Dependency> {
+    move |transport: &mut Dependency| self.read_with(until, transport)
+  }
+
+  fn read_with(
+    &mut self,
+    until: Instant,
+    transport: &mut impl DebuggingTransport,
+  ) -> io::Result<Message> {
     self.message.clear();
 
     for _ in 0..MESSAGE_LIMIT {
@@ -307,46 +450,61 @@ impl Pipe {
         MessageRoom::Available(room) => room,
         MessageRoom::Full => return Err(invalid("Chromium sent an oversized reply")),
       };
-      let wait = remaining_time(until)?;
+      let Ok(now) = transport.now();
+      let wait = remaining_time(until, now)?;
 
-      match (&mut self.incoming)
-        .take(room)
-        .read_until(0, &mut self.message)
-      {
-        Ok(0) => return Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
-        Ok(_read) => match self.message.last() {
-          Some(0) => {
-            self.message.pop();
-
-            return decode_message(&self.message);
-          }
-          Some(_) | None => {}
-        },
+      let input = match self.incoming.fill_buf() {
+        Ok([]) => return Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
+        Ok(bytes) => bytes,
         Err(fault) => match (
           fault.kind() == io::ErrorKind::WouldBlock,
           fault.kind() == io::ErrorKind::Interrupted,
         ) {
-          (true, _) => ready_for_input(self.incoming.get_ref(), wait)?,
+          (true, _) => {
+            transport.wait_for_input(self.incoming.get_ref(), wait)?;
+
+            continue;
+          }
           (false, true) => continue,
           (false, false) => return Err(fault),
         },
+      };
+      let Ok(FrameStep { consumed, status }) = append_frame_bytes(&mut self.message, input, room);
+      let Ok(read) = index(consumed);
+      self.incoming.consume(read);
+
+      match status {
+        FrameStatus::Complete => return decode_message(&self.message),
+        FrameStatus::Incomplete => {}
       }
     }
 
     Err(invalid("Chromium sent an oversized reply"))
   }
 
-  fn call(
+  #[must_use]
+  fn call<Dependency: DebuggingTransport>(
     &mut self,
     session: Option<&str>,
     method: &str,
     parameters: Value,
+  ) -> impl Effect<Value, io::Error, Dependency> {
+    move |transport: &mut Dependency| self.call_with(session, method, parameters, transport)
+  }
+
+  fn call_with(
+    &mut self,
+    session: Option<&str>,
+    method: &str,
+    parameters: Value,
+    transport: &mut impl DebuggingTransport,
   ) -> io::Result<Value> {
-    let id = self.send(session, method, parameters)?;
-    let until = deadline()?;
+    let id = self.send(session, method, parameters).run(transport)?;
+    let Ok(now) = transport.now();
+    let until = deadline(now)?;
 
     for _ in 0..4096 {
-      let message = self.read(until)?;
+      let message = self.read(until).run(transport)?;
       let reply = match message {
         Message::Reply(reply) => match (reply.id == id).then_some(()) {
           Some(()) => reply,
@@ -373,26 +531,21 @@ impl Pipe {
     Err(invalid("Chromium did not reply after 4096 messages"))
   }
 
-  fn close(&mut self) -> io::Result<()> {
-    let Ok(pid) = self._process.id();
-    let checked_value = i32::try_from(pid).map_err(io::Error::other)?;
-    let pid_2 = Pid::from_raw(checked_value).ok_or_else(|| invalid("Chromium did not start"))?;
-    let exited = pidfd_open(pid_2, PidfdFlags::empty())?;
-    self.send(None, "Browser.close", json!({}))?;
-    let mut watched = [PollFd::new(&exited, PollFlags::IN)];
-    let timeout = Timespec {
-      tv_sec: 2,
-      tv_nsec: 0,
-    };
+  #[must_use]
+  fn close<Dependency: DebuggingProcess>(
+    &mut self,
+  ) -> impl Effect<(), io::Error, Dependency> {
+    move |transport: &mut Dependency| {
+      let Ok(process_id) = self._process.id();
+      let process_number = i32::try_from(process_id).map_err(io::Error::other)?;
+      let process =
+        Pid::from_raw(process_number).ok_or_else(|| invalid("Chromium did not start"))?;
+      let monitor = transport.monitor_exit(process)?;
+      self.send(None, "Browser.close", json!({})).run(transport)?;
+      transport.wait_for_exit(&monitor)?;
 
-    match poll(&mut watched, Some(&timeout)) {
-      Ok(0) => return Err(io::Error::from(io::ErrorKind::TimedOut)),
-      Ok(_ready) => {}
-      Err(fault) => return Err(io::Error::from(fault)),
+      transport.reap(&mut self._process)
     }
-
-    let _status = self._process.wait()?;
-    Ok(())
   }
 }
 
@@ -402,15 +555,15 @@ pub(crate) enum Diagnostics {
   Show,
 }
 
-fn deadline() -> io::Result<Instant> {
-  Instant::now()
+fn deadline(now: Instant) -> io::Result<Instant> {
+  now
     .checked_add(IO_WAIT)
     .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))
 }
 
-fn remaining_time(until: Instant) -> io::Result<Duration> {
+fn remaining_time(until: Instant, now: Instant) -> io::Result<Duration> {
   until
-    .checked_duration_since(Instant::now())
+    .checked_duration_since(now)
     .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))
 }
 
@@ -428,6 +581,70 @@ fn ready_for_input(pipe: &File, wait: Duration) -> io::Result<()> {
 enum MessageRoom {
   Available(u64),
   Full,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum FrameStatus {
+  Incomplete,
+  Complete,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct FrameStep {
+  consumed: u64,
+  status: FrameStatus,
+}
+
+fn append_frame_bytes(
+  message: &mut Vec<u8>,
+  incoming: &[u8],
+  room: u64,
+) -> Result<FrameStep, Never> {
+  let Ok(limit) = index(room);
+  let bounded = match incoming.get(..limit) {
+    Some(prefix) => prefix,
+    None => incoming,
+  };
+  let piece = match bounded.split_inclusive(|byte| *byte == 0).next() {
+    Some(prefix) => prefix,
+    None => bounded,
+  };
+  let Ok(consumed) = fitted::<_, u64>(piece.len());
+  let (payload, status) = match piece.split_last() {
+    Some((0, payload)) => (payload, FrameStatus::Complete),
+    Some(_) | None => (piece, FrameStatus::Incomplete),
+  };
+
+  message.extend_from_slice(payload);
+
+  Ok(FrameStep { consumed, status })
+}
+
+#[cfg(test)]
+mod frame_tests {
+  use super::{FrameStatus, FrameStep, append_frame_bytes};
+
+  #[test]
+  fn fragments_respect_the_budget_and_leave_the_next_message_unconsumed() {
+    let mut message = Vec::new();
+
+    assert_eq!(
+      append_frame_bytes(&mut message, b"abc", 2),
+      Ok(FrameStep {
+        consumed: 2,
+        status: FrameStatus::Incomplete
+      })
+    );
+    assert_eq!(message, b"ab");
+    assert_eq!(
+      append_frame_bytes(&mut message, b"c\0next\0", 8),
+      Ok(FrameStep {
+        consumed: 2,
+        status: FrameStatus::Complete
+      })
+    );
+    assert_eq!(message, b"abc");
+  }
 }
 
 fn message_room(bytes: &[u8]) -> Result<MessageRoom, Never> {
@@ -712,27 +929,63 @@ struct PageTarget {
   address: String,
 }
 
+fn open_target_in_context(pipe: &mut Pipe, context: &str) -> io::Result<(String, String)> {
+  let new_page = json!({ "url": "about:blank", "browserContextId": context });
+  let devtools = &mut *pipe;
+  let page =
+    LocalDebuggingTransport::run(devtools.call(None, "Target.createTarget", new_page))?;
+  let target_name = page
+    .get("targetId")
+    .and_then(Value::as_str)
+    .ok_or_else(|| invalid("Chromium did not identify its page target"))?;
+  let target = target_name.to_owned();
+  let session = attach(devtools, &target)?;
+  let info = LocalDebuggingTransport::run(devtools.call(
+    None,
+    "Target.getTargetInfo",
+    json!({ "targetId": target }),
+  ))?;
+
+  match {
+    ::core::primitive::bool::then_some(
+      info
+        .get("targetInfo")
+        .and_then(|info_2| info_2.get("browserContextId"))
+        .and_then(Value::as_str)
+        != Some(context),
+      (),
+    )
+  } {
+    ::core::option::Option::Some(()) => {
+      return Err(invalid("Chromium placed a tab outside its private context"));
+    }
+    ::core::option::Option::None => {}
+  }
+
+  Ok((target, session))
+}
+
 fn attach(pipe: &mut Pipe, target: &str) -> io::Result<String> {
-  let attached = pipe.call(
+  let attached = LocalDebuggingTransport::run(pipe.call(
     None,
     "Target.attachToTarget",
     json!({ "targetId": target, "flatten": true }),
-  )?;
+  ))?;
   let session = attached
     .get("sessionId")
     .and_then(Value::as_str)
     .ok_or_else(|| invalid("Chromium did not attach its page"))?;
-  pipe.call(Some(session), "Page.enable", json!({}))?;
-  pipe.call(
+  LocalDebuggingTransport::run(pipe.call(Some(session), "Page.enable", json!({})))?;
+  LocalDebuggingTransport::run(pipe.call(
     Some(session),
     "Page.setInterceptFileChooserDialog",
     json!({ "enabled": true }),
-  )?;
-  pipe.call(
+  ))?;
+  LocalDebuggingTransport::run(pipe.call(
     Some(session),
     "Emulation.setEmulatedMedia",
     json!({ "features": [{ "name": "prefers-color-scheme", "value": "dark" }] }),
-  )?;
+  ))?;
   Ok(session.to_owned())
 }
 
@@ -763,36 +1016,7 @@ impl Chromium {
     context: &str,
     staging: Option<PathBuf>,
   ) -> io::Result<Self> {
-    let new_page = json!({ "url": "about:blank", "browserContextId": context });
-    let (target, session) = {
-      let devtools = &mut *pipe;
-      let page = devtools.call(None, "Target.createTarget", new_page)?;
-      let target_name = page
-        .get("targetId")
-        .and_then(Value::as_str)
-        .ok_or_else(|| invalid("Chromium did not identify its page target"))?;
-      let target = target_name.to_owned();
-      let session = attach(devtools, &target)?;
-      let info = devtools.call(None, "Target.getTargetInfo", json!({ "targetId": target }))?;
-
-      match {
-        ::core::primitive::bool::then_some(
-          info
-            .get("targetInfo")
-            .and_then(|info_2| info_2.get("browserContextId"))
-            .and_then(Value::as_str)
-            != Some(context),
-          (),
-        )
-      } {
-        ::core::option::Option::Some(()) => {
-          return Err(invalid("Chromium placed a tab outside its private context"));
-        }
-        ::core::option::Option::None => {}
-      }
-
-      (target, session)
-    };
+    let (target, session) = open_target_in_context(pipe, context)?;
     let download_settings = match staging.as_ref().and_then(|path| path.to_str()) {
       Some(path) => json!({
         "behavior": "allowAndName", "downloadPath": path, "eventsEnabled": true, "browserContextId": context
@@ -800,7 +1024,11 @@ impl Chromium {
       None => json!({ "behavior": "deny", "eventsEnabled": true, "browserContextId": context }),
     };
 
-    match pipe.call(None, "Browser.setDownloadBehavior", download_settings) {
+    match LocalDebuggingTransport::run(pipe.call(
+      None,
+      "Browser.setDownloadBehavior",
+      download_settings,
+    )) {
       Ok(_) => {}
       Err(fault) => {
         console_core_logging::warn!("could not configure Chromium downloads: {fault}")
@@ -844,7 +1072,7 @@ impl Chromium {
   }
 
   fn command(&mut self, pipe: &mut Pipe, method: &str, parameters: Value) -> io::Result<u64> {
-    pipe.send(Some(&self.session), method, parameters)
+    LocalDebuggingTransport::run(pipe.send(Some(&self.session), method, parameters))
   }
 
   fn start_screencast(&mut self, pipe: &mut Pipe) -> io::Result<()> {
@@ -932,7 +1160,11 @@ impl Chromium {
   fn event(&self, event: &Event, descriptor: Option<&OwnedFd>) -> io::Result<()> {
     let Ok(line) = encoded_event(event);
 
-    console_browser_renderer::send(self.channel.as_fd(), &line, descriptor)
+    console_browser_renderer::LocalRenderer::run(console_browser_renderer::send(
+      self.channel.as_fd(),
+      &line,
+      descriptor,
+    ))
   }
 
   fn control(&mut self, pipe: &mut Pipe, request: Request) -> io::Result<()> {
@@ -1027,11 +1259,11 @@ impl Chromium {
       Request::ClosePopup => {
         match { ::core::primitive::bool::then_some(!self.openers.is_empty(), ()) } {
           ::core::option::Option::Some(()) => {
-            pipe.send(
+            LocalDebuggingTransport::run(pipe.send(
               None,
               "Target.closeTarget",
               json!({ "targetId": self.target }),
-            )?;
+            ))?;
           }
           ::core::option::Option::None => {}
         }
@@ -1052,27 +1284,31 @@ impl Chromium {
 
   fn evaluate_privately(&mut self, pipe: &mut Pipe, expression: &str) -> io::Result<Value> {
     let devtools = pipe;
-    let tree = devtools.call(Some(&self.session), "Page.getFrameTree", json!({}))?;
+    let tree = LocalDebuggingTransport::run(devtools.call(
+      Some(&self.session),
+      "Page.getFrameTree",
+      json!({}),
+    ))?;
     let frame = tree
       .get("frameTree")
       .and_then(|tree_2| tree_2.get("frame"))
       .and_then(|frame| frame.get("id"))
       .and_then(Value::as_str)
       .ok_or_else(|| invalid("Chromium page has no main frame"))?;
-    let world = devtools.call(
+    let world = LocalDebuggingTransport::run(devtools.call(
       Some(&self.session),
       "Page.createIsolatedWorld",
       json!({ "frameId": frame, "worldName": "console-page-tools" }),
-    )?;
+    ))?;
     let context = world
       .get("executionContextId")
       .and_then(Value::as_u64)
       .ok_or_else(|| invalid("Chromium could not open the page tools"))?;
-    devtools.call(
+    LocalDebuggingTransport::run(devtools.call(
       Some(&self.session),
       "Runtime.evaluate",
       json!({ "contextId": context, "expression": expression, "returnByValue": true }),
-    )
+    ))
   }
 
   fn page_tool(
@@ -1441,13 +1677,13 @@ impl Chromium {
       (DownloadEnd::Completed, Some(staging)) => {
         let completed_at = SystemTime::now();
 
-        match console_browser_downloads::publish(
+        match console_browser_downloads::LocalDownloads::run(console_browser_downloads::publish(
           staging,
           &id,
           &name,
           site.as_deref(),
           completed_at,
-        ) {
+        )) {
           Ok(()) => DownloadState::Saved,
           Err(fault) => {
             console_core_logging::warn!("could not save browser download {filename:?}: {fault}");
@@ -1498,7 +1734,11 @@ impl Chromium {
 
     match { ::core::primitive::bool::then_some(self.openers.len() >= 5, ()) } {
       ::core::option::Option::Some(()) => {
-        pipe.send(None, "Target.closeTarget", json!({ "targetId": info.id }))?;
+        LocalDebuggingTransport::run(pipe.send(
+          None,
+          "Target.closeTarget",
+          json!({ "targetId": info.id }),
+        ))?;
         return Ok(());
       }
       ::core::option::Option::None => {}
@@ -1543,11 +1783,11 @@ impl Chromium {
       .ok_or_else(|| invalid("Chromium closed its page"))?;
     self.target = previous.id;
     self.session = previous.session;
-    let info = pipe.call(
+    let info = LocalDebuggingTransport::run(pipe.call(
       None,
       "Target.getTargetInfo",
       json!({ "targetId": self.target }),
-    )?;
+    ))?;
     self.address = info
       .get("targetInfo")
       .and_then(|info_2| info_2.get("url"))
@@ -1639,7 +1879,9 @@ impl Chromium {
     let _pixels = layout
       .pixels(&picture.bytes)
       .map_err(|_wrong_buffer_length| invalid("Chromium sent a short frame"))?;
-    let frame_2 = console_browser_renderer::sealed(&picture.bytes)?;
+    let frame_2 = console_browser_renderer::LocalRenderer::run(
+      console_browser_renderer::sealed(&picture.bytes),
+    )?;
     self.event(&Event::Frame(size), Some(&frame_2))?;
     self.frame = Delivery::WaitingForRelease(None);
 
@@ -1647,7 +1889,9 @@ impl Chromium {
   }
 
   fn parent_request(&mut self, pipe: &mut Pipe) -> io::Result<()> {
-    let packet = console_browser_renderer::receive(self.channel.as_fd())?;
+    let packet = console_browser_renderer::LocalRenderer::run(
+      console_browser_renderer::receive(self.channel.as_fd()),
+    )?;
 
     match packet.frame {
       Some(_) => return Err(invalid("an engine request carried memory")),

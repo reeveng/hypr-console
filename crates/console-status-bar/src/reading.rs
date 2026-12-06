@@ -23,6 +23,7 @@ use console_bluetooth_client::adapter::Power;
 use console_bluetooth_client::device::Connection;
 use console_bluetooth_client::objects::{self, Objects};
 use console_bus::connection::Bus;
+use console_bus::connection::{Effect, LocalBus};
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, whole_u32};
@@ -115,7 +116,8 @@ impl StatusItem {
       StatusItem::Network => {
         let asked = &["-t", "-f", "TYPE,STATE,CONNECTION", "device", "status"];
         let Ok(wifi) = wifi();
-        let Ok(devices) = run_output(Program::Nmcli, asked);
+        let Ok(devices) =
+          console_panel_user_interface::running::background(run_output(Program::Nmcli, asked));
 
         network(Readings {
           devices: &devices,
@@ -123,7 +125,10 @@ impl StatusItem {
         })
       }
       StatusItem::Sound => {
-        let Ok(level) = run_output(Program::Wpctl, &["get-volume", SINK]);
+        let Ok(level) = console_panel_user_interface::running::background(run_output(
+          Program::Wpctl,
+          &["get-volume", SINK],
+        ));
 
         sound(&level)
       }
@@ -148,9 +153,9 @@ pub fn line(reading: &Reading, open: Up) -> Result<String, Never> {
   };
   let Ok(state) = worn(reading.tone);
   let worn: Vec<&str> = state.into_iter().chain(lit).collect();
-  let class = match ::core::primitive::bool::then_some(worn.is_empty(), ()) {
-    ::core::option::Option::Some(()) => String::new(),
-    ::core::option::Option::None => format!(r#","class":{}"#, serde_json::Value::from(worn)),
+  let class = match worn.len() {
+    0 => String::new(),
+    1.. => format!(r#","class":{}"#, serde_json::Value::from(worn)),
   };
   let text = match &reading.beside {
     Some(beside) => {
@@ -275,14 +280,14 @@ fn icon_for(icons: &[&'static str], percent: u32) -> Result<&'static str, Never>
 }
 
 fn radio() -> Result<Option<Objects>, Never> {
-  let mut bus = match Bus::system() {
+  let mut bus = match Bus::system().run(&mut LocalBus) {
     Ok(bus) => bus,
     Err(_unreachable) => return Ok(None),
   };
 
   let Ok(asking) = objects::managed();
 
-  let answer = match bus.call(&asking) {
+  let answer = match Bus::call(&asking).run(&mut bus) {
     Ok(answer) => answer,
     Err(_hung_up) => return Ok(None),
   };
@@ -317,7 +322,7 @@ pub fn bluetooth(radio: Option<&Objects>) -> Result<Reading, Never> {
 }
 
 fn wifi() -> Result<String, Never> {
-  run_output(
+  console_panel_user_interface::running::background(run_output(
     Program::Nmcli,
     &[
       "-t",
@@ -329,7 +334,7 @@ fn wifi() -> Result<String, Never> {
       "--rescan",
       "no",
     ],
-  )
+  ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -414,7 +419,10 @@ pub fn level(said: &str) -> Result<Option<Reading>, Never> {
 }
 
 pub fn read_level() -> Result<Option<Reading>, Never> {
-  let Ok(said) = run_output(Program::Wpctl, &["get-volume", SINK]);
+  let Ok(said) = console_panel_user_interface::running::background(run_output(
+    Program::Wpctl,
+    &["get-volume", SINK],
+  ));
 
   level(&said)
 }

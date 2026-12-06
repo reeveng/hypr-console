@@ -1,8 +1,11 @@
 //! Incremental WebP playback on an opaque, application-provided background.
 //! The decoder keeps one canvas and reads only the frame that is due.
 
-use std::cmp::Ordering;
-use std::time::Duration;
+#[cfg(not(any(feature = "std", test)))]
+use alloc::vec::Vec;
+
+use core::cmp::Ordering;
+use core::time::Duration;
 
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
@@ -103,9 +106,9 @@ fn find_chunk(
     let Ok(offset) = index(at);
 
     match offset.cmp(&bytes.len()) {
-      std::cmp::Ordering::Equal => return Ok(None),
-      std::cmp::Ordering::Greater => return Err(WebpError::Truncated),
-      std::cmp::Ordering::Less => {}
+      core::cmp::Ordering::Equal => return Ok(None),
+      core::cmp::Ordering::Greater => return Err(WebpError::Truncated),
+      core::cmp::Ordering::Less => {}
     }
 
     let found = container::chunk(bytes, at)?;

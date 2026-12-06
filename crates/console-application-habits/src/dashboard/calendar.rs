@@ -1,9 +1,7 @@
 //! Local calendar boundaries keep charts aligned on daylight-saving days.
 
-use std::io::Write;
-use std::process::Stdio;
-
-use console_core_external_programs::Program;
+use console_operating_system_linux::Effect;
+use console_operating_system_linux::calendar::{Local, format_dates};
 use console_panel_user_interface::activity::Period;
 
 use crate::Result;
@@ -26,7 +24,7 @@ impl Day {
     let times = hours
       .into_iter()
       .map(|hour| format!("{} {hour:02}:00", self.iso));
-    let output = dates(times, "%s|%H:%M")?;
+    let output = format_dates(times, "%s|%H:%M").run(&mut Local)?;
     output
       .lines()
       .map(|line| {
@@ -39,13 +37,13 @@ impl Day {
 }
 
 pub fn local_days(at: u64) -> Result<Vec<Day>> {
-  let today = dates([format!("@{at}")], "%F")?;
+  let today = format_dates([format!("@{at}")], "%F").run(&mut Local)?;
   let today_2 = today.trim();
   let lines = (0..DAYS)
     .rev()
     .map(|offset| format!("{today} 00:00 {offset} days ago", today = today_2))
     .chain([format!("{today} 00:00 1 day", today = today_2)]);
-  let output = dates(lines, "%s|%F|%a|%b|%-d|%A, %B %-d")?;
+  let output = format_dates(lines, "%s|%F|%a|%b|%-d|%A, %B %-d").run(&mut Local)?;
   let mut days = output
     .lines()
     .map(|line| {
@@ -88,40 +86,6 @@ pub fn local_days(at: u64) -> Result<Vec<Day>> {
 }
 
 pub fn time_range(Period { start, end }: Period) -> Result<String> {
-  let output = dates([format!("@{start}"), format!("@{end}")], "%H:%M")?;
+  let output = format_dates([format!("@{start}"), format!("@{end}")], "%H:%M").run(&mut Local)?;
   Ok(output.lines().collect::<Vec<_>>().join("–"))
-}
-
-fn dates(operands: impl IntoIterator<Item = String>, format: &str) -> Result<String> {
-  let Ok(mut command) = Program::Date.command();
-  let mut process = command
-    .args(["-f", "-", &format!("+{format}")])
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()?;
-
-  match process.stdin.take() {
-    Some(mut input) => {
-      for operand in operands {
-        writeln!(input, "{operand}")?;
-      }
-    }
-    None => {}
-  }
-
-  let output = process.wait_with_output()?;
-
-  match bool::then_some(!output.status.success(), ()) {
-    Some(()) => {
-      let message = String::from_utf8(output.stderr)?;
-      return Err(Box::from(message));
-    }
-    None => {}
-  }
-
-  Ok({
-    let checked_value = String::from_utf8(output.stdout)?;
-    checked_value
-  })
 }

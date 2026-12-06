@@ -112,16 +112,16 @@ fn main() -> std::process::ExitCode {
     }
   };
 
-  let Ok(kept) = StatePath::new("updating");
+  let Ok(kept) = console_core_places::LocalPlaces::run(StatePath::new("updating"));
   let Ok(notification) = notification(step);
-  let Ok(()) = raise_kept(notification, &kept);
+  let Ok(()) = console_notifications::LocalNotifications::run(raise_kept(notification, &kept));
   let Ok(goes_on) = goes_on(step);
 
   match goes_on {
     Keeps::TheNumber => {}
 
     Keeps::None => {
-      let Ok(()) = kept.forget();
+      let Ok(()) = console_core_atomic_writes::LocalFiles::run(kept.forget());
     }
   }
 

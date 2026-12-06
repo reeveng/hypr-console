@@ -19,8 +19,10 @@
 //! inside the archive is a wrapper to lift away. This is the part that touches
 //! the machine.
 
+use console_core_atomic_writes::LocalFiles;
 use std::ffi::OsString;
 use std::io::{self, ErrorKind};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -28,7 +30,7 @@ use console_application_files::paths::ChildName;
 use console_application_files::places::Is;
 use console_application_files::unzipping;
 use console_core_arguments::{Command, Operands, ValidationError, read};
-use console_core_external_programs::Program;
+use console_core_external_programs::LocalPrograms;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_state_machine::{Machine, Transition};
@@ -36,6 +38,8 @@ use console_notifications::saying::Content;
 
 #[path = "files-unzip/extraction.rs"]
 mod extraction;
+#[path = "files-unzip/seven_zip.rs"]
+mod seven_zip;
 
 use extraction::{Destination, Effect, Extraction, Failure, Renamed, Report, State};
 
@@ -94,7 +98,7 @@ fn main() -> ExitCode {
       name: named,
       folder: &holding,
     },
-    ran,
+    |archive_2, staging| LocalPrograms::run(seven_zip::unpack(archive_2, staging)),
   );
 
   unpacked
@@ -162,9 +166,16 @@ fn perform<E: std::fmt::Display>(
 ) -> Result<Option<Report>, Never> {
   Ok(match effect {
     Effect::Reserve => Some(Report::Reserved(staging_in(archive.folder))),
-    Effect::Extract(staging) => Some(Report::Extracted(
-      extract(archive.archive, &staging).map_err(|fault| fault.to_string()),
-    )),
+    Effect::Extract(staging) => {
+      let contents = staging.join(extraction::CONTENTS);
+      let extracted = LocalFiles::run(
+        console_core_atomic_writes::filesystem::create_directory(&contents),
+      )
+      .map_err(|fault| fault.to_string())
+      .and_then(|()| extract(archive.archive, &contents).map_err(|fault| fault.to_string()));
+
+      Some(Report::Extracted(extracted))
+    }
     Effect::Inspect(staging) => {
       let Ok(entries) = inside(&staging);
 
@@ -174,28 +185,32 @@ fn perform<E: std::fmt::Display>(
       source,
       destination,
     } => {
-      let outcome =
-        match console_core_atomic_writes::rename_without_overwriting(&source, &destination) {
-          Ok(()) => Renamed::Published,
-          Err(fault) => match (fault.kind() == ErrorKind::AlreadyExists).then_some(()) {
-            Some(()) => Renamed::Occupied,
-            None => Renamed::Failed(format!("{}: {fault}", destination.display())),
-          },
-        };
+      let outcome = match LocalFiles::run(console_core_atomic_writes::rename_without_overwriting(
+        &source,
+        &destination,
+      )) {
+        Ok(()) => Renamed::Published,
+        Err(fault) => match (fault.kind() == ErrorKind::AlreadyExists).then_some(()) {
+          Some(()) => Renamed::Occupied,
+          None => Renamed::Failed(format!("{}: {fault}", destination.display())),
+        },
+      };
 
       Some(Report::Renamed(outcome))
     }
     Effect::Notify(failure) => {
       let Ok(()) = match failure {
         Failure::Detail(why) => notify_failure(archive.name, Why(&why)),
-        Failure::Full => console_notifications::saying::report(
-          console_notifications::Application("Files"),
-          KIND,
-          Content {
-            summary: archive.name,
-            body: FULL,
-          },
-        ),
+        Failure::Full => {
+          console_notifications::LocalNotifications::run(console_notifications::saying::report(
+            console_notifications::Application("Files"),
+            KIND,
+            Content {
+              summary: archive.name,
+              body: FULL,
+            },
+          ))
+        }
       };
 
       None
@@ -209,12 +224,14 @@ fn perform<E: std::fmt::Display>(
 }
 
 fn clean(staging: &Path) -> Result<(), Never> {
-  match std::fs::remove_dir_all(staging) {
+  match LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    staging,
+  )) {
     Ok(()) => {}
     Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => {
+      match fault.kind().cmp(&ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           eprintln!("files-unzip: cleaning up {}: {fault}", staging.display())
         }
       }
@@ -233,12 +250,12 @@ fn staging_in(holding: &Path) -> io::Result<PathBuf> {
     let child = ChildName::new(&named).map_err(io::Error::other)?;
     let candidate = holding.join(child);
 
-    match std::fs::create_dir(&candidate) {
+    match std::fs::DirBuilder::new().mode(0o700).create(&candidate) {
       Ok(()) => return Ok(candidate),
       Err(fault) => {
-        match ::core::primitive::bool::then_some(fault.kind() == ErrorKind::AlreadyExists, ()) {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => return Err(fault),
+        match fault.kind().cmp(&ErrorKind::AlreadyExists) {
+          ::core::cmp::Ordering::Equal => {}
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
         }
       }
     }
@@ -247,59 +264,10 @@ fn staging_in(holding: &Path) -> io::Result<PathBuf> {
   Err(io::Error::from(ErrorKind::AlreadyExists))
 }
 
-enum FailedExtraction {
-  Launch(io::Error),
-  Exit { diagnostic: Option<String> },
-}
-
-impl std::fmt::Display for FailedExtraction {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      Self::Launch(fault) => write!(to, "{fault}"),
-      Self::Exit {
-        diagnostic: Some(text),
-      } => to.write_str(text),
-      Self::Exit { diagnostic: None } => to.write_str("7z could not unpack this"),
-    }
-  }
-}
-
-fn ran(archive: &Path, unpacking: &Path) -> Result<(), FailedExtraction> {
-  let Ok(mut seven) = Program::SevenZip.command();
-
-  let mut out = OsString::from("-o");
-  out.push(unpacking.as_os_str());
-
-  let done = seven
-    .args(["x", "-y", "-bso0", "-bsp0", "-p"])
-    .arg(out)
-    .arg("--")
-    .arg(archive)
-    .output()
-    .map_err(FailedExtraction::Launch)?;
-
-  match ::core::primitive::bool::then_some(done.status.success(), ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => {
-      #[cfg_attr(
-        dylint_lib = "explicit089_no_lossy_text",
-        expect(
-          explicit089_no_lossy_text,
-          reason = "7z stderr is shown as a diagnostic and does not name an action or path"
-        )
-      )]
-      let said = String::from_utf8_lossy(&done.stderr);
-      let last = said.lines().rev().find(|line| !line.trim().is_empty());
-
-      Err(FailedExtraction::Exit {
-        diagnostic: last.map(|line| line.trim().to_owned()),
-      })
-    }
-  }
-}
-
 fn inside(unpacking: &Path) -> Result<Vec<(OsString, Is)>, Never> {
-  let reading = match std::fs::read_dir(unpacking) {
+  let reading = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(unpacking),
+  ) {
     Ok(reading) => reading,
     Err(_unreadable) => return Ok(Vec::new()),
   };
@@ -327,14 +295,14 @@ fn inside(unpacking: &Path) -> Result<Vec<(OsString, Is)>, Never> {
 struct Why<'a>(&'a str);
 
 fn notify_failure(named: &str, why: Why<'_>) -> Result<(), Never> {
-  console_notifications::saying::report(
+  console_notifications::LocalNotifications::run(console_notifications::saying::report(
     console_notifications::Application("Files"),
     KIND,
     Content {
       summary: &format!("Couldn't unzip {named}"),
       body: why.0,
     },
-  )
+  ))
 }
 
 #[cfg(test)]
@@ -345,13 +313,19 @@ mod tests {
 
   #[test]
   fn extraction_keeps_existing_names_and_publishes_native_children() -> io::Result<()> {
-    let scratch =
-      console_core_temporary_directories::private("files-unzip").map_err(io::Error::other)?;
+    let scratch = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("files-unzip"),
+    )
+    .map_err(io::Error::other)?;
     let first = staging_in(&scratch)?;
     let second = staging_in(&scratch)?;
     assert_ne!(first, second);
-    std::fs::remove_dir_all(first)?;
-    std::fs::remove_dir_all(second)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      first,
+    ))?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      second,
+    ))?;
     let existing = scratch.join("Archive");
     symlink("does not exist", &existing)?;
     let name = OsString::from_vec(b"wrapper-\xff".to_vec());
@@ -364,19 +338,31 @@ mod tests {
       |_, staging| {
         let child = ChildName::new(&name).map_err(|fault| fault.to_string())?;
         let wrapper = staging.join(child);
-        std::fs::create_dir(&wrapper).map_err(|fault| fault.to_string())?;
-        console_core_atomic_writes::whole(&wrapper.join("contents"), b"unpacked")
-          .map_err(|fault| fault.to_string())
+        console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::create_directory(&wrapper),
+        )
+        .map_err(|fault| fault.to_string())?;
+        LocalFiles::run(console_core_atomic_writes::whole(
+          &wrapper.join("contents"),
+          b"unpacked",
+        ))
+        .map_err(|fault| fault.to_string())
       },
     );
     assert_eq!(code, ExitCode::SUCCESS);
-    let dir = std::fs::read_dir(&scratch)?;
+    let dir = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_directory(&scratch),
+    )?;
     assert_eq!(dir.count(), 2);
     let existing_link = std::fs::read_link(existing)?;
-    let bytes = std::fs::read(scratch.join("Archive 2/contents"))?;
+    let bytes = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(scratch.join("Archive 2/contents")),
+    )?;
     assert_eq!(existing_link, Path::new("does not exist"));
     assert_eq!(bytes, b"unpacked");
-    std::fs::remove_dir_all(scratch)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      scratch,
+    ))?;
 
     Ok(())
   }

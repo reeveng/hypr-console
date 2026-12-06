@@ -4,32 +4,34 @@
 //! powers the adapter down when its session comes up and nothing here would
 //! otherwise know it had ever been on. `console_session::radio` is the rest.
 
+use console_core_external_programs::Effect;
 use console_core_never::Never;
-use console_session::{Session, SwitchBackend, radio, run};
+use console_core_places::LocalPlaces;
+use console_session::{LocalSessionCommands, Session, current, radio, run};
 
 use console_session_cachyos::CachyOs;
 
 fn main() {
-  let Ok(here) = CachyOs.current();
+  let Ok(here) = current().run(&mut CachyOs);
 
   match here {
     Session::Game => {}
     Session::Desktop => {
       let Ok(()) = remember_session();
-      let Ok(()) = run(Session::Desktop, Session::Game, &CachyOs);
+      let Ok(()) = LocalSessionCommands::run(run(Session::Desktop, Session::Game, &CachyOs));
     }
   }
 }
 
 fn remember_session() -> Result<(), Never> {
-  let Ok(runtime) = console_core_places::application_runtime();
+  let Ok(runtime) = LocalPlaces::run(console_core_places::application_runtime());
 
   let runtime_3 = match runtime {
     Some(runtime_2) => runtime_2,
     None => return Ok(()),
   };
 
-  let asked = match radio::query_radio() {
+  let asked = match radio::query_radio().run(&mut radio::LocalBus) {
     Ok(asked) => asked,
     Err(fault) => {
       eprintln!("session-game: {fault}");
@@ -38,7 +40,7 @@ fn remember_session() -> Result<(), Never> {
     }
   };
 
-  match radio::remember(&runtime_3, asked) {
+  match radio::LocalFiles::run(radio::remember(&runtime_3, asked)) {
     Ok(()) => {}
     Err(fault) => eprintln!("session-game: {fault}"),
   }

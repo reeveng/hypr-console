@@ -1,4 +1,4 @@
-use std::fs;
+use console_core_atomic_writes::LocalFiles;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -51,7 +51,8 @@ fn main() -> ExitCode {
 }
 
 fn checked(command: &mut Command) -> Result<(), Failure> {
-  let status = command.status()?;
+  let status =
+    console_program_lifetime::Effect::run(console_program_lifetime::wait_for_exit(), command)?;
 
   match status.success().then_some(()) {
     Some(()) => Ok(()),
@@ -63,7 +64,9 @@ fn checked(command: &mut Command) -> Result<(), Failure> {
 
 fn prepare(venv: &Path, data: &Path) -> Result<(), Failure> {
   let python = venv.join("bin/python");
-  let created = match fs::metadata(&python) {
+  let created = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata(&python),
+  ) {
     Ok(file) => file.is_file().then_some(()),
     Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
       Some(()) => None,
@@ -116,7 +119,9 @@ fn jobs(data: &Path) -> Result<Vec<Job>, Failure> {
       Source::Ttx => data.join("ttx"),
       Source::Features => data.join("fea"),
     };
-    let entries = fs::read_dir(from)?;
+    let entries = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_directory(from),
+    )?;
 
     for item in entries {
       let entry = item?;
@@ -196,39 +201,61 @@ fn generate(job: &Job, data: &Path, scratch: &Path, venv: &Path) -> Result<(), F
   )
 )]
 fn publish(from: &Path, to: &Path) -> Result<(), Failure> {
-  let entries = fs::read_dir(from)?;
+  let entries = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(from),
+  )?;
 
   for item in entries {
     let entry = item?;
-    let bytes = fs::read(entry.path())?;
-    console_core_atomic_writes::whole(&to.join(entry.file_name()), &bytes)
-      .map_err(io::Error::other)?;
+    let bytes = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(entry.path()),
+    )?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &to.join(entry.file_name()),
+      &bytes,
+    ))
+    .map_err(io::Error::other)?;
   }
 
   Ok(())
 }
 
 fn rebuild(venv: Option<&Path>) -> Result<(), Failure> {
-  let Ok(workspace) = console_repository::above(Path::new(env!("CARGO_MANIFEST_DIR")));
+  let Ok(workspace) = console_repository::LocalFiles::run(console_repository::above(Path::new(
+    env!("CARGO_MANIFEST_DIR"),
+  )));
   let root = workspace.ok_or("the fixture tool is outside the source checkout")?;
   let data = root.join("crates/console-core-font-fixtures/test_data");
-  let Ok(configured) = console_core_temporary_directories::configured_root();
+  let Ok(configured) = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::configured_root(),
+  );
   let work = match configured {
     Some(path) => path.join("builds/legion-go-font-fixtures"),
     None => root.join("target/font-fixtures"),
   };
-  fs::create_dir_all(&work)?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    &work,
+  ))?;
   let default_venv = work.join("venv");
   let environment = match venv {
     Some(path) => path,
     None => default_venv.as_path(),
   };
   prepare(environment, &data)?;
-  let scratch = console_core_temporary_directories::private_under(&work, "font-fixtures")?;
-  fs::create_dir(scratch.join("ttf"))?;
-  fs::create_dir(scratch.join("extracted"))?;
+  let scratch = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::private_under(&work, "font-fixtures"),
+  )?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_directory(scratch.join("ttf")),
+  )?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_directory(scratch.join("extracted")),
+  )?;
   let jobs = jobs(&data)?;
-  let Ok(cores) = console_operating_system_linux::cpu::cores();
+  let Ok(cores) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::cpu::cores(),
+    &mut console_operating_system_linux::cpu::LocalTopology,
+  );
   let generated = for_each(cores, &jobs, |job| {
     generate(job, &data, &scratch, environment)
   })?;
@@ -239,7 +266,9 @@ fn rebuild(venv: Option<&Path>) -> Result<(), Failure> {
 
   publish(&scratch.join("ttf"), &data.join("ttf"))?;
   publish(&scratch.join("extracted"), &data.join("extracted"))?;
-  fs::remove_dir_all(scratch)?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    scratch,
+  ))?;
 
   Ok(())
 }

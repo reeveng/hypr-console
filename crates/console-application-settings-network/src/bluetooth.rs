@@ -41,6 +41,7 @@
 use console_bluetooth_client::device::{Connection, Device, Pairing};
 use console_bluetooth_client::objects::{self, Objects};
 use console_bus::connection::Bus;
+use console_bus::connection::{Effect, LocalBus};
 use console_bus::messages;
 use console_core_media_access_control_addresses::{Address, Separator};
 use console_core_never::Never;
@@ -60,7 +61,7 @@ pub enum Listed {
 }
 
 pub fn asked() -> Result<Vec<u8>, Never> {
-  let reached = Bus::system();
+  let reached = Bus::system().run(&mut LocalBus);
 
   let mut bus = match reached {
     Ok(bus) => bus,
@@ -72,7 +73,7 @@ pub fn asked() -> Result<Vec<u8>, Never> {
   };
 
   let Ok(asking) = objects::managed();
-  let called = bus.call(&asking);
+  let called = Bus::call(&asking).run(&mut bus);
 
   let answer = match called {
     Ok(answer) => answer,

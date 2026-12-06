@@ -187,8 +187,8 @@ pub fn choice_rows(
     .collect();
   opening.sort_by_key(|application| application.says.to_lowercase());
 
-  match ::core::primitive::bool::then_some(opening.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match opening.len() {
+    0 => {
       let Ok(row) = Row::placeholder(match kind.editor {
         Some(_) => "No editor installed for these files",
         None => "Nothing here opens these",
@@ -198,7 +198,7 @@ pub fn choice_rows(
 
       return Ok(rows);
     }
-    ::core::option::Option::None => {}
+    1.. => {}
   }
 
   for application in opening {
@@ -256,7 +256,7 @@ mod tests {
       .into_iter()
       .filter_map(|(id, fields)| {
         let held = format!("[Desktop Entry]\nType=Application\n{fields}");
-        let Ok(app) = Application::read(Path::new(id), &held);
+        let Ok(app) = editors::LocalPrograms::run(Application::read(Path::new(id), &held));
 
         app
       })
@@ -298,11 +298,11 @@ mod tests {
 
   #[test]
   fn a_desktop_file_gives_its_name_and_what_it_opens() -> Result<(), &'static str> {
-    let Ok(read) = Application::read(
+    let Ok(read) = editors::LocalPrograms::run(Application::read(
       Path::new("librewolf.desktop"),
       "[Desktop Entry]\nType=Application\nName=LibreWolf\n\
                  MimeType=text/html;image/png;\n",
-    );
+    ));
     let read_2 = read.ok_or("an application")?;
 
     assert_eq!(read_2.says, "LibreWolf");
@@ -314,11 +314,11 @@ mod tests {
 
   #[test]
   fn only_the_first_group_of_a_desktop_file_is_read() -> Result<(), &'static str> {
-    let Ok(read) = Application::read(
+    let Ok(read) = editors::LocalPrograms::run(Application::read(
       Path::new("librewolf.desktop"),
       "[Desktop Entry]\nType=Application\nName=LibreWolf\n\
              [Desktop Effect new-private-window]\nName=New Private Window\n",
-    );
+    ));
     let read_2 = read.ok_or("an application")?;
 
     assert_eq!(read_2.says, "LibreWolf");
@@ -331,7 +331,7 @@ mod tests {
     let hidden = "[Desktop Entry]\nType=Application\nName=A helper\nNoDisplay=true\n";
 
     assert_eq!(
-      Application::read(Path::new("helper.desktop"), hidden),
+      editors::LocalPrograms::run(Application::read(Path::new("helper.desktop"), hidden)),
       Ok(None)
     );
   }
@@ -339,21 +339,24 @@ mod tests {
   #[test]
   fn a_file_that_is_not_a_program_is_not_offered() {
     assert_eq!(
-      Application::read(
+      editors::LocalPrograms::run(Application::read(
         Path::new("a.desktop"),
         "[Desktop Entry]\nType=Link\nName=A site\n"
-      ),
+      )),
       Ok(None)
     );
     assert_eq!(
-      Application::read(Path::new("b.desktop"), "[Desktop Entry]\nName=Untitled\n"),
+      editors::LocalPrograms::run(Application::read(
+        Path::new("b.desktop"),
+        "[Desktop Entry]\nName=Untitled\n"
+      )),
       Ok(None)
     );
     assert_eq!(
-      Application::read(
+      editors::LocalPrograms::run(Application::read(
         Path::new("c.desktop"),
         "[Desktop Entry]\nType=Application\nName=\n"
-      ),
+      )),
       Ok(None)
     );
   }
@@ -379,10 +382,10 @@ mod tests {
 
   #[test]
   fn the_console_browser_can_be_chosen_for_links_and_web_pages() -> Result<(), &'static str> {
-    let Ok(browser) = Application::read(
+    let Ok(browser) = editors::LocalPrograms::run(Application::read(
       Path::new("console-browser-window.desktop"),
       include_str!("../../../files/usr/share/applications/console-browser-window.desktop"),
-    );
+    ));
     let browser_2 = browser.ok_or("missing Console Browser desktop entry")?;
     let links = KINDS.first().ok_or(LINKS_FIRST)?;
 

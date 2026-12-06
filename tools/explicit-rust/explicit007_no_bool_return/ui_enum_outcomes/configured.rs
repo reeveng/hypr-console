@@ -7,6 +7,15 @@ mod bytes {
         Data,
     }
 
+    impl From<bool> for ByteClass {
+        fn from(control: bool) -> Self {
+            match control {
+                true => Self::Control,
+                false => Self::Data,
+            }
+        }
+    }
+
     fn classify(byte: u8) -> bool {
         // Both values have the same classification.
         ::core::matches!(byte, 0 | 27)

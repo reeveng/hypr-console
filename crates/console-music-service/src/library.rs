@@ -18,7 +18,9 @@
 //! or of what a person was looking at. What the panel walks for browsing is a
 //! different question with a different answer and it stays where it is.
 
+use console_core_atomic_writes::{Effect, LocalFiles, filesystem};
 use console_core_never::Never;
+use console_core_places::LocalPlaces;
 use std::ffi::OsString;
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::MetadataExt;
@@ -62,7 +64,7 @@ pub(crate) fn queueable(at: &Path) -> Result<Playable, Never> {
 
   let opened = at
     .canonicalize()
-    .and_then(|path| console_core_atomic_writes::read_prefix(&path, 0));
+    .and_then(|path| LocalFiles::run(console_core_atomic_writes::read_prefix(&path, 0)));
 
   Ok(match opened {
     Ok(_checked_file) => Playable::Yes,
@@ -79,37 +81,45 @@ pub enum DiskPresence {
   Retain,
 }
 
-pub fn disk_presence(path: &Path, device: u64) -> io::Result<DiskPresence> {
-  match path.symlink_metadata() {
-    Ok(_entry) => return Ok(DiskPresence::Retain),
-    Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
-      Some(()) => {}
-      None => return Err(fault),
-    },
-  }
-
-  for parent in path.ancestors().skip(1) {
-    match parent.metadata() {
-      Ok(directory) => {
-        return Ok(
-          match (directory.is_dir() && directory.dev() == device).then_some(()) {
-            Some(()) => DiskPresence::Removed,
-            None => DiskPresence::Retain,
-          },
-        );
-      }
+#[must_use]
+pub fn disk_presence<Files: filesystem::FileSystem>(
+  path: &Path,
+  device: u64,
+) -> impl Effect<DiskPresence, io::Error, Files> {
+  move |files: &mut Files| {
+    match filesystem::link_metadata(path).run(files) {
+      Ok(_entry) => return Ok(DiskPresence::Retain),
       Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
         Some(()) => {}
         None => return Err(fault),
       },
     }
-  }
 
-  Ok(DiskPresence::Retain)
+    for parent in path.ancestors().skip(1) {
+      match filesystem::metadata(parent).run(files) {
+        Ok(directory) => {
+          return Ok(
+            match (directory.is_dir() && directory.dev() == device).then_some(()) {
+              Some(()) => DiskPresence::Removed,
+              None => DiskPresence::Retain,
+            },
+          );
+        }
+        Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
+          Some(()) => {}
+          None => return Err(fault),
+        },
+      }
+    }
+
+    Ok(DiskPresence::Retain)
+  }
 }
 
 pub fn songs_under(folder: &Path) -> Result<Vec<PathBuf>, Never> {
-  let Ok(listing) = console_core_directory_listing::files(folder);
+  let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
+    console_core_directory_listing::files(folder),
+  );
 
   Ok(
     listing
@@ -119,7 +129,9 @@ pub fn songs_under(folder: &Path) -> Result<Vec<PathBuf>, Never> {
 
         match playable {
           Playable::No => None,
-          Playable::Yes => match std::fs::metadata(&at) {
+          Playable::Yes => match console_core_atomic_writes::LocalFiles::run(
+            console_core_atomic_writes::filesystem::metadata(&at),
+          ) {
             Ok(metadata) => metadata.is_file().then_some(at),
             Err(fault) => {
               console_core_logging::debug!("could not read song {}: {fault}", at.display());
@@ -180,7 +192,7 @@ pub fn album_paths(argument: &str) -> Result<Option<AlbumQueue>, Never> {
 }
 
 pub fn folder() -> Result<PathBuf, Never> {
-  let Ok(home) = console_core_places::home();
+  let Ok(home) = LocalPlaces::run(console_core_places::home());
   let Ok(said) = ours();
 
   folder_under(home.as_deref(), said)
@@ -218,7 +230,7 @@ pub fn folder_under(home: Option<&Path>, said: Option<String>) -> Result<PathBuf
 }
 
 pub fn config_path() -> Result<Option<PathBuf>, Never> {
-  let ours = console_core_places::Base::Configuration.ours()?;
+  let ours = LocalPlaces::run(console_core_places::Base::Configuration.ours())?;
 
   Ok(ours.map(|ours_2| ours_2.join(MINE)))
 }
@@ -231,7 +243,9 @@ fn ours() -> Result<Option<String>, Never> {
     None => return Ok(None),
   };
 
-  let said = match std::fs::read_to_string(at_3) {
+  let said = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(at_3),
+  ) {
     Ok(said) => said,
     Err(_no_one_has_said_where) => return Ok(None),
   };
@@ -256,20 +270,27 @@ mod tests {
   #[test]
   fn queue_validation_follows_links_and_requires_a_readable_regular_file() -> std::io::Result<()>
   {
-    let folder =
-      console_core_temporary_directories::private("queueable").map_err(std::io::Error::other)?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("queueable"),
+    )
+    .map_err(std::io::Error::other)?;
     let song = folder.join("song.opus");
     let link = folder.join("link.opus");
     let directory = folder.join("directory.opus");
-    console_core_atomic_writes::whole(&song, b"audio").map_err(std::io::Error::other)?;
+    LocalFiles::run(console_core_atomic_writes::whole(&song, b"audio"))
+      .map_err(std::io::Error::other)?;
     std::os::unix::fs::symlink(&song, &link)?;
-    std::fs::create_dir(&directory)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(&directory),
+    )?;
 
     assert_eq!(queueable(&song), Ok(Playable::Yes));
     assert_eq!(queueable(&link), Ok(Playable::Yes));
     assert_eq!(queueable(&directory), Ok(Playable::No));
     assert_eq!(queueable(&folder.join("missing.opus")), Ok(Playable::No));
-    std::fs::remove_dir_all(folder)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      folder,
+    ))?;
 
     Ok(())
   }

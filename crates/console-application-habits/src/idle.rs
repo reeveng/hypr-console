@@ -4,11 +4,14 @@ use std::io;
 use std::net::Shutdown;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::thread;
 
+use console_concurrency::{HostWorkers, Workers};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
+use console_core_parallel_execution::Worker;
+use console_operating_system_linux::Effect;
 use console_wayland::client::globals::GlobalListContents;
 use console_wayland::client::protocol::{wl_registry, wl_seat};
 use console_wayland::client::{Dispatch, QueueHandle, delegate_noop};
@@ -18,7 +21,7 @@ use console_wayland::protocols::ext::idle_notify::v1::client::{
 use console_wayland::waiting;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
-use crate::Result;
+use crate::{Failure, Result};
 
 const IDLE_MILLISECONDS: u32 = 300_000;
 const RETRY: Timespec = Timespec {
@@ -44,42 +47,76 @@ impl SeatState {
   }
 }
 
-pub struct Idle<'a> {
-  state: &'a AtomicU8,
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "only the recorder and its idle monitor share the atomic seat state; the recorder shuts down and joins the monitor before releasing it"
+  )
+)]
+pub struct Idle {
+  state: Arc<AtomicU8>,
   stop: UnixStream,
+  worker: Option<Worker>,
 }
 
-pub fn with_monitor<T>(record: impl FnOnce(&Idle<'_>) -> Result<T>) -> Result<T> {
-  let Ok(initial) = SeatState::Unavailable.code();
-  let state = AtomicU8::new(initial);
+pub trait MonitorServices {
+  fn control_pair(&mut self) -> io::Result<(UnixStream, UnixStream)>;
 
-  thread::scope(|scope| {
-    let (stop, control) = UnixStream::pair()?;
-    let shared = &state;
-    let _worker = thread::Builder::new()
-      .name(String::from("habits-idle"))
-      .spawn_scoped(scope, move || {
-        let ended = std::panic::catch_unwind(|| {
-          let Ok(()) = Watcher::run(shared, &control);
-        });
+  fn start(&mut self, work: impl FnOnce() + Send + 'static) -> io::Result<Worker>;
+}
 
-        match ended {
-          Ok(()) => {}
-          Err(_panic) => {
-            shared.store(initial, Ordering::SeqCst);
-            console_core_logging::warn!("Habits idle monitor stopped unexpectedly");
-          }
+pub struct LocalMonitor;
+
+impl MonitorServices for LocalMonitor {
+  fn control_pair(&mut self) -> io::Result<(UnixStream, UnixStream)> {
+    UnixStream::pair()
+  }
+
+  fn start(&mut self, work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
+    HostWorkers.start("habits-idle".to_owned(), work)
+  }
+}
+
+#[must_use]
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "the window idle watcher publishes seat state to the recorder; the owner closes the stop socket and joins the worker before releasing the state"
+  )
+)]
+pub fn with_monitor<Value, Dependency: MonitorServices>(
+  record: impl FnOnce(&Idle) -> Result<Value>,
+) -> impl Effect<Value, Failure, Dependency> {
+  move |services: &mut Dependency| {
+    let Ok(initial) = SeatState::Unavailable.code();
+    let state = Arc::new(AtomicU8::new(initial));
+    let (stop, control) = services.control_pair()?;
+    let shared = Arc::clone(&state);
+    let worker = services.start(move || {
+      let ended = std::panic::catch_unwind(|| {
+        let Ok(()) = Watcher::run(&shared, &control);
+      });
+
+      match ended {
+        Ok(()) => {}
+        Err(_panic) => {
+          shared.store(initial, Ordering::SeqCst);
+          console_core_logging::warn!("Habits idle monitor stopped unexpectedly");
         }
-      })?;
+      }
+    })?;
     let idle = Idle {
-      state: shared,
+      state,
       stop,
+      worker: Some(worker),
     };
     record(&idle)
-  })
+  }
 }
 
-impl Idle<'_> {
+impl Idle {
   #[must_use]
   pub fn status(&self) -> core::result::Result<SeatState, Never> {
     Ok(match self.state.load(Ordering::SeqCst) {
@@ -90,12 +127,19 @@ impl Idle<'_> {
   }
 }
 
-impl Drop for Idle<'_> {
+impl Drop for Idle {
   fn drop(&mut self) {
     match self.stop.shutdown(Shutdown::Both) {
       Ok(()) => {}
       Err(fault) => {
         console_core_logging::warn!("Closing the Wayland idle monitor control socket: {fault}");
+      }
+    }
+
+    match self.worker.take().map(Worker::join) {
+      Some(Ok(())) | None => {}
+      Some(Err(console_core_parallel_execution::Failed)) => {
+        console_core_logging::warn!("The Habits idle monitor panicked while shutting down");
       }
     }
   }
@@ -156,7 +200,7 @@ impl Watcher {
   }
 
   fn listen(shared: &AtomicU8, control: &UnixStream) -> Result<()> {
-    let connection = console_wayland::connect()?;
+    let connection = console_wayland::LocalWayland::run(console_wayland::connect())?;
     let (globals, mut queue) = console_wayland::registry::queue(&connection)?;
     let handle = queue.handle();
     let seat = console_wayland::registry::seat(&globals, &handle, 1..=1)?;
@@ -174,7 +218,14 @@ impl Watcher {
       }
 
       Ok(
-        match waiting::wait(&connection, events, watcher, &wake, None) {
+        match console_wayland::Effect::run(
+          waiting::wait(&wake, None),
+          &mut waiting::EventDispatch {
+            connection: &connection,
+            queue: events,
+            state: watcher,
+          },
+        ) {
           Ok(()) => {
             let Ok(()) = watcher.publish(shared);
             Step::Again((watcher, events))

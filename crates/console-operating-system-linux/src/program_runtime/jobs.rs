@@ -1,17 +1,18 @@
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::io;
 use std::sync::mpsc::SyncSender;
-use std::thread::{Builder, JoinHandle};
 
+use console_concurrency::{HostWorkers, Worker, Workers};
 use console_core_never::Never;
 use console_program_contract::{Answer, ExitStatus, Fork, Task};
 use console_program_lifetime::{Insistence, Interruption};
+use console_program_runtime::Effect;
 use console_program_runtime::commands::{self, Streams};
 use console_program_runtime::{Invocation, ReplyStatus};
 
 use super::Arrived;
 use super::commands::{Linux, finished};
-use crate::program_lifetime::ForkCancellation;
+use crate::program_lifetime::{ForkCancellation, Forked};
 
 #[derive(Default)]
 pub(super) struct Tasks(BTreeMap<Task, Running>);
@@ -20,7 +21,7 @@ struct Running {
   invocation: Invocation,
   cancellation: ForkCancellation,
   interruption: Interruption,
-  worker: JoinHandle<()>,
+  worker: Worker,
 }
 
 impl Tasks {
@@ -58,7 +59,8 @@ impl Tasks {
     match self.0.get_mut(job) {
       Some(running) => {
         let Ok((insistence, interruption)) = running.interruption.again();
-        let Ok(_reached) = running.cancellation.interrupt(insistence);
+        let Ok(_reached) =
+          crate::program_lifetime::LocalSignals::run(running.cancellation.interrupt(insistence));
 
         running.interruption = interruption;
       }
@@ -100,7 +102,9 @@ impl Tasks {
     let running = std::mem::take(&mut self.0);
 
     for job in running.values() {
-      let Ok(_reached) = job.cancellation.interrupt(Insistence::Insist);
+      let Ok(_reached) = crate::program_lifetime::LocalSignals::run(
+        job.cancellation.interrupt(Insistence::Insist),
+      );
     }
 
     for job in running.into_values() {
@@ -126,15 +130,8 @@ fn refused(called: &str, fork: &Fork, fault: &io::Error) -> Result<Answer, Never
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "a worker joins only after delivering its result, or after shutdown closed the reply queue and killed the process group that supplies its output pipes"
-  )
-)]
-fn joined(worker: JoinHandle<()>) -> Result<(), Never> {
-  match worker.join() {
+fn joined(worker: Worker) -> Result<(), Never> {
+  match console_concurrency::Workers::join(&HostWorkers, worker) {
     Ok(()) => {}
     Err(_panicked) => console_core_logging::error!("the process worker stopped unexpectedly"),
   }
@@ -148,36 +145,10 @@ fn start<E: Send + 'static>(
   identity: Invocation,
   replies: &SyncSender<Arrived<E>>,
 ) -> io::Result<Running> {
-  let invocation = commands::resolve(platform, &fork.command)?;
-  let child = platform.fork(&invocation, Streams::COLLECT)?;
+  let invocation = commands::resolve(&fork.command).run(platform)?;
+  let child = super::commands::fork(&invocation, Streams::COLLECT).run(platform)?;
   let cancellation = child.cancellation()?;
-  let fork_2 = fork.clone();
-  let replies_2 = replies.clone();
-  let worker = Builder::new().spawn(move || {
-    let answer = match finished(child, None) {
-      Ok(completion) => Answer {
-        job: Some(fork_2.job),
-        command: fork_2.command,
-        output: completion.output,
-        error_output: completion.error_output,
-        status: completion.status,
-      },
-      Err(fault) => Answer {
-        job: Some(fork_2.job),
-        command: fork_2.command,
-        output: String::new(),
-        error_output: fault.to_string(),
-        status: ExitStatus::Failure(None),
-      },
-    };
-
-    match replies_2.send(Arrived::Reply(identity, answer)) {
-      Ok(()) => {}
-      Err(_stopped) => {
-        console_core_logging::trace!("the program stopped before its job reply arrived")
-      }
-    }
-  })?;
+  let worker = HostWorkers::run(collect(child, fork.clone(), identity, replies.clone()))?;
 
   Ok(Running {
     invocation: identity,
@@ -187,10 +158,57 @@ fn start<E: Send + 'static>(
   })
 }
 
+#[must_use]
+fn collect<E: Send + 'static, Dependency: Workers>(
+  child: Forked,
+  fork: Fork,
+  identity: Invocation,
+  replies: SyncSender<Arrived<E>>,
+) -> impl Effect<Worker, Dependency::StartError, Dependency> {
+  move |workers: &mut Dependency| {
+    workers.start("program process output".to_string(), move || {
+      let Ok(()) = report(child, fork, identity, replies);
+    })
+  }
+}
+
+fn report<E>(
+  child: Forked,
+  fork: Fork,
+  identity: Invocation,
+  replies: SyncSender<Arrived<E>>,
+) -> Result<(), Never> {
+  let answer = match finished(child, None) {
+    Ok(completion) => Answer {
+      job: Some(fork.job),
+      command: fork.command,
+      output: completion.output,
+      error_output: completion.error_output,
+      status: completion.status,
+    },
+    Err(fault) => Answer {
+      job: Some(fork.job),
+      command: fork.command,
+      output: String::new(),
+      error_output: fault.to_string(),
+      status: ExitStatus::Failure(None),
+    },
+  };
+
+  match replies.send(Arrived::Reply(identity, answer)) {
+    Ok(()) => {}
+    Err(_stopped) => {
+      console_core_logging::trace!("the program stopped before its job reply arrived")
+    }
+  }
+
+  Ok(())
+}
+
 #[cfg(test)]
 mod tests {
   use std::sync::mpsc::sync_channel;
-  use std::time::{Duration, Instant};
+  use std::time::Duration;
 
   use console_core_external_programs::Program;
   use console_core_state_machine::{Machine, Queue};
@@ -269,10 +287,11 @@ mod tests {
 
       forking.send(Arrived::Ended(Exit::Success))?;
 
-      let Ok(subscriber) = subscription::connect(&[]);
+      let Ok(subscriber) = subscription::LocalSubscriptions::run(subscription::connect(&[]));
       let Ok((subscriptions, _pool)) = subscriber.split();
       let mut interpreter = Pure;
       let Ok(commands) = commands::Linux::new(Timing::Inherited);
+      let Ok(clock) = Clock::started();
       let mut platform = Linux {
         called: "shutdown test",
         interpreter: &mut interpreter,
@@ -282,19 +301,23 @@ mod tests {
         jobs: Tasks::default(),
         commands,
         listening: Subscribed::No,
-        clock: Clock {
-          began: Instant::now(),
-        },
+        clock,
       };
 
       match end {
         End::Stop => {
-          let ended = execute::<Shutdown, _>(&end, &mut platform, Limit::Unbounded)?;
+          let ended = console_program_runtime::Effect::run(
+            execute::<Shutdown, _>(&end, Limit::Unbounded),
+            &mut platform,
+          )?;
 
           assert_eq!(ended.exit, Exit::Success);
         }
         End::Error => assert_eq!(
-          execute::<Shutdown, _>(&end, &mut platform, Limit::Unbounded),
+          console_program_runtime::Effect::run(
+            execute::<Shutdown, _>(&end, Limit::Unbounded),
+            &mut platform
+          ),
           Err(ExecutionError::InvalidTimer(INVALID))
         ),
       }

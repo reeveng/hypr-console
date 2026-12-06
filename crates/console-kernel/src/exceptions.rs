@@ -19,8 +19,9 @@
 //! a macro; one assembler loop writes them without one.
 //!
 //! Kernel breakpoints and timer ticks resume the interrupted code. User-mode
-//! exits and page faults return to the caller that entered the task. An
-//! unhandled fault says one line through the
+//! exits and page faults return to the task's kernel caller. While a scheduled
+//! context is running, its timer interrupts and system calls save the user
+//! context before returning to the scheduler. An unhandled fault says one line through the
 //! serial port, without the heap, because the fault may have interrupted the
 //! allocator, and answers failure at the exit port instead of leaving the
 //! machine to reset on a third fault.
@@ -33,11 +34,14 @@ use core::fmt::Write;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use console_core_never::Never;
+use console_kernel::heap::ByteCount;
+use console_kernel::interrupts::scheduled::{
+  DOUBLE_FAULT, MACHINE_CHECK, NON_MASKABLE_INTERRUPT, SELECTOR_OFFSET, USER_CONTEXT_OFFSET,
+};
 use console_kernel::interrupts::{
   Address, Arrival, ExceptionReport, Gate, InterruptAction, KERNEL_CODE, KERNEL_DATA, Segments,
   TASK_STATE, TableError, TaskState, USER_SYSCALL, VECTORS, Vector, stack_top, table_pointer,
 };
-use console_kernel_heap::ByteCount;
 
 use crate::boot;
 use crate::display;
@@ -48,6 +52,7 @@ use crate::timer;
 pub enum Breakpoint {
   TakenOnce,
   Miscounted,
+  RegistersChanged,
 }
 
 #[repr(C)]
@@ -81,6 +86,11 @@ const _: () = {
 )]
 static BREAKPOINTS: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(feature = "native-task-scheduling")]
+const SCHEDULED: u8 = 1;
+#[cfg(not(feature = "native-task-scheduling"))]
+const SCHEDULED: u8 = 0;
+
 global_asm!(
     ".balign 16",
     ".global CONSOLE_KERNEL_INTERRUPT_STUBS",
@@ -98,8 +108,18 @@ global_asm!(
     ".endr",
     ".balign 16",
     "CONSOLE_KERNEL_INTERRUPT_ENTRY:",
-    "testb $3, 24(%rsp)",
+    "testb $3, {selector_offset}(%rsp)",
     "jz 1f",
+    ".if {scheduled}",
+    "cmpq ${double_fault}, (%rsp)",
+    "je 1f",
+    "cmpq ${non_maskable_interrupt}, (%rsp)",
+    "je 1f",
+    "cmpq ${machine_check}, (%rsp)",
+    "je 1f",
+    "cmpq $0, {user_context_offset}(%rsp)",
+    "jne CONSOLE_USER_SCHEDULED",
+    ".endif",
     "cmpq ${syscall}, (%rsp)",
     "je CONSOLE_USER_SYSCALL",
     "cmpq $14, (%rsp)",
@@ -147,20 +167,54 @@ global_asm!(
     "addq $16, %rsp",
     "iretq",
     dispatch = sym dispatch,
+    selector_offset = const SELECTOR_OFFSET,
+    user_context_offset = const USER_CONTEXT_OFFSET,
+    double_fault = const DOUBLE_FAULT.0,
+    non_maskable_interrupt = const NON_MASKABLE_INTERRUPT.0,
+    machine_check = const MACHINE_CHECK.0,
+    scheduled = const SCHEDULED,
     syscall = const USER_SYSCALL.0,
     options(att_syntax),
 );
 
+#[cfg_attr(
+  dylint_lib = "explicit058_contain_unsafe",
+  expect(
+    explicit058_contain_unsafe,
+    reason = "the boot breakpoint probe overwrites two registers after the assembly entry saves them"
+  )
+)]
 extern "sysv64" fn dispatch(frame: &Frame) {
+  #[cfg(feature = "virtio-block-smoke")]
+  match frame.vector {
+    crate::virtio_block::INTERRUPT_NUMBER => {
+      let Ok(()) = crate::virtio_block::LocalBlockStorage::run(crate::virtio_block::interrupt());
+      return;
+    }
+    _ => {}
+  }
+
   let Ok(arrival) = Arrival::of(Vector(frame.vector));
   let Ok(action) = arrival.action();
 
   match action {
     InterruptAction::CountBreakpoint => {
       let _before = BREAKPOINTS.fetch_add(1, Ordering::SeqCst);
+
+      // SAFETY: the interrupt entry has saved these registers. Clearing both
+      // makes the boot check depend on the interrupt return restoring them.
+      unsafe {
+        asm!(
+          "mov eax, 0",
+          "pxor xmm15, xmm15",
+          out("eax") _,
+          out("xmm15") _,
+          options(nomem, nostack, preserves_flags),
+        )
+      };
     }
     InterruptAction::CountTick => {
-      let Ok(()) = timer::tick();
+      let Ok(()) = timer::LocalInterruptTimer::run(timer::tick());
     }
     InterruptAction::Resume => {}
     InterruptAction::Stop => fatal(frame),
@@ -177,7 +231,9 @@ fn fatal(frame: &Frame) -> ! {
   };
   let mut serial = Serial;
 
-  let Ok(()) = display::write_without_waiting(format_args!("console-kernel: {fault}\n"));
+  let Ok(()) = display::FirmwareDisplay::run(display::write_without_waiting(format_args!(
+    "console-kernel: {fault}\n"
+  )));
   let Ok(()) = match write!(serial, "console-kernel: {fault}\r\n") {
     Ok(()) | Err(core::fmt::Error) => Ok::<(), Never>(()),
   };
@@ -335,15 +391,34 @@ fn load_gates(pointer: &[u8; 10]) -> Result<(), Never> {
   )
 )]
 pub fn breakpoint() -> Result<Breakpoint, Never> {
+  const SENTINEL: u64 = 0x1357_9bdf_2468_ace0;
   let before = BREAKPOINTS.load(Ordering::SeqCst);
+  let integer: u64;
+  let xmm_mask: u32;
 
-  // SAFETY: the breakpoint gate is loaded and its handler counts and returns to the next instruction with every register as it was.
-  unsafe { asm!("int3") };
+  // SAFETY: the installed breakpoint gate resumes at the next instruction.
+  // The declared outputs cover the seeded registers and the comparison scratch.
+  unsafe {
+    asm!(
+      "pcmpeqb xmm15, xmm15",
+      "int3",
+      "pcmpeqb xmm14, xmm14",
+      "pcmpeqb xmm15, xmm14",
+      "pmovmskb {mask:e}, xmm15",
+      inout("rax") SENTINEL => integer,
+      out("xmm14") _,
+      out("xmm15") _,
+      mask = lateout(reg) xmm_mask,
+    )
+  };
 
   let after = BREAKPOINTS.load(Ordering::SeqCst);
 
   Ok(match after.checked_sub(before) {
-    Some(1) => Breakpoint::TakenOnce,
+    Some(1) => match (integer == SENTINEL && xmm_mask == 0xffff).then_some(()) {
+      Some(()) => Breakpoint::TakenOnce,
+      None => Breakpoint::RegistersChanged,
+    },
     Some(_) | None => Breakpoint::Miscounted,
   })
 }

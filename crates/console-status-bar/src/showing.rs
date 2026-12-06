@@ -552,12 +552,12 @@ pub fn along_with_applets(
     }
   }
 
-  match ::core::primitive::bool::then_some(!additions.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match additions.len() {
+    1.. => {
       additions.append(&mut bar_2.right);
       bar_2.right = additions;
     }
-    ::core::option::Option::None => {}
+    0 => {}
   }
 
   let mut shapes = vec![Shape::Panel(Panel {
@@ -775,8 +775,8 @@ pub fn beneath(row: &[Measured], wearing: &Wearing, room: Size<u32>) -> Result<R
   let mut shapes = Vec::new();
   let mut touching = Vec::new();
 
-  match ::core::primitive::bool::then_some(row.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match row.len() {
+    0 => {
       return Ok(Rendered {
         shapes,
         room: Size {
@@ -786,7 +786,7 @@ pub fn beneath(row: &[Measured], wearing: &Wearing, room: Size<u32>) -> Result<R
         touching,
       });
     }
-    ::core::option::Option::None => {}
+    1.. => {}
   }
 
   let Ok(across) = fitted::<u32, i32>(room.width.saturating_sub(wide));

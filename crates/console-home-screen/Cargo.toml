@@ -18,16 +18,18 @@ name = "home-square"
 path = "src/bin/home-square.rs"
 
 [dependencies]
+console-concurrency.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-geometry = { workspace = true, features = ["std"] }
 console-core-iteration.workspace = true
 console-core-arguments.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-core-walking.workspace = true
 console-compositor.workspace = true
-console-core-words.workspace = true
 console-screen.workspace = true
 console-onscreen.workspace = true
+console-operating-system-linux.workspace = true
 console-applications.workspace = true
 console-core-places.workspace = true
 console-events.workspace = true
@@ -39,7 +41,6 @@ console-core-shapes.workspace = true
 console-draw-painting.workspace = true
 console-draw-surface.workspace = true
 console-program-lifetime.workspace = true
-console-status-bar.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]

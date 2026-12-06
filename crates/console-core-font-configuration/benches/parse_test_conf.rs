@@ -18,7 +18,9 @@ fn main() -> Result<(), Error> {
 
   for _run in 0..RUNS {
     let mut config = FontConfig::default();
-    config.merge_config(CONFIGURATION, &Bases::default())?;
+    console_core_atomic_writes::LocalFiles::run(
+      config.merge_config(CONFIGURATION, &Bases::default()),
+    )?;
     let _measured = std::hint::black_box(config);
   }
 

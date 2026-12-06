@@ -1,5 +1,6 @@
 //! Search completions interleaved while the real downloads machine is running.
 
+use console_core_atomic_writes::LocalFiles;
 use std::error::Error;
 
 use console_application_downloads::looking::Looked;
@@ -144,35 +145,45 @@ fn the_scoped_finder_returns_its_result_without_touching_the_shared_cache()
 -> Result<(), Box<dyn Error>> {
   use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
-  let area = console_core_temporary_directories::fresh("finder-reply")?;
+  let area = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh("finder-reply"),
+  )?;
   let stub = area.join("yt-dlp");
-  console_core_atomic_writes::whole_with_permissions(
+  LocalFiles::run(console_core_atomic_writes::whole_with_permissions(
     &stub,
     b"#!/bin/sh\nprintf '%s\\n' '{\"entries\":[]}'\n",
     fs::Permissions::from_mode(0o700),
-  )?;
+  ))?;
   let cache = area.join("cache");
   let output = |args: &[&str]| {
-    Command::new(env!("CARGO_BIN_EXE_downloads-find"))
-      .env("PATH", &area)
-      .env("XDG_CACHE_HOME", &cache)
-      .args(args)
-      .output()
+    console_program_lifetime::Effect::run(
+      console_program_lifetime::capture_output(),
+      Command::new(env!("CARGO_BIN_EXE_downloads-find"))
+        .env("PATH", &area)
+        .env("XDG_CACHE_HOME", &cache)
+        .args(args),
+    )
   };
   let cached = console_application_downloads::store::found_at(&cache, Kind::Sound)?;
   let old = output(&["--audio", "--", "old"])?;
   assert!(old.status.success());
-  let before = fs::read_to_string(&cached)?;
+  let before = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(&cached),
+  )?;
 
   let scratch = area.join("scratch");
-  fs::create_dir(&scratch)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_directory(&scratch),
+  )?;
   let scratch_2 = scratch.to_str().ok_or("scratch path is not UTF-8")?;
   let result = output(&["--audio", "--report", scratch_2, "--", "new"])?;
   assert!(result.status.success(), "{result:?}");
   let stdout = String::from_utf8(result.stdout)?;
   let looked = console_application_downloads::looking::parse(&stdout)?;
   assert_eq!(looked.asked, "new");
-  let after = fs::read_to_string(cached)?;
+  let after = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(cached),
+  )?;
   assert_eq!(after, before);
 
   Ok(())

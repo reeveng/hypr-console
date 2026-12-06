@@ -21,14 +21,14 @@ use std::process::{ExitCode, ExitStatus, Output};
 use std::sync::mpsc::sync_channel;
 
 use console_application_settings::wifi::{self, DEVICES, IN_RANGE, KNOWN, Left, Receiving, Why};
-use console_core_external_programs::Program;
+use console_core_external_programs::{Effect, LocalPrograms, Program, Programs};
 use console_events::again::{about, scanned};
 use console_notifications::saying::journal;
 use console_program_contract::EventGroup;
 
 fn main() -> ExitCode {
   let (say, heard) = sync_channel(1);
-  let Ok(()) = about(&EventGroup::Wifi, scanned, say);
+  let Ok(_subscription) = about(&EventGroup::Wifi, scanned, say);
   let mut left = Left::new();
 
   #[cfg_attr(
@@ -78,9 +78,9 @@ impl std::fmt::Display for Unasked {
 impl std::error::Error for Unasked {}
 
 fn look(left: &mut Left) -> Result<(), Unasked> {
-  let in_range = run_output(Program::Nmcli, &IN_RANGE)?;
-  let known = run_output(Program::Nmcli, &KNOWN)?;
-  let devices = run_output(Program::Nmcli, &DEVICES)?;
+  let in_range = LocalPrograms::run(run_output(Program::Nmcli, &IN_RANGE))?;
+  let known = LocalPrograms::run(run_output(Program::Nmcli, &KNOWN))?;
+  let devices = LocalPrograms::run(run_output(Program::Nmcli, &DEVICES))?;
 
   let Ok(networks) = wifi::networks(&in_range);
   let Ok(saved) = wifi::saved(&known);
@@ -88,7 +88,7 @@ fn look(left: &mut Left) -> Result<(), Unasked> {
 
   let link = match device {
     Some(device_2) => {
-      let said = run_output(Program::Iw, &["dev", &device_2, "link"])?;
+      let said = LocalPrograms::run(run_output(Program::Iw, &["dev", &device_2, "link"]))?;
       let Ok(link) = wifi::receiving(&said);
 
       link
@@ -109,10 +109,10 @@ fn look(left: &mut Left) -> Result<(), Unasked> {
     Why::Near => "the faster band is strong here",
   };
 
-  let Ok(()) = journal(&format!(
+  let Ok(()) = console_notifications::LocalNotifications::run(journal(&format!(
     "leaving {} at {}% for {} at {}%: {why}",
     chosen.from.name, chosen.from.signal, chosen.to.name, chosen.to.signal,
-  ));
+  )));
 
   match chosen.why {
     Why::Slow => {
@@ -121,16 +121,27 @@ fn look(left: &mut Left) -> Result<(), Unasked> {
     Why::Weak | Why::Near => {}
   }
 
-  let _ = run_output(Program::Nmcli, &["connection", "up", "id", &chosen.to.name])?;
+  let _ = LocalPrograms::run(run_output(
+    Program::Nmcli,
+    &["connection", "up", "id", &chosen.to.name],
+  ))?;
 
   Ok(())
 }
 
-fn run_output(program: Program, words: &[&str]) -> Result<String, Unasked> {
+#[must_use]
+fn run_output<Dependency: Programs>(
+  program: Program,
+  words: &[&str],
+) -> impl Effect<String, Unasked, Dependency> {
+  move |programs: &mut Dependency| output_with(program, words, programs)
+}
+
+fn output_with(program: Program, words: &[&str], programs: &mut impl Programs) -> Result<String, Unasked> {
   let Ok(mut asking) = program.command();
   let Ok(spelled) = program.arguments(words);
 
-  match asking.args(words).output() {
+  match programs.capture(asking.args(words)) {
     Ok(Output {
       status,
       stdout,

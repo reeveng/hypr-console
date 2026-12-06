@@ -20,7 +20,7 @@ use console_core_never::Never;
 
 fn root() -> Result<PathBuf, std::io::Error> {
   let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-  let Ok(repository) = console_repository::above(manifest);
+  let Ok(repository) = console_repository::LocalFiles::run(console_repository::above(manifest));
 
   repository.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
 }
@@ -108,9 +108,9 @@ fn decimal_triple(said: &str) -> Result<Triple, Never> {
   }
 
   Ok(
-    match ::core::primitive::bool::then_some(left.is_empty(), ()) {
-      ::core::option::Option::Some(()) => Triple::Decimal,
-      ::core::option::Option::None => Triple::Other,
+    match left.len() {
+      0 => Triple::Decimal,
+      1.. => Triple::Other,
     },
   )
 }
@@ -175,9 +175,9 @@ fn colors_in(text: &str) -> Result<Vec<String>, Never> {
   let found = iterate(
     (Vec::new(), text, Opens::Line),
     |(mut found, rest, opens)| {
-      match ::core::primitive::bool::then_some(rest.is_empty(), ()) {
-        ::core::option::Option::Some(()) => return Ok(Step::Halt(found)),
-        ::core::option::Option::None => {}
+      match rest.len() {
+        0 => return Ok(Step::Halt(found)),
+        1.. => {}
       }
 
       let line = match opens {
@@ -230,9 +230,9 @@ fn holds_a_color(text: &str) -> Result<Holding, Never> {
   let Ok(colors) = colors_in(text);
 
   Ok(
-    match ::core::primitive::bool::then_some(colors.is_empty(), ()) {
-      ::core::option::Option::Some(()) => Holding::Colorless,
-      ::core::option::Option::None => Holding::Color,
+    match colors.len() {
+      0 => Holding::Colorless,
+      1.. => Holding::Color,
     },
   )
 }
@@ -277,9 +277,9 @@ fn property_held(line: &str) -> Result<Option<String>, Never> {
   let Ok((run, rest)) = run_of(after, IS_NAME);
 
   Ok(
-    match ::core::primitive::bool::then_some(run.is_empty(), ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => rest
+    match run.len() {
+      0 => None,
+      1.. => rest
         .trim_start()
         .strip_prefix(':')
         .map(|_| format!("--{run}")),
@@ -321,9 +321,9 @@ fn asked_at(after: &str) -> Result<Option<(String, char, &str)>, Never> {
   };
   let Ok((run, tail)) = run_of(named, IS_NAME);
 
-  match ::core::primitive::bool::then_some(run.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Ok(None),
-    ::core::option::Option::None => {}
+  match run.len() {
+    0 => return Ok(None),
+    1.. => {}
   }
 
   let mut chars = tail.trim_start().chars();
@@ -340,14 +340,15 @@ fn asked_at(after: &str) -> Result<Option<(String, char, &str)>, Never> {
 }
 
 fn every_file(files: &Path) -> Result<Vec<(PathBuf, String)>, Never> {
-  let Ok(listing) =
+  let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
     console_core_directory_listing::recursive(
       files,
       |at| match ::core::primitive::bool::then_some(at.ends_with("__pycache__"), ()) {
         ::core::option::Option::Some(()) => Descend::Past,
         ::core::option::Option::None => Descend::Into,
       },
-    );
+    ),
+  );
 
   let mut paths: Vec<PathBuf> = listing
     .filter_map(|entry| match entry {
@@ -361,7 +362,11 @@ fn every_file(files: &Path) -> Result<Vec<(PathBuf, String)>, Never> {
   let mut carried = Vec::new();
 
   for path in paths {
-    match std::fs::read(&path).map(String::from_utf8) {
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(&path),
+    )
+    .map(String::from_utf8)
+    {
       Ok(Ok(text)) => carried.push((path, text)),
       Ok(Err(_not_text)) => {}
       Err(_unread) => continue,
@@ -697,7 +702,9 @@ mod the_palette {
   #[test]
   fn every_color_says_what_it_is_for() -> Result<(), Box<dyn Error>> {
     let root = root()?;
-    let palette_text = std::fs::read_to_string(root.join("theme/palette.toml"))?;
+    let palette_text = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(root.join("theme/palette.toml")),
+    )?;
     let configuration: toml::Table = palette_text.parse()?;
     let colors = configuration
       .get("color")
@@ -825,10 +832,12 @@ struct Output {
 
 fn check() -> Result<Output, Box<dyn Error>> {
   let root = root()?;
-  let done = std::process::Command::new(env!("CARGO_BIN_EXE_console-palette"))
-    .arg("--check")
-    .current_dir(root)
-    .output()?;
+  let done = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    std::process::Command::new(env!("CARGO_BIN_EXE_console-palette"))
+      .arg("--check")
+      .current_dir(root),
+  )?;
 
   Ok(Output {
     status: done.status,
@@ -845,7 +854,9 @@ fn check() -> Result<Output, Box<dyn Error>> {
 
 fn spent() -> Result<Vec<(String, String)>, Box<dyn Error>> {
   let root = root()?;
-  let report = std::fs::read_to_string(root.join("theme/report.md"))?;
+  let report = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(root.join("theme/report.md")),
+  )?;
   let mut spent = Vec::new();
 
   for line in report.lines() {
@@ -885,7 +896,9 @@ fn spent() -> Result<Vec<(String, String)>, Box<dyn Error>> {
 
 fn bright_lift() -> Result<f64, Box<dyn Error>> {
   let root = root()?;
-  let declared = std::fs::read_to_string(root.join("theme/palette.toml"))?;
+  let declared = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(root.join("theme/palette.toml")),
+  )?;
   let configuration: toml::Table = declared.parse()?;
 
   let lift = configuration

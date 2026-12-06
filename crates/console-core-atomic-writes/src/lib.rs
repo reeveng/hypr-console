@@ -103,15 +103,19 @@
 //! [`read_bytes`] reads a regular file through a symlink-free path, up to
 //! [`MAX_TEXT_BYTES`]. [`read_prefix`] uses the same open rules when a
 //! caller needs only a bounded prefix of a larger file.
+//! A prefix request may include up to 128 MiB and one extra byte for detecting overflow.
 //! Reading accepts regular files, including procfs and sysfs regular files,
 //! and refuses text larger than `MAX_TEXT_BYTES` rather than accepting a prefix.
 //! New files request mode 0644 and new directories 0755, narrowed by the
 //! process umask. Replacing a file preserves its existing mode and owner.
 
+pub mod filesystem;
 mod location;
 mod platform;
+mod reading;
 #[cfg(test)]
 mod scoped_tests;
+mod writing;
 
 use console_core_never::Never;
 use location::Location;
@@ -123,12 +127,36 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
+pub use console_core_state_machine::portable::Effect;
+pub use reading::{
+  Reader, number, read, read_bounded_bytes, read_bounded_text, read_bytes, read_prefix,
+  read_text, text_or_empty,
+};
+pub use writing::{
+  WritePolicy, Writer, beside, gone, open_lock_file, publish, rename_without_overwriting,
+  sync_parent_directory, whole, whole_in_new_file_with_folders, whole_with_folders,
+  whole_with_folders_and_permissions, whole_with_permissions, whole_without_overwriting,
+  write_and_sync,
+};
+
+pub struct LocalFiles;
+
+impl LocalFiles {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
 pub const BESIDE: &str = "console-writing";
 const SCOPED_STAGE_PREFIX: &str = ".console-writing-";
 
 pub const MAX_TEXT_BYTES: u32 = 16_777_216;
 
-pub fn beside(live: &Path) -> Result<PathBuf, Never> {
+const MAX_FILE_READ_BYTES: u64 = 128 * 1024 * 1024 + 1;
+
+fn staging_path(live: &Path) -> Result<PathBuf, Never> {
   let mut name = match live.file_name() {
     Some(name) => name.to_os_string(),
     None => OsString::from("file"),
@@ -158,40 +186,7 @@ impl Stored {
   }
 }
 
-pub fn read(at: &Path) -> Result<Stored, Never> {
-  Ok(match read_text(at) {
-    Ok(text) => Stored::Text(text),
-    Err(fault) => {
-      match ::core::primitive::bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ()) {
-        ::core::option::Option::Some(()) => Stored::Absent,
-        ::core::option::Option::None => Stored::Failed(fault.to_string()),
-      }
-    }
-  })
-}
-
-pub fn read_text(at: &Path) -> io::Result<String> {
-  let bytes = read_bytes(at)?;
-
-  String::from_utf8(bytes).map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault))
-}
-
-pub fn read_bytes(at: &Path) -> io::Result<Vec<u8>> {
-  let bytes = bytes_up_to(at, u64::from(MAX_TEXT_BYTES).saturating_add(1))?;
-  let length = u64::try_from(bytes.len()).map_err(|_too_wide| io::Error::from(Errno::FBIG))?;
-
-  match bool::then_some(length <= u64::from(MAX_TEXT_BYTES), ()) {
-    Some(()) => Ok(bytes),
-    None => Err(io::Error::from(Errno::FBIG)),
-  }
-}
-
-pub fn read_prefix(at: &Path, limit: u32) -> io::Result<Vec<u8>> {
-  bytes_up_to(at, u64::from(limit))
-}
-
-#[doc = "Open a lock file and create it if needed, retaining the inode and bytes of an existing file."]
-pub fn open_lock_file(at: &Path) -> io::Result<File> {
+fn hold_lock_file(at: &Path) -> io::Result<File> {
   let flags = OFlags::CREATE | OFlags::WRONLY | OFlags::CLOEXEC;
   let mode = Mode::RUSR | Mode::WUSR;
   let descriptor = rustix::fs::open(at, flags, mode)?;
@@ -205,15 +200,25 @@ fn bytes_up_to(at: &Path, limit: u64) -> io::Result<Vec<u8>> {
   bytes_in(&target, limit)
 }
 
+fn bytes_in(target: &Location, limit: u64) -> io::Result<Vec<u8>> {
+  match limit.cmp(&MAX_FILE_READ_BYTES) {
+    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {}
+    std::cmp::Ordering::Greater => return Err(io::Error::from(Errno::FBIG)),
+  }
+
+  let descriptor = target.open(OFlags::RDONLY | OFlags::NONBLOCK, Mode::empty())?;
+
+  bytes_from_descriptor(descriptor, limit)
+}
+
 #[cfg_attr(
   dylint_lib = "explicit057_no_unbounded_wait",
   expect(
     explicit057_no_unbounded_wait,
-    reason = "the nonblocking descriptor must name a regular file, and the reader bounds the byte count"
+    reason = "the descriptor is opened nonblocking, must name a regular file, and the reader bounds the byte count"
   )
 )]
-fn bytes_in(target: &Location, limit: u64) -> io::Result<Vec<u8>> {
-  let descriptor = target.open(OFlags::RDONLY | OFlags::NONBLOCK, Mode::empty())?;
+fn bytes_from_descriptor(descriptor: rustix::fd::OwnedFd, limit: u64) -> io::Result<Vec<u8>> {
   let metadata = rustix::fs::fstat(&descriptor)?;
 
   match FileType::from_raw_mode(metadata.st_mode) {
@@ -227,7 +232,7 @@ fn bytes_in(target: &Location, limit: u64) -> io::Result<Vec<u8>> {
     | FileType::Unknown => return Err(io::Error::from(Errno::INVAL)),
   }
 
-  let mut reader = File::from(descriptor).take(limit);
+  let mut reader = File::from(descriptor).take(limit.min(MAX_FILE_READ_BYTES));
   let mut bytes = Vec::new();
 
   reader.read_to_end(&mut bytes)?;
@@ -247,27 +252,6 @@ impl fmt::Display for Unread {
 }
 
 impl std::error::Error for Unread {}
-
-pub fn text_or_empty(at: &Path) -> Result<String, Unread> {
-  let Ok(stored) = read(at);
-
-  match stored {
-    Stored::Text(text) => Ok(text),
-    Stored::Absent => Ok(String::new()),
-    Stored::Failed(fault) => Err(Unread(at.to_path_buf(), fault)),
-  }
-}
-
-pub fn number<Number: std::str::FromStr>(at: &Path) -> Result<Option<Number>, Never> {
-  let Ok(stored) = read(at);
-  let Ok(text) = stored.text();
-
-  Ok(match text.map(|said| said.trim().parse::<Number>()) {
-    Some(Ok(number)) => Some(number),
-    None => None,
-    Some(Err(_not_a_number)) => None,
-  })
-}
 
 #[derive(Debug)]
 pub enum Unwritten {
@@ -314,16 +298,22 @@ impl std::error::Error for Unwritten {}
 pub struct ScopedFile(Location);
 
 impl ScopedFile {
-  pub fn open(at: &Path) -> io::Result<Self> {
+  #[must_use]
+  pub fn open<FileWriter: Writer>(at: &Path) -> impl Effect<Self, io::Error, FileWriter> {
+    move |files: &mut FileWriter| files.open_scoped(at)
+  }
+
+  fn open_native(at: &Path) -> io::Result<Self> {
     let leaf = at.file_name().ok_or(Errno::INVAL)?;
     let name = leaf.to_os_string();
 
-    match name
-      .as_encoded_bytes()
-      .starts_with(SCOPED_STAGE_PREFIX.as_bytes())
-      .then_some(())
-    {
-      Some(()) => return Err(io::Error::from(Errno::INVAL)),
+    let staging_prefix = SCOPED_STAGE_PREFIX.as_bytes();
+
+    match name.as_encoded_bytes().get(..staging_prefix.len()) {
+      Some(prefix) => match prefix.cmp(staging_prefix) {
+        std::cmp::Ordering::Equal => return Err(io::Error::from(Errno::INVAL)),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
+      },
       None => {}
     }
 
@@ -333,13 +323,18 @@ impl ScopedFile {
     Ok(Self(Location { directory, name }))
   }
 
-  pub fn read<const N: usize>(&self) -> io::Result<Option<[u8; N]>> {
+  #[must_use]
+  pub fn read<const N: usize>() -> impl Effect<Option<[u8; N]>, io::Error, Self> {
+    |file: &mut Self| file.read_record::<N>()
+  }
+
+  fn read_record<const N: usize>(&self) -> io::Result<Option<[u8; N]>> {
     let length = u64::try_from(N).map_err(|_| io::Error::from(Errno::FBIG))?;
     let bytes = match bytes_in(&self.0, length.saturating_add(1)) {
       Ok(bytes) => bytes,
-      Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => return Ok(None),
-        None => return Err(fault),
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        std::cmp::Ordering::Equal => return Ok(None),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(fault),
       },
     };
 
@@ -349,8 +344,9 @@ impl ScopedFile {
       .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
   }
 
-  pub fn replace(&mut self, bytes: &[u8]) -> Result<(), Unwritten> {
-    self.replace_with(bytes, &mut uninterrupted)
+  #[must_use]
+  pub fn replace(bytes: &[u8]) -> impl Effect<(), Unwritten, Self> {
+    move |file: &mut Self| file.replace_with(bytes, &mut uninterrupted)
   }
 
   #[doc = "The directory lock protects staging and replacement until this writer finishes or exits."]
@@ -385,22 +381,21 @@ impl ScopedFile {
   }
 }
 
-pub fn whole(at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
+fn replace_at(at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
   let target = Location::new(at)
     .map_err(|fault| Unwritten::Making(at.to_path_buf(), io::Error::from(fault)))?;
 
   commit(&target, at, bytes, Replacement::Allowed)
 }
 
-#[doc = "Replace a runtime observation atomically without waiting for it to reach persistent storage."]
-pub fn publish(at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
+fn publish_at(at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
   let target = Location::new(at)
     .map_err(|fault| Unwritten::Making(at.to_path_buf(), io::Error::from(fault)))?;
 
   commit(&target, at, bytes, Replacement::Published)
 }
 
-pub fn whole_with_permissions(
+fn replace_with_permissions(
   at: &Path,
   bytes: &[u8],
   permissions: std::fs::Permissions,
@@ -412,18 +407,14 @@ pub fn whole_with_permissions(
   commit(&target, at, bytes, Replacement::WithMode(mode))
 }
 
-pub fn whole_without_overwriting(at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
+fn create_file(at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
   let target = Location::new(at)
     .map_err(|fault| Unwritten::Making(at.to_path_buf(), io::Error::from(fault)))?;
 
   commit(&target, at, bytes, Replacement::Rejected)
 }
 
-pub fn whole_with_folders(at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
-  whole_in_folders(at, bytes, Replacement::Allowed)
-}
-
-pub fn whole_with_folders_and_permissions(
+fn replace_in_folders_with_permissions(
   at: &Path,
   bytes: &[u8],
   permissions: std::fs::Permissions,
@@ -441,10 +432,6 @@ fn requested_mode(at: &Path, permissions: std::fs::Permissions) -> Result<Mode, 
     .map_err(|_too_wide| Unwritten::Keeping(at.to_path_buf(), io::Error::from(Errno::INVAL)))?;
 
   Ok(Mode::from_raw_mode(raw))
-}
-
-pub fn whole_in_new_file_with_folders(at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
-  whole_in_folders(at, bytes, Replacement::Rejected)
 }
 
 fn whole_in_folders(at: &Path, bytes: &[u8], replacement: Replacement) -> Result<(), Unwritten> {
@@ -465,11 +452,11 @@ fn whole_in_folders(at: &Path, bytes: &[u8], replacement: Replacement) -> Result
   commit(&target, at, bytes, replacement)
 }
 
-pub fn rename_without_overwriting(from: &Path, to: &Path) -> Result<(), io::Error> {
+fn move_without_replacing(from: &Path, to: &Path) -> Result<(), io::Error> {
   rustix::fs::renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(io::Error::from)
 }
 
-pub fn write_and_sync(at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
+fn write_file_and_sync(at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
   let target = Location::new(at)
     .map_err(|fault| Unwritten::Making(at.to_path_buf(), io::Error::from(fault)))?;
   let descriptor = target
@@ -525,7 +512,7 @@ fn commit(
   bytes: &[u8],
   replacement: Replacement,
 ) -> Result<(), Unwritten> {
-  let Ok(staged) = beside(at);
+  let Ok(staged) = staging_path(at);
 
   commit_at(target, at, &staged, bytes, replacement, &mut uninterrupted)
 }
@@ -690,28 +677,26 @@ fn fill_staged(
 fn copy_ownership(target: &Location, live: &Path, staged: &File) -> Result<(), Unwritten> {
   let was = match target.metadata() {
     Ok(was) => was,
-    Err(fault) => match ::core::primitive::bool::then_some(fault == Errno::NOENT, ()) {
-      ::core::option::Option::Some(()) => return Ok(()),
-      ::core::option::Option::None => {
-        return Err(Unwritten::Keeping(
-          live.to_path_buf(),
-          io::Error::from(fault),
-        ));
-      }
-    },
+    Err(Errno::NOENT) => return Ok(()),
+    Err(fault) => {
+      return Err(Unwritten::Keeping(live.to_path_buf(), io::Error::from(fault)));
+    }
   };
 
-  match ::core::primitive::bool::then_some(
-    FileType::from_raw_mode(was.st_mode) == FileType::Symlink,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match FileType::from_raw_mode(was.st_mode) {
+    FileType::Symlink => {
       return Err(Unwritten::Keeping(
         live.to_path_buf(),
         io::Error::from(Errno::LOOP),
       ));
     }
-    ::core::option::Option::None => {}
+    FileType::RegularFile
+    | FileType::Directory
+    | FileType::Fifo
+    | FileType::Socket
+    | FileType::CharacterDevice
+    | FileType::BlockDevice
+    | FileType::Unknown => {}
   }
 
   let keeping = |fault| Unwritten::Keeping(live.to_path_buf(), fault);
@@ -736,12 +721,12 @@ fn copy_ownership(target: &Location, live: &Path, staged: &File) -> Result<(), U
     .map_err(keeping)
 }
 
-pub fn sync_parent_directory(at: &Path) -> Result<(), Unwritten> {
+fn sync_parent(at: &Path) -> Result<(), Unwritten> {
   let holding = match at.parent() {
-    Some(holding) => match ::core::primitive::bool::then_some(holding.as_os_str().is_empty(), ())
+    Some(holding) => match holding.as_os_str().len()
     {
-      ::core::option::Option::Some(()) => Path::new("."),
-      ::core::option::Option::None => holding,
+      0 => Path::new("."),
+      1.. => holding,
     },
     None => return Ok(()),
   };
@@ -766,15 +751,11 @@ impl fmt::Display for Ungone {
 
 impl std::error::Error for Ungone {}
 
-pub fn gone(at: &Path) -> Result<(), Ungone> {
+fn remove(at: &Path) -> Result<(), Ungone> {
   let target = match Location::new(at) {
     Ok(target) => target,
-    Err(fault) => match ::core::primitive::bool::then_some(fault == Errno::NOENT, ()) {
-      ::core::option::Option::Some(()) => return Ok(()),
-      ::core::option::Option::None => {
-        return Err(Ungone(at.to_path_buf(), io::Error::from(fault)));
-      }
-    },
+    Err(Errno::NOENT) => return Ok(()),
+    Err(fault) => return Err(Ungone(at.to_path_buf(), io::Error::from(fault))),
   };
 
   remove_at(&target, &target.name).map_err(|fault| Ungone(at.to_path_buf(), fault))
@@ -783,10 +764,8 @@ pub fn gone(at: &Path) -> Result<(), Ungone> {
 fn remove_at(target: &Location, name: &std::ffi::OsStr) -> io::Result<()> {
   match target.remove(name) {
     Ok(()) => Ok(()),
-    Err(fault) => match ::core::primitive::bool::then_some(fault == Errno::NOENT, ()) {
-      ::core::option::Option::Some(()) => Ok(()),
-      ::core::option::Option::None => Err(io::Error::from(fault)),
-    },
+    Err(Errno::NOENT) => Ok(()),
+    Err(fault) => Err(io::Error::from(fault)),
   }
 }
 
@@ -808,7 +787,9 @@ mod tests {
   use std::error::Error;
 
   fn somewhere(named: &str) -> Result<PathBuf, Box<dyn Error>> {
-    let here = console_core_temporary_directories::fresh(&format!("writing-{named}"))?;
+    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(&format!("writing-{named}")),
+    )?;
     let resolved = fixture_directory(&here)?;
 
     Ok(resolved)
@@ -867,8 +848,8 @@ mod tests {
 
     mkdir(&parent)?;
     mkdir(&outside)?;
-    whole(&parent.join("live"), b"original")?;
-    whole(&outside.join("live"), b"untouched")?;
+    LocalFiles::run(whole(&parent.join("live"), b"original"))?;
+    LocalFiles::run(whole(&outside.join("live"), b"untouched"))?;
 
     let at = parent.join("live");
     let target = Location::new(&at)?;
@@ -884,8 +865,8 @@ mod tests {
     symlink(&outside, &parent)?;
     commit(&target, &at, b"replacement", Replacement::Allowed)?;
 
-    let written = read_bytes(&moved.join("live"))?;
-    let untouched = read_bytes(&outside.join("live"))?;
+    let written = LocalFiles::run(read_bytes(&moved.join("live")))?;
+    let untouched = LocalFiles::run(read_bytes(&outside.join("live")))?;
     let moved_names = directory_names(&moved)?;
     let outside_names = directory_names(&outside)?;
 
@@ -904,7 +885,7 @@ mod tests {
     let link = here.join("link");
 
     mkdir(&outside)?;
-    whole(&outside.join("live"), b"untouched")?;
+    LocalFiles::run(whole(&outside.join("live"), b"untouched"))?;
     symlink(&outside, &link)?;
 
     let through = link.join("live");
@@ -916,29 +897,29 @@ mod tests {
     ));
 
     assert!(matches!(
-      whole(&through, b"changed"),
+      LocalFiles::run(whole(&through, b"changed")),
       Err(Unwritten::Making(..))
     ));
     assert!(matches!(
-      whole_without_overwriting(&through, b"changed"),
+      LocalFiles::run(whole_without_overwriting(&through, b"changed")),
       Err(Unwritten::Making(..))
     ));
     assert!(matches!(
-      write_and_sync(&through, b"changed"),
+      LocalFiles::run(write_and_sync(&through, b"changed")),
       Err(Unwritten::Making(..))
     ));
     assert!(matches!(
-      whole_with_folders(&link.join("new/thing"), b"changed"),
+      LocalFiles::run(whole_with_folders(&link.join("new/thing"), b"changed")),
       Err(Unwritten::Making(..))
     ));
-    assert!(matches!(gone(&through), Err(Ungone(..))));
+    assert!(matches!(LocalFiles::run(gone(&through)), Err(Ungone(..))));
     assert!(matches!(
-      sync_parent_directory(&through),
+      LocalFiles::run(sync_parent_directory(&through)),
       Err(Unwritten::Naming(..))
     ));
 
-    let Ok(stored) = read(&through);
-    let untouched = read_bytes(&outside.join("live"))?;
+    let Ok(stored) = LocalFiles::run(read(&through));
+    let untouched = LocalFiles::run(read_bytes(&outside.join("live")))?;
     let outside_names = directory_names(&outside)?;
 
     assert!(matches!(stored, Stored::Failed(_fault)));
@@ -955,27 +936,30 @@ mod tests {
     let victim = here.join("victim");
     let link = here.join("link");
 
-    whole(&victim, b"untouched")?;
+    LocalFiles::run(whole(&victim, b"untouched"))?;
     symlink(&victim, &link)?;
 
-    let Ok(stored) = read(&link);
-    let prefix = read_prefix(&victim, 3)?;
+    let Ok(stored) = LocalFiles::run(read(&link));
+    let prefix = LocalFiles::run(read_prefix(&victim, 3))?;
 
     assert!(matches!(stored, Stored::Failed(_fault)));
-    assert!(matches!(read_prefix(&link, 3), Err(_symlink)));
+    assert!(matches!(
+      LocalFiles::run(read_prefix(&link, 3)),
+      Err(_symlink)
+    ));
     assert_eq!(prefix, b"unt");
     assert!(matches!(
-      whole(&link, b"changed"),
+      LocalFiles::run(whole(&link, b"changed")),
       Err(Unwritten::Keeping(..))
     ));
     assert!(matches!(
-      write_and_sync(&link, b"changed"),
+      LocalFiles::run(write_and_sync(&link, b"changed")),
       Err(Unwritten::Making(..))
     ));
 
-    gone(&link)?;
+    LocalFiles::run(gone(&link))?;
 
-    let untouched = read_bytes(&victim)?;
+    let untouched = LocalFiles::run(read_bytes(&victim))?;
     let names = directory_names(&here)?;
 
     assert_eq!(untouched, b"untouched");
@@ -989,7 +973,7 @@ mod tests {
     let here = somewhere("cloexec")?;
     let at = here.join("file");
 
-    whole(&at, b"data")?;
+    LocalFiles::run(whole(&at, b"data"))?;
 
     let target = Location::new(&at)?;
     let descriptor = target.open(OFlags::RDONLY, Mode::empty())?;
@@ -1011,11 +995,11 @@ mod tests {
       .join("file")
       .with_file_name(std::ffi::OsStr::from_bytes(b"\xff"));
 
-    whole(&at, b"data")?;
+    LocalFiles::run(whole(&at, b"data"))?;
 
-    let Ok(staged) = beside(&at);
+    let Ok(staged) = LocalFiles::run(beside(&at));
     let filename = staged.file_name().ok_or(io::Error::from(Errno::INVAL))?;
-    let written = read_bytes(&at)?;
+    let written = LocalFiles::run(read_bytes(&at))?;
 
     assert!(filename.as_bytes().starts_with(b"\xff.console-writing."));
     assert_eq!(written, b"data");
@@ -1029,23 +1013,23 @@ mod tests {
     let here = somewhere("read-limit")?;
     let at = here.join("file");
 
-    whole(&at, b"")?;
+    LocalFiles::run(whole(&at, b""))?;
 
     let target = Location::new(&at)?;
     let file = target.open(OFlags::WRONLY, Mode::empty())?;
 
     rustix::fs::ftruncate(&file, u64::from(MAX_TEXT_BYTES))?;
 
-    let exact = read_bytes(&at)?;
+    let exact = LocalFiles::run(read_bytes(&at))?;
     let length = u32::try_from(exact.len())?;
 
     assert_eq!(length, MAX_TEXT_BYTES);
 
     rustix::fs::ftruncate(&file, u64::from(MAX_TEXT_BYTES).saturating_add(1))?;
 
-    let refused = read_bytes(&at).map_err(|fault| fault.kind());
-    let prefix = read_prefix(&at, 3)?;
-    let Ok(stored) = read(&at);
+    let refused = LocalFiles::run(read_bytes(&at)).map_err(|fault| fault.kind());
+    let prefix = LocalFiles::run(read_prefix(&at, 3))?;
+    let Ok(stored) = LocalFiles::run(read(&at));
 
     assert_eq!(refused, Err(io::ErrorKind::FileTooLarge));
     assert_eq!(prefix, [0; 3]);
@@ -1059,9 +1043,9 @@ mod tests {
     let here = somewhere("invalid-text")?;
     let at = here.join("file");
 
-    whole(&at, b"\xff")?;
+    LocalFiles::run(whole(&at, b"\xff"))?;
 
-    let Ok(stored) = read(&at);
+    let Ok(stored) = LocalFiles::run(read(&at));
 
     assert!(matches!(stored, Stored::Failed(_not_text)));
 
@@ -1073,12 +1057,12 @@ mod tests {
     let here = somewhere("gone")?;
     let at = here.join("never");
 
-    gone(&at)?;
-    whole(&at, b"here")?;
-    gone(&at)?;
+    LocalFiles::run(gone(&at))?;
+    LocalFiles::run(whole(&at, b"here"))?;
+    LocalFiles::run(gone(&at))?;
 
     assert_eq!(
-      read_bytes(&at).map_err(|fault| fault.kind()),
+      LocalFiles::run(read_bytes(&at)).map_err(|fault| fault.kind()),
       Err(io::ErrorKind::NotFound)
     );
 
@@ -1091,10 +1075,10 @@ mod tests {
     let here = somewhere("without-overwriting")?;
     let at = here.join("beach edited.png");
 
-    whole_without_overwriting(&at, b"first")?;
+    LocalFiles::run(whole_without_overwriting(&at, b"first"))?;
 
-    let second = whole_without_overwriting(&at, b"second");
-    let kept = read_bytes(&at)?;
+    let second = LocalFiles::run(whole_without_overwriting(&at, b"second"));
+    let kept = LocalFiles::run(read_bytes(&at))?;
     let left = directory_names(&here)?;
 
     let refused = match &second {
@@ -1130,9 +1114,9 @@ mod tests {
     let here = somewhere("folders")?;
     let at = here.join("one/two/thing");
 
-    whole_with_folders(&at, b"deep")?;
+    LocalFiles::run(whole_with_folders(&at, b"deep"))?;
 
-    let written = read_bytes(&at)?;
+    let written = LocalFiles::run(read_bytes(&at))?;
 
     assert_eq!(written, b"deep");
 
@@ -1144,9 +1128,12 @@ mod tests {
   -> Result<(), Box<dyn Error>> {
     let here = somewhere("unread")?;
 
-    assert_eq!(text_or_empty(&here.join("never")), Ok(String::new()));
+    assert_eq!(
+      LocalFiles::run(text_or_empty(&here.join("never"))),
+      Ok(String::new())
+    );
     assert!(
-      matches!(text_or_empty(&here), Err(Unread(..))),
+      matches!(LocalFiles::run(text_or_empty(&here)), Err(Unread(..))),
       "a folder read as a file"
     );
 
@@ -1158,12 +1145,21 @@ mod tests {
   {
     let here = somewhere("number")?;
 
-    whole(&here.join("kept"), b"42\n")?;
-    whole(&here.join("words"), b"forty-two")?;
+    LocalFiles::run(whole(&here.join("kept"), b"42\n"))?;
+    LocalFiles::run(whole(&here.join("words"), b"forty-two"))?;
 
-    assert_eq!(number::<u32>(&here.join("kept")), Ok(Some(42)));
-    assert_eq!(number::<u32>(&here.join("words")), Ok(None));
-    assert_eq!(number::<u32>(&here.join("never")), Ok(None));
+    assert_eq!(
+      LocalFiles::run(number::<u32, _>(&here.join("kept"))),
+      Ok(Some(42))
+    );
+    assert_eq!(
+      LocalFiles::run(number::<u32, _>(&here.join("words"))),
+      Ok(None)
+    );
+    assert_eq!(
+      LocalFiles::run(number::<u32, _>(&here.join("never"))),
+      Ok(None)
+    );
 
     Ok(())
   }
@@ -1173,7 +1169,7 @@ mod tests {
     let at = somewhere("folder")?;
 
     assert!(
-      matches!(gone(&at), Err(Ungone(..))),
+      matches!(LocalFiles::run(gone(&at)), Err(Ungone(..))),
       "a folder was answered as gone"
     );
 
@@ -1185,9 +1181,9 @@ mod tests {
     let here = somewhere("plain")?;
     let at = here.join("thing");
 
-    whole(&at, b"what it says")?;
+    LocalFiles::run(whole(&at, b"what it says"))?;
 
-    let written = read_bytes(&at)?;
+    let written = LocalFiles::run(read_bytes(&at))?;
 
     assert_eq!(written, b"what it says");
     Ok(())
@@ -1196,7 +1192,7 @@ mod tests {
   #[test]
   fn what_waits_is_in_the_directory_it_is_going_into() {
     let live = Path::new("/usr/local/bin/launcher");
-    let Ok(beside) = beside(live);
+    let Ok(beside) = LocalFiles::run(beside(live));
 
     assert_eq!(beside.parent(), live.parent());
   }
@@ -1206,9 +1202,9 @@ mod tests {
     let here = somewhere("tidy")?;
     let at = here.join("thing");
 
-    whole(&at, b"one")?;
+    LocalFiles::run(whole(&at, b"one"))?;
 
-    let Ok(beside) = beside(&at);
+    let Ok(beside) = LocalFiles::run(beside(&at));
 
     assert_eq!(
       metadata(&beside)
@@ -1224,10 +1220,10 @@ mod tests {
     let here = somewhere("over")?;
     let at = here.join("thing");
 
-    whole(&at, b"a long first version")?;
-    whole(&at, b"short")?;
+    LocalFiles::run(whole(&at, b"a long first version"))?;
+    LocalFiles::run(whole(&at, b"short"))?;
 
-    let written = read_bytes(&at)?;
+    let written = LocalFiles::run(read_bytes(&at))?;
 
     assert_eq!(written, b"short");
     Ok(())
@@ -1238,19 +1234,19 @@ mod tests {
     let here = somewhere("cannot")?;
     let at = here.join("thing");
 
-    whole(&at, b"the one that was there")?;
+    LocalFiles::run(whole(&at, b"the one that was there"))?;
 
-    let Ok(beside) = beside(&at);
+    let Ok(beside) = LocalFiles::run(beside(&at));
 
     mkdir(&beside)?;
 
-    let through = match whole(&at, b"the new one") {
+    let through = match LocalFiles::run(whole(&at, b"the new one")) {
       Ok(()) => "it wrote through an obstacle",
       Err(_unwritten) => "it stopped at the obstacle",
     };
 
     assert_eq!(through, "it stopped at the obstacle");
-    let written = read_bytes(&at)?;
+    let written = LocalFiles::run(read_bytes(&at))?;
 
     assert_eq!(written, b"the one that was there");
     Ok(())
@@ -1262,24 +1258,24 @@ mod tests {
     let at = here.join("live");
     let victim = here.join("victim");
 
-    whole(&at, b"original")?;
-    whole(&victim, b"untouched")?;
+    LocalFiles::run(whole(&at, b"original"))?;
+    LocalFiles::run(whole(&victim, b"untouched"))?;
 
-    let Ok(staged) = beside(&at);
+    let Ok(staged) = LocalFiles::run(beside(&at));
 
     symlink(&victim, &staged)?;
 
     assert!(matches!(
-      whole(&at, b"replacement"),
+      LocalFiles::run(whole(&at, b"replacement")),
       Err(Unwritten::Making(..))
     ));
     assert!(matches!(
-      whole_without_overwriting(&at, b"replacement"),
+      LocalFiles::run(whole_without_overwriting(&at, b"replacement")),
       Err(Unwritten::Making(..))
     ));
 
-    let written = read_bytes(&at)?;
-    let untouched = read_bytes(&victim)?;
+    let written = LocalFiles::run(read_bytes(&at))?;
+    let untouched = LocalFiles::run(read_bytes(&victim))?;
     let about = metadata(&staged)?;
 
     assert_eq!(written, b"original");
@@ -1293,17 +1289,17 @@ mod tests {
   fn a_staging_file_owned_by_somebody_else_is_left_alone() -> Result<(), Box<dyn Error>> {
     let here = somewhere("staging-collision")?;
     let at = here.join("live");
-    let Ok(staged) = beside(&at);
+    let Ok(staged) = LocalFiles::run(beside(&at));
 
-    write_and_sync(&staged, b"somebody else's bytes")?;
+    LocalFiles::run(write_and_sync(&staged, b"somebody else's bytes"))?;
 
     assert!(matches!(
-      whole(&at, b"replacement"),
+      LocalFiles::run(whole(&at, b"replacement")),
       Err(Unwritten::Making(..))
     ));
 
-    let untouched = read_bytes(&staged)?;
-    let absent = read_bytes(&at).map_err(|fault| fault.kind());
+    let untouched = LocalFiles::run(read_bytes(&staged))?;
+    let absent = LocalFiles::run(read_bytes(&at)).map_err(|fault| fault.kind());
 
     assert_eq!(untouched, b"somebody else's bytes");
     assert_eq!(absent, Err(std::io::ErrorKind::NotFound));
@@ -1313,7 +1309,7 @@ mod tests {
 
   #[test]
   fn a_relative_file_syncs_the_current_directory() -> Result<(), Unwritten> {
-    sync_parent_directory(Path::new("relative-file"))
+    LocalFiles::run(sync_parent_directory(Path::new("relative-file")))
   }
 
   #[test]
@@ -1321,9 +1317,9 @@ mod tests {
     let here = somewhere("mode")?;
     let at = here.join("thing");
 
-    whole(&at, b"private")?;
+    LocalFiles::run(whole(&at, b"private"))?;
     chmod(&at, Mode::from_raw_mode(0o600))?;
-    whole(&at, b"still private")?;
+    LocalFiles::run(whole(&at, b"still private"))?;
 
     let about = metadata(&at)?;
     let mode = about.st_mode & 0o777;
@@ -1342,10 +1338,14 @@ mod tests {
     let here = somewhere("supplied-mode")?;
     let at = here.join("program");
 
-    whole_with_permissions(&at, b"executable", std::fs::Permissions::from_mode(0o751))?;
+    LocalFiles::run(whole_with_permissions(
+      &at,
+      b"executable",
+      std::fs::Permissions::from_mode(0o751),
+    ))?;
 
     let about = metadata(&at)?;
-    let contents = read_bytes(&at)?;
+    let contents = LocalFiles::run(read_bytes(&at))?;
 
     assert_eq!(about.st_mode & 0o777, 0o751);
     assert_eq!(contents, b"executable");
@@ -1367,26 +1367,26 @@ mod tests {
     let long = vec![b'a'; 1_048_576];
     let short = vec![b'b'; 1_024];
 
-    whole(&at, &short)?;
+    LocalFiles::run(whole(&at, &short))?;
 
     std::thread::scope(|scope| {
       let one = scope.spawn(|| {
         for _ in 0..50 {
-          whole(&at, &long)?;
+          LocalFiles::run(whole(&at, &long))?;
         }
 
         Ok::<(), Unwritten>(())
       });
       let two = scope.spawn(|| {
         for _ in 0..50 {
-          whole(&at, &short)?;
+          LocalFiles::run(whole(&at, &short))?;
         }
 
         Ok::<(), Unwritten>(())
       });
 
       for _ in 0..100 {
-        let held = read_bytes(&at)?;
+        let held = LocalFiles::run(read_bytes(&at))?;
 
         assert!(
           held == long || held == short,
@@ -1409,19 +1409,19 @@ mod tests {
   fn nothing_there_and_will_not_be_read_are_two_different_answers() -> Result<(), Box<dyn Error>>
   {
     let here = somewhere("held")?;
-    let Ok(never) = read(&here.join("never-written"));
+    let Ok(never) = LocalFiles::run(read(&here.join("never-written")));
 
     assert_eq!(never, Stored::Absent);
 
     let at = here.join("thing");
 
-    whole(&at, b"said")?;
+    LocalFiles::run(whole(&at, b"said"))?;
 
-    let Ok(held) = read(&at);
+    let Ok(held) = LocalFiles::run(read(&at));
 
     assert_eq!(held, Stored::Text("said".to_string()));
 
-    let Ok(directory) = read(&here);
+    let Ok(directory) = LocalFiles::run(read(&here));
     let read_as = match directory {
       Stored::Failed(_) => "a fault",
       Stored::Text(_) => "text",

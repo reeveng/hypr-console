@@ -234,9 +234,9 @@ impl<'a> FilterValueListParser<'a> {
         s.consume_byte(b'#')?;
         let Ok(link) = s.consume_bytes(|_, c| c != b' ' && c != b')');
 
-        match ::core::primitive::bool::then_some(!link.is_empty(), ()) {
-          ::core::option::Option::Some(()) => FilterValue::Url(link),
-          ::core::option::Option::None => {
+        match link.len() {
+          1.. => FilterValue::Url(link),
+          0 => {
             let Ok(calc_char_pos_at) = s.calc_char_pos_at(start);
             return Err(FilterValueListParserError::InvalidUrl(calc_char_pos_at));
           }

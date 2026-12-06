@@ -14,7 +14,10 @@
 //! `trun` boxes, after the movie's own tables, in the order the fragments are
 //! written.
 
-use std::collections::{BTreeMap, BTreeSet};
+#[cfg(not(any(feature = "std", test)))]
+use alloc::{borrow::ToOwned, string::String, vec::Vec};
+
+use alloc::collections::{BTreeMap, BTreeSet};
 
 use console_core_base_media_boxes::{BoxHeader, BoxView};
 use console_core_byte_sources::resize_read_buffer;
@@ -2133,7 +2136,7 @@ fn meta_key(cursor: &mut Cursor<'_>) -> Result<Option<String>, Error> {
   let _namespace = cursor.u32()?;
   let name = cursor.bytes(u64::from(size).saturating_sub(8))?;
 
-  Ok(match std::str::from_utf8(name) {
+  Ok(match core::str::from_utf8(name) {
     Ok(key) => Some(key.to_owned()),
     Err(_invalid_text) => None,
   })
@@ -2206,7 +2209,7 @@ mod tests {
 
   use crate::bytes::building::{boxed, claiming, full, words};
 
-  type Outcome = Result<(), Box<dyn std::error::Error>>;
+  type Outcome = Result<(), Box<dyn core::error::Error>>;
 
   #[test]
   fn language_codes() {

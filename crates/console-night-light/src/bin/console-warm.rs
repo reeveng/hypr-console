@@ -1,5 +1,7 @@
 //! Control Console's Night Light and run its session daemon.
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_places::LocalPlaces;
 use std::fmt;
 use std::ops::RangeInclusive;
 use std::process::ExitCode;
@@ -126,7 +128,7 @@ fn main() -> ExitCode {
     | None => {}
   }
 
-  let Ok(said) = console_core_places::home();
+  let Ok(said) = LocalPlaces::run(console_core_places::home());
 
   let home = match said {
     Some(home) => home,
@@ -191,7 +193,9 @@ fn main() -> ExitCode {
 
   match at.parent() {
     Some(holding) => {
-      match std::fs::create_dir_all(holding) {
+      match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+        holding,
+      )) {
         Ok(()) => {}
         Err(fault) => {
           eprintln!(
@@ -205,7 +209,7 @@ fn main() -> ExitCode {
 
       let Ok(written) = wanted.written();
 
-      match console_core_atomic_writes::whole(&at, written.as_bytes()) {
+      match LocalFiles::run(console_core_atomic_writes::whole(&at, written.as_bytes())) {
         Ok(()) => {}
         Err(fault) => {
           eprintln!(
@@ -221,7 +225,10 @@ fn main() -> ExitCode {
   }
 
   let Ok(mut asking) = Program::Systemctl.command();
-  let done = asking.args(["--user", "restart", UNIT]).status();
+  let done = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    asking.args(["--user", "restart", UNIT]),
+  );
 
   match done.map(|status| status.code()) {
     Ok(Some(0)) => {}
@@ -272,7 +279,7 @@ fn daemon(
     None => 100,
   };
 
-  display::run(look, GammaPercent(percent))
+  clock::LocalTimers::run(display::run(look, GammaPercent(percent)))
 }
 
 #[derive(Debug)]

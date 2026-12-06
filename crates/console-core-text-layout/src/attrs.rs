@@ -668,11 +668,11 @@ impl AttrsList {
     attrs: &Attrs,
   ) -> Result<(), console_core_never::Never> {
     {
-      match ::core::primitive::bool::then_some(range.is_empty(), ()) {
-        ::core::option::Option::Some(()) => {
+      match range.len() {
+        0 => {
           return Ok(());
         }
-        ::core::option::Option::None => {}
+        1.. => {}
       }
 
       let Ok(attrs_2) = AttrsOwned::new(attrs);

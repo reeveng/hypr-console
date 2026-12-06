@@ -3,19 +3,30 @@
 mod renderer;
 
 use std::env;
-use std::fs;
 use std::io::{self, BufReader, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
+use console_program_lifetime::Effect;
+use renderer::{BuildTools, LocalBuildTools};
+
 const PAGE_BYTES: u64 = 4096;
 
-fn calculator_payload(system: &Path) -> io::Result<Vec<u8>> {
+#[must_use]
+fn calculator_payload<Dependency: BuildTools>(
+  system: &Path,
+) -> impl Effect<Vec<u8>, io::Error, Dependency> {
+  move |files: &mut Dependency| read_calculator(system, files)
+}
+
+fn read_calculator(system: &Path, files: &mut impl BuildTools) -> io::Result<Vec<u8>> {
   let path = system.join("calculator");
-  let recorded = match fs::metadata(&path) {
+  let recorded = match files.metadata(&path) {
     Ok(metadata) => metadata,
     Err(error) => {
       let optional = error.kind() == ErrorKind::NotFound
-        && fs::metadata(system).is_ok_and(|metadata| metadata.is_dir());
+        && files
+          .metadata(system)
+          .is_ok_and(|metadata| metadata.is_dir());
 
       return match optional.then_some(()) {
         Some(()) => Ok(Vec::new()),
@@ -35,7 +46,7 @@ fn calculator_payload(system: &Path) -> io::Result<Vec<u8>> {
     }
   }
 
-  let file = fs::File::open(path)?;
+  let file = files.open(&path)?;
   let opened = file.metadata()?;
 
   match bool::then_some(opened.is_file(), ()) {
@@ -65,18 +76,19 @@ fn calculator_payload(system: &Path) -> io::Result<Vec<u8>> {
   }
 }
 
+#[must_use]
+fn write_artifact<'artifact, Dependency: BuildTools>(
+  at: &'artifact Path,
+  bytes: &'artifact [u8],
+) -> impl Effect<(), io::Error, Dependency> + 'artifact {
+  move |tools: &mut Dependency| tools.write(at, bytes)
+}
+
 #[cfg_attr(
   dylint_lib = "explicit026_env_read_once",
   expect(
     explicit026_env_read_once,
     reason = "the kernel build owns CONSOLE_SYSTEM and Cargo supplies OUT_DIR, CARGO_CFG_TARGET_OS, and RUSTC"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit040_no_torn_write",
-  expect(
-    explicit040_no_torn_write,
-    reason = "Cargo reads the generated private OUT_DIR artifact only after this build script succeeds"
   )
 )]
 fn main() -> io::Result<()> {
@@ -90,9 +102,10 @@ fn main() -> io::Result<()> {
   match env::var("CARGO_CFG_TARGET_OS").as_deref() {
     Ok("uefi") => {
       let rustc = env::var_os("RUSTC").ok_or_else(|| io::Error::other("missing RUSTC"))?;
-      let image = renderer::build(&output, &rustc)?;
+      println!("cargo:rerun-if-changed=native-browser");
+      let image = LocalBuildTools::run(renderer::build(&output, &rustc))?;
       let program = renderer::program(&image)?;
-      fs::write(output.join("native-renderer.bin"), program)?;
+      LocalBuildTools::run(write_artifact(&output.join("native-renderer.bin"), program))?;
     }
     Ok(_hosted) => {}
     Err(error) => return Err(io::Error::other(error.to_string())),
@@ -109,8 +122,8 @@ fn main() -> io::Result<()> {
 
   println!("cargo:rerun-if-changed={}", system.display());
 
-  let payload = calculator_payload(&system)?;
-  fs::write(output.join("calculator.bin"), payload)?;
+  let payload = LocalBuildTools::run(calculator_payload(&system))?;
+  LocalBuildTools::run(write_artifact(&output.join("calculator.bin"), &payload))?;
   println!("cargo:rustc-cfg=console_generation");
   Ok(())
 }

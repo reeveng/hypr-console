@@ -19,5 +19,13 @@ LL | |     };
    |
    = help: write the decision as a `match` in the initializer -- `let held = match value { Some(held) => held, None => … };` -- so the case that leaves is named as well as the case that binds
 
-error: aborting due to 2 previous errors
+error: `let … else` leaves an outcome without a name: the case that did not bind is spelled `else`
+  --> $DIR/main.rs:70:5
+   |
+LL |     let Some(()) = value else { return 0 };
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: match on an enum that names what presence and absence mean here
+
+error: aborting due to 3 previous errors
 

@@ -7,8 +7,12 @@ extern crate rustc_lexer;
 extern crate rustc_middle;
 extern crate rustc_span;
 
+#[path = "../../shared/bool_enum_conversion.rs"]
+mod bool_enum_conversion;
 #[path = "../../shared/macro_input.rs"]
 mod macro_input;
+#[path = "../../shared/option_presence.rs"]
+mod option_presence;
 mod pattern_cases;
 mod type_sources;
 
@@ -16,10 +20,9 @@ use clippy_utils::diagnostics::{span_lint_and_help, span_lint_and_then};
 use clippy_utils::source::{indent_of, reindent_multiline};
 use clippy_utils::{is_in_const_context, sym};
 use rustc_hir::attrs::AttributeKind;
-use rustc_hir::def::{CtorKind, CtorOf, DefKind, Res};
+use rustc_hir::def::Res;
 use rustc_hir::{
-    Arm, Attribute, BinOpKind, Expr, ExprKind, HirId, ItemKind, LetExpr, MatchSource, Node,
-    PatKind, UnOp,
+    Arm, Attribute, BinOpKind, Expr, ExprKind, HirId, ItemKind, LetExpr, MatchSource, Node, UnOp,
 };
 use rustc_lexer::{FrontmatterAllowed, TokenKind, tokenize};
 use rustc_lint::{LateContext, LateLintPass, LintContext};
@@ -31,9 +34,9 @@ use type_sources::{
 };
 
 dylint_linting::impl_late_lint! {
-    /// EXPLICIT019: an `if` or a match over a boolean leaves the outcomes
-    /// unnamed. Match on the enum that describes the decision. A plain
-    /// predicate can become an `Option<()>` through `bool::then_some`.
+    /// EXPLICIT019: an `if`, a boolean match, or an `Option` match that tests
+    /// only for presence leaves the outcomes unnamed. Match on the enum that
+    /// describes the decision.
     /// A `From<bool>` implementation may match its input directly when each
     /// arm maps it to a distinct unit variant of the resulting enum.
     ///
@@ -51,27 +54,17 @@ dylint_linting::impl_late_lint! {
     Deny,
     "use an enum match for a binary decision",
     Explicit019NoIf {
-        structural_only: dylint_linting::config_or_default("explicit019_structural_only"),
         replacements: HashMap::new(),
     }
 }
 
 pub struct Explicit019NoIf {
-    structural_only: bool,
     replacements: HashMap<HirId, Vec<Span>>,
 }
 
-const PRESENT: &str = "::core::option::Option::Some(_)";
-const ABSENT: &str = "::core::option::Option::None";
-const MET: &str = "::core::option::Option::Some(())";
 const OK: &str = "::core::result::Result::Ok(_)";
 const ERR: &str = "::core::result::Result::Err(_)";
 const ENUM_HELP: &str = "match on an enum that names the outcomes";
-
-fn predicate_as_option(predicate: &str) -> String {
-    // Pass the expected `bool` type to the original expression as `if` did.
-    format!("::core::primitive::bool::then_some({predicate}, ())")
-}
 
 fn has_let_condition(condition: &Expr<'_>) -> bool {
     match condition.kind {
@@ -100,6 +93,10 @@ fn named_cases<'tcx>(
     cx: &LateContext<'tcx>,
     condition: &LetExpr<'tcx>,
 ) -> Option<(String, String)> {
+    if option_presence::is_presence_pattern(cx, condition.pat) {
+        return None;
+    }
+
     let map = cx.sess().source_map();
     let pattern = condition.pat.span;
     let input = condition.init.span;
@@ -161,8 +158,6 @@ fn enum_test<'tcx>(
         .ty_adt_def()
         .and_then(|adt| cx.tcx.get_diagnostic_name(adt.did()));
     let (yes, no) = match (diagnostic_name, method.ident.as_str()) {
-        (Some(sym::Option), "is_some") => (PRESENT, ABSENT),
-        (Some(sym::Option), "is_none") => (ABSENT, PRESENT),
         (Some(sym::Result), "is_ok") => (OK, ERR),
         (Some(sym::Result), "is_err") => (ERR, OK),
         (_, "is_empty") if receiver_type.peel_refs().is_slice() => ("[]", "[_, ..]"),
@@ -360,7 +355,6 @@ fn named_match<'tcx>(
     cx: &LateContext<'tcx>,
     expr: &'tcx Expr<'tcx>,
     indent: usize,
-    structural_only: bool,
 ) -> Option<String> {
     let ExprKind::If(condition, yes, no) = expr.kind else {
         return None;
@@ -420,29 +414,6 @@ fn named_match<'tcx>(
         {
             cases
         }
-        _ if !structural_only && !has_let_condition(condition) && !is_in_const_context(cx) => {
-            // The block drops boolean condition temporaries before either arm.
-            let text = source(condition.span)?;
-            let scrutinee = if matches!(
-                condition.peel_drop_temps().kind,
-                ExprKind::Path(_) | ExprKind::Lit(_)
-            ) {
-                predicate_as_option(&text)
-            } else {
-                let body = indent_branch(&text, indent + 4)?;
-                let decision = predicate_as_option(&body);
-                if cx.sess().edition().at_least_rust_2024() {
-                    format!("{{\n{arm}{decision}\n{closing}}}")
-                } else {
-                    // Before 2024, a block's tail temporaries may outlive the
-                    // block. Keep the predicate in a statement instead.
-                    format!(
-                        "{{\n{arm}let _explicit_decision = {decision};\n{arm}_explicit_decision\n{closing}}}"
-                    )
-                }
-            };
-            (scrutinee, MET.to_owned(), ABSENT.to_owned())
-        }
         _ => return None,
     };
     let yes_text = indent_branch(&source(yes.span)?, indent + 4)?;
@@ -452,7 +423,7 @@ fn named_match<'tcx>(
             return None;
         }
         match no.kind {
-            ExprKind::If(..) => named_match(cx, no, indent + 4, structural_only)?,
+            ExprKind::If(..) => named_match(cx, no, indent + 4)?,
             ExprKind::Block(..) => indent_branch(&source(no.span)?, indent + 4)?,
             _ => return None,
         }
@@ -481,7 +452,6 @@ fn bool_match<'tcx>(
     expr: &'tcx Expr<'tcx>,
     scrutinee: &'tcx Expr<'tcx>,
     arms: &[Arm<'_>],
-    structural_only: bool,
 ) -> Option<Vec<(Span, String)>> {
     let [first, second] = arms else {
         return None;
@@ -519,20 +489,7 @@ fn bool_match<'tcx>(
         ("false", "true" | "_") => false,
         _ => return None,
     };
-    let (replacement, yes, no) =
-        if let Some((value, yes, no)) = direct_cases(cx, scrutinee, false) {
-            (value, yes, no)
-        } else {
-            if structural_only || is_in_const_context(cx) {
-                return None;
-            }
-            let source = map.span_to_snippet(scrutinee.span).ok()?;
-            (
-                predicate_as_option(&source),
-                MET.to_owned(),
-                ABSENT.to_owned(),
-            )
-        };
+    let (replacement, yes, no) = direct_cases(cx, scrutinee, false)?;
     let (first_pattern, second_pattern) = if true_first { (yes, no) } else { (no, yes) };
     if first_pattern == "_" {
         let source = |span| map.span_to_snippet(span).ok();
@@ -614,78 +571,6 @@ impl Explicit019NoIf {
     }
 }
 
-fn is_enum_conversion(
-    cx: &LateContext<'_>,
-    expr: &Expr<'_>,
-    input: &Expr<'_>,
-    arms: &[Arm<'_>],
-) -> bool {
-    let [first, second] = arms else {
-        return false;
-    };
-    let owner = expr.hir_id.owner.def_id;
-    let Some(implementation) = cx.tcx.trait_impl_of_assoc(owner.to_def_id()) else {
-        return false;
-    };
-    let trait_id = cx.tcx.impl_trait_ref(implementation).skip_binder().def_id;
-    if !cx.tcx.is_diagnostic_item(sym::From, trait_id)
-        || !cx.typeck_results().expr_ty(input).is_bool()
-        || !cx
-            .typeck_results()
-            .expr_ty(expr)
-            .ty_adt_def()
-            .is_some_and(|adt| adt.is_enum())
-    {
-        return false;
-    }
-
-    let body = cx.tcx.hir_body_owned_by(owner);
-    let [argument] = body.params else {
-        return false;
-    };
-    let PatKind::Binding(_, binding, _, None) = argument.pat.kind else {
-        return false;
-    };
-    let ExprKind::Path(ref path) = input.kind else {
-        return false;
-    };
-    let ExprKind::Block(block, None) = body.value.kind else {
-        return false;
-    };
-    if cx.qpath_res(path, input.hir_id) != Res::Local(binding)
-        || !block.stmts.is_empty()
-        || !block.expr.is_some_and(|tail| tail.hir_id == expr.hir_id)
-        || first.guard.is_some()
-        || second.guard.is_some()
-    {
-        return false;
-    }
-
-    let map = cx.sess().source_map();
-    let literals = (
-        map.span_to_snippet(first.pat.span),
-        map.span_to_snippet(second.pat.span),
-    );
-    let (Ok(first_pattern), Ok(second_pattern)) = literals else {
-        return false;
-    };
-    if !matches!(
-        (first_pattern.as_str(), second_pattern.as_str()),
-        ("true", "false") | ("false", "true")
-    ) {
-        return false;
-    }
-
-    let variant = |arm: &Arm<'_>| match arm.body.kind {
-        ExprKind::Path(ref path) => match cx.qpath_res(path, arm.body.hir_id) {
-            Res::Def(DefKind::Ctor(CtorOf::Variant, CtorKind::Const), variant) => Some(variant),
-            _ => None,
-        },
-        _ => None,
-    };
-    matches!((variant(first), variant(second)), (Some(first), Some(second)) if first != second)
-}
-
 impl<'tcx> LateLintPass<'tcx> for Explicit019NoIf {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         // A `while` desugars to an `if` no one wrote, and a macro's `if` is
@@ -695,9 +580,25 @@ impl<'tcx> LateLintPass<'tcx> for Explicit019NoIf {
         }
 
         if let ExprKind::Match(scrutinee, arms, MatchSource::Normal) = expr.kind
+            && let Some(adt) = cx.typeck_results().expr_ty(scrutinee).peel_refs().ty_adt_def()
+            && cx.tcx.is_diagnostic_item(sym::Option, adt.did())
+            && option_presence::is_presence_match(cx, arms)
+        {
+            span_lint_and_help(
+                cx,
+                EXPLICIT019_NO_IF,
+                expr.span,
+                "this match only tests whether an option is present",
+                None,
+                ENUM_HELP,
+            );
+            return;
+        }
+
+        if let ExprKind::Match(scrutinee, arms, MatchSource::Normal) = expr.kind
             && cx.typeck_results().expr_ty(scrutinee).peel_refs().is_bool()
         {
-            if is_enum_conversion(cx, expr, scrutinee, arms) {
+            if bool_enum_conversion::outcomes(cx, expr).is_some() {
                 return;
             }
             span_lint_and_then(
@@ -708,8 +609,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit019NoIf {
                 |diagnostic| {
                     if !self.inside_replacement(cx, expr)
                         && can_suggest(cx, expr)
-                        && let Some(edits) =
-                            bool_match(cx, expr, scrutinee, arms, self.structural_only)
+                        && let Some(edits) = bool_match(cx, expr, scrutinee, arms)
                     {
                         self.replacements
                             .insert(expr.hir_id, edits.iter().map(|(span, _)| *span).collect());
@@ -742,7 +642,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit019NoIf {
                     && !self.inside_replacement(cx, expr)
                     && can_suggest(cx, expr)
                     && let Some(indent) = indent_of(cx, expr.span)
-                    && let Some(replacement) = named_match(cx, expr, indent, self.structural_only)
+                    && let Some(replacement) = named_match(cx, expr, indent)
                 {
                     // The outer replacement includes its arms. Nested edits take
                     // effect on Cargo's next compiler pass.
@@ -792,7 +692,5 @@ fn legacy_editions() {
 
 #[test]
 fn structural_rewrites() {
-    dylint_testing::ui::Test::src_base(env!("CARGO_PKG_NAME"), "ui_structural")
-        .dylint_toml("explicit019_structural_only = true")
-        .run();
+    dylint_testing::ui_test(env!("CARGO_PKG_NAME"), "ui_structural");
 }

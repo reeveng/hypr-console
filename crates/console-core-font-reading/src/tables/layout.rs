@@ -29,7 +29,7 @@ pub use closure::Intersect;
 #[cfg(test)]
 mod spec_tests;
 
-include!("../../generated/generated_layout.rs");
+include!("../../../../generated/console-core-font-reading/generated_layout.rs");
 
 impl<'a, T: FontRead<'a>> Lookup<'a, T> {
   pub fn get_subtable(&self, offset: Offset16) -> Result<T, ReadError> {
@@ -670,11 +670,11 @@ impl CoverageFormat2<'_> {
           for record in range_records {
             let Ok(start_glyph) = record.start_glyph_id();
 
-            match ::core::primitive::bool::then_some(start_glyph < last, ()) {
-              ::core::option::Option::Some(()) => {
+            match ::core::cmp::Ord::cmp(&::core::convert::identity(start_glyph), &::core::convert::identity(last)) {
+              ::core::cmp::Ordering::Less => {
                 break;
               }
-              ::core::option::Option::None => {}
+              ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
             }
 
             let Ok(end) = record.end_glyph_id();
@@ -805,9 +805,9 @@ impl RangeRecord {
       migrated_value
     };
 
-    match ::core::primitive::bool::then_some(start > end, ()) {
-      ::core::option::Option::Some(()) => 0,
-      ::core::option::Option::None => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(start), &::core::convert::identity(end)) {
+      ::core::cmp::Ordering::Greater => 0,
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
         ::core::primitive::u64::wrapping_add(::core::primitive::u64::wrapping_sub(end, start), 1)
       }
     }
@@ -1007,11 +1007,11 @@ impl<'a> ClassDefFormat1<'a> {
 
       let g_2 = value_52;
 
-      match ::core::primitive::bool::then_some(g_2 > end_glyph, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(g_2), &::core::convert::identity(end_glyph)) {
+        ::core::cmp::Ordering::Greater => {
           break;
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
       }
 
       let idx = ::core::primitive::u32::wrapping_sub(g_2, start_glyph);
@@ -1065,8 +1065,8 @@ impl<'a> ClassDefFormat1<'a> {
       1,
     );
 
-    match ::core::primitive::bool::then_some(class == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match class {
+      0 => {
         let Ok(span) = class_glyph_span(glyphs);
         let (first, last) = match span {
           Some(endpoints) => endpoints,
@@ -1074,30 +1074,30 @@ impl<'a> ClassDefFormat1<'a> {
         };
         let Ok(value_53) = first.to_u32();
 
-        match ::core::primitive::bool::then_some(value_53 < start_glyph, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::Ord::cmp(&::core::convert::identity(value_53), &::core::convert::identity(start_glyph)) {
+          ::core::cmp::Ordering::Less => {
             let Ok(value_96) = glyphs.range(first..GlyphId::from(start_glyph));
 
             out.extend(value_96);
           }
-          ::core::option::Option::None => {}
+          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
         }
 
         let Ok(value_54) = last.to_u32();
 
-        match ::core::primitive::bool::then_some(value_54 > end_glyph, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::Ord::cmp(&::core::convert::identity(value_54), &::core::convert::identity(end_glyph)) {
+          ::core::cmp::Ordering::Greater => {
             let Ok(value_98) = glyphs
               .range(GlyphId::from(::core::primitive::u32::wrapping_add(end_glyph, 1))..=last);
 
             out.extend(value_98);
           }
-          ::core::option::Option::None => {}
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
         }
 
         return Ok(out);
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let Ok(class_values) = self.class_value_array();
@@ -1334,11 +1334,11 @@ impl<'a> ClassDefFormat2<'a> {
         for g in value_106 {
           let class = self.get(g);
 
-          match ::core::primitive::bool::then_some(class != 0, ()) {
-            ::core::option::Option::Some(()) => {
+          match class {
+            0 => {},
+            _ => {
               let Ok(_previous_presence) = out.insert(class);
             }
-            ::core::option::Option::None => {}
           }
         }
       }
@@ -1385,8 +1385,8 @@ impl<'a> ClassDefFormat2<'a> {
     let Ok(first) = first_glyph.to_u32();
     let Ok(last) = last_glyph.to_u32();
 
-    match ::core::primitive::bool::then_some(class == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match class {
+      0 => {
         let mut start = first;
 
         let Ok(class_range_records) = self.class_range_records();
@@ -1397,40 +1397,40 @@ impl<'a> ClassDefFormat2<'a> {
 
           let range_start = value_62;
 
-          match ::core::primitive::bool::then_some(start < range_start, ()) {
-            ::core::option::Option::Some(()) => {
+          match ::core::cmp::Ord::cmp(&::core::convert::identity(start), &::core::convert::identity(range_start)) {
+            ::core::cmp::Ordering::Less => {
               let Ok(value_111) = glyphs.range(GlyphId::from(start)..GlyphId::from(range_start));
 
               out.extend(value_111);
             }
-            ::core::option::Option::None => {}
+            ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
           }
 
           let Ok(end_glyph_id) = range.end_glyph_id();
           let Ok(range_end) = end_glyph_id.to_u32();
 
-          match ::core::primitive::bool::then_some(range_end >= last, ()) {
-            ::core::option::Option::Some(()) => {
+          match ::core::cmp::Ord::cmp(&::core::convert::identity(range_end), &::core::convert::identity(last)) {
+            ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
               break;
             }
-            ::core::option::Option::None => {}
+            ::core::cmp::Ordering::Less => {}
           }
 
           start = ::core::primitive::u32::wrapping_add(range_end, 1);
         }
 
-        match ::core::primitive::bool::then_some(start <= last, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::Ord::cmp(&::core::convert::identity(start), &::core::convert::identity(last)) {
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
             let Ok(value_112) = glyphs.range(GlyphId::from(start)..=GlyphId::from(last));
 
             out.extend(value_112);
           }
-          ::core::option::Option::None => {}
+          ::core::cmp::Ordering::Greater => {}
         }
 
         return Ok(out);
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let Ok(num_ranges) = self.class_range_count();
@@ -1473,11 +1473,11 @@ impl<'a> ClassDefFormat2<'a> {
 
           let range_end = value_64;
 
-          match ::core::primitive::bool::then_some(range_start > last, ()) {
-            ::core::option::Option::Some(()) => {
+          match ::core::cmp::Ord::cmp(&::core::convert::identity(range_start), &::core::convert::identity(last)) {
+            ::core::cmp::Ordering::Greater => {
               break;
             }
-            ::core::option::Option::None => {}
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
           }
 
           let Ok(range_class) = range.class();
@@ -1554,9 +1554,9 @@ impl ClassRangeRecord {
       migrated_value
     };
 
-    match ::core::primitive::bool::then_some(start > end, ()) {
-      ::core::option::Option::Some(()) => 0,
-      ::core::option::Option::None => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(start), &::core::convert::identity(end)) {
+      ::core::cmp::Ordering::Greater => 0,
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
         ::core::primitive::u64::wrapping_add(::core::primitive::u64::wrapping_sub(end, start), 1)
       }
     }

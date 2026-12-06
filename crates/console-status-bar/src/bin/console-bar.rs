@@ -74,19 +74,22 @@
 //! opened, so asking again every pass cannot miss one, and nothing about it is
 //! inherited by the panels it watches.
 
+use console_core_places::LocalPlaces;
+use console_response_times::LocalTiming;
 use std::collections::BTreeSet;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
-use std::sync::mpsc::sync_channel;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use console_application_music::player::Sound;
+use console_core_color::palette::LocalPalette;
 use console_core_color::palette::{self, PaletteError, ThemeSettings, WearingError};
 use console_core_effect::{Cause, Clock, Context, Exit, Layer, LiveClock};
 use console_core_geometry::{Point, Size};
 use console_core_internal_programs::InternalProgram;
+use console_core_internal_programs::LocalInternalPrograms;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32};
@@ -95,8 +98,10 @@ use console_draw_surface::standing::{Anchor, Closed, Keyboard, Margin, Room, Und
 use console_draw_surface::{KeyboardEvent, PointerEvent, Surface, SurfaceError};
 use console_notifications::updating;
 use console_onscreen::focus;
-use console_operating_system_linux::file_changes::Directories;
+use console_operating_system_linux::file_changes::{Directories, LocalWatches};
 use console_operating_system_linux::latch;
+use console_operating_system_linux::program_lifetime::SystemMonotonicClock;
+use console_operating_system_linux::run_shared;
 use console_program_contract::EventGroup;
 use console_program_lifetime::{Detached, Still};
 use console_status_bar::applets::{self, Applet};
@@ -245,7 +250,7 @@ impl ContentFiles {
   fn open() -> Result<Self, Cannot> {
     let Ok(preferences) = preferences::path();
     let Ok(manifests) = applets::folders();
-    let Ok(applications) = console_core_places::applications();
+    let Ok(applications) = LocalPlaces::run(console_core_places::applications());
     let Ok(live) = applets::live_folder();
     let mut folders = manifests.clone();
     folders.extend(applications.iter().cloned());
@@ -256,7 +261,9 @@ impl ContentFiles {
         .and_then(Path::parent)
         .map(Path::to_path_buf),
     );
-    let hearing = Directories::open().map_err(Cannot::Deaf)?;
+    let hearing =
+      console_operating_system_linux::Effect::run(Directories::open(), &mut LocalWatches)
+        .map_err(Cannot::Deaf)?;
     Ok(Self {
       preferences,
       manifests,
@@ -268,7 +275,7 @@ impl ContentFiles {
   }
 
   fn read(&self, content: &mut Content) -> Result<(), Never> {
-    let Ok(()) = self.hearing.refresh(&self.folders);
+    let Ok(()) = run_shared(Directories::refresh(&self.folders), &self.hearing);
 
     match &self.preferences {
       Some(at) => match Preferences::load(at) {
@@ -299,15 +306,31 @@ mod content_tests {
     files.read(content)
   }
 
+  fn install_obs_desktop_entry(applications: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(applications),
+    )?;
+    let desktop_entry = applications.join("com.obsproject.Studio.desktop");
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &desktop_entry,
+      b"[Desktop Entry]\nName=OBS Studio\n",
+    ))?;
+
+    Ok(desktop_entry)
+  }
+
   #[test]
   fn creating_and_updating_applet_files_wakes_the_bar() -> Result<(), Box<dyn std::error::Error>>
   {
-    let root = console_core_temporary_directories::fresh("bar-content-watch")?;
+    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("bar-content-watch"),
+    )?;
     let manifests = root.join("data/bar-applets");
     let live = root.join("runtime/bar-applets");
     let applications = root.join("applications");
     let at = root.join("status-bar.json");
-    let hearing = Directories::open()?;
+    let hearing =
+      console_operating_system_linux::Effect::run(Directories::open(), &mut LocalWatches)?;
     let files = ContentFiles {
       preferences: Some(at.clone()),
       manifests: vec![manifests.clone()],
@@ -319,8 +342,13 @@ mod content_tests {
     let mut content = Content::default();
     let Ok(()) = files.read(&mut content);
 
-    std::fs::create_dir_all(&manifests)?;
-    console_core_atomic_writes::whole(&manifests.join("example.json"), br#"{"name":"Example"}"#)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(&manifests),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &manifests.join("example.json"),
+      br#"{"name":"Example"}"#,
+    ))?;
     Preferences::update(&at, |preferences| {
       preferences.placement = Placement::Bottom;
       let Ok(()) = preferences.toggle_applet("example");
@@ -329,33 +357,38 @@ mod content_tests {
     assert_eq!(content.preferences.placement, Placement::Bottom);
     assert_eq!(content.slots.len(), 1);
 
-    std::fs::create_dir_all(&live)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(&live),
+    )?;
     let status = live.join("example.txt");
-    console_core_atomic_writes::whole(&status, b"")?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(&status, b""))?;
     let Ok(()) = reload(&files, &mut content);
     assert!(content.slots.is_empty());
 
-    console_core_atomic_writes::whole(&status, b"Visible again")?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &status,
+      b"Visible again",
+    ))?;
     let Ok(()) = reload(&files, &mut content);
     assert_eq!(content.slots.len(), 1);
 
-    console_core_atomic_writes::whole(
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &manifests.join("obs.json"),
       include_bytes!("../../../../files/usr/local/share/console/bar-applets/obs.json"),
-    )?;
+    ))?;
     Preferences::update(&at, |preferences| {
       let Ok(()) = preferences.toggle_applet("obs");
     })?;
     let Ok(()) = reload(&files, &mut content);
     assert_eq!(content.slots.len(), 1);
 
-    std::fs::create_dir(&applications)?;
-    let desktop_entry = applications.join("com.obsproject.Studio.desktop");
-    console_core_atomic_writes::whole(&desktop_entry, b"[Desktop Entry]\nName=OBS Studio\n")?;
+    let desktop_entry = install_obs_desktop_entry(&applications)?;
     let Ok(()) = reload(&files, &mut content);
     assert_eq!(content.slots.len(), 2);
 
-    std::fs::remove_file(&desktop_entry)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(&desktop_entry),
+    )?;
     let Ok(()) = reload(&files, &mut content);
     assert_eq!(content.slots.len(), 1);
 
@@ -371,7 +404,7 @@ struct Content {
 }
 
 fn read_wearing(theme: &ThemeSettings) -> Result<Wearing, WearingError> {
-  let spent_with = palette::spent_with(theme)?;
+  let spent_with = LocalPalette::run(palette::spent_with(theme))?;
   let colors = Wearing::out_of(&spent_with)?;
 
   Ok(colors)
@@ -408,9 +441,11 @@ struct BarServices {
 
 impl BarServices {
   fn open() -> Result<Self, Cannot> {
-    let panels = Directories::open().map_err(Cannot::Deaf)?;
+    let panels =
+      console_operating_system_linux::Effect::run(Directories::open(), &mut LocalWatches)
+        .map_err(Cannot::Deaf)?;
     let Ok(panel_folders) = heard_in();
-    let Ok(()) = panels.refresh(&panel_folders);
+    let Ok(()) = run_shared(Directories::refresh(&panel_folders), &panels);
     let content = ContentFiles::open()?;
     let Ok(clock) = LiveClock::started();
 
@@ -432,7 +467,7 @@ impl BarServices {
   )
 )]
 fn drawing_with(services: &BarServices) -> Exit<(), Cannot> {
-  let latch::Latch { waiting, saying } = match latch::pipe() {
+  let latch::Latch { waiting, saying } = match latch::LocalWakeups::run(latch::pipe()) {
     Ok(pipe) => pipe,
     Err(fault) => return Exit::Failure(Cause::Fail(Cannot::Pipe(fault))),
   };
@@ -443,11 +478,11 @@ fn drawing_with(services: &BarServices) -> Exit<(), Cannot> {
     move |input| {
       let writer = wake.map_err(console_events::ipc::Error::from)?;
 
-      console_events::ipc::Watch::session_with_clock(
+      console_events::ipc::LocalEvents::run(console_events::ipc::Watch::session_with_clock(
         writer,
         console_events::ipc::Trace::Quiet,
         input.clock,
-      )
+      ))
     },
     |context| {
       let Ok(workspace) = context.service();
@@ -458,21 +493,8 @@ fn drawing_with(services: &BarServices) -> Exit<(), Cannot> {
   )
 }
 
-fn drawing_in_scope(
-  waiting: &OwnedFd,
-  context: Context<(&Option<console_events::ipc::Watch>, &mut surfaces::Worker)>,
-  services: &BarServices,
-) -> Result<(), Cannot> {
-  let Ok(theme) = ThemeSettings::current();
-  let wearing = read_wearing(&theme)?;
-  let mut surface = Surface::connect()?;
-  let mut content = Content::default();
-  let Ok(()) = services.content.read(&mut content);
-  let waking = sources().map_err(Cannot::Pipe)?;
-  let Ok((workspace, surfaces)) = context.into_services();
-  let visible_panels = surfaces::panels().map_err(Cannot::Pipe)?;
-  let paint = paint::Painter::start().map_err(Cannot::Pipe)?;
-  let sound = surfaces::Observer::start(
+fn observe_volume() -> Result<surfaces::Observer<Reading>, Cannot> {
+  surfaces::Observer::start(
     "bar volume observation",
     &[
       console_core_state_machine::Service::Audio,
@@ -480,11 +502,32 @@ fn drawing_in_scope(
     ],
     || {
       StatusItem::Sound
-        .reading(console_operating_system_linux::battery::charge)
+        .reading(|| {
+          console_operating_system_linux::battery::LocalBattery::run(
+            console_operating_system_linux::battery::charge(),
+          )
+        })
         .map(Some)
     },
   )
-  .map_err(Cannot::Pipe)?;
+  .map_err(Cannot::Pipe)
+}
+
+fn drawing_in_scope(
+  waiting: &OwnedFd,
+  context: Context<(&Option<console_events::ipc::Watch>, &mut surfaces::Worker)>,
+  services: &BarServices,
+) -> Result<(), Cannot> {
+  let Ok(theme) = LocalPalette::run(ThemeSettings::current());
+  let wearing = read_wearing(&theme)?;
+  let mut surface = Surface::run(Surface::connect())?;
+  let mut content = Content::default();
+  let Ok(()) = services.content.read(&mut content);
+  let waking = sources().map_err(Cannot::Pipe)?;
+  let Ok((workspace, surfaces)) = context.into_services();
+  let visible_panels = surfaces::panels().map_err(Cannot::Pipe)?;
+  let paint = paint::Painter::start().map_err(Cannot::Pipe)?;
+  let sound = observe_volume()?;
 
   let whole = screen()?;
   let Ok(fitting) = Fitting::of_em();
@@ -502,7 +545,7 @@ fn drawing_in_scope(
 
   let mut dwindling = Watching::default();
   let Ok(readings) = first_readings(&mut dwindling, &services.clock);
-  let Ok(when) = clock::current();
+  let Ok(when) = clock::LocalClock::run(clock::current());
   let Ok(held) = first_held(&readings);
   let Ok(filling) = progress();
   let turning = Turning {
@@ -661,7 +704,7 @@ fn turned<'a>(
 }
 
 fn progress() -> Result<Filling, Never> {
-  let Ok(current) = updating::progress();
+  let Ok(current) = console_notifications::LocalNotifications::run(updating::progress());
 
   Ok(match current {
     Some(update) => Filling::At(update.permille),
@@ -678,7 +721,7 @@ fn draw_turn(turning: &mut Turning<'_>, around: Around<'_>) -> Result<Filling, C
       turning.selection = Selection::Idle;
       turning.focus_layer = LayerMode::Passive;
       let Ok(()) = turning.paint.clear();
-      let Ok(()) = turning.surface.hide();
+      let Ok(()) = turning.surface.perform(Surface::hide());
 
       raised(
         &mut turning.surface,
@@ -764,7 +807,7 @@ fn sync_focus_layer(turning: &mut Turning<'_>, around: Around<'_>) -> Result<(),
 
   match (turning.focus_layer, layer) {
     (LayerMode::Focused, LayerMode::Passive) | (LayerMode::Passive, LayerMode::Focused) => {
-      let Ok(()) = turning.surface.hide();
+      let Ok(()) = turning.surface.perform(Surface::hide());
       raised(
         &mut turning.surface,
         around.fitting,
@@ -801,9 +844,10 @@ fn wait_for_turn(
   also.extend(turning.waking.iter().map(AsFd::as_fd));
   also.extend(ending.iter().map(AsFd::as_fd));
   also.extend(around.focus_requests.map(AsFd::as_fd));
-  let Ok(focus_timeout) = turning.selection.timeout(Instant::now());
+  let Ok(focus_time) = SystemMonotonicClock::run(console_core_time::monotonic_time());
+  let Ok(focus_timeout) = turning.selection.timeout(focus_time);
   let until = focus_timeout.map_or(wait, |focus| focus.min(wait));
-  let _woke = turning.surface.wait(&also, Some(until))?;
+  let _woke = turning.surface.perform(Surface::wait(&also, Some(until)))?;
 
   Ok(())
 }
@@ -824,7 +868,8 @@ fn user_input(
     None => None,
   };
   let Ok(owns_keyboard) = turning.surface.keyboard_focus();
-  let Ok(()) = turning.selection.observe(owns_keyboard, Instant::now());
+  let Ok(at) = SystemMonotonicClock::run(console_core_time::monotonic_time());
+  let Ok(()) = turning.selection.observe(owns_keyboard, at);
 
   match focus_request {
     Some(focus::Request::Release) => turning.selection = Selection::Idle,
@@ -870,7 +915,8 @@ fn user_input(
 
   match focus_request {
     Some(focus::Request::Take) => {
-      let Ok(()) = turning.selection.enter(actions, Instant::now());
+      let Ok(entered) = SystemMonotonicClock::run(console_core_time::monotonic_time());
+      let Ok(()) = turning.selection.enter(actions, entered);
       let Ok(target) = turning.selection.target();
 
       match target {
@@ -894,7 +940,7 @@ fn reload_content(turning: &mut Turning<'_>, files: &ContentFiles) -> Result<(),
     FileEvents::Received => {}
   }
 
-  let Ok(theme) = ThemeSettings::current();
+  let Ok(theme) = LocalPalette::run(ThemeSettings::current());
 
   match { ::core::primitive::bool::then_some(theme != turning.theme, ()) } {
     ::core::option::Option::Some(()) => match read_wearing(&theme) {
@@ -977,12 +1023,12 @@ fn refresh_turn(
   let Ok(()) = refresh_sound(turning, &woke);
   let Ok(()) = ticked(&mut turning.readings, &mut turning.dwindling, around.clock);
   let Ok(()) = refreshed(&woke, &mut turning.held);
-  let Ok(now) = clock::current();
+  let Ok(now) = clock::LocalClock::run(clock::current());
 
   match (now == turning.was).then_some(()) {
     Some(()) => {}
     None => {
-      let Ok(said) = clock::now();
+      let Ok(said) = clock::LocalClock::run(clock::now());
 
       turning.held.clock = said;
       turning.was = now;
@@ -1082,7 +1128,7 @@ fn raised(
     LayerMode::Passive => (showing::WHO, Keyboard::Declines, Under::Anything),
   };
 
-  surface.show(&Wanted {
+  surface.perform(Surface::show(&Wanted {
     namespace: namespace.to_owned(),
     anchor,
     size,
@@ -1090,7 +1136,7 @@ fn raised(
     keyboard,
     room: Room::Reserves,
     under,
-  })?;
+  }))?;
 
   Ok(())
 }
@@ -1117,7 +1163,7 @@ fn first_readings(dwindling: &mut Watching, clock: &impl Clock) -> Result<Vec<Tr
 fn first_held(readings: &[Tracked]) -> Result<BarState, Never> {
   let Ok(bell) = rung();
   let Ok(music) = playing();
-  let Ok(said) = clock::now();
+  let Ok(said) = clock::LocalClock::run(clock::now());
   Ok(BarState {
     readings: readings
       .iter()
@@ -1174,7 +1220,7 @@ fn due(item: StatusItem, dwindling: &Watching, now: Duration) -> Result<Option<D
 }
 
 fn heard_in() -> Result<Vec<PathBuf>, Never> {
-  let Ok(progress) = updating::at();
+  let Ok(progress) = console_core_places::LocalPlaces::run(updating::at());
   let tab = match console_onscreen::note() {
     Ok(note) => Some(note),
     Err(fault) => {
@@ -1194,9 +1240,9 @@ fn heard_in() -> Result<Vec<PathBuf>, Never> {
 }
 
 fn heard_again(hearing: &Directories, folders: &[PathBuf]) -> Result<FileEvents, Never> {
-  Ok(match hearing.changed(folders) {
+  Ok(match run_shared(Directories::changed(folders), hearing) {
     Ok(Some(_invalidation)) => {
-      let Ok(()) = hearing.refresh(folders);
+      let Ok(()) = run_shared(Directories::refresh(folders), hearing);
 
       FileEvents::Received
     }
@@ -1257,7 +1303,7 @@ fn waiting(
   }
 
   let soonest = readings.iter().filter_map(|one| one.due).min();
-  let Ok(minute) = clock::until_the_minute_turns();
+  let Ok(minute) = clock::LocalClock::run(clock::until_the_minute_turns());
 
   let until = match soonest {
     Some(soonest_2) => soonest_2.saturating_sub(now).min(minute),
@@ -1323,20 +1369,29 @@ fn read_item(item: StatusItem, dwindling: &mut Watching) -> Result<Reading, Neve
   match item {
     StatusItem::Battery => {}
     StatusItem::Bluetooth | StatusItem::Network | StatusItem::Sound => {
-      return item.reading(console_operating_system_linux::battery::charge);
+      return item.reading(|| {
+        console_operating_system_linux::battery::LocalBattery::run(
+          console_operating_system_linux::battery::charge(),
+        )
+      });
     }
   }
 
-  let Ok(said) = console_operating_system_linux::battery::charge();
+  let Ok(said) = console_operating_system_linux::battery::LocalBattery::run(
+    console_operating_system_linux::battery::charge(),
+  );
   let Ok(reading) = console_battery::Charge::of(&said);
-  let Ok(levels) = console_operating_system_linux::battery::levels();
+  let Ok(levels) = console_operating_system_linux::battery::LocalBattery::run(
+    console_operating_system_linux::battery::levels(),
+  );
   let Ok(()) = dwindling.record(reading, levels);
 
   console_status_bar::reading::battery(&said)
 }
 
 fn rung() -> Result<Reading, Never> {
-  let Ok(whole) = console_notifications::serving::load_inbox();
+  let Ok(whole) =
+    console_notifications::LocalNotifications::run(console_notifications::serving::load_inbox());
   let Ok(quiet) = whole.effective_do_not_disturb();
   let Ok(waiting) = Waiting::of(&whole.waiting, quiet);
 
@@ -1344,7 +1399,9 @@ fn rung() -> Result<Reading, Never> {
 }
 
 fn playing() -> Result<Reading, Never> {
-  let Ok(requested) = console_application_music::player::playing();
+  let Ok(requested) = console_application_music::player::LocalPlayer::run(
+    console_application_music::player::playing(),
+  );
 
   let requested_3 = match requested {
     Some(requested_2) => requested_2,
@@ -1507,7 +1564,7 @@ fn reaped(started: Vec<Started>) -> Result<(Vec<Started>, Vec<Panel>), Never> {
   let mut ended = Vec::new();
 
   for Started { panel, mut program } in started {
-    let Ok(still) = program.still();
+    let Ok(still) = console_program_lifetime::LocalChildren::run(program.still());
 
     match still {
       Still::Running => running.push(Started { panel, program }),
@@ -1521,37 +1578,37 @@ fn reaped(started: Vec<Started>) -> Result<(Vec<Started>, Vec<Panel>), Never> {
 fn doing(action: BarAction) -> Result<Option<Detached>, Never> {
   let starting = match action {
     BarAction::Launcher => {
-      let Ok(command) = InternalProgram::Launcher.command();
+      let Ok(command) = LocalInternalPrograms::run(InternalProgram::Launcher.command());
 
       command
     }
     BarAction::Keyboard => {
-      let Ok(command) = InternalProgram::KeyboardToggle.command();
+      let Ok(command) = LocalInternalPrograms::run(InternalProgram::KeyboardToggle.command());
 
       command
     }
     BarAction::Clipboard => {
-      let Ok(command) = InternalProgram::Clipboard.command();
+      let Ok(command) = LocalInternalPrograms::run(InternalProgram::Clipboard.command());
 
       command
     }
     BarAction::Music => {
-      let Ok(command) = InternalProgram::MusicPanel.command();
+      let Ok(command) = LocalInternalPrograms::run(InternalProgram::MusicPanel.command());
 
       command
     }
     BarAction::Notifications => {
-      let Ok(command) = InternalProgram::NotificationsPanel.command();
+      let Ok(command) = LocalInternalPrograms::run(InternalProgram::NotificationsPanel.command());
 
       command
     }
     BarAction::Calendar => {
-      let Ok(command) = InternalProgram::CalendarPanel.command();
+      let Ok(command) = LocalInternalPrograms::run(InternalProgram::CalendarPanel.command());
 
       command
     }
     BarAction::Settings(section) => {
-      let Ok(mut command) = InternalProgram::SettingsPanel.command();
+      let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::SettingsPanel.command());
       let Ok(tab) = section.title();
 
       let _ = command.arg(tab);
@@ -1575,22 +1632,27 @@ fn doing(action: BarAction) -> Result<Option<Detached>, Never> {
 }
 
 fn start(mut starting: std::process::Command) -> Result<Option<Detached>, Never> {
-  let Ok(()) = console_response_times::pressed_here(&mut starting);
+  let Ok(()) = LocalTiming::run(console_response_times::pressed_here(&mut starting));
 
   let _ = starting.stdout(Stdio::null()).stderr(Stdio::null());
 
-  Ok(match console_program_lifetime::let_go(&mut starting) {
-    Ok(started) => Some(started),
-    Err(why) => {
-      eprintln!("console-bar: {why}");
+  Ok(
+    match console_program_lifetime::Effect::run(console_program_lifetime::let_go(), &mut starting)
+    {
+      Ok(started) => Some(started),
+      Err(why) => {
+        eprintln!("console-bar: {why}");
 
-      None
-    }
-  })
+        None
+      }
+    },
+  )
 }
 
 fn screen() -> Result<Size<u32>, Cannot> {
-  let monitors = match console_compositor::ask(console_compositor::Monitors) {
+  let monitors = match console_compositor::LocalCompositor::run(console_compositor::ask(
+    console_compositor::Monitors,
+  )) {
     Ok(monitors) => monitors,
     Err(why) => {
       eprintln!("console-bar: {why}");
@@ -1613,31 +1675,31 @@ fn sources() -> std::io::Result<Vec<waking::Source>> {
   let mut sources = Vec::new();
 
   for item in state::ALONG {
-    let (say, heard) = sync_channel(1);
-    let Ok(()) = watch::subscribe(item, say);
+    let Ok((group, worth)) = watch::change_source(item);
     let Ok(source) = wakes(item);
-    let forwarded = waking::forwarded(source, heard)?;
-
-    sources.push(forwarded);
+    let subscribed = waking::subscribed(source, &group, worth)?;
+    sources.push(subscribed);
   }
 
-  let (said, heard) = sync_channel(1);
-  let Ok(()) = watch::telling_surfaces(said);
-  let surfaces = waking::forwarded(Woke::Surfaces, heard)?;
+  let surfaces = waking::subscribed(
+    Woke::Surfaces,
+    &EventGroup::Compositor,
+    watch::surface_worth_asking_after,
+  )?;
   sources.push(surfaces);
 
-  let (said_notifications, heard_notifications) = sync_channel(1);
-  let Ok(()) = watch::telling_notifications(said_notifications);
-  let notifications = waking::forwarded(Woke::Notifications, heard_notifications)?;
+  let notifications = waking::subscribed(
+    Woke::Notifications,
+    &EventGroup::Notifications,
+    console_events::again::notifications,
+  )?;
   sources.push(notifications);
 
-  let (said_player, heard_player) = sync_channel(1);
-  let Ok(()) = console_events::again::about(
+  let player = waking::subscribed(
+    Woke::Player,
     &EventGroup::Player,
     console_application_music::player::worth_asking_after,
-    said_player,
-  );
-  let player = waking::forwarded(Woke::Player, heard_player)?;
+  )?;
   sources.push(player);
 
   Ok(sources)

@@ -57,9 +57,9 @@ pub enum IncludeFailure {
 #[cfg(feature = "serde")]
 impl From<bool> for IncludeFailure {
   fn from(ignore: bool) -> Self {
-    match bool::then_some(ignore, ()) {
-      Some(()) => Self::Ignore,
-      None => Self::Report,
+    match ignore {
+      true => Self::Ignore,
+      false => Self::Report,
     }
   }
 }
@@ -185,9 +185,9 @@ enum PathAnchor {
 
 impl From<bool> for PathAnchor {
   fn from(absolute: bool) -> Self {
-    match bool::then_some(absolute, ()) {
-      Some(()) => Self::Absolute,
-      None => Self::Relative,
+    match absolute {
+      true => Self::Absolute,
+      false => Self::Relative,
     }
   }
 }

@@ -11,9 +11,9 @@ enum BoundsPosition {
 
 impl From<bool> for BoundsPosition {
   fn from(outside: bool) -> Self {
-    match bool::then_some(outside, ()) {
-      Some(()) => Self::Outside,
-      None => Self::Inside,
+    match outside {
+      true => Self::Outside,
+      false => Self::Inside,
     }
   }
 }

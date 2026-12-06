@@ -5,10 +5,10 @@ use std::cmp::Ordering;
 use std::num::NonZeroU32;
 
 use console_core_controls::{Slider, Switch};
-use console_core_external_programs::Program;
+use console_core_external_programs::{LocalPrograms, Program};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_panel_user_interface::before::{last, run_and_note};
+use console_panel_user_interface::before::{LocalObservations, last, run_and_note};
 use console_panel_user_interface::page::{Aside, Handler, Row};
 use console_panel_user_interface::running::run_output;
 
@@ -55,14 +55,16 @@ pub(super) enum Reading {
 impl Reading {
   fn setting(self, key: &str) -> Result<String, Never> {
     match self {
-      Self::Fresh => run_and_note(key, Program::Wpctl, &["settings", key]),
-      Self::Cached => last(key),
+      Self::Fresh => {
+        LocalObservations::run(run_and_note(key, Program::Wpctl, &["settings", key]))
+      }
+      Self::Cached => LocalObservations::run(last(key)),
     }
   }
 }
 
 fn change_output_leveling(next: Switch) -> Result<(), Never> {
-  set_playback_switch(OUTPUT_LEVELING, next)
+  LocalPrograms::run(set_playback_switch(OUTPUT_LEVELING, next))
 }
 
 fn gain(report: &str) -> Result<Option<i32>, Never> {
@@ -88,10 +90,10 @@ fn gain(report: &str) -> Result<Option<i32>, Never> {
 impl Band {
   fn set(self, value: i32) -> Result<(), Never> {
     let numeric_json = format!(" {value}");
-    save_playback_setting(PlaybackSetting {
+    LocalPrograms::run(save_playback_setting(PlaybackSetting {
       setting: self.setting,
       value: &numeric_json,
-    })
+    }))
   }
 
   fn row(self, value: i32) -> Result<Row, Never> {
@@ -103,7 +105,10 @@ impl Band {
     let Ok(slider) = Slider::new(at, STEPS);
     let Ok(row) = Row::text(self.label, Aside(&said));
     let Ok(adjustable) = row.adjusting(move |step| {
-      let Ok(report) = run_output(Program::Wpctl, &["settings", self.setting]);
+      let Ok(report) = console_panel_user_interface::running::background(run_output(
+        Program::Wpctl,
+        &["settings", self.setting],
+      ));
       let Ok(current) = gain(&report);
 
       match current {

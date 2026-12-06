@@ -10,9 +10,11 @@ name = "syncthing-shared-folders"
 path = "src/main.rs"
 
 [dependencies]
+console-core-atomic-writes.workspace = true
 console-core-external-programs.workspace = true
 console-core-never.workspace = true
 console-core-places.workspace = true
+console-program-lifetime.workspace = true
 console-waiting.workspace = true
 
 [lints]

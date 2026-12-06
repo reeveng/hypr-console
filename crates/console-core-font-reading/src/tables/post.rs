@@ -1,6 +1,6 @@
 //! the [post (PostScript)](https://docs.microsoft.com/en-us/typography/opentype/spec/post#header) table
 
-include!("../../generated/generated_post.rs");
+include!("../../../../generated/console-core-font-reading/generated_post.rs");
 
 impl<'a> Post<'a> {
   #[must_use]
@@ -72,13 +72,13 @@ impl<'a> Post<'a> {
         let Ok(value_7) =
           console_core_number_conversion::fitted::<_, u64>(DEFAULT_GLYPH_NAMES.len());
 
-        match ::core::primitive::bool::then_some(idx < value_7, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::Ord::cmp(&::core::convert::identity(idx), &::core::convert::identity(value_7)) {
+          ::core::cmp::Ordering::Less => {
             let Ok(value_8) = console_core_number_conversion::index(idx);
 
             return DEFAULT_GLYPH_NAMES.get(value_8).copied();
           }
-          ::core::option::Option::None => {}
+          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
         }
 
         let Ok(value_9) =

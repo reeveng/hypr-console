@@ -115,9 +115,9 @@ enum StoredObject {
 
 impl From<bool> for StoredObject {
   fn from(identical: bool) -> Self {
-    match bool::then_some(identical, ()) {
-      Some(()) => Self::Identical,
-      None => Self::Different,
+    match identical {
+      true => Self::Identical,
+      false => Self::Different,
     }
   }
 }

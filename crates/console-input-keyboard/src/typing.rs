@@ -78,9 +78,9 @@ pub fn after(walk: &[LayoutKind], alphabet: LayoutKind) -> Result<Option<LayoutK
     })
     .collect();
 
-  match ::core::primitive::bool::then_some(languages.len() < 2, ()) {
-    ::core::option::Option::Some(()) => return Ok(None),
-    ::core::option::Option::None => {}
+  match languages.len().cmp(&2) {
+    ::core::cmp::Ordering::Less => return Ok(None),
+    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
   }
 
   let Ok(round) = Ring::of(&languages);
@@ -354,9 +354,9 @@ impl Typist {
   }
 
   pub fn next(&mut self, way: Way) -> Result<(), Never> {
-    match ::core::primitive::bool::then_some(self.walk.is_empty(), ()) {
-      ::core::option::Option::Some(()) => return Ok(()),
-      ::core::option::Option::None => {}
+    match self.walk.len() {
+      0 => return Ok(()),
+      1.. => {}
     }
 
     let held_down = self.held & (modifiers::CONTROL | modifiers::ALT | modifiers::ALT_GRAPH) != 0
@@ -455,12 +455,9 @@ impl Typist {
         }
       }
       Kind::Copy { code, shifted } => {
-        let which = match ::core::primitive::bool::then_some(
-          self.held & (modifiers::SHIFT | modifiers::CAPS_LOCK) != 0,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => shifted,
-          ::core::option::Option::None => code,
+        let which = match self.held & (modifiers::SHIFT | modifiers::CAPS_LOCK) {
+          0 => code,
+          _ => shifted,
         };
         let Ok(()) = self.send(which);
         let back = self.last_alphabet;

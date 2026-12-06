@@ -123,9 +123,9 @@ pub(crate) enum FrameContent {
 
 impl From<bool> for FrameContent {
   fn from(empty: bool) -> Self {
-    match bool::then_some(empty, ()) {
-      Some(()) => Self::Empty,
-      None => Self::Present,
+    match empty {
+      true => Self::Empty,
+      false => Self::Present,
     }
   }
 }

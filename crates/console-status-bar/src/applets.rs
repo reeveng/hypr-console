@@ -1,6 +1,7 @@
 //! Applets publish text or an indicator state in the session runtime directory.
 //! Their manifests supply the label and an optional desktop entry to open.
 
+use console_core_places::LocalPlaces;
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -19,7 +20,7 @@ use crate::showing::{BarAction, Face, Lit, Slot, Span};
 const DIRECTORY: &str = "bar-applets";
 
 pub fn folders() -> Result<Vec<PathBuf>, Never> {
-  let Ok(data) = console_core_places::data();
+  let Ok(data) = LocalPlaces::run(console_core_places::data());
 
   Ok(
     data
@@ -30,7 +31,7 @@ pub fn folders() -> Result<Vec<PathBuf>, Never> {
 }
 
 pub fn live_folder() -> Result<Option<PathBuf>, Never> {
-  let Ok(runtime) = console_core_places::application_runtime();
+  let Ok(runtime) = LocalPlaces::run(console_core_places::application_runtime());
 
   Ok(runtime.map(|folder| folder.join(DIRECTORY)))
 }
@@ -59,9 +60,9 @@ enum ApplicationRequirement {
 
 impl From<bool> for ApplicationRequirement {
   fn from(required: bool) -> Self {
-    match required.then_some(()) {
-      Some(()) => Self::Required,
-      None => Self::Optional,
+    match required {
+      true => Self::Required,
+      false => Self::Optional,
     }
   }
 }
@@ -244,7 +245,9 @@ pub fn discover(folders: &[PathBuf], applications: &[PathBuf]) -> Result<Vec<App
   let mut applets = BTreeMap::new();
 
   for folder in folders {
-    let entries = match std::fs::read_dir(folder) {
+    let entries = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_directory(folder),
+    ) {
       Ok(entries) => entries,
       Err(error) => match (error.kind() == io::ErrorKind::NotFound).then_some(()) {
         Some(()) => continue,
@@ -351,7 +354,10 @@ impl Applet {
     match &self.application {
       Application::None | Application::Optional(_) => Ok(Availability::Available),
       Application::Required(application) => {
-        let Ok(found) = launch::find_desktop_file(&application.0, roots);
+        let Ok(found) = console_core_atomic_writes::LocalFiles::run(launch::find_desktop_file(
+          &application.0,
+          roots,
+        ));
 
         match found {
           Some(_) => Ok(Availability::Available),
@@ -364,12 +370,12 @@ impl Applet {
   fn indicator(&self, folder: Option<&Path>) -> Result<(String, Tone), Never> {
     let Ok(live) = self.live_text(folder);
     Ok(
-      match ::core::primitive::bool::then_some(self.states.is_empty(), ()) {
-        ::core::option::Option::Some(()) => match live {
+      match self.states.len() {
+        0 => match live {
           Some(text) => (text, Tone::Plain),
           None => (self.text.clone(), Tone::Plain),
         },
-        ::core::option::Option::None => {
+        1.. => {
           let tone = live
             .as_deref()
             .and_then(|state| self.states.get(state))
@@ -406,12 +412,15 @@ impl Applet {
       Application::Optional(application) | Application::Required(application) => application,
       Application::None => return Ok(None),
     };
-    let Ok(roots) = console_core_places::applications();
-    let Ok(path) = launch::find_desktop_file(&application.0, &roots);
+    let Ok(roots) = LocalPlaces::run(console_core_places::applications());
+    let Ok(path) = console_core_atomic_writes::LocalFiles::run(launch::find_desktop_file(
+      &application.0,
+      &roots,
+    ));
 
     match path {
       Some(file) => {
-        let Ok(command) = launch::entry(&file);
+        let Ok(command) = console_operating_system_linux::gio::launch_command(&file);
 
         Ok(Some(command))
       }
@@ -430,25 +439,44 @@ mod tests {
   use super::*;
   use crate::preferences::{Item, Placement};
 
+  fn make_test_folders<'path>(
+    folders: impl IntoIterator<Item = &'path Path>,
+  ) -> Result<(), Box<dyn std::error::Error>> {
+    for folder in folders {
+      console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::create_directory(folder),
+      )?;
+    }
+
+    Ok(())
+  }
+
+  fn write_build_manifests(manifests: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &manifests.join("org.example.Build.json"),
+      br#"{"name":"Build status","text":"Ready","application":"org.example.Build.desktop"}"#,
+    ))?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &manifests.join("invalid.json"),
+      br#"{"name":"Invalid","application":"../invalid.desktop"}"#,
+    ))?;
+
+    Ok(())
+  }
+
   #[test]
   fn preferences_enable_discovered_applets_and_live_text_can_hide_or_replace_them()
   -> Result<(), Box<dyn std::error::Error>> {
-    let root = console_core_temporary_directories::fresh("bar-applets")?;
+    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("bar-applets"),
+    )?;
     let manifests = root.join("manifests");
     let live = root.join("live");
     let config = root.join("config/status-bar.json");
     let id = "org.example.Build";
     let status = live.join("org.example.Build.txt");
-    std::fs::create_dir(&manifests)?;
-    std::fs::create_dir(&live)?;
-    console_core_atomic_writes::whole(
-      &manifests.join("org.example.Build.json"),
-      br#"{"name":"Build status","text":"Ready","application":"org.example.Build.desktop"}"#,
-    )?;
-    console_core_atomic_writes::whole(
-      &manifests.join("invalid.json"),
-      br#"{"name":"Invalid","application":"../invalid.desktop"}"#,
-    )?;
+    make_test_folders([manifests.as_path(), live.as_path()])?;
+    write_build_manifests(&manifests)?;
     let Ok(found) = discover(&[manifests], &[]);
     assert_eq!(found.len(), 1);
     let defaults = Preferences::load(&config)?;
@@ -486,14 +514,19 @@ mod tests {
       reading(),
       Some(("Ready".to_owned(), Some(BarAction::Applet(0))))
     );
-    console_core_atomic_writes::whole(&status, b"Build complete\n")?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &status,
+      b"Build complete\n",
+    ))?;
     assert_eq!(
       reading(),
       Some(("Build complete".to_owned(), Some(BarAction::Applet(0))))
     );
-    console_core_atomic_writes::whole(&status, b"")?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(&status, b""))?;
     assert_eq!(reading(), None);
-    std::fs::remove_file(status)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(status),
+    )?;
     assert_eq!(
       reading(),
       Some(("Ready".to_owned(), Some(BarAction::Applet(0))))
@@ -505,7 +538,9 @@ mod tests {
   #[test]
   fn the_installed_obs_applet_uses_one_dot_after_the_user_enables_it()
   -> Result<(), Box<dyn std::error::Error>> {
-    let root = console_core_temporary_directories::fresh("obs-applet")?;
+    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("obs-applet"),
+    )?;
     let applications = [root.join("applications")];
     let manifests = [root.join("bar-applets")];
     let live = root.join("live");
@@ -513,19 +548,17 @@ mod tests {
     let config = root.join("status-bar.json");
     let [application_folder] = &applications;
     let [manifest_folder] = &manifests;
-    std::fs::create_dir(application_folder)?;
-    std::fs::create_dir(manifest_folder)?;
-    std::fs::create_dir(&live)?;
-    console_core_atomic_writes::whole(
+    make_test_folders([application_folder.as_path(), manifest_folder.as_path(), live.as_path()])?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &manifest_folder.join("obs.json"),
       include_bytes!("../../../files/usr/local/share/console/bar-applets/obs.json"),
-    )?;
+    ))?;
     let Ok(absent) = discover(&manifests, &applications);
     assert!(absent.is_empty());
-    console_core_atomic_writes::whole(
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &application_folder.join("com.obsproject.Studio.desktop"),
       b"[Desktop Entry]\nName=OBS Studio\n",
-    )?;
+    ))?;
     let Ok(installed) = discover(&manifests, &applications);
     let defaults = Preferences::load(&config)?;
     let Ok(hidden) = slots(&installed, &defaults, Some(&live));
@@ -553,7 +586,10 @@ mod tests {
       ("limited", Tone::Low),
       ("unavailable", Tone::Error),
     ] {
-      console_core_atomic_writes::whole(&status, state.as_bytes())?;
+      console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+        &status,
+        state.as_bytes(),
+      ))?;
       let Ok(standing) = reading();
       let indicator = standing.first().ok_or("missing OBS indicator")?;
       assert_eq!(indicator.tone, tone, "{state}");

@@ -1,6 +1,5 @@
 //! Exercise panel requests and wait for their reported milestones.
 
-use std::fs;
 use std::io;
 use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
@@ -10,6 +9,7 @@ use std::time::Duration;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_places::Base;
+use console_core_places::LocalPlaces;
 use console_operating_system_linux::program_lifetime::alongside;
 use console_panel_user_interface::completion::{ENVIRONMENT, Progress};
 use console_waiting::{Schedule, until_some_handed};
@@ -30,9 +30,11 @@ pub fn run(request: Request<'_>) -> io::Result<()> {
     .count
     .parse::<u32>()
     .map_err(|fault| io::Error::new(io::ErrorKind::InvalidInput, fault))?;
-  let Ok(runtime) = console_core_places::runtime_or_user();
-  let scratch = console_core_temporary_directories::private_under(&runtime, "panel-completion")
-    .map_err(io::Error::other)?;
+  let Ok(runtime) = LocalPlaces::run(console_core_places::runtime_or_user());
+  let scratch = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::private_under(&runtime, "panel-completion"),
+  )
+  .map_err(io::Error::other)?;
 
   let result = cycle(
     count,
@@ -42,10 +44,14 @@ pub fn run(request: Request<'_>) -> io::Result<()> {
     request.arguments,
   )
   .and_then(|()| {
-    let Ok(configured) = Base::State.configured();
+    let Ok(configured) = LocalPlaces::run(Base::State.configured());
     let state = configured
       .ok_or_else(|| io::Error::other("XDG_STATE_HOME is missing from the staged session"))?;
-    fs::copy(state.join("console/waited.jsonl"), request.save_to).map(|_| ())
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::copy(
+      state.join("console/waited.jsonl"),
+      request.save_to,
+    ))
+    .map(|_| ())
   });
 
   result.and(console_test_desktop::session::remove_tree(&scratch))
@@ -65,13 +71,6 @@ impl AsRef<Path> for RequestFilename {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit029_no_asking_per_item",
-  expect(
-    explicit029_no_asking_per_item,
-    reason = "each benchmark sample measures a fresh panel request followed by a separate close"
-  )
-)]
 fn cycle(
   count: u32,
   scratch: &Path,
@@ -81,19 +80,21 @@ fn cycle(
 ) -> io::Result<()> {
   let Ok(panels) = InternalProgram::Panels.name();
   let Ok(put_away) = InternalProgram::PutAway.name();
-  let mut host = alongside(&mut Command::new(panels))?;
+  let mut host =
+    console_operating_system_linux::Effect::run(alongside(), &mut Command::new(panels))?;
   let socket = runtime
     .join(console_core_places::APPLICATION)
     .join(console_panel_user_interface::handoff::SOCKET);
   let Ok(schedule) = Schedule::asking_every(DEADLINE, POLL);
-  let Ok(listening) = until_some_handed(schedule, &mut (), |()| {
-    Ok::<_, Never>(
-      socket
-        .symlink_metadata()
-        .is_ok_and(|file| file.file_type().is_socket())
-        .then_some(()),
-    )
-  });
+  let Ok(listening) =
+    console_waiting::clock::LiveClock::run(until_some_handed(schedule, &mut (), |()| {
+      Ok::<_, Never>(
+        socket
+          .symlink_metadata()
+          .is_ok_and(|file| file.file_type().is_socket())
+          .then_some(()),
+      )
+    }));
   listening
     .ok_or_else(|| io::Error::other(format!("panel host did not bind {}", socket.display())))?;
 
@@ -104,11 +105,14 @@ fn cycle(
   for request in 0..count {
     let completion = scratch.join(RequestFilename::from(request));
     sending.env(ENVIRONMENT, &completion);
-    let _request = alongside(&mut sending)?;
+    let _request = console_operating_system_linux::Effect::run(alongside(), &mut sending)?;
 
     wait(&completion, Progress::Accepted)?;
     wait(&completion, Progress::Visible)?;
-    let closed = close.status()?;
+    let closed = console_program_lifetime::Effect::run(
+      console_program_lifetime::wait_for_exit(),
+      &mut close,
+    )?;
 
     match ::core::primitive::bool::then_some(closed.success(), ()) {
       ::core::option::Option::Some(()) => wait(&completion, Progress::Gone)?,
@@ -118,7 +122,9 @@ fn cycle(
     }
   }
 
-  host.interrupt_and_wait(Signal::TERM, Duration::from_secs(2))?;
+  console_operating_system_linux::program_lifetime::LocalSignals::run(
+    host.interrupt_and_wait(Signal::TERM, Duration::from_secs(2)),
+  )?;
   Ok(())
 }
 
@@ -126,9 +132,11 @@ fn wait(completion: &Path, wanted: Progress) -> io::Result<()> {
   let Ok(word) = wanted.word();
   let Ok(schedule) = Schedule::asking_every(DEADLINE, POLL);
   let Ok(mut clock) = console_waiting::clock::LiveClock::started();
-  let observed =
-    console_waiting::until_some_handed_on_result(&mut clock, schedule, &mut (), |()| {
-      let contents = match fs::read_to_string(completion) {
+  let observed = console_waiting::Effect::run(
+    console_waiting::until_some_handed_result(schedule, &mut (), |()| {
+      let contents = match console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::read_text(completion),
+      ) {
         Ok(contents) => contents,
         Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
           Some(()) => return Ok(None),
@@ -149,7 +157,9 @@ fn wait(completion: &Path, wanted: Progress) -> io::Result<()> {
         ))),
         None => Ok(None),
       }
-    })?;
+    }),
+    &mut clock,
+  )?;
   observed.ok_or_else(|| {
     io::Error::new(
       io::ErrorKind::TimedOut,

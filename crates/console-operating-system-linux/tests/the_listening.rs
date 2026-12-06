@@ -103,7 +103,10 @@ impl Interpreter for Pressing {
 #[test]
 fn a_program_with_no_timer_and_no_event_group_hears_its_interpreter_until_it_says_stop() {
   let mut pressing = Pressing(Vec::new());
-  let Ok(_code) = run::<Pad, Pressing>("pad", &Vec::new(), &mut pressing);
+  let Ok(_code) = console_operating_system_linux::Effect::run(
+    run::<Pad, Pressing>("pad", &Vec::new()),
+    &mut pressing,
+  );
 
   assert_eq!(
     pressing.0,
@@ -157,7 +160,9 @@ fn the_linux_runtime_keeps_interpreter_errors_and_finalizes_once() -> io::Result
       effects: Vec::new(),
       cleanups: 0,
     };
-    let result = execute::<Pad, _>("pad", &vec![1, 2], &mut interpreter);
+    let input = vec![1, 2];
+    let run = execute::<Pad, _>("pad", &input);
+    let result = console_operating_system_linux::Effect::run(run, &mut interpreter);
     let (error, failure) = match result {
       Err(ExecutionError::Cleanup {
         error,

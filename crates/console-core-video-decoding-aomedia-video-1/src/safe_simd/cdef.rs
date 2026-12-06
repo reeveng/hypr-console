@@ -540,9 +540,9 @@ mod tests_avx512 {
       let max_term = term.max(0);
       let result_abs = adiff.min(max_term);
 
-      match ::core::primitive::bool::then_some(d < 0, ()) {
-        ::core::option::Option::Some(()) => (0i16).wrapping_sub(result_abs),
-        ::core::option::Option::None => result_abs,
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(d), &::core::convert::identity(0)) {
+        ::core::cmp::Ordering::Less => (0i16).wrapping_sub(result_abs),
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => result_abs,
       }
     })
   }

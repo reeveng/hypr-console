@@ -19,9 +19,15 @@
 //! key starts again from it. Each number is a `FiniteF64`, so that is asked
 //! once, where the answer is made, and never again by what shows it.
 
+#[cfg(not(any(feature = "desktop", test)))]
+use alloc::{
+  format,
+  string::{String, ToString},
+};
 use console_application_calculator_configuration::Format;
 use console_core_finite_numbers::FiniteF64;
 use console_core_never::Never;
+use console_core_state_machine::{Machine, Queue};
 use console_core_words::Words;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
@@ -60,6 +66,27 @@ pub struct Sum {
   waiting: Option<(FiniteF64, Operator)>,
   typing: Typing,
   failed: Failed,
+}
+
+pub struct Calculator;
+
+impl Machine for Calculator {
+  type Input = ();
+  type State = Sum;
+  type Request = Key;
+  type Effect = Never;
+
+  fn initialize(
+    _input: &(),
+    _previous: Option<Sum>,
+    _effects: &mut Queue<Never>,
+  ) -> Result<Sum, Never> {
+    Ok(Sum::default())
+  }
+
+  fn handle(sum: Sum, key: Key, _effects: &mut Queue<Never>) -> Result<Sum, Never> {
+    sum.press(key)
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -324,9 +351,15 @@ pub fn format_number(number: FiniteF64) -> Result<String, Never> {
   }
 
   let value = f64::from(number);
-  let Ok(whole_digits) =
-    console_core_number_conversion::toward_zero_i32(value.abs().log10().floor());
-  let places = TRUSTED.saturating_sub(whole_digits.saturating_add(1));
+  let scientific = format!("{value:e}");
+  let written_power = match scientific.rsplit_once('e') {
+    Some((_, power)) => power,
+    None => return Ok(scientific),
+  };
+  let places = match written_power.parse::<i32>() {
+    Ok(power) => TRUSTED.saturating_sub(power.saturating_add(1)),
+    Err(_unrecognized_power) => return Ok(scientific),
+  };
 
   match places {
     0.. => {
@@ -341,7 +374,7 @@ pub fn format_number(number: FiniteF64) -> Result<String, Never> {
         None => written,
       })
     }
-    _ => Ok(format!("{value:e}")),
+    _ => Ok(scientific),
   }
 }
 
@@ -350,10 +383,12 @@ mod tests {
   use super::*;
 
   fn press_all(keys: &[Key]) -> Result<Sum, Never> {
-    Ok(keys.iter().fold(Sum::default(), |sum, key| {
-      let Ok(next) = sum.press(*key);
+    let Ok(initial) = Calculator::initial_transition(&(), None);
 
-      next
+    Ok(keys.iter().fold(initial.state, |sum, key| {
+      let Ok(next) = Calculator::transition(sum, *key);
+
+      next.state
     }))
   }
 

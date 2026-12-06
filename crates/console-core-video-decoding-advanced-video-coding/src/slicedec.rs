@@ -51,9 +51,9 @@ enum NeighborSide {
 
 impl From<bool> for NeighborAvailability {
   fn from(available: bool) -> Self {
-    match available.then_some(()) {
-      Some(()) => Self::Available,
-      None => Self::Unavailable,
+    match available {
+      true => Self::Available,
+      false => Self::Unavailable,
     }
   }
 }
@@ -66,9 +66,9 @@ pub enum TransformEligibility {
 
 impl From<bool> for TransformEligibility {
   fn from(allows_eight: bool) -> Self {
-    match allows_eight.then_some(()) {
-      Some(()) => Self::EightByEight,
-      None => Self::FourByFourOnly,
+    match allows_eight {
+      true => Self::EightByEight,
+      false => Self::FourByFourOnly,
     }
   }
 }
@@ -81,9 +81,9 @@ pub enum CoefficientRange {
 
 impl From<bool> for CoefficientRange {
   fn from(ac_only: bool) -> Self {
-    match ac_only.then_some(()) {
-      Some(()) => Self::AcOnly,
-      None => Self::All,
+    match ac_only {
+      true => Self::AcOnly,
+      false => Self::All,
     }
   }
 }
@@ -1619,14 +1619,11 @@ impl<'a> SliceDecoder<'a> {
     };
 
     for quadrant in 0u8..4 {
-      match ::core::primitive::bool::then_some(
-        mask & 1u8.wrapping_shl(u32::from(quadrant)) == 0,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match mask & 1u8.wrapping_shl(u32::from(quadrant)) {
+        0 => {
           continue;
         }
-        ::core::option::Option::None => {}
+        _ => {}
       }
 
       let Ok(parent) = block8_origin(quadrant);
@@ -1698,11 +1695,11 @@ impl<'a> SliceDecoder<'a> {
     let Ok(slot) = index(position);
 
     for ((list, mask), output) in PREDICTION_LISTS.into_iter().zip(&mut references) {
-      match ::core::primitive::bool::then_some(prediction & mask == 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match prediction & mask {
+        0 => {
           continue;
         }
-        ::core::option::Option::None => {}
+        _ => {}
       }
 
       let Ok(parsed) = list.entry(&self.cur.ref_idx);
@@ -2134,14 +2131,11 @@ impl<'a> SliceDecoder<'a> {
   }
 
   fn add_luma_block4(&mut self, raster: u8) -> core::result::Result<(), Never> {
-    match ::core::primitive::bool::then_some(
-      self.s.blk_nz & 1u16.wrapping_shl(u32::from(raster)) == 0,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match self.s.blk_nz & 1u16.wrapping_shl(u32::from(raster)) {
+      0 => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let stride = u64::from(self.pic.planes.width);
@@ -2174,14 +2168,11 @@ impl<'a> SliceDecoder<'a> {
   }
 
   fn add_luma_block8(&mut self, quadrant: u8) -> core::result::Result<(), Never> {
-    match ::core::primitive::bool::then_some(
-      self.s.blk_nz & 1u16.wrapping_shl(u32::from(quadrant)) == 0,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match self.s.blk_nz & 1u16.wrapping_shl(u32::from(quadrant)) {
+      0 => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let stride = u64::from(self.pic.planes.width);
@@ -2220,14 +2211,11 @@ impl<'a> SliceDecoder<'a> {
     ];
     for (pixels, coefficients, active) in planes {
       'over_block_2: for block in 0u8..4 {
-        match ::core::primitive::bool::then_some(
-          *active & 1u8.wrapping_shl(u32::from(block)) == 0,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
+        match *active & 1u8.wrapping_shl(u32::from(block)) {
+          0 => {
             continue 'over_block_2;
           }
-          ::core::option::Option::None => {}
+          _ => {}
         }
 
         let horizontal = block & 1;
@@ -3288,12 +3276,12 @@ impl<'a> SliceDecoder<'a> {
     }
 
     for block in 0u8..4 {
-      match ::core::primitive::bool::then_some(cbp & 1u8.wrapping_shl(u32::from(block)) == 0, ())
+      match cbp & 1u8.wrapping_shl(u32::from(block))
       {
-        ::core::option::Option::Some(()) => {
+        0 => {
           continue;
         }
-        ::core::option::Option::None => {}
+        _ => {}
       }
 
       let Ok(origin) = block8_origin(block);

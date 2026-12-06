@@ -92,9 +92,9 @@ fn parse_svg_text_element_impl<'input>(
     } = frame;
     pending.push(frame);
 
-    match ::core::primitive::bool::then_some(depth > super::parse::MAX_XML_DEPTH, ()) {
-      ::core::option::Option::Some(()) => return Err(Error::NodesLimitReached),
-      ::core::option::Option::None => {}
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(depth), &::core::convert::identity(super::parse::MAX_XML_DEPTH)) {
+      ::core::cmp::Ordering::Greater => return Err(Error::NodesLimitReached),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
     }
 
     let Ok(child) = classify_text_child(node, depth);
@@ -246,9 +246,9 @@ fn resolve_tref_text(
     .collect();
 
   Ok(
-    match ::core::primitive::bool::then_some(text.is_empty(), ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(text),
+    match text.len() {
+      0 => None,
+      1.. => Some(text),
     },
   )
 }
@@ -412,9 +412,9 @@ fn trim_text_nodes(
 
     let Ok(updated_left) = leaf_text(doc, left);
 
-    match ::core::primitive::bool::then_some(updated_left.trim().is_empty(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => previous_nonempty = Some(left),
+    match updated_left.trim().as_bytes() {
+      [] => {}
+      [_, ..] => previous_nonempty = Some(left),
     }
   }
 

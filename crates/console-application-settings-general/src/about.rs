@@ -1,5 +1,6 @@
 //! The installed Console build and basic information about its host.
 
+use console_core_atomic_writes::LocalFiles;
 use std::path::Path;
 
 use console_core_never::Never;
@@ -31,9 +32,9 @@ pub fn rows() -> Result<Vec<Row>, Never> {
 }
 
 fn build_label(generation: Option<&Generation>) -> Result<String, Never> {
-  let Ok(root) = console_repository::installed_root();
+  let Ok(root) = console_repository::LocalFiles::run(console_repository::installed_root());
   let marker = root.join(console_repository::RELEASE_MARKER);
-  let Ok(record) = console_core_atomic_writes::read(&marker);
+  let Ok(record) = LocalFiles::run(console_core_atomic_writes::read(&marker));
   let release = match record {
     console_core_atomic_writes::Stored::Text(text) => {
       let Ok(tag) = release_tag(&text, generation);
@@ -82,7 +83,9 @@ fn release_tag<'a>(
 }
 
 fn operating_system() -> Result<String, Never> {
-  let fields = match std::fs::read_to_string("/etc/os-release") {
+  let fields = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text("/etc/os-release"),
+  ) {
     Ok(fields) => fields,
     Err(fault) => {
       console_core_logging::warn!("settings-panel: reading operating system name: {fault}");
@@ -101,7 +104,7 @@ fn operating_system() -> Result<String, Never> {
 }
 
 fn fact(at: &Path) -> Result<String, Never> {
-  let Ok(held) = console_core_atomic_writes::read(at);
+  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(at));
 
   Ok(match held {
     console_core_atomic_writes::Stored::Text(text) => text.trim().to_owned(),

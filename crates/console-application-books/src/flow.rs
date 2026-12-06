@@ -87,9 +87,9 @@ impl BlockBuilder {
 
     self.contents = kept;
 
-    match ::core::primitive::bool::then_some(self.contents.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => self.contents.push('\n'),
+    match self.contents.len() {
+      0 => {}
+      1.. => self.contents.push('\n'),
     }
 
     Ok(())

@@ -60,6 +60,12 @@ pub enum VulkanMode {
   Automatic(RoutingPolicy),
 }
 
+pub enum WorkerPlacement {
+  SerialCpu,
+  Cpu,
+  Vulkan { worker: PathBuf, mode: VulkanMode },
+}
+
 type Script = dyn FnMut(Workload, Backend) -> io::Result<()> + Send;
 
 enum Placement<'device> {
@@ -273,7 +279,7 @@ impl Compute {
     )
   )]
   pub fn cpu_layer() -> AsyncLayer<Self, ComputeError> {
-    Self::layer(|mailbox| serve(mailbox, Placement::Fixed(Target::Cpu)))
+    Self::worker_layer(WorkerPlacement::Cpu)
   }
 
   #[cfg_attr(
@@ -284,7 +290,7 @@ impl Compute {
     )
   )]
   pub fn serial_cpu_layer() -> AsyncLayer<Self, ComputeError> {
-    Self::layer(|mailbox| serve(mailbox, Placement::Fixed(Target::SerialCpu)))
+    Self::worker_layer(WorkerPlacement::SerialCpu)
   }
 
   #[cfg_attr(
@@ -295,17 +301,36 @@ impl Compute {
     )
   )]
   pub fn vulkan_layer(worker: PathBuf, mode: VulkanMode) -> AsyncLayer<Self, ComputeError> {
-    Self::layer(move |mailbox| {
-      let Ok(device) = Vulkan::new(worker.clone());
-      let placement = match mode {
-        VulkanMode::Require => Placement::Fixed(Target::RequireVulkan(&device)),
-        VulkanMode::Prefer => Placement::Prefer(&device),
-        VulkanMode::Automatic(policy) => {
-          let Ok(router) = Router::new(Some(&device), policy);
-          Placement::Routed(router)
-        }
-      };
-      serve(mailbox, placement)
+    Self::worker_layer(WorkerPlacement::Vulkan { worker, mode })
+  }
+
+  #[doc = "Acquire a compute owner in the application's own typed error environment."]
+  #[cfg_attr(
+    dylint_lib = "explicit002_infallible_result",
+    expect(
+      explicit002_infallible_result,
+      reason = "the layer's acquisition effect reports worker startup failures when it runs"
+    )
+  )]
+  pub fn worker_layer<E>(placement: WorkerPlacement) -> AsyncLayer<Self, E>
+  where
+    E: From<ComputeError> + Send + 'static,
+  {
+    Self::layer(move |mailbox| match &placement {
+      WorkerPlacement::SerialCpu => serve(mailbox, Placement::Fixed(Target::SerialCpu)),
+      WorkerPlacement::Cpu => serve(mailbox, Placement::Fixed(Target::Cpu)),
+      WorkerPlacement::Vulkan { worker, mode } => {
+        let Ok(device) = Vulkan::new(worker.clone());
+        let target_placement = match mode {
+          VulkanMode::Require => Placement::Fixed(Target::RequireVulkan(&device)),
+          VulkanMode::Prefer => Placement::Prefer(&device),
+          VulkanMode::Automatic(policy) => {
+            let Ok(router) = Router::new(Some(&device), *policy);
+            Placement::Routed(router)
+          }
+        };
+        serve(mailbox, target_placement)
+      }
     })
   }
 
@@ -341,16 +366,19 @@ impl Compute {
       reason = "this builds a lazy compute recipe. Dispatch and resource failures surface when the recipe runs"
     )
   )]
-  fn layer(
+  fn layer<E>(
     drive: impl Fn(&Mailbox) -> Result<(), Never> + Send + Sync + 'static,
-  ) -> AsyncLayer<Self, ComputeError> {
+  ) -> AsyncLayer<Self, E>
+  where
+    E: From<ComputeError> + Send + 'static,
+  {
     let run_owner = Arc::new(drive);
     let open = Effect::from_async(move |_| {
       let run = Arc::clone(&run_owner);
-      async move { Self::start(run).map_err(ComputeError::from) }
+      async move { Self::start(run).map_err(|error| E::from(ComputeError::from(error))) }
     });
     AsyncLayer::new(Effect::acquire_release(open, |service| async move {
-      service.close().await
+      service.close().await.map_err(E::from)
     }))
   }
 
@@ -406,13 +434,6 @@ impl Compute {
       reason = "the immutable recipe can submit work repeatedly and the owner holds the pending work until dispatch"
     )
   )]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this builds a lazy compute recipe. Dispatch and resource failures surface when the recipe runs"
-    )
-  )]
   pub fn execute<T>(
     workload: Workload,
     work: impl Fn(Target<'_>) -> io::Result<T> + Send + Sync + 'static,
@@ -420,10 +441,32 @@ impl Compute {
   where
     T: Send + 'static,
   {
+    Self::execute_with(workload, work, Arc::clone, core::convert::identity)
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit081_no_shared_ownership",
+    expect(
+      explicit081_no_shared_ownership,
+      reason = "the request retains the projected compute service and the reusable operation until dispatch finishes"
+    )
+  )]
+  pub(super) fn execute_with<T, E, R>(
+    workload: Workload,
+    work: impl Fn(Target<'_>) -> io::Result<T> + Send + Sync + 'static,
+    compute: fn(&Arc<R>) -> Arc<Self>,
+    failure: fn(ComputeError) -> E,
+  ) -> Effect<T, E, R>
+  where
+    T: Send + 'static,
+    E: Send + 'static,
+    R: Send + Sync + 'static,
+  {
     let operation = Arc::new(work);
-    Effect::from_async(move |service: Arc<Self>| {
+    Effect::from_async(move |services: Arc<R>| {
+      let service = compute(&services);
       let requested = Arc::clone(&operation);
-      async move { service.request(workload, requested).await }
+      async move { service.request(workload, requested).await.map_err(failure) }
     })
   }
 
@@ -537,25 +580,11 @@ pub struct Stage {
   pub parameters: [u32; 2],
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "this builds a lazy compute recipe. Dispatch and resource failures surface when the recipe runs"
-  )
-)]
 pub fn map(work: MapWork) -> Effect<Vec<u32>, ComputeError, Compute> {
   map_pipeline(work, Vec::new())
 }
 
 #[doc = "Dispatch all stages in a single batch with a single final readback."]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "this builds a lazy compute recipe. Dispatch and resource failures surface when the recipe runs"
-  )
-)]
 pub fn map_pipeline(
   work: MapWork,
   stages: Vec<Stage>,
@@ -578,13 +607,6 @@ pub fn map_pipeline(
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "this builds a lazy compute recipe. Dispatch and resource failures surface when the recipe runs"
-  )
-)]
 pub fn map_reduce(
   work: MapWork,
   pairs: Program,

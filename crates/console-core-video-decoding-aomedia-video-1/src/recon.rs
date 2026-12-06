@@ -1997,9 +1997,9 @@ impl<'a> CoefficientNode<'a> {
       .wrapping_add(self.split_cell.x);
     let Ok(shift) = console_core_number_conversion::wrapped::<_, u32>(bit_index);
 
-    match (split_mask & 1_u16.wrapping_shl(shift) != 0).then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(split_mask & 1_u16.wrapping_shl(shift)), &::core::convert::identity(0)) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
+      ::core::cmp::Ordering::Equal => return Ok(None),
     }
 
     let dimensions = coefficient_dimensions(self.transform)?;
@@ -3302,8 +3302,8 @@ fn obmc<BD: BitDepth>(
       let step = span.max(2).min(16);
       let [reference, _] = block.r#ref.r#ref;
 
-      match { ::core::primitive::bool::then_some(reference > 0, ()) } {
-        ::core::option::Option::Some(()) => {
+      match { ::core::cmp::Ord::cmp(&::core::convert::identity(reference), &::core::convert::identity(0)) } {
+        ::core::cmp::Ordering::Greater => {
           let reference_code =
             u8::try_from(reference.wrapping_sub(1)).map_err(|_invalid_reference| ())?;
           let Ok(reference_index) = console_core_number_conversion::index(reference_code);
@@ -3383,7 +3383,7 @@ fn obmc<BD: BitDepth>(
           blend_overlap::<BD>(f, axis, output, lap, size)?;
           count = count.wrapping_add(1);
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
       }
 
       distance = distance.wrapping_add(i32::from(step));
@@ -3790,8 +3790,9 @@ fn paint_luma_palette<BD: BitDepth>(
     },
   )?;
   let scratch = t.scratch.inter_intra_mut()?;
-  let pal_idx = match ::core::primitive::bool::then_some(t.frame_thread.pass != 0, ()) {
-    ::core::option::Option::Some(()) => {
+  let pal_idx = match t.frame_thread.pass {
+    0 => &scratch.pal_idx_y,
+    _ => {
       let Ok(p) = console_core_number_conversion::wrapped_index(t.frame_thread.pass & 1);
       let frame_thread = &*match <[_]>::get(&ts.frame_thread, p) {
         ::core::option::Option::Some(indexed_value) => indexed_value,
@@ -3817,7 +3818,6 @@ fn paint_luma_palette<BD: BitDepth>(
         }),
       ))
     }
-    ::core::option::Option::None => &scratch.pal_idx_y,
   };
   let frame_palette;
   let pal = match ::core::primitive::bool::then_some(t.frame_thread.pass != 0, ()) {
@@ -4072,13 +4072,10 @@ fn reconstruct_luma_site<BD: BitDepth>(
   let edge_flags;
   let m;
 
-  match ::core::primitive::bool::then_some(
-    !((match intra.pal_sz {
+  match match intra.pal_sz {
       [element, ..] => element,
-    }) != 0),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+    } {
+    0 => {
       angle = {
         let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, i32>(intra.y_angle);
         numeric_value
@@ -4243,11 +4240,11 @@ fn reconstruct_luma_site<BD: BitDepth>(
         (BlockTrace::Disabled, _) | (_, BlockTrace::Disabled) => {}
       }
     }
-    ::core::option::Option::None => {}
+    _ => {}
   }
 
-  match ::core::primitive::bool::then_some(b.skip == 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match b.skip {
+    0 => {
       let mut cf_guard;
       let cf;
       let eob;
@@ -4340,9 +4337,9 @@ fn reconstruct_luma_site<BD: BitDepth>(
       let location = IntraResidualPlane::Luma;
       apply_intra_residual(f, bd, &mut y_dst, cf, decoded, block_trace, location)?;
     }
-    ::core::option::Option::None => {
-      match ::core::primitive::bool::then_some(t.frame_thread.pass == 0, ()) {
-        ::core::option::Option::Some(()) => {
+    _ => {
+      match t.frame_thread.pass {
+        0 => {
           let Ok(above_count) = console_core_number_conversion::index(t_dim.w);
           let Ok(left_count) = console_core_number_conversion::index(t_dim.h);
           let Ok(above_start) =
@@ -4355,7 +4352,7 @@ fn reconstruct_luma_site<BD: BitDepth>(
             lcoef = (0x40, 0x40),
           }
         }
-        ::core::option::Option::None => {}
+        _ => {}
       }
     }
   }
@@ -4525,9 +4522,12 @@ fn prepare_chroma_intra_predictors<BD: BitDepth>(
   let init_x = chunk.first.x;
   let init_y = chunk.first.y;
 
-  match ::core::primitive::bool::then_some(intra.uv_mode == CFL_PRED, ()) {
-    ::core::option::Option::Some(()) => {
-      assert!(init_x == 0 && init_y == 0);
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(intra.uv_mode), &::core::convert::identity(CFL_PRED)) {
+    ::core::cmp::Ordering::Equal => {
+      match (init_x, init_y) {
+        (0, 0) => {}
+        _invalid_origin => return Err(EINVAL),
+      }
 
       let scratch = t.scratch.inter_intra_mut()?;
       let ac = scratch.ac_txtp_map.ac_mut()?;
@@ -4723,7 +4723,7 @@ fn prepare_chroma_intra_predictors<BD: BitDepth>(
         (BlockTrace::Disabled, _) | (_, BlockTrace::Disabled) => {}
       }
     }
-    ::core::option::Option::None => paint_chroma_palette(scan, t, planes)?,
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => paint_chroma_palette(scan, t, planes)?,
   }
 
   Ok(())
@@ -4844,9 +4844,9 @@ fn reconstruct_chroma_site<BD: BitDepth>(
         plane: chroma_plane.wrapping_add(1),
       };
       let prefiltered = prefiltered_top(f, saved_row)?;
-      uv_mode = match ::core::primitive::bool::then_some(intra.uv_mode == CFL_PRED, ()) {
-        ::core::option::Option::Some(()) => DC_PRED,
-        ::core::option::Option::None => intra.uv_mode,
+      uv_mode = match ::core::cmp::Ord::cmp(&::core::convert::identity(intra.uv_mode), &::core::convert::identity(CFL_PRED)) {
+        ::core::cmp::Ordering::Equal => DC_PRED,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => intra.uv_mode,
       };
       xpos = i32::wrapping_shr(t.b.x, {
         let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(ss_hor);
@@ -5003,8 +5003,8 @@ fn reconstruct_chroma_site<BD: BitDepth>(
     ::core::option::Option::None => {}
   }
 
-  match ::core::primitive::bool::then_some(b.skip == 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match b.skip {
+    0 => {
       let mut txtp = DCT_DCT;
       let eob;
       let mut cf_guard;
@@ -5114,9 +5114,9 @@ fn reconstruct_chroma_site<BD: BitDepth>(
       };
       apply_intra_residual(f, bd, &mut uv_dst, cf, decoded, block_trace, location)?;
     }
-    ::core::option::Option::None => {
-      match ::core::primitive::bool::then_some(t.frame_thread.pass == 0, ()) {
-        ::core::option::Option::Some(()) => {
+    _ => {
+      match t.frame_thread.pass {
+        0 => {
           let Ok(above_count) = console_core_number_conversion::index(uv_t_dim.w);
           let Ok(left_count) = console_core_number_conversion::index(uv_t_dim.h);
           let Ok(above_start) =
@@ -5130,7 +5130,7 @@ fn reconstruct_chroma_site<BD: BitDepth>(
             ccoef[pl] = (0x40, 0x40),
           }
         }
-        ::core::option::Option::None => {}
+        _ => {}
       }
     }
   }
@@ -5555,7 +5555,11 @@ fn predict_intrabc<BD: BitDepth>(
   let chroma_destination =
     |plane, displacement| view.chroma_destination::<BD>(plane, displacement);
 
-  assert!(!frame_hdr.size.super_res.enabled);
+  match frame_hdr.size.super_res.enabled.then_some(()) {
+    Some(()) => return Err(()),
+    None => {}
+  }
+
   let scratch = t.scratch.inter_mut().map_err(|_invalid_scratch| ())?;
   mc::<BD>(
     f,
@@ -5924,12 +5928,12 @@ fn single_warp<'a>(
   let inter = view.motion;
   let [reference, _] = inter.r#ref;
   let Ok(index) = console_core_number_conversion::wrapped_index(reference);
-  let global_allowed = match (inter.inter_mode == GLOBALMV).then_some(()) {
-    Some(()) => {
+  let global_allowed = match ::core::cmp::Ord::cmp(&::core::convert::identity(inter.inter_mode), &::core::convert::identity(GLOBALMV)) {
+    ::core::cmp::Ordering::Equal => {
       let allowed = view.frame.gmv_warp_allowed.get(index).ok_or(())?;
       *allowed != 0
     }
-    None => false,
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => false,
   };
   let local_warp = inter.motion_mode == MotionMode::Warp;
   let allowed =
@@ -6574,8 +6578,9 @@ fn add_inter_residuals<BD: BitDepth>(
   let (cbx4, cby4) = (geom.chroma_cell.x, geom.chroma_cell.y);
   let has_chroma = geom.has_chroma;
 
-  match ::core::primitive::bool::then_some(b.skip != 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match b.skip {
+    0 => {},
+    _ => {
       case_set_al! {
           <32, false>
           l: (&mut t.l, { let Ok(numeric_value) = console_core_number_conversion::wrapped_index(bh4); numeric_value }, { let Ok(numeric_value) = console_core_number_conversion::wrapped_index(by4); numeric_value }),
@@ -6598,7 +6603,6 @@ fn add_inter_residuals<BD: BitDepth>(
 
       return Ok(());
     }
-    ::core::option::Option::None => {}
   }
 
   let uvtx = coefficient_dimensions(b.uvtx).map_err(|_invalid_transform| ())?;
@@ -6919,8 +6923,8 @@ fn add_inter_chroma_cell<BD: BitDepth>(
     }
   }
 
-  match ::core::primitive::bool::then_some(eob >= 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(eob), &::core::convert::identity(0)) {
+    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
       match (
         {
           let Ok(active_trace) = debug_block_info(f, t.b);
@@ -6978,7 +6982,7 @@ fn add_inter_chroma_cell<BD: BitDepth>(
         (BlockTrace::Disabled, _) | (_, BlockTrace::Disabled) => {}
       }
     }
-    ::core::option::Option::None => {}
+    ::core::cmp::Ordering::Less => {}
   }
 
   Ok(())
@@ -7004,11 +7008,11 @@ pub(crate) fn rav1d_filter_sbrow_deblock_cols<BD: BitDepth>(
 
   let frame_hdr = f.frame_hdr.as_ref().ok_or(EINVAL)?;
 
-  match { ::core::primitive::bool::then_some(frame_hdr.loopfilter.level_y == [0; 2], ()) } {
-    ::core::option::Option::Some(()) => {
+  match { ::core::cmp::Ord::cmp(&::core::convert::identity(frame_hdr.loopfilter.level_y), &::core::convert::identity([0; 2])) } {
+    ::core::cmp::Ordering::Equal => {
       return Ok(());
     }
-    ::core::option::Option::None => {}
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
   }
 
   let row = u32::try_from(sby).map_err(|_invalid_row| EINVAL)?;
@@ -7269,34 +7273,31 @@ pub(crate) fn rav1d_filter_sbrow<BD: BitDepth>(
     rav1d_filter_sbrow_deblock_rows::<BD>(c, f, t, sby)?;
     let seq_hdr = &***sequence;
 
-    match ::core::primitive::bool::then_some(seq_hdr.cdef != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match seq_hdr.cdef {
+      0 => {},
+      _ => {
         rav1d_filter_sbrow_cdef::<BD>(c, f, t, sby)?;
       }
-      ::core::option::Option::None => {}
     }
 
     let frame_hdr = &***frame;
 
-    match ::core::primitive::bool::then_some(
-      (match frame_hdr.size.width {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(match frame_hdr.size.width {
         [element, ..] => element,
-      }) != (match frame_hdr.size.width {
+      }), &::core::convert::identity(match frame_hdr.size.width {
         [_, element, ..] => element,
-      }),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+      })) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         rav1d_filter_sbrow_resize::<BD>(c, f, t, sby)?;
       }
-      ::core::option::Option::None => {}
+      ::core::cmp::Ordering::Equal => {}
     }
 
-    match ::core::primitive::bool::then_some(!f.lf.restore_planes.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match f.lf.restore_planes.bits() {
+      1.. => {
         rav1d_filter_sbrow_lr::<BD>(c, f, t, sby)?;
       }
-      ::core::option::Option::None => {}
+      0 => {}
     }
   };
 
@@ -7600,9 +7601,9 @@ fn rav1d_read_pal_plane<BD: BitDepth>(
       (_, PalettePlane::Luma) => {
         let above_context = f.above_context(t.above_index)?;
 
-        match (bx4 < above_context.pal_sz.len()).then_some(()) {
-          Some(()) => *above_context.pal_sz.index(bx4),
-          None => return Err(EINVAL),
+        match ::core::cmp::Ord::cmp(&::core::convert::identity(bx4), &::core::convert::identity(above_context.pal_sz.len())) {
+          ::core::cmp::Ordering::Less => *above_context.pal_sz.index(bx4),
+          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => return Err(EINVAL),
         }
       }
     };

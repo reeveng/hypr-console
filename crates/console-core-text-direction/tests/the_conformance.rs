@@ -290,9 +290,9 @@ enum FixtureAgreement {
 
 impl From<bool> for FixtureAgreement {
   fn from(agrees: bool) -> Self {
-    match agrees.then_some(()) {
-      Some(()) => Self::Met,
-      None => Self::Different,
+    match agrees {
+      true => Self::Met,
+      false => Self::Different,
     }
   }
 }

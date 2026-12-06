@@ -12,7 +12,7 @@ use console_input_keyboard::remote::{Sending, Show};
 
 fn main() -> ExitCode {
   let asked = std::env::args().nth(1);
-  let Ok(automatic) = keyboard::automatic();
+  let Ok(automatic) = keyboard::LocalDefaults::run(keyboard::automatic());
 
   match (
     asked.as_deref() == Some(KEYBOARD_AUTOMATIC_SHOW.spelling),
@@ -24,9 +24,8 @@ fn main() -> ExitCode {
     (false, _) | (true, Automatic::On) => {}
   }
 
-  let Ok(code) = console_operating_system_linux::program_runtime::run::<Show, Sending>(
-    "keyboard-show",
-    &(),
+  let Ok(code) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::program_runtime::run::<Show, Sending>("keyboard-show", &()),
     &mut Sending,
   );
 

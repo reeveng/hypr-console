@@ -18,7 +18,10 @@
 //! from every timestamp (RFC 9559 §5.1.4.1.25), rounded to ticks once so the
 //! tick timestamps stay on the block grid.
 
-use std::collections::BTreeMap;
+#[cfg(not(any(feature = "std", test)))]
+use alloc::{vec, vec::Vec};
+
+use alloc::collections::BTreeMap;
 
 use console_core_byte_sources::ByteSource;
 use console_core_extensible_binary_meta_language::{Size, uint};

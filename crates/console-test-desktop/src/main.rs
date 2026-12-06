@@ -49,12 +49,16 @@
 
 mod panel_cycles;
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::Program;
 use console_core_finite_numbers::FiniteF64;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
+use console_operating_system_linux::systemd::LocalSystemd;
 use console_operating_system_linux::systemd::{Wrapped, in_a_scope_of_its_own, nothing_left_in};
+use console_waiting::clock::{Clock, LiveClock};
 use console_waiting::{Ready, Schedule, until_handed};
 use std::num::NonZeroU64;
 use std::path::PathBuf;
@@ -461,9 +465,11 @@ fn press_file(asked: &Arguments) -> Result<u8, Unnested> {
       reason = "the test driver accepts a shell program explicitly from its command-line input and executes that program as supplied"
     )
   )]
-  let pressed = asking
-    .args(["-c", command])
-    .status()
+  let pressed = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    asking
+      .args(["-c", command]),
+  )
     .map_err(Unnested::Machine)?;
 
   match ::core::primitive::bool::then_some(pressed.success(), ()) {
@@ -489,7 +495,7 @@ fn press_file(asked: &Arguments) -> Result<u8, Unnested> {
 }
 
 fn out_of_the_way() -> Result<(), Never> {
-  let Ok(instance) = console_compositor::instance();
+  let Ok(instance) = console_core_places::LocalPlaces::run(console_compositor::instance());
 
   match instance {
     None => return Ok(()),
@@ -502,7 +508,10 @@ fn out_of_the_way() -> Result<(), Never> {
       class: "aquamarine",
       workspace: "special:console-desktop silent",
     });
-  let Ok(_said) = console_compositor::request(console_compositor::Request::Script, &rule);
+  let Ok(_said) = console_compositor::LocalCompositor::run(console_compositor::request(
+    console_compositor::Request::Script,
+    &rule,
+  ));
 
   Ok(())
 }
@@ -536,7 +545,10 @@ fn verify() -> Result<u8, Unnested> {
     asking.env(name, value);
   }
 
-  let done = asking.output().map_err(Unnested::Machine)?;
+  let done = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    &mut asking,
+  ).map_err(Unnested::Machine)?;
   let Ok(said) = process_text(&done.stdout, "Hyprland stdout");
   let Ok(complained) = process_text(&done.stderr, "Hyprland stderr");
   println!(
@@ -576,7 +588,8 @@ fn start_nested(
 ) -> Result<(Child, session::Came), Unnested> {
   let Ok(arguments) =
     console_compositor::session::launch_arguments(&config.display().to_string());
-  let Ok((wrapped, scoped_arguments)) = in_a_scope_of_its_own(scope, &arguments);
+  let Ok((wrapped, scoped_arguments)) =
+    LocalSystemd::run(in_a_scope_of_its_own(scope, &arguments));
 
   match wrapped {
     Wrapped::InAScope => {}
@@ -661,7 +674,10 @@ fn run(asked: &Arguments, shot: Option<PathBuf>, probe: Action) -> Result<u8, Un
 
   match ended {
     Ended::ByTheCompositor => {
-      let done = compositor.wait().map_err(Unnested::Machine);
+      let done = console_program_lifetime::Children::wait(
+      &mut console_program_lifetime::LocalChildren,
+      &mut compositor,
+    ).map_err(Unnested::Machine);
       let Ok(()) = session::left_behind(&signature);
       let Ok(()) = nothing_left(named.as_deref());
 
@@ -694,7 +710,7 @@ fn run(asked: &Arguments, shot: Option<PathBuf>, probe: Action) -> Result<u8, Un
     }
   }
 
-  let Ok(waited) = inside.wait_for_screen(looked_at);
+  let Ok(waited) = LiveClock::run(inside.wait_for_screen(looked_at, &mut LocalPrograms));
 
   match waited {
     Outcome::RanOut => {
@@ -707,7 +723,10 @@ fn run(asked: &Arguments, shot: Option<PathBuf>, probe: Action) -> Result<u8, Un
 
   let daemon = match wallpaper {
     Wallpaper::Started => {
-      let Ok(daemon) = inside.start_the_wallpaper(&here.join("usr/local/lib/console/palette.sh"));
+      let Ok(daemon) = LiveClock::run(inside.start_the_wallpaper(
+        &here.join("usr/local/lib/console/palette.sh"),
+        &mut LocalPrograms,
+      ));
 
       daemon
     }
@@ -716,7 +735,10 @@ fn run(asked: &Arguments, shot: Option<PathBuf>, probe: Action) -> Result<u8, Un
 
   match (asked.bare, wallpaper) {
     (false, Wallpaper::Started) => {
-      let Ok(()) = inside.paint_the_background(&here.join("usr/share/backgrounds/console.webp"));
+      let Ok(()) = LiveClock::run(inside.paint_the_background(
+        &here.join("usr/share/backgrounds/console.webp"),
+        &mut LocalPrograms,
+      ));
     }
     (true, Wallpaper::Started | Wallpaper::LeftOut) | (false, Wallpaper::LeftOut) => {}
   }
@@ -729,7 +751,7 @@ fn run(asked: &Arguments, shot: Option<PathBuf>, probe: Action) -> Result<u8, Un
     Some(file) => match screenshot(asked, &inside, file, &monitors, &go) {
       Ok(()) => {}
       Err(fault) => {
-        let Ok(()) = inside.stop_the_wallpaper(daemon);
+        let Ok(()) = LiveClock::run(inside.stop_the_wallpaper(daemon, &mut LocalPrograms));
         let Ok(()) = stop(&mut compositor, &signature, &inside, named.as_deref());
         let Ok(()) = nothing_left_running(opened);
 
@@ -741,19 +763,13 @@ fn run(asked: &Arguments, shot: Option<PathBuf>, probe: Action) -> Result<u8, Un
 
   match asked.seconds {
     Some(seconds) => {
-      #[cfg_attr(
-        dylint_lib = "explicit021_no_sleeping",
-        allow(
-          explicit021_no_sleeping,
-          reason = "`--seconds N` is how long someone asked to be left looking at the desktop; nothing else ends this wait, because nothing else is meant to"
-        )
-      )]
-      std::thread::sleep(Duration::from_secs_f64(seconds));
+      let pause = Duration::from_secs_f64(seconds);
+      let Ok(()) = LiveClock::run(|clock: &mut LiveClock| clock.pause(pause));
     }
     None => {}
   }
 
-  let Ok(()) = inside.stop_the_wallpaper(daemon);
+  let Ok(()) = LiveClock::run(inside.stop_the_wallpaper(daemon, &mut LocalPrograms));
   let Ok(()) = stop(&mut compositor, &signature, &inside, named.as_deref());
   let Ok(()) = nothing_left_running(opened);
 
@@ -775,7 +791,7 @@ fn open_requested(
   inside: &Inside,
   action: Action,
 ) -> Result<Vec<(String, Child)>, Never> {
-  let Ok(was) = inside.surfaces();
+  let Ok(was) = LocalPrograms::run(inside.surfaces());
 
   #[cfg_attr(
     dylint_lib = "explicit029_no_asking_per_item",
@@ -818,7 +834,7 @@ fn open_requested(
   match (opened.is_empty(), action) {
     (true, _) | (false, Action::Describing) => {}
     (false, Action::Running | Action::Probing) => {
-      let Ok(waited) = inside.wait_for_something(&was);
+      let Ok(waited) = LiveClock::run(inside.wait_for_something(&was, &mut LocalPrograms));
 
       match waited {
         Outcome::RanOut => eprintln!("nothing that was asked for reached the screen"),
@@ -840,13 +856,6 @@ fn open_requested(
     reason = "the explicit --press script argument is code supplied by the caller and is passed verbatim without interpolation"
   )
 )]
-#[cfg_attr(
-  dylint_lib = "explicit029_no_asking_per_item",
-  expect(
-    explicit029_no_asking_per_item,
-    reason = "each requested action starts a separate program and must finish before the next action"
-  )
-)]
 fn run_presses(inside: &Inside, presses: &[Press]) -> Result<u8, Never> {
   let mut status = 0;
 
@@ -862,7 +871,10 @@ fn run_presses(inside: &Inside, presses: &[Press]) -> Result<u8, Never> {
     };
     let Ok(mut asking) = inside.command(program);
 
-    match asking.args(arguments).status() {
+    match console_program_lifetime::Effect::run(
+      console_program_lifetime::wait_for_exit(),
+      asking.args(arguments),
+    ) {
       Ok(done) => match done.success().then_some(()) {
         Some(()) => {}
         None => {
@@ -921,7 +933,7 @@ fn run_probe(asked: &Arguments, inside: &Inside, probe: Action) -> Result<u8, Ne
   match (asked.press.is_empty(), probe) {
     (true, _) => {}
     (false, Action::Running | Action::Probing) => {
-      let Ok(_settled) = inside.wait_for_a_still_screen();
+      let Ok(_settled) = LiveClock::run(inside.wait_for_a_still_screen(&mut LocalPrograms));
     }
     (false, Action::Describing) => {
       let Ok(()) = inside.focus_a_window();
@@ -932,18 +944,12 @@ fn run_probe(asked: &Arguments, inside: &Inside, probe: Action) -> Result<u8, Ne
 
   match (asked.settle, probe) {
     (Some(seconds), Action::Probing | Action::Running | Action::Describing) => {
-      #[cfg_attr(
-        dylint_lib = "explicit021_no_sleeping",
-        allow(
-          explicit021_no_sleeping,
-          reason = "`--settle N` is a person asking for N seconds; the elapsing is the whole of what was asked for, and the default below is the poll it overrides"
-        )
-      )]
-      std::thread::sleep(Duration::from_secs_f64(seconds));
+      let pause = Duration::from_secs_f64(seconds);
+      let Ok(()) = LiveClock::run(|clock: &mut LiveClock| clock.pause(pause));
     }
     (None, Action::Describing) => {}
     (None, Action::Probing | Action::Running) => {
-      let Ok(_still) = inside.wait_for_a_still_screen();
+      let Ok(_still) = LiveClock::run(inside.wait_for_a_still_screen(&mut LocalPrograms));
     }
   }
 
@@ -967,7 +973,7 @@ fn record_clients(asked: &Arguments, inside: &Inside) -> Result<String, Never> {
     Some(at) => {
       let Ok(said) = inside.query_text(console_compositor::Query::Clients);
 
-      match console_core_atomic_writes::whole(at, said.as_bytes()) {
+      match LocalFiles::run(console_core_atomic_writes::whole(at, said.as_bytes())) {
         Ok(()) => {}
         Err(fault) => eprintln!("console-desktop: {}: {fault}", at.display()),
       }
@@ -978,7 +984,8 @@ fn record_clients(asked: &Arguments, inside: &Inside) -> Result<String, Never> {
   let Ok(monitors) = inside.query_text(console_compositor::Query::Monitors);
 
   match &asked.monitors {
-    Some(at) => match console_core_atomic_writes::whole(at, monitors.as_bytes()) {
+    Some(at) => match LocalFiles::run(console_core_atomic_writes::whole(at, monitors.as_bytes()))
+    {
       Ok(()) => {}
       Err(fault) => eprintln!("console-desktop: {}: {fault}", at.display()),
     },
@@ -1005,18 +1012,20 @@ fn screenshot(
   let Ok(looked_at) = looked_at(asked);
   let Ok(mut asking) = inside.command("grim");
 
-  let taken = asking
-    .args(["-o", looked_at])
-    .arg(file)
-    .output()
+  let taken = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    asking
+      .args(["-o", looked_at])
+      .arg(file),
+  )
     .map_err(Unnested::Machine)?;
 
-  match ::core::primitive::bool::then_some(taken.status.success(), ()) {
-    ::core::option::Option::Some(()) => {
+  match taken.status.code() {
+    Some(0) => {
       println!("{}", file.display());
       let Ok(()) = say_the_colors(file, &asked.sample, monitors, go);
     }
-    ::core::option::Option::None => {
+    Some(_) | None => {
       let Ok(detail) = process_text(&taken.stderr, "grim stderr");
 
       eprintln!("no picture: {detail}");
@@ -1031,12 +1040,20 @@ const GOING: Duration = Duration::from_secs(3);
 fn asked_to_stop(process: &Child) -> Result<(), Never> {
   let Ok(which) = fitted(process.id());
 
-  console_operating_system_linux::program_lifetime::signal(which, rustix::process::Signal::TERM)
+  console_operating_system_linux::program_lifetime::LocalSignals::run(
+    console_operating_system_linux::program_lifetime::signal(
+      which,
+      rustix::process::Signal::TERM,
+    ),
+  )
 }
 
 fn kill_and_reap(process: &mut Child, what: &str) -> Result<(), Never> {
   match process.kill() {
-    Ok(()) => match process.wait() {
+    Ok(()) => match console_program_lifetime::Children::wait(
+      &mut console_program_lifetime::LocalChildren,
+      process,
+    ) {
       Ok(_) => {}
       Err(fault) => eprintln!("console-desktop: waiting for {what}: {fault}"),
     },
@@ -1072,16 +1089,17 @@ fn nothing_left_running(opened: Vec<(String, Child)>) -> Result<(), Never> {
   }
 
   let Ok(patience) = Schedule::asking_every(GOING, Duration::from_millis(100));
-  let Ok(all_gone) = until_handed(patience, &mut going, |going_2| {
-    going_2.retain_mut(|(_, process)| !matches!(process.try_wait(), Ok(Some(_))));
+  let Ok(all_gone) =
+    console_waiting::clock::LiveClock::run(until_handed(patience, &mut going, |going_2| {
+      going_2.retain_mut(|(_, process)| !matches!(process.try_wait(), Ok(Some(_))));
 
-    Ok(
-      match ::core::primitive::bool::then_some(going_2.is_empty(), ()) {
-        ::core::option::Option::Some(()) => Ready::Yes,
-        ::core::option::Option::None => Ready::NotYet,
-      },
-    )
-  });
+      Ok(
+        match going_2.len() {
+          0 => Ready::Yes,
+          1.. => Ready::NotYet,
+        },
+      )
+    }));
 
   match all_gone {
     Outcome::Happened => return Ok(()),
@@ -1098,7 +1116,7 @@ fn nothing_left_running(opened: Vec<(String, Child)>) -> Result<(), Never> {
 
 fn nothing_left(named: Option<&str>) -> Result<(), Never> {
   match named {
-    Some(unit) => nothing_left_in(unit),
+    Some(unit) => LocalSystemd::run(nothing_left_in(unit)),
     None => Ok(()),
   }
 }
@@ -1111,23 +1129,26 @@ fn stop(
 ) -> Result<(), Never> {
   let Ok(()) = inside.stop_the_bar();
   let Ok(which) = fitted(compositor.id());
-  let Ok(()) = console_operating_system_linux::program_lifetime::signal(
-    which,
-    rustix::process::Signal::TERM,
+  let Ok(()) = console_operating_system_linux::program_lifetime::LocalSignals::run(
+    console_operating_system_linux::program_lifetime::signal(
+      which,
+      rustix::process::Signal::TERM,
+    ),
   );
 
   let Ok(patience) = Schedule::asking_every(Duration::from_secs(10), Duration::from_millis(100));
-  let Ok(ended) = until_handed(patience, compositor, |compositor_2| {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        compositor_2.try_wait().is_ok_and(|ended| ended.is_some()),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Ready::Yes,
-        ::core::option::Option::None => Ready::NotYet,
-      },
-    )
-  });
+  let Ok(ended) =
+    console_waiting::clock::LiveClock::run(until_handed(patience, compositor, |compositor_2| {
+      Ok(
+        match ::core::primitive::bool::then_some(
+          compositor_2.try_wait().is_ok_and(|ended| ended.is_some()),
+          (),
+        ) {
+          ::core::option::Option::Some(()) => Ready::Yes,
+          ::core::option::Option::None => Ready::NotYet,
+        },
+      )
+    }));
 
   match ended {
     Outcome::Happened => {
@@ -1231,9 +1252,9 @@ fn say_the_colors(
   monitors: &str,
   go: &console_screen::Screen,
 ) -> Result<(), Never> {
-  match ::core::primitive::bool::then_some(sample.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Ok(()),
-    ::core::option::Option::None => {}
+  match sample.len() {
+    0 => return Ok(()),
+    1.. => {}
   }
 
   let Ok(logical) = live(monitors, go);

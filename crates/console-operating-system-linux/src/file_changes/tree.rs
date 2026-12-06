@@ -13,6 +13,7 @@ use console_core_number_conversion::fitted;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
 };
+use console_program_contract::FilePath;
 use console_program_contract::file_changes::FileInvalidation;
 use rustix::fs::inotify::{ReadFlags, WatchFlags};
 use rustix::io::Errno;
@@ -53,7 +54,15 @@ impl TreeWatch {
     })
   }
 
+  #[must_use]
   pub fn watch(
+    stopped: BorrowedFd<'_>,
+    tell: impl FnMut(FileInvalidation) -> io::Result<Listening>,
+  ) -> impl crate::Effect<WatchRound, io::Error, Self> {
+    move |tree: &mut Self| tree.watch_round(stopped, tell)
+  }
+
+  fn watch_round(
     &mut self,
     stopped: BorrowedFd<'_>,
     mut tell: impl FnMut(FileInvalidation) -> io::Result<Listening>,
@@ -123,7 +132,7 @@ impl SingleEffectMachine for Tree {
         TreeState::Rearming => (TreeState::Watching, Some(FileInvalidation::Rescan)),
         TreeState::Starting | TreeState::Watching => (TreeState::Watching, None),
       },
-      TreeRequest::Entry(at) => (state, Some(FileInvalidation::Changed(at))),
+      TreeRequest::Entry(at) => (state, Some(FileInvalidation::Changed(FilePath::from(at)))),
       TreeRequest::Quiet => (state, None),
     };
 
@@ -190,7 +199,7 @@ fn round(
         Some(()) => (Some(listening.0.as_fd()), None),
         None => (None, Some(Duration::ZERO)),
       };
-      let ready = wait(stopped, input, timeout);
+      let ready = crate::latch::LocalWakeups::run(wait(stopped, input, timeout));
 
       match ready {
         Ok(Ready::Stopped) => return Ok(Step::Halt(Ok((current, WatchRound::Interrupted)))),
@@ -291,15 +300,17 @@ fn added(
   watched: &mut BTreeMap<i32, PathBuf>,
   stopped: BorrowedFd<'_>,
 ) -> io::Result<Transfer<()>> {
-  let Ok(listing) = console_core_directory_listing::recursive(from, |path| {
-    let Ok(shown) = shown(path);
+  let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
+    console_core_directory_listing::recursive(from, |path| {
+      let Ok(shown) = shown(path);
 
-    shown
-  });
+      shown
+    }),
+  );
   let entries = std::iter::once(Ok(from.to_path_buf())).chain(listing);
 
   for entry in entries {
-    match wait(stopped, None, Some(Duration::ZERO)) {
+    match crate::latch::LocalWakeups::run(wait(stopped, None, Some(Duration::ZERO))) {
       Ok(Ready::Elapsed | Ready::Readable) => {}
       Ok(Ready::Stopped) => return Ok(Transfer::Interrupted),
       Err(fault) => return Err(fault),
@@ -314,7 +325,10 @@ fn added(
     match (at == from, shown) {
       (true, _) => {}
       (false, Descend::Into) => {
-        let directory = std::fs::symlink_metadata(&at).is_ok_and(|metadata| metadata.is_dir());
+        let directory = console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::link_metadata(&at),
+        )
+        .is_ok_and(|metadata| metadata.is_dir());
 
         match directory.then_some(()) {
           Some(()) => {}
@@ -372,20 +386,32 @@ mod tests {
 
   #[test]
   fn an_atomic_replacement_names_the_destination() -> Result<(), Box<dyn std::error::Error>> {
-    let root = console_core_temporary_directories::fresh("tree-atomic-replacement")?;
+    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("tree-atomic-replacement"),
+    )?;
     let folder = root.join("observed");
-    std::fs::create_dir(&folder)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(&folder),
+    )?;
     let staged = root.join("staged");
     let destination = folder.join("ready");
-    console_core_atomic_writes::whole(&destination, b"old")?;
-    console_core_atomic_writes::whole(&staged, b"new")?;
-    let stop = crate::latch::pipe()?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &destination,
+      b"old",
+    ))?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &staged, b"new",
+    ))?;
+    let stop = crate::latch::LocalWakeups::run(crate::latch::pipe())?;
     let listening = Watcher::open()?;
     let mut watched = BTreeMap::new();
     let registered = added(&listening, &folder, &mut watched, stop.waiting.as_fd())?;
     assert!(matches!(registered, Transfer::Complete(())));
 
-    std::fs::rename(staged, &destination)?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::rename(
+      staged,
+      &destination,
+    ))?;
     let mut room = [MaybeUninit::uninit(); 16 << 10];
     let Ok(mut reader) = listening.reader(&mut room);
     let notice = next(&mut reader)?;
@@ -399,7 +425,7 @@ mod tests {
     let Ok(turn) = Tree::handle(TreeState::Watching, at_destination);
     assert!(matches!(
       turn.effect,
-      Some(TreeEffect::Publish(FileInvalidation::Changed(path))) if path == destination
+      Some(TreeEffect::Publish(FileInvalidation::Changed(path))) if path == FilePath::from(destination.as_path())
     ));
 
     Ok(())

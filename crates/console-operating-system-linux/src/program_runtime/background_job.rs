@@ -6,9 +6,11 @@ use std::path::Path;
 
 use console_core_external_programs::Program;
 use console_core_never::Never;
+use console_core_places::LocalPlaces;
 use console_core_places::{APPLICATION, Base, application_runtime};
 use console_program_contract::background_job::{Action, Activity, Name};
 use console_program_contract::{Command, EventGroup, ExitStatus};
+use console_program_runtime::Effect;
 use console_program_runtime::background_job::Platform;
 use console_program_runtime::commands::{self, Invocation, Streams};
 
@@ -26,7 +28,7 @@ impl Platform for BackgroundJobs {
     let Ok(mut platform) = Linux::new(Timing::Background);
     let (job, command, accepted) = match action {
       Action::Start { job, command } => {
-        let invocation = commands::resolve(&mut platform, command)?;
+        let invocation = commands::resolve(command).run(&mut platform)?;
         let launched = service(&invocation, WaitFor::Start(*job))?;
 
         (*job, launched, Activity::Running)
@@ -37,7 +39,7 @@ impl Platform for BackgroundJobs {
         (*job, stopped, Activity::Idle)
       }
     };
-    let answer = commands::run(&mut platform, &command, Streams::COLLECT)?;
+    let answer = commands::run(&command, Streams::COLLECT).run(&mut platform)?;
 
     match answer.status {
       ExitStatus::Success => Ok(()),
@@ -57,7 +59,7 @@ impl Platform for BackgroundJobs {
 
   fn activity(&self, job: Name) -> io::Result<Activity> {
     let name = validated(job)?;
-    let Ok(runtime) = application_runtime();
+    let Ok(runtime) = LocalPlaces::run(application_runtime());
     let root = match runtime {
       Some(root) => root,
       None => return Ok(Activity::Idle),
@@ -71,7 +73,9 @@ impl Platform for BackgroundJobs {
     )]
     let at = root.join(format!("{DIRECTORY_PREFIX}{name}"));
 
-    match std::fs::metadata(at) {
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(at),
+    ) {
       Ok(metadata) => Ok(match metadata.is_dir().then_some(()) {
         Some(()) => Activity::Running,
         None => Activity::Idle,
@@ -85,7 +89,7 @@ impl Platform for BackgroundJobs {
 }
 
 pub fn changes() -> Result<Option<EventGroup>, Never> {
-  let Ok(root) = application_runtime();
+  let Ok(root) = LocalPlaces::run(application_runtime());
 
   Ok(root.map(EventGroup::Path))
 }
@@ -115,7 +119,7 @@ fn validated(Name(name): Name) -> io::Result<&'static str> {
 
 pub fn command_waiting_for_completion(command: &Command) -> io::Result<Command> {
   let Ok(mut platform) = Linux::new(Timing::Background);
-  let invocation = commands::resolve(&mut platform, command)?;
+  let invocation = commands::resolve(command).run(&mut platform)?;
 
   service(&invocation, WaitFor::Exit)
 }
@@ -144,7 +148,7 @@ fn service(invocation: &Invocation<std::path::PathBuf>, waiting: WaitFor) -> io:
     "--service-type=exec",
     "--expand-environment=no",
     "--setenv",
-    "HOME",
+    console_core_places::HOME,
     "--setenv",
     cache,
     "--setenv",
@@ -195,12 +199,12 @@ mod tests {
   use console_program_runtime::background_job::{action, activity};
 
   use super::*;
-  use crate::systemd::{Scopes, scopes};
+  use crate::systemd::{LocalSystemd, Scopes, scopes};
 
   #[test]
   fn a_named_job_outlives_its_start_effect_and_can_be_stopped() -> io::Result<()> {
-    let Ok(runtime_dir) = application_runtime();
-    let Ok(available) = scopes();
+    let Ok(runtime_dir) = LocalPlaces::run(application_runtime());
+    let Ok(available) = LocalSystemd::run(scopes());
 
     match (available, runtime_dir) {
       (Scopes::Available, Some(_)) => {}
@@ -210,9 +214,9 @@ mod tests {
     let job = Name("test-native-background-job");
     let runtime = Runtime::default();
     let Ok(command) = Command::external(Program::Sleep, &["30"]);
-    let Ok(start) = action(Action::Start { job, command });
-    let Ok(observe) = activity(job);
-    let Ok(stop) = action(Action::Stop(job));
+    let start = action(Action::Start { job, command });
+    let observe = activity(job);
+    let stop = action(Action::Stop(job));
     let started = runtime.run(start, BackgroundJobs);
     let active = runtime.run(observe.clone(), BackgroundJobs);
     let stopped = runtime.run(stop, BackgroundJobs);

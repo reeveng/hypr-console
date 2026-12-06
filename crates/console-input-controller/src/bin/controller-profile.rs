@@ -49,7 +49,9 @@ impl Interpreter for Buzzing {
 fn buzzed(buzz: Buzz) -> Result<(), Never> {
   let Ok(written) = buzz.written();
 
-  let devices = match std::fs::read_dir(HID) {
+  let devices = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(HID),
+  ) {
     Ok(devices) => devices,
     Err(_no_hid_devices) => return Ok(()),
   };
@@ -95,14 +97,18 @@ fn buzzed(buzz: Buzz) -> Result<(), Never> {
 }
 
 fn listed() -> Result<String, Never> {
-  Ok(match std::fs::read_to_string(front::DEVICES) {
-    Ok(said) => said,
+  Ok(
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(front::DEVICES),
+    ) {
+      Ok(said) => said,
 
-    Err(fault) => {
-      eprintln!("controller-profile: {}: {fault}", front::DEVICES);
-      String::new()
-    }
-  })
+      Err(fault) => {
+        eprintln!("controller-profile: {}: {fault}", front::DEVICES);
+        String::new()
+      }
+    },
+  )
 }
 
 fn pad() -> Result<Has, Never> {
@@ -128,9 +134,11 @@ fn main() -> ExitCode {
   };
   let Ok(pad) = pad();
   let Ok(switch) = Switch::of(&line, pad);
-  let Ok(code) = console_operating_system_linux::program_runtime::run::<Profile, Buzzing>(
-    COMMAND.name,
-    &switch,
+  let Ok(code) = console_operating_system_linux::Effect::run(
+    console_operating_system_linux::program_runtime::run::<Profile, Buzzing>(
+      COMMAND.name,
+      &switch,
+    ),
     &mut Buzzing,
   );
 

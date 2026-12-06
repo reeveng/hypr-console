@@ -102,9 +102,9 @@ impl Binding {
 
   pub fn played(&self) -> Result<Played, Never> {
     Ok(
-      match ::core::primitive::bool::then_some(self.pressed.is_empty(), ()) {
-        ::core::option::Option::Some(()) => Played::ByNothing,
-        ::core::option::Option::None => Played::ByAPress,
+      match self.pressed.len() {
+        0 => Played::ByNothing,
+        1.. => Played::ByAPress,
       },
     )
   }
@@ -137,13 +137,13 @@ impl Binding {
   pub fn read(said: &str) -> Result<Self, Unbound> {
     let said_2 = said.trim();
 
-    match ::core::primitive::bool::then_some(said_2.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match said_2.len() {
+      0 => {
         let Ok(nothing) = Binding::unbound();
 
         return Ok(nothing);
       }
-      ::core::option::Option::None => {}
+      1.. => {}
     }
 
     let (on, gesture) = match said_2.split_once(':') {

@@ -44,11 +44,12 @@
 //! it. For forked work, [`Answer::job`] carries the key of the fork that
 //! produced the reply.
 
-use std::path::PathBuf;
+use alloc::string::String;
 
 use console_core_never::Never;
 pub use console_events_wire::{Change, EventGroup};
 
+use crate::FilePath;
 use crate::effect::{Command, Task};
 use crate::subscription::Timer;
 
@@ -64,7 +65,7 @@ pub enum Event<E> {
   Custom(E),
 }
 
-pub type Elapsed = std::time::Duration;
+pub type Elapsed = core::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answer {
@@ -77,7 +78,7 @@ pub struct Answer {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WriteAnswer {
-  pub path: PathBuf,
+  pub path: FilePath,
   pub result: Result<(), WriteFailure>,
 }
 

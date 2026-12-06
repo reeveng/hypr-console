@@ -23,7 +23,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use console_core_atomic_writes::{Unread, Unwritten};
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, Reader, Unread, Unwritten, Writer};
 use console_core_never::Never;
 
 pub const FOLDER: &str = "Notes";
@@ -110,38 +111,44 @@ impl From<Unwritten> for Unkept {
   }
 }
 
-pub fn listed(folder: &Path) -> Result<Vec<Note>, Unkept> {
-  let entries = match std::fs::read_dir(folder) {
+#[must_use]
+pub fn listed<Dependency: Reader + FileSystem>(
+  folder: &Path,
+) -> impl Effect<Vec<Note>, Unkept, Dependency> {
+  move |files: &mut Dependency| list_notes(folder, files)
+}
+
+fn list_notes(
+  folder: &Path,
+  files: &mut (impl Reader + FileSystem),
+) -> Result<Vec<Note>, Unkept> {
+  let entries = match filesystem::read_directory(folder).run(files) {
     Ok(entries) => entries,
     Err(fault) => {
-      return match ::core::primitive::bool::then_some(
-        fault.kind() == std::io::ErrorKind::NotFound,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Ok(Vec::new()),
-        ::core::option::Option::None => Err(Unkept::Unlisted(folder.to_path_buf(), fault)),
+      return match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => Ok(Vec::new()),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Unkept::Unlisted(folder.to_path_buf(), fault)),
       };
     }
   };
 
-  let mut found: Vec<(SystemTime, Note)> = entries
-    .filter_map(|entry| match entry {
-      Ok(entry_2) => Some(entry_2.path()),
-      Err(_gone_while_it_was_listed) => None,
-    })
-    .filter_map(|path| {
-      let Ok(note) = note(path);
+  let mut found = Vec::new();
 
-      note
-    })
-    .collect();
+  for entry in entries.filter_map(Result::ok) {
+    let Ok(listed) = note(entry.path(), files);
+
+    found.extend(listed);
+  }
 
   found.sort_by(|(one, _), (other, _)| other.cmp(one));
 
   Ok(found.into_iter().map(|(_, note)| note).collect())
 }
 
-fn note(path: PathBuf) -> Result<Option<(SystemTime, Note)>, Never> {
+fn note(
+  path: PathBuf,
+  files: &mut (impl Reader + FileSystem),
+) -> Result<Option<(SystemTime, Note)>, Never> {
   let title = match (
     path.extension().and_then(|ending| ending.to_str()),
     path.file_stem().and_then(|stem| stem.to_str()),
@@ -150,12 +157,15 @@ fn note(path: PathBuf) -> Result<Option<(SystemTime, Note)>, Never> {
     (Some(_) | None, Some(_) | None) => return Ok(None),
   };
 
-  let changed = match std::fs::metadata(&path).and_then(|held| held.modified()) {
+  let changed = match filesystem::metadata(&path)
+    .run(files)
+    .and_then(|held| held.modified())
+  {
     Ok(changed) => changed,
     Err(_said_when_it_is_opened) => SystemTime::UNIX_EPOCH,
   };
 
-  let opening = match console_core_atomic_writes::text_or_empty(&path) {
+  let opening = match console_core_atomic_writes::text_or_empty(&path).run(files) {
     Ok(file) => {
       let Ok(written) = text(&file, &path);
       let Ok(opening) = opening(&written);
@@ -218,9 +228,9 @@ pub fn text(file: &str, at: &Path) -> Result<String, Never> {
   let body = under.trim_end();
 
   Ok(
-    match ::core::primitive::bool::then_some(body.is_empty(), ()) {
-      ::core::option::Option::Some(()) => title.trim().to_string(),
-      ::core::option::Option::None => format!("{}\n{body}", title.trim()),
+    match body.len() {
+      0 => title.trim().to_string(),
+      1.. => format!("{}\n{body}", title.trim()),
     },
   )
 }
@@ -268,7 +278,12 @@ fn opening(text: &str) -> Result<String, Never> {
   )
 }
 
-fn keep_new(folder: &Path, title: &str, bytes: &[u8]) -> Result<PathBuf, Unkept> {
+fn keep_new(
+  folder: &Path,
+  title: &str,
+  bytes: &[u8],
+  files: &mut impl Writer,
+) -> Result<PathBuf, Unkept> {
   let Ok(first) = path(folder, title);
 
   let another = ANOTHER.map(|count| {
@@ -278,15 +293,12 @@ fn keep_new(folder: &Path, title: &str, bytes: &[u8]) -> Result<PathBuf, Unkept>
   });
 
   for at in std::iter::once(first).chain(another) {
-    match console_core_atomic_writes::whole_in_new_file_with_folders(&at, bytes) {
+    match console_core_atomic_writes::whole_in_new_file_with_folders(&at, bytes).run(files) {
       Ok(()) => return Ok(at),
       Err(Unwritten::Moving(target, fault)) => {
-        match ::core::primitive::bool::then_some(
-          fault.kind() == std::io::ErrorKind::AlreadyExists,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => continue,
-          ::core::option::Option::None => {
+        match fault.kind().cmp(&std::io::ErrorKind::AlreadyExists) {
+          ::core::cmp::Ordering::Equal => continue,
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
             return Err(Unkept::Unwritten(Unwritten::Moving(target, fault)));
           }
         }
@@ -298,18 +310,32 @@ fn keep_new(folder: &Path, title: &str, bytes: &[u8]) -> Result<PathBuf, Unkept>
   Err(Unkept::NamesTaken(title.to_string()))
 }
 
-pub fn save(folder: &Path, written: OnDisk<'_>, text: &str) -> Result<Record, Unkept> {
+#[must_use]
+pub fn save<'note, Dependency: Reader + Writer>(
+  folder: &'note Path,
+  written: OnDisk<'note>,
+  text: &'note str,
+) -> impl Effect<Record, Unkept, Dependency> + 'note {
+  move |files: &mut Dependency| save_note(folder, written, text, files)
+}
+
+fn save_note(
+  folder: &Path,
+  written: OnDisk<'_>,
+  text: &str,
+  files: &mut (impl Reader + Writer),
+) -> Result<Record, Unkept> {
   let OnDisk { at, known } = written;
   let Ok(whole) = file(text);
   let Ok(title) = title(text);
 
   let destination = match at {
     Some(at_2) => {
-      let now = console_core_atomic_writes::text_or_empty(at_2)?;
+      let now = console_core_atomic_writes::text_or_empty(at_2).run(files)?;
 
       match ::core::primitive::bool::then_some(now == known, ()) {
         ::core::option::Option::Some(()) => {
-          console_core_atomic_writes::whole_with_folders(at_2, whole.as_bytes())?;
+          console_core_atomic_writes::whole_with_folders(at_2, whole.as_bytes()).run(files)?;
 
           return Ok(Record {
             at: at_2.to_path_buf(),
@@ -323,7 +349,7 @@ pub fn save(folder: &Path, written: OnDisk<'_>, text: &str) -> Result<Record, Un
     None => Destination::Original,
   };
 
-  let saved = keep_new(folder, &title, whole.as_bytes())?;
+  let saved = keep_new(folder, &title, whole.as_bytes(), files)?;
 
   Ok(Record {
     at: saved,
@@ -332,7 +358,21 @@ pub fn save(folder: &Path, written: OnDisk<'_>, text: &str) -> Result<Record, Un
   })
 }
 
-pub fn leave(folder: &Path, written: OnDisk<'_>, text: &str) -> Result<Leave, Unkept> {
+#[must_use]
+pub fn leave<'note, Dependency: Reader + Writer + FileSystem>(
+  folder: &'note Path,
+  written: OnDisk<'note>,
+  text: &'note str,
+) -> impl Effect<Leave, Unkept, Dependency> + 'note {
+  move |files: &mut Dependency| finish_note(folder, written, text, files)
+}
+
+fn finish_note(
+  folder: &Path,
+  written: OnDisk<'_>,
+  text: &str,
+  files: &mut (impl Reader + Writer + FileSystem),
+) -> Result<Leave, Unkept> {
   let (at, known) = match written {
     OnDisk {
       at: Some(at),
@@ -341,27 +381,24 @@ pub fn leave(folder: &Path, written: OnDisk<'_>, text: &str) -> Result<Leave, Un
     OnDisk { at: None, .. } => return Ok(Leave::Retain),
   };
 
-  let now = console_core_atomic_writes::text_or_empty(at)?;
+  let now = console_core_atomic_writes::text_or_empty(at).run(files)?;
 
   match ::core::primitive::bool::then_some(now == known, ()) {
     ::core::option::Option::Some(()) => {}
     ::core::option::Option::None => return Ok(Leave::Retain),
   }
 
-  match ::core::primitive::bool::then_some(text.trim().is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
-      return match std::fs::remove_file(at) {
+  match text.trim().as_bytes() {
+    [] => {
+      return match filesystem::remove_file(at).run(files) {
         Ok(()) => Ok(Leave::Remove),
-        Err(fault) => match ::core::primitive::bool::then_some(
-          fault.kind() == std::io::ErrorKind::NotFound,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => Ok(Leave::Remove),
-          ::core::option::Option::None => Err(Unkept::Unnamed(at.to_path_buf(), fault)),
+        Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+          ::core::cmp::Ordering::Equal => Ok(Leave::Remove),
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Unkept::Unnamed(at.to_path_buf(), fault)),
         },
       };
     }
-    ::core::option::Option::None => {}
+    [_, ..] => {}
   }
 
   let Ok(title) = title(text);
@@ -370,14 +407,11 @@ pub fn leave(folder: &Path, written: OnDisk<'_>, text: &str) -> Result<Leave, Un
   match ::core::primitive::bool::then_some(named == at, ()) {
     ::core::option::Option::Some(()) => Ok(Leave::Retain),
     ::core::option::Option::None => {
-      match console_core_atomic_writes::rename_without_overwriting(at, &named) {
+      match console_core_atomic_writes::rename_without_overwriting(at, &named).run(files) {
         Ok(()) => Ok(Leave::Rename(named)),
-        Err(fault) => match ::core::primitive::bool::then_some(
-          fault.kind() == std::io::ErrorKind::AlreadyExists,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => Ok(Leave::Retain),
-          ::core::option::Option::None => Err(Unkept::Unnamed(at.to_path_buf(), fault)),
+        Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::AlreadyExists) {
+          ::core::cmp::Ordering::Equal => Ok(Leave::Retain),
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Unkept::Unnamed(at.to_path_buf(), fault)),
         },
       }
     }
@@ -387,6 +421,7 @@ pub fn leave(folder: &Path, written: OnDisk<'_>, text: &str) -> Result<Leave, Un
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_atomic_writes::LocalFiles;
 
   type Failure = Box<dyn std::error::Error>;
 
@@ -450,17 +485,24 @@ mod tests {
 
   #[test]
   fn the_notes_are_the_markdown_files_newest_first_with_how_each_opens() -> Result<(), Failure> {
-    let folder = console_core_temporary_directories::fresh("notes-listed")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("notes-listed"),
+    )?;
 
-    let old = save(&folder, NOTHING_YET, "Old\nfirst words")?;
-    let _new = save(&folder, NOTHING_YET, "New")?;
-    console_core_atomic_writes::whole(&folder.join("picture.png"), b"")?;
+    let old = LocalFiles::run(save(&folder, NOTHING_YET, "Old\nfirst words"))?;
+    let _new = LocalFiles::run(save(&folder, NOTHING_YET, "New"))?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &folder.join("picture.png"),
+      b"",
+    ))?;
 
-    let older = std::fs::File::open(&old.at)?;
+    let older = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::open_read_only(&old.at),
+    )?;
 
     older.set_modified(SystemTime::UNIX_EPOCH)?;
 
-    let notes = listed(&folder)?;
+    let notes = LocalFiles::run(listed(&folder))?;
     let seen: Vec<(String, String)> = notes
       .into_iter()
       .map(|note| (note.title, note.opening))
@@ -479,9 +521,11 @@ mod tests {
 
   #[test]
   fn a_folder_not_made_yet_holds_no_notes() -> Result<(), Failure> {
-    let folder = console_core_temporary_directories::fresh("notes-none")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("notes-none"),
+    )?;
 
-    let notes = listed(&folder.join(FOLDER))?;
+    let notes = LocalFiles::run(listed(&folder.join(FOLDER)))?;
 
     assert_eq!(notes, Vec::new());
 
@@ -490,10 +534,12 @@ mod tests {
 
   #[test]
   fn a_new_note_takes_a_name_nobody_has() -> Result<(), Failure> {
-    let folder = console_core_temporary_directories::fresh("notes-free")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("notes-free"),
+    )?;
 
-    let first = save(&folder, NOTHING_YET, "Groceries")?;
-    let second = save(&folder, NOTHING_YET, "Groceries\nfor Sunday")?;
+    let first = LocalFiles::run(save(&folder, NOTHING_YET, "Groceries"))?;
+    let second = LocalFiles::run(save(&folder, NOTHING_YET, "Groceries\nfor Sunday"))?;
 
     assert_eq!(first.at, folder.join("Groceries.md"));
     assert_eq!(
@@ -507,17 +553,19 @@ mod tests {
 
   #[test]
   fn a_note_kept_twice_is_written_over_itself() -> Result<(), Failure> {
-    let folder = console_core_temporary_directories::fresh("notes-again")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("notes-again"),
+    )?;
 
-    let first = save(&folder, NOTHING_YET, "Groceries\nmilk")?;
-    let again = save(
+    let first = LocalFiles::run(save(&folder, NOTHING_YET, "Groceries\nmilk"))?;
+    let again = LocalFiles::run(save(
       &folder,
       OnDisk {
         at: Some(&first.at),
         known: &first.known,
       },
       "Groceries\nmilk and eggs",
-    )?;
+    ))?;
 
     assert_eq!(
       again,
@@ -527,7 +575,9 @@ mod tests {
         destination: Destination::Original
       }
     );
-    let on_the_disk = std::fs::read_to_string(&first.at)?;
+    let on_the_disk = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&first.at),
+    )?;
 
     assert_eq!(on_the_disk, again.known);
 
@@ -536,24 +586,33 @@ mod tests {
 
   #[test]
   fn a_note_changed_somewhere_else_is_not_written_over() -> Result<(), Failure> {
-    let folder = console_core_temporary_directories::fresh("notes-copy")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("notes-copy"),
+    )?;
 
-    let first = save(&folder, NOTHING_YET, "Groceries\nmilk")?;
-    console_core_atomic_writes::whole(&first.at, b"# Groceries\n\nbread\n")?;
+    let first = LocalFiles::run(save(&folder, NOTHING_YET, "Groceries\nmilk"))?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &first.at,
+      b"# Groceries\n\nbread\n",
+    ))?;
 
-    let kept = save(
+    let kept = LocalFiles::run(save(
       &folder,
       OnDisk {
         at: Some(&first.at),
         known: &first.known,
       },
       "Groceries\nmilk and eggs",
-    )?;
+    ))?;
 
     assert_eq!(kept.destination, Destination::Copy);
     assert_eq!(kept.at, folder.join("Groceries 2.md"));
-    let theirs = std::fs::read_to_string(&first.at)?;
-    let mine = std::fs::read_to_string(&kept.at)?;
+    let theirs = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&first.at),
+    )?;
+    let mine = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&kept.at),
+    )?;
 
     assert_eq!(
       theirs, "# Groceries\n\nbread\n",
@@ -566,29 +625,31 @@ mod tests {
 
   #[test]
   fn a_note_left_takes_its_title_as_its_name() -> Result<(), Failure> {
-    let folder = console_core_temporary_directories::fresh("notes-renamed")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("notes-renamed"),
+    )?;
 
-    let first = save(&folder, NOTHING_YET, "G")?;
-    let typed = save(
+    let first = LocalFiles::run(save(&folder, NOTHING_YET, "G"))?;
+    let typed = LocalFiles::run(save(
       &folder,
       OnDisk {
         at: Some(&first.at),
         known: &first.known,
       },
       "Groceries\nmilk",
-    )?;
-    let left = leave(
+    ))?;
+    let left = LocalFiles::run(leave(
       &folder,
       OnDisk {
         at: Some(&typed.at),
         known: &typed.known,
       },
       "Groceries\nmilk",
-    )?;
+    ))?;
 
     assert_eq!(left, Leave::Rename(folder.join("Groceries.md")));
     assert!(
-      matches!(std::fs::read(&first.at), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
+      matches!(console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(&first.at)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
     );
 
     Ok(())
@@ -596,27 +657,31 @@ mod tests {
 
   #[test]
   fn a_note_left_under_a_title_somebody_has_keeps_its_own_name() -> Result<(), Failure> {
-    let folder = console_core_temporary_directories::fresh("notes-taken")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("notes-taken"),
+    )?;
 
-    let _theirs = save(&folder, NOTHING_YET, "Groceries")?;
-    let mine = save(&folder, NOTHING_YET, "Shopping")?;
-    let typed = save(
+    let _theirs = LocalFiles::run(save(&folder, NOTHING_YET, "Groceries"))?;
+    let mine = LocalFiles::run(save(&folder, NOTHING_YET, "Shopping"))?;
+    let typed = LocalFiles::run(save(
       &folder,
       OnDisk {
         at: Some(&mine.at),
         known: &mine.known,
       },
       "Groceries\nmilk",
-    )?;
-    let left = leave(
+    ))?;
+    let left = LocalFiles::run(leave(
       &folder,
       OnDisk {
         at: Some(&typed.at),
         known: &typed.known,
       },
       "Groceries\nmilk",
+    ))?;
+    let kept = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&mine.at),
     )?;
-    let kept = std::fs::read_to_string(&mine.at)?;
 
     assert_eq!(left, Leave::Retain);
     assert_eq!(kept, typed.known);
@@ -626,29 +691,31 @@ mod tests {
 
   #[test]
   fn a_note_left_empty_was_never_made() -> Result<(), Failure> {
-    let folder = console_core_temporary_directories::fresh("notes-empty")?;
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("notes-empty"),
+    )?;
 
-    let first = save(&folder, NOTHING_YET, "G")?;
-    let emptied = save(
+    let first = LocalFiles::run(save(&folder, NOTHING_YET, "G"))?;
+    let emptied = LocalFiles::run(save(
       &folder,
       OnDisk {
         at: Some(&first.at),
         known: &first.known,
       },
       "",
-    )?;
-    let left = leave(
+    ))?;
+    let left = LocalFiles::run(leave(
       &folder,
       OnDisk {
         at: Some(&emptied.at),
         known: &emptied.known,
       },
       "",
-    )?;
+    ))?;
 
     assert_eq!(left, Leave::Remove);
     assert!(
-      matches!(std::fs::read(&first.at), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
+      matches!(console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(&first.at)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
     );
 
     Ok(())

@@ -57,10 +57,12 @@ struct Edge {
 #[test]
 #[ignore = "uses the generated architecture snapshot; run just map-check"]
 fn the_map_is_the_one_the_tree_draws() -> Result<(), Failure> {
-  let root = console_repository::root()?;
+  let root = console_repository::LocalFiles::run(console_repository::root())?;
   let architecture = Architecture::read(&root)?;
   let Ok(drawn) = architecture.render();
-  let held = std::fs::read_to_string(root.join(MAP))?;
+  let held = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(root.join(MAP)),
+  )?;
 
   assert!(
     held == drawn,
@@ -73,7 +75,7 @@ fn the_map_is_the_one_the_tree_draws() -> Result<(), Failure> {
 #[test]
 #[ignore = "uses the generated architecture snapshot; run just map-check"]
 fn every_unit_the_manifest_enables_is_on_the_map() -> Result<(), Failure> {
-  let root = console_repository::root()?;
+  let root = console_repository::LocalFiles::run(console_repository::root())?;
   let architecture = Architecture::read(&root)?;
   let Ok(drawn) = architecture.render();
   let missing: Vec<&String> = architecture
@@ -93,10 +95,12 @@ fn every_unit_the_manifest_enables_is_on_the_map() -> Result<(), Failure> {
 #[test]
 #[ignore = "uses the generated architecture snapshot; run just map-check"]
 fn the_page_is_the_one_the_tree_draws() -> Result<(), Failure> {
-  let root = console_repository::root()?;
+  let root = console_repository::LocalFiles::run(console_repository::root())?;
   let architecture = Architecture::read(&root)?;
   let drawn = architecture.page()?;
-  let held = std::fs::read_to_string(root.join(PAGE))?;
+  let held = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(root.join(PAGE)),
+  )?;
 
   assert!(
     held == drawn,
@@ -109,7 +113,7 @@ fn the_page_is_the_one_the_tree_draws() -> Result<(), Failure> {
 #[test]
 #[ignore = "uses the generated architecture snapshot; run just map-check"]
 fn every_edge_on_the_page_ends_at_a_node_it_declares() -> Result<(), Failure> {
-  let root = console_repository::root()?;
+  let root = console_repository::LocalFiles::run(console_repository::root())?;
   let architecture = Architecture::read(&root)?;
   let written = console_architecture::drawing::elements(&architecture)?;
   let elements: Elements = serde_json::from_str(&written)?;

@@ -32,6 +32,11 @@
 //! callers, where it had handed a decoder white for every black pixel, and
 //! the two flags left are each named for the two things they can say.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
 mod codes;
 mod lines;
 mod reading;
@@ -39,7 +44,7 @@ mod reading;
 pub use crate::lines::DecoderContext;
 
 use console_core_never::Never;
-use std::fmt;
+use core::fmt;
 
 use crate::codes::Mode;
 use crate::reading::BitReader;
@@ -73,7 +78,7 @@ impl fmt::Display for DecodeError {
   }
 }
 
-impl std::error::Error for DecodeError {}
+impl core::error::Error for DecodeError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EncodingMode {
@@ -204,9 +209,9 @@ fn tagged_line(
 ) -> Result<(), DecodeError> {
   let tag = reader.read_bit()?;
 
-  match ::core::primitive::bool::then_some(tag == 1, ()) {
-    ::core::option::Option::Some(()) => one_dimensional_line(context, reader, decoder),
-    ::core::option::Option::None => two_dimensional_line(context, reader, decoder),
+  match tag {
+    1 => one_dimensional_line(context, reader, decoder),
+    _ => two_dimensional_line(context, reader, decoder),
   }
 }
 

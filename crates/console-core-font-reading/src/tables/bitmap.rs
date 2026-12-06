@@ -1,6 +1,6 @@
 //! Common bitmap (EBLC/EBDT/CBLC/CBDT) types.
 
-include!("../../generated/generated_bitmap.rs");
+include!("../../../../generated/console-core-font-reading/generated_bitmap.rs");
 
 impl BitmapSize {
   pub fn location(
@@ -102,11 +102,11 @@ impl BitmapSize {
           );
           location.data_offset = start;
 
-          match ::core::primitive::bool::then_some(end < start, ()) {
-            ::core::option::Option::Some(()) => {
+          match ::core::cmp::Ord::cmp(&::core::convert::identity(end), &::core::convert::identity(start)) {
+            ::core::cmp::Ordering::Less => {
               return Err(ReadError::OutOfBounds);
             }
-            ::core::option::Option::None => {}
+            ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
           }
 
           location.data_size = ::core::primitive::u64::wrapping_sub(end, start);
@@ -183,11 +183,11 @@ impl BitmapSize {
           );
           location.data_offset = start;
 
-          match ::core::primitive::bool::then_some(end < start, ()) {
-            ::core::option::Option::Some(()) => {
+          match ::core::cmp::Ord::cmp(&::core::convert::identity(end), &::core::convert::identity(start)) {
+            ::core::cmp::Ordering::Less => {
               return Err(ReadError::OutOfBounds);
             }
-            ::core::option::Option::None => {}
+            ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
           }
 
           location.data_size = ::core::primitive::u64::wrapping_sub(end, start);

@@ -618,9 +618,9 @@ fn visit_transform_node(
       *mask |= 1u16.wrapping_shl(shift);
       let Ok(small) = TxfmSize::S8x8.ordinal();
 
-      match (dimensions.max > small).then_some(()) {
-        Some(()) => return subdivide_transform(node, dimensions, frame),
-        None => [TxfmSize::S4x4; 2],
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(dimensions.max), &::core::convert::identity(small)) {
+        ::core::cmp::Ordering::Greater => return subdivide_transform(node, dimensions, frame),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => [TxfmSize::S4x4; 2],
       }
     }
   };
@@ -660,35 +660,35 @@ fn neg_deinterleave(
   let Ok(segment) = reference.get();
   let Ok(center) = console_core_number_conversion::wrapped::<_, u8>(segment);
 
-  match bool::then_some(center == 0, ()) {
-    Some(()) => return Ok(difference),
-    None => {}
+  match center {
+    0 => return Ok(difference),
+    _ => {}
   }
 
   let mirrored = limit.wrapping_sub(difference.wrapping_add(1));
 
-  match bool::then_some(center.wrapping_add(1) >= limit, ()) {
-    Some(()) => return Ok(mirrored),
-    None => {}
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(center.wrapping_add(1)), &::core::convert::identity(limit)) {
+    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => return Ok(mirrored),
+    ::core::cmp::Ordering::Less => {}
   }
 
   let twice_center = center.wrapping_mul(2);
-  let (paired, unpaired) = match bool::then_some(twice_center < limit, ()) {
-    Some(()) => (twice_center, difference),
-    None => (
+  let (paired, unpaired) = match ::core::cmp::Ord::cmp(&::core::convert::identity(twice_center), &::core::convert::identity(limit)) {
+    ::core::cmp::Ordering::Less => (twice_center, difference),
+    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => (
       limit.wrapping_sub(center).wrapping_sub(1).wrapping_mul(2),
       mirrored,
     ),
   };
 
-  match bool::then_some(difference > paired, ()) {
-    Some(()) => return Ok(unpaired),
-    None => {}
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(difference), &::core::convert::identity(paired)) {
+    ::core::cmp::Ordering::Greater => return Ok(unpaired),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
   }
 
-  Ok(match bool::then_some(difference & 1 != 0, ()) {
-    Some(()) => center.wrapping_add(difference.wrapping_add(1).wrapping_shr(1)),
-    None => center.wrapping_sub(difference.wrapping_shr(1)),
+  Ok(match ::core::cmp::Ord::cmp(&::core::convert::identity(difference & 1), &::core::convert::identity(0)) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => center.wrapping_add(difference.wrapping_add(1).wrapping_shr(1)),
+    ::core::cmp::Ordering::Equal => center.wrapping_sub(difference.wrapping_shr(1)),
   })
 }
 
@@ -776,9 +776,9 @@ fn scan_warp_edge(
 
   let Ok(block_span) = edge.extent(query.block);
 
-  match (first_span < block_span).then_some(()) {
-    Some(()) => {}
-    None => return Ok(found),
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(first_span), &::core::convert::identity(block_span)) {
+    ::core::cmp::Ordering::Less => {}
+    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => return Ok(found),
   }
 
   let Ok(visible_span) = edge.extent(query.visible);
@@ -793,13 +793,13 @@ fn scan_warp_edge(
     let Ok(cell) = edge.neighbor(distance);
     let neighbor = grid.sample(cell)?;
 
-    match (neighbor.r#ref.r#ref == references).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(neighbor.r#ref.r#ref), &::core::convert::identity(references)) {
+      ::core::cmp::Ordering::Equal => {
         let bit = u32::try_from(distance).map_err(|_| EINVAL)?;
         found.mask |= 1_u64.wrapping_shl(bit);
         found.count = found.count.wrapping_add(1);
       }
-      None => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
     }
 
     let Ok(span) = edge.neighbor_span(neighbor);
@@ -860,12 +860,12 @@ fn find_matching_ref(
     Some(()) => {
       let corner = grid.sample(Point { x: -1, y: -1 })?;
 
-      match (corner.r#ref.r#ref == references).then_some(()) {
-        Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(corner.r#ref.r#ref), &::core::convert::identity(references)) {
+        ::core::cmp::Ordering::Equal => {
           left.mask |= CORNER;
           samples = samples.wrapping_add(1);
         }
-        None => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
       }
     }
     None => {}
@@ -1312,7 +1312,7 @@ fn read_pal_indices(
     PalettePlane::Chroma => chroma_cdf.get_mut(cdf_index),
   }
   .ok_or(EINVAL)?;
-  let Ok(initial) = rav1d_msac_decode_uniform(&mut tile.msac, u32::from(entries));
+  let initial = rav1d_msac_decode_uniform(&mut tile.msac, u32::from(entries))?;
   let Ok(initial_index) = console_core_number_conversion::wrapped::<_, u8>(initial);
   let first = staging.first_mut().ok_or(EINVAL)?;
   *first = initial_index;
@@ -1596,9 +1596,9 @@ fn get_prev_frame_segid(
       .copied()
       .fold(lowest_seen, cmp::min);
 
-    match (lowest_seen == lowest_segment).then_some(()) {
-      Some(()) => break,
-      None => {}
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(lowest_seen), &::core::convert::identity(lowest_segment)) {
+      ::core::cmp::Ordering::Equal => break,
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
     }
   }
 
@@ -1675,7 +1675,10 @@ fn splat_tworef_mv(
   inter: &Av1BlockInter,
   extent: Size<i32>,
 ) -> Rav1dResult {
-  assert!(extent.width >= 2 && extent.height >= 2);
+  (extent.width >= 2 && extent.height >= 2)
+    .then_some(())
+    .ok_or(EINVAL)?;
+
   let mode = inter.inter_mode;
   let tmpl = Aligned(RefMvsBlock {
     mv: RefMvsMvPair {
@@ -1756,8 +1759,8 @@ fn mc_lowest_px(
       numeric_value
     });
 
-    match ::core::primitive::bool::then_some(smp.scale == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match smp.scale {
+      0 => {
         let my = i32::wrapping_shr(mvy_2, {
           let Ok(numeric_value) =
             console_core_number_conversion::wrapped::<_, u32>(i32::wrapping_add(3, ss_ver));
@@ -1777,7 +1780,7 @@ fn mc_lowest_px(
           ),
         );
       }
-      ::core::option::Option::None => {
+      _ => {
         let mut y = i32::wrapping_add(
           i32::wrapping_shl(i32::wrapping_mul(by4, v_mul), 4_u32),
           i32::wrapping_mul(
@@ -2037,8 +2040,8 @@ fn obmc_lowest_px(
         })?;
         let [reference, _] = block.r#ref.r#ref;
 
-        match { ::core::primitive::bool::then_some(reference > 0, ()) } {
-          ::core::option::Option::Some(()) => {
+        match { ::core::cmp::Ord::cmp(&::core::convert::identity(reference), &::core::convert::identity(0)) } {
+          ::core::cmp::Ordering::Greater => {
             let start = t.b.y;
             track_overlap_neighbor(
               dst,
@@ -2050,7 +2053,7 @@ fn obmc_lowest_px(
             )?;
             count = count.wrapping_add(1);
           }
-          ::core::option::Option::None => {}
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
         }
 
         let Ok(&[neighbor_width, ..]) = block.bs.dimensions();
@@ -2379,9 +2382,9 @@ struct SignAbs(i32);
 
 impl std::fmt::Display for SignAbs {
   fn fmt(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
-    let sign = match ::core::primitive::bool::then_some(self.0 < 0, ()) {
-      ::core::option::Option::Some(()) => "-",
-      ::core::option::Option::None => " ",
+    let sign = match ::core::cmp::Ord::cmp(&::core::convert::identity(self.0), &::core::convert::identity(0)) {
+      ::core::cmp::Ordering::Less => "-",
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => " ",
     };
     write!(out, "{}{:x}", sign, self.0.abs())
   }
@@ -2560,9 +2563,9 @@ fn reconstruct_decoded_block(
     Av1BlockIntraInter::Intra(intra) => {
       (bd_fn.recon_b_intra)(f, t, None, bs, intra_edge_flags, b, intra)
         .map_err(|_invalid_reconstruction| ())?;
-      let mode = match (intra.y_mode == FILTER_PRED).then_some(()) {
-        Some(()) => DC_PRED,
-        None => intra.y_mode,
+      let mode = match ::core::cmp::Ord::cmp(&::core::convert::identity(intra.y_mode), &::core::convert::identity(FILTER_PRED)) {
+        ::core::cmp::Ordering::Equal => DC_PRED,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => intra.y_mode,
       };
       case_set_al! {
         <32, false>
@@ -2656,9 +2659,9 @@ fn decode_drl_index(
   };
 
   for (reference, next) in tested {
-    match (available > reference.saturating_add(1)).then_some(()) {
-      Some(()) => {}
-      None => break,
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(available), &::core::convert::identity(reference.saturating_add(1))) {
+      ::core::cmp::Ordering::Greater => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => break,
     }
 
     let context = get_drl_context(candidates, reference).map_err(|_invalid_context| ())?;
@@ -2959,12 +2962,12 @@ fn read_chroma_intra_direction(
     BlockTrace::Disabled => {}
   }
 
-  let (angle, alpha) = match (mode == CFL_PRED).then_some(()) {
-    Some(()) => {
+  let (angle, alpha) = match ::core::cmp::Ord::cmp(&::core::convert::identity(mode), &::core::convert::identity(CFL_PRED)) {
+    ::core::cmp::Ordering::Equal => {
       let factors = read_intra_chroma_alpha(syntax, task, entropy)?;
       (0, factors)
     }
-    None => {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
       let direction = read_intra_angle(entropy, mode, syntax.geometry.dimensions)?;
       (direction, [0; 2])
     }
@@ -3060,8 +3063,8 @@ fn read_intra_palette_sizes(
 
   let &[_, _, width_log, height_log] = syntax.geometry.dimensions;
   let size_context = width_log.wrapping_add(height_log).wrapping_sub(2);
-  let y = match (luma_mode == DC_PRED).then_some(()) {
-    Some(()) => read_luma_palette_size(
+  let y = match ::core::cmp::Ord::cmp(&::core::convert::identity(luma_mode), &::core::convert::identity(DC_PRED)) {
+    ::core::cmp::Ordering::Equal => read_luma_palette_size(
       syntax,
       task,
       entropy,
@@ -3070,7 +3073,7 @@ fn read_intra_palette_sizes(
         position: luma.origin,
       },
     )?,
-    None => 0,
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => 0,
   };
   let uv = match (syntax.geometry.has_chroma && chroma_mode == DC_PRED).then_some(()) {
     Some(()) => read_chroma_palette_size(
@@ -3684,14 +3687,14 @@ fn fit_intrabc_source(
   let superblock_bottom = superblock.origin.y.wrapping_add(superblock.size.height);
   let bottom_after_shift = source.origin.y.wrapping_add(source.size.height);
 
-  match (bottom_after_shift > superblock_bottom).then_some(()) {
-    Some(()) => {
+  match ::core::cmp::Ord::cmp(&::core::convert::identity(bottom_after_shift), &::core::convert::identity(superblock_bottom)) {
+    ::core::cmp::Ordering::Greater => {
       source.origin.y = source
         .origin
         .y
         .wrapping_sub(bottom_after_shift.wrapping_sub(superblock_bottom))
     }
-    None => {}
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
   }
 
   let crosses_current = source.origin.y.wrapping_add(source.size.height) > superblock.origin.y
@@ -4276,8 +4279,8 @@ fn read_masked_compound(
 ) -> Result<CompoundBlend, ()> {
   let Ok(ordinal) = syntax.block.ordinal();
   let wedge =
-    match (wedge_allowed_mask & 1_u32.wrapping_shl(u32::from(ordinal)) != 0).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::Ord::cmp(&::core::convert::identity(wedge_allowed_mask & 1_u32.wrapping_shl(u32::from(ordinal))), &::core::convert::identity(0)) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         let context = wedge_context(syntax.block)?;
         let kind = reference_bit(&mut tile.msac, &mut *tile.cdf.mi.wedge_comp, context)?;
 
@@ -4289,7 +4292,7 @@ fn read_masked_compound(
           }
         }
       }
-      None => None,
+      ::core::cmp::Ordering::Equal => None,
     };
   let Ok(sign) = rav1d_msac_decode_bool_equi(&mut tile.msac);
   let blend = match wedge {
@@ -4863,12 +4866,12 @@ fn select_single_reference(
 ) -> Result<i8, ()> {
   match syntax.segment {
     Some(segment) => {
-      match (segment.r#ref > 0).then_some(()) {
-        Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(segment.r#ref), &::core::convert::identity(0)) {
+        ::core::cmp::Ordering::Greater => {
           let Ok(reference) = console_core_number_conversion::wrapped::<_, i8>(segment.r#ref);
           return Ok(reference.wrapping_sub(1));
         }
-        None => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
       }
 
       match (segment.globalmv != 0 || segment.skip != 0).then_some(()) {
@@ -5065,9 +5068,9 @@ fn choose_single_motion_mode(
     Some(()) => {
       let global = header.gmv.get(index).ok_or(())?;
 
-      match (global.r#type > Rav1dWarpedMotionType::Translation).then_some(()) {
-        Some(()) => return Ok(SingleMotionMode::Translation),
-        None => {}
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(global.r#type), &::core::convert::identity(Rav1dWarpedMotionType::Translation)) {
+        ::core::cmp::Ordering::Greater => return Ok(SingleMotionMode::Translation),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
       }
     }
     None => {}
@@ -6293,12 +6296,12 @@ impl ReferenceTracking<'_> {
       ReferenceArity::Compound => GLOBALMV_GLOBALMV,
     };
     let Ok(index) = console_core_number_conversion::index(reference);
-    let global_warp = match (self.inter.inter_mode == global_mode).then_some(()) {
-      Some(()) => {
+    let global_warp = match ::core::cmp::Ord::cmp(&::core::convert::identity(self.inter.inter_mode), &::core::convert::identity(global_mode)) {
+      ::core::cmp::Ordering::Equal => {
         let &allowed = self.frame.gmv_warp_allowed.get(index).ok_or(EINVAL)?;
         allowed != 0
       }
-      None => false,
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => false,
     };
     let local_warp = matches!(count, ReferenceArity::Single)
       && self.inter.motion_mode == MotionMode::Warp
@@ -6627,13 +6630,13 @@ fn decode_b(
 ) -> Result<(), ()> {
   let seq_hdr = f.seq_hdr().map_err(|_missing_header| ())?;
   let mut b_mem = Av1Block::default();
-  let b = match ::core::primitive::bool::then_some(t.frame_thread.pass != 0, ()) {
-    ::core::option::Option::Some(()) => {
+  let b = match t.frame_thread.pass {
+    0 => &mut b_mem,
+    _ => {
       let block = f.coded_block_position(t.b).map_err(|_invalid_block| ())?;
       let Ok(index) = console_core_number_conversion::index(block);
       &mut *f.frame_thread.b.index_mut(index)
     }
-    ::core::option::Option::None => &mut b_mem,
   };
 
   let ts = f.tile(t.tile_index).map_err(|_invalid_tile| ())?;
@@ -7014,7 +7017,8 @@ fn decode_partition_layout(
           let tip = intra_edge
             .tip(superblock_size, edge_index)
             .map_err(|_edge| ())?;
-          assert!(hsz == 1);
+          (hsz == 1).then_some(()).ok_or(())?;
+
           decode_b(
             c,
             t,
@@ -7797,7 +7801,11 @@ fn decode_partition(
         }
       }
       ::core::option::Option::None => {
-        assert!(have_v_split);
+        match have_v_split.then_some(()) {
+          Some(()) => {}
+          None => return Err(()),
+        }
+
         let boundary = read_partition_boundary(
           f,
           t,
@@ -8812,13 +8820,13 @@ pub(crate) fn rav1d_decode_tile_sbrow(
 
   match ::core::primitive::bool::then_some(t.frame_thread.pass == 2, ()) {
     ::core::option::Option::Some(()) => {
-      let off_2pass = match ::core::primitive::bool::then_some(c.tc.len() > 1, ()) {
-        ::core::option::Option::Some(()) => {
+      let off_2pass = match c.tc.len().cmp(&1) {
+        ::core::cmp::Ordering::Greater => {
           let Ok(rows) = console_core_number_conversion::wrapped::<_, i32>(frame_hdr.tiling.rows);
 
           i32::wrapping_mul(f.sb128w, rows)
         }
-        ::core::option::Option::None => 0,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => 0,
       };
       let context = off_2pass
         .wrapping_add(col_sb128_start)
@@ -9212,8 +9220,8 @@ fn initialize_frame_tile_tables(c: &Rav1dContext, f_2: &mut Rav1dFrameData) -> R
     console_core_number_conversion::wrapped::<_, i32>(frame_hdr.tiling.rows);
   let n_ts = i32::wrapping_mul(frame_hdr_cols, frame_hdr_rows);
 
-  match ::core::primitive::bool::then_some(c.fc.len() > 1, ()) {
-    ::core::option::Option::Some(()) => {
+  match c.fc.len().cmp(&1) {
+    ::core::cmp::Ordering::Greater => {
       f_2
         .frame_thread
         .tile_start_off
@@ -9226,7 +9234,7 @@ fn initialize_frame_tile_tables(c: &Rav1dContext, f_2: &mut Rav1dFrameData) -> R
         )
         .map_err(|_| ENOMEM)?;
     }
-    ::core::option::Option::None => {}
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
   }
 
   f_2
@@ -9271,8 +9279,8 @@ fn initialize_frame_thread_storage(c: &Rav1dContext, f_2: &mut Rav1dFrameData) -
   let seq_hdr = &***f_2_seq_hdr;
   let bit_depth_shift = u32::from(seq_hdr.hbd != 0);
 
-  match ::core::primitive::bool::then_some(c.fc.len() > 1, ()) {
-    ::core::option::Option::Some(()) => {
+  match c.fc.len().cmp(&1) {
+    ::core::cmp::Ordering::Greater => {
       let checked_value = u32::try_from(f_2.sb_step).map_err(|_invalid_superblock| EINVAL)?;
       let sb_step4 = checked_value.wrapping_mul(4);
       let frame_width = u32::try_from(f_2.sb128w).map_err(|_invalid_width| EINVAL)?;
@@ -9393,7 +9401,7 @@ fn initialize_frame_thread_storage(c: &Rav1dContext, f_2: &mut Rav1dFrameData) -
         },
       }
     }
-    ::core::option::Option::None => {}
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
   }
 
   Ok(())
@@ -9475,8 +9483,8 @@ fn initialize_loop_filter_masks(c: &Rav1dContext, f_2: &mut Rav1dFrameData) -> R
       .map_err(|_allocate| ENOMEM)?;
   }
 
-  match ::core::primitive::bool::then_some(c.fc.len() > 1, ()) {
-    ::core::option::Option::Some(()) => {
+  match c.fc.len().cmp(&1) {
+    ::core::cmp::Ordering::Greater => {
       f_2
         .frame_thread
         .b
@@ -9491,7 +9499,7 @@ fn initialize_loop_filter_masks(c: &Rav1dContext, f_2: &mut Rav1dFrameData) -> R
         )
         .map_err(|_| ENOMEM)?;
     }
-    ::core::option::Option::None => {}
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
   }
 
   f_2.sr_sb128w = i32::wrapping_shr(i32::wrapping_add(f_2.sr_cur.p.p.w, 127), 7_u32);
@@ -9728,13 +9736,13 @@ pub(crate) fn rav1d_decode_frame_init_cdf(
 ) -> Rav1dResult {
   let frame_hdr = f.frame_hdr.as_deref().ok_or(EINVAL)?;
 
-  match ::core::primitive::bool::then_some(frame_hdr.refresh_context != 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match frame_hdr.refresh_context {
+    0 => {},
+    _ => {
       let initialized_cdf = rav1d_cdf_thread_copy(in_cdf)?;
       let mut output_cdf = f.out_cdf.cdf_write()?;
       *output_cdf = initialized_cdf;
     }
-    ::core::option::Option::None => {}
   }
 
   let uses_2pass = c.fc.len() > 1;
@@ -9801,12 +9809,12 @@ pub(crate) fn rav1d_decode_frame_init_cdf(
 
       tile_position.x = tile_position.x.wrapping_add(1);
 
-      match ::core::primitive::bool::then_some(tile_position.x == cols, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::Ord::cmp(&::core::convert::identity(tile_position.x), &::core::convert::identity(cols)) {
+        ::core::cmp::Ordering::Equal => {
           tile_position.x = 0;
           tile_position.y = tile_position.y.wrapping_add(1);
         }
-        ::core::option::Option::None => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
       }
 
       match ::core::primitive::bool::then_some(j == update && frame_hdr.refresh_context != 0, ())
@@ -10331,12 +10339,12 @@ fn publish_reference_frames(
     }
 
     reference.p = frame.sr_cur.clone();
-    *cdf = match (header.refresh_context != 0).then_some(()) {
-      Some(()) => frame.out_cdf.clone(),
-      None => {
+    *cdf = match header.refresh_context {
+      0 => {
         let current = context.in_cdf()?;
         current.clone()
-      }
+      },
+      _ => frame.out_cdf.clone()
     };
     reference.segmap = frame.cur_segmap.clone();
     drop(mem::take(&mut reference.refmvs));
@@ -10459,12 +10467,12 @@ fn initialize_reference_motion(
       height: picture.p.p.h,
     });
     let output = frame.ref_mvs.get_mut(slot).ok_or(EINVAL)?;
-    *output = match (grid == current).then_some(()) {
-      Some(()) => {
+    *output = match ::core::cmp::Ord::cmp(&::core::convert::identity(grid), &::core::convert::identity(current)) {
+      ::core::cmp::Ordering::Equal => {
         let source = references.get(index).ok_or(EINVAL)?;
         source.refmvs.clone()
       }
-      None => None,
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => None,
     };
     let source = references.get(index).ok_or(EINVAL)?;
     let positions = frame.refrefpoc.get_mut(slot).ok_or(EINVAL)?;
@@ -10654,9 +10662,9 @@ fn inspect_primary_reference(
 }
 
 pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResult {
-  let (fc, out, _task_thread_lock) = match ::core::primitive::bool::then_some(c.fc.len() > 1, ())
+  let (fc, out, _task_thread_lock) = match c.fc.len().cmp(&1)
   {
-    ::core::option::Option::Some(()) => {
+    ::core::cmp::Ordering::Greater => {
       let FrameReservation {
         frame,
         index,
@@ -10670,7 +10678,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         .ok_or(EINVAL)?;
       (frame, delayed, Some(scheduler))
     }
-    ::core::option::Option::None => (
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => (
       &*match <[_]>::get(&*c.fc, 0) {
         ::core::option::Option::Some(indexed_value_3) => indexed_value_3,
         ::core::option::Option::None => {
@@ -10860,8 +10868,8 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
     }
   }
 
-  match ::core::primitive::bool::then_some(c.fc.len() == 1, ()) {
-    ::core::option::Option::Some(()) => match ::core::primitive::bool::then_some(
+  match c.fc.len().cmp(&1) {
+    ::core::cmp::Ordering::Equal => match ::core::primitive::bool::then_some(
       show_frame != 0
         || c.frame_visibility == crate::src::internal::FrameVisibilityPolicy::IncludeInvisible,
       (),
@@ -10875,7 +10883,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
       }
       ::core::option::Option::None => {}
     },
-    ::core::option::Option::None => {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
       *out = f.sr_cur.clone();
     }
   }

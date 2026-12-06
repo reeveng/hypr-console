@@ -32,9 +32,9 @@ pub enum Named {
 impl Named {
   pub fn of(said: Option<&str>) -> Result<Self, Never> {
     Ok(match said {
-      Some(host) => match ::core::primitive::bool::then_some(host.is_empty(), ()) {
-        ::core::option::Option::Some(()) => Named::Nowhere,
-        ::core::option::Option::None => Named::Device(host.to_string()),
+      Some(host) => match host.len() {
+        0 => Named::Nowhere,
+        1.. => Named::Device(host.to_string()),
       },
       None => Named::Nowhere,
     })
@@ -101,13 +101,13 @@ fn decide(
     }
 
     (Pulling::Querying(host), Event::Replied(answer)) => {
-      match ::core::primitive::bool::then_some(answer.output.trim().is_empty(), ()) {
-        ::core::option::Option::Some(()) => {
+      match answer.output.trim().as_bytes() {
+        [] => {
           let Ok(fetching) = fetching(host);
 
           Transition::new(Pulling::Fetching(host.clone()), vec![Effect::Run(fetching)])
         }
-        ::core::option::Option::None => Transition::new(
+        [_, ..] => Transition::new(
           state.clone(),
           vec![
             Effect::Print(answer.output.trim_end().to_string()),

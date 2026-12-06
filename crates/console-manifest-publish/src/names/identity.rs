@@ -1,37 +1,83 @@
 //! Gather identity values from the local build host and source checkout.
 
+use std::io;
 use std::path::Path;
-use std::process::ExitStatus;
+use std::process::{Command, ExitStatus, Output};
+use std::sync::mpsc::{TryRecvError, sync_channel};
 
-use console_core_external_programs::Program;
+use console_concurrency::{Effect, HostWorkers, Worker, Workers};
+use console_core_external_programs::{LocalPrograms, Program, Programs};
 use console_core_never::Never;
 
 use super::{Watched, push};
 
 type Reading = (Probe, Result<Option<String>, Unavailable>);
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  allow(
-    explicit057_no_unbounded_wait,
-    reason = "each OS identity command runs with timeout, including the worker's two probes"
-  )
-)]
-pub fn forbidden_names(repository: &Path) -> Result<(Vec<Watched>, Vec<String>), Never> {
-  let readings = std::thread::scope(|scope| {
-    let os_probes = [Probe::Account, Probe::Hostname];
-    let os = std::thread::Builder::new().spawn_scoped(scope, move || read(repository, os_probes));
-    let Ok(git) = read(repository, [Probe::GitName, Probe::GitEmail]);
-    let Ok(local) = match os {
-      Ok(worker) => match worker.join() {
-        Ok(found) => found,
-        Err(_panicked) => Ok(os_probes.map(|probe| (probe, Err(Unavailable::WorkerStopped)))),
-      },
-      Err(_could_not_start) => read(repository, os_probes),
-    };
+pub trait IdentityServices: Workers + Clone + Send + 'static {
+  fn capture(&mut self, command: &mut Command) -> io::Result<Output>;
+}
 
-    local.into_iter().chain(git)
+#[derive(Clone, Copy)]
+pub struct LocalIdentity;
+
+impl LocalIdentity {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self)
+  }
+}
+
+impl Workers for LocalIdentity {
+  type StartError = io::Error;
+
+  fn parallelism(&self) -> Result<std::num::NonZeroU32, Never> {
+    HostWorkers.parallelism()
+  }
+
+  fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
+    HostWorkers.start(name, work)
+  }
+}
+
+impl IdentityServices for LocalIdentity {
+  fn capture(&mut self, command: &mut Command) -> io::Result<Output> {
+    LocalPrograms.capture(command)
+  }
+}
+
+#[must_use]
+pub fn forbidden_names<Dependency: IdentityServices>(
+  repository: &Path,
+) -> impl Effect<(Vec<Watched>, Vec<String>), Never, Dependency> {
+  move |services: &mut Dependency| collect_identities(repository, services)
+}
+
+fn collect_identities(
+  repository: &Path,
+  services: &mut impl IdentityServices,
+) -> Result<(Vec<Watched>, Vec<String>), Never> {
+  let host_probes = [Probe::Account, Probe::Hostname];
+  let checkout = repository.to_path_buf();
+  let mut host_services = services.clone();
+  let (report, received) = sync_channel(1);
+  let host = services.start("publication host identity".to_owned(), move || {
+    let Ok(local) = read(&checkout, host_probes, &mut host_services);
+    let _closed = report.send(local);
   });
+  let Ok(git) = read(repository, [Probe::GitName, Probe::GitEmail], services);
+  let Ok(local) = match host {
+    Ok(worker) => match services.join(worker) {
+      Ok(()) => match received.try_recv() {
+        Ok(readings) => Ok(readings),
+        Err(fault) => Ok(host_probes.map(|probe| (probe, Err(Unavailable::NoWorkerReport(fault))))),
+      },
+      Err(console_concurrency::Failed) => {
+        Ok(host_probes.map(|probe| (probe, Err(Unavailable::WorkerPanicked))))
+      }
+    },
+    Err(_could_not_start) => read(repository, host_probes, services),
+  };
+
+  let readings = local.into_iter().chain(git);
   let mut names = Vec::new();
   let mut missing = Vec::new();
 
@@ -58,8 +104,16 @@ enum Probe {
   GitEmail,
 }
 
-fn read(repository: &Path, probes: [Probe; 2]) -> Result<[Reading; 2], Never> {
-  Ok(probes.map(|probe| (probe, probe.observe(repository))))
+fn read(
+  repository: &Path,
+  probes: [Probe; 2],
+  services: &mut impl IdentityServices,
+) -> Result<[Reading; 2], Never> {
+  let [first, second] = probes;
+  let first_reading = first.observe(repository, services);
+  let second_reading = second.observe(repository, services);
+
+  Ok([(first, first_reading), (second, second_reading)])
 }
 
 impl Probe {
@@ -72,7 +126,11 @@ impl Probe {
     })
   }
 
-  fn observe(self, repository: &Path) -> Result<Option<String>, Unavailable> {
+  fn observe(
+    self,
+    repository: &Path,
+    services: &mut impl IdentityServices,
+  ) -> Result<Option<String>, Unavailable> {
     let (program, args): (Program, &[&str]) = match self {
       Self::Account => (Program::Id, &["-un"]),
       Self::Hostname => (Program::Hostname, &[]),
@@ -81,12 +139,11 @@ impl Probe {
     };
     let Ok(name) = program.name();
     let Ok(mut timeout) = Program::Timeout.command();
-    let output = timeout
+    timeout
       .current_dir(repository)
       .args(["--kill-after=2s", "3s", name])
-      .args(args)
-      .output()
-      .map_err(Unavailable::Launch);
+      .args(args);
+    let output = services.capture(&mut timeout).map_err(Unavailable::Launch);
     let reply = output?;
 
     match (self, reply.status.code()) {
@@ -114,7 +171,8 @@ enum Unavailable {
   Output(std::str::Utf8Error),
   Exit(ExitStatus),
   Empty,
-  WorkerStopped,
+  WorkerPanicked,
+  NoWorkerReport(TryRecvError),
 }
 
 impl std::fmt::Display for Unavailable {
@@ -124,7 +182,8 @@ impl std::fmt::Display for Unavailable {
       Self::Output(fault) => write!(out, "The command returned invalid UTF-8. {fault}"),
       Self::Exit(status) => write!(out, "The command reported {status}."),
       Self::Empty => out.write_str("The command returned an empty identity."),
-      Self::WorkerStopped => out.write_str("The local identity worker stopped unexpectedly."),
+      Self::WorkerPanicked => out.write_str("The local identity worker panicked."),
+      Self::NoWorkerReport(fault) => write!(out, "The local identity worker did not report. {fault}"),
     }
   }
 }

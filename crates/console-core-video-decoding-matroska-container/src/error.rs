@@ -19,13 +19,18 @@
 //! one answer that cannot arrive -- the steps running out without one of them
 //! saying it was done -- is still a case, and it is `Invalid::Endless` here.
 
-use std::{fmt, io};
+#[cfg(not(any(feature = "std", test)))]
+use alloc::string::String;
+
+use core::fmt;
+
+use console_core_byte_sources::SourceError;
 
 use console_core_iteration::Endless;
 
 #[derive(Debug)]
 pub enum Error {
-  Io(io::Error),
+  Io(SourceError),
   NotMatroska(NotMatroska),
   Invalid(Invalid),
   Unsupported(Unsupported),
@@ -146,8 +151,8 @@ impl fmt::Display for Warning {
   }
 }
 
-impl std::error::Error for Error {
-  fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+impl core::error::Error for Error {
+  fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
     match self {
       Error::Io(fault) => Some(fault),
       Error::NotMatroska(_)
@@ -159,8 +164,8 @@ impl std::error::Error for Error {
   }
 }
 
-impl From<io::Error> for Error {
-  fn from(fault: io::Error) -> Self {
+impl From<SourceError> for Error {
+  fn from(fault: SourceError) -> Self {
     Error::Io(fault)
   }
 }

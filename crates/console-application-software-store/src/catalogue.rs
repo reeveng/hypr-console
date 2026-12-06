@@ -108,13 +108,22 @@ pub fn suggested(query: &str) -> core::result::Result<Vec<Package>, core::conver
       explicit_value
     })
     .into_iter()
-    .filter(|item| {
-      let Ok(name) = item.source.name();
-      let searchable = format!("{name} {} {}", item.title, item.description).to_lowercase();
-
-      terms.iter().all(|word| searchable.contains(word))
-    })
+    .filter(|item| matches(item, &terms) == Ok(Some(())))
     .collect(),
+  )
+}
+
+pub fn matches(
+  package: &Package,
+  terms: &[String],
+) -> Result<Option<()>, core::convert::Infallible> {
+  let Ok(name) = package.source.name();
+  let searchable = format!("{name} {} {}", package.title, package.description).to_lowercase();
+  Ok(
+    terms
+      .iter()
+      .all(|word| searchable.contains(word))
+      .then_some(()),
   )
 }
 

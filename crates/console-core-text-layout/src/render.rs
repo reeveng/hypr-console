@@ -40,11 +40,11 @@ fn draw_decoration_span<R: Renderer>(
       None => return Ok(()),
     };
 
-    match ::core::primitive::bool::then_some(glyphs.is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match glyphs.len() {
+      0 => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      1.. => {}
     }
 
     let deco = &span.data;
@@ -70,11 +70,11 @@ fn draw_decoration_span<R: Renderer>(
 
     let Ok(w) = console_core_number_conversion::toward_zero_u32(f64::from(width));
 
-    match ::core::primitive::bool::then_some(w == 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match w {
+      0 => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let x_start = x_min;

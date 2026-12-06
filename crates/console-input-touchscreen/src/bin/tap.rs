@@ -39,13 +39,16 @@ use std::process::ExitCode;
 use console_input_event_devices::{
   AbsoluteAxisCode, BusType, EventType, InputEvent, KeyCode, PropType,
 };
+use console_operating_system_linux::input::LocalInput;
 use console_operating_system_linux::input::{AbsInfo, InputId, Setup, Unmade, VirtualDevice};
 
 use console_core_arguments::{Command, Flag, Operands, Reason, Takes, ValidationError, run_main};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_screen::here;
+use console_screen::{LocalCompositor, here};
+use console_waiting::Effect;
+use console_waiting::clock::{Clock, LiveClock};
 
 const DOWN_FOR: std::time::Duration = std::time::Duration::from_millis(120);
 
@@ -81,7 +84,7 @@ enum Sweeping {
 fn main() -> ExitCode {
   let said: Vec<String> = std::env::args().skip(1).collect();
   let Ok(code) = run_main(&COMMAND, &said, asked, |(sweeping, places)| {
-    run(sweeping, &places)
+    LiveClock::run(run(sweeping, &places))
   });
 
   code
@@ -175,50 +178,40 @@ fn asked(said: &[String]) -> Result<(Sweeping, Vec<Point<u32>>), ValidationError
   })
 }
 
-fn run(sweeping: Sweeping, places: &[Point<u32>]) -> Result<(), Untouched> {
-  let shown = here()?;
+#[must_use]
+fn run<Dependency: Clock>(
+  sweeping: Sweeping,
+  places: &[Point<u32>],
+) -> impl Effect<(), Untouched, Dependency> {
+  move |clock: &mut Dependency| touch(sweeping, places, clock)
+}
+
+fn touch(
+  sweeping: Sweeping,
+  places: &[Point<u32>],
+  clock: &mut impl Clock,
+) -> Result<(), Untouched> {
+  let shown = LocalCompositor::run(here())?;
   let screen = shown.ok_or(Untouched::NoScreen)?;
   let spots = on_the_panel(places, &screen)?;
   let mut finger = Touch::new(screen.mode)?;
 
-  #[cfg_attr(
-    dylint_lib = "explicit021_no_sleeping",
-    allow(
-      explicit021_no_sleeping,
-      reason = "the touchscreen was created a moment ago and the compositor binds it on its own schedule; nothing on this side of the kernel can be asked whether it has, and a tap into a device no one is reading is lost"
-    )
-  )]
-  std::thread::sleep(NOTICED);
+  let Ok(()) = clock.pause(NOTICED);
 
   match sweeping {
     Sweeping::Yes => match spots.as_slice() {
-      [from, to] => finger.swept(*from, *to)?,
+      [from, to] => finger.swept(*from, *to, clock)?,
       [] | [_] | [_, _, _, ..] => {}
     },
     Sweeping::No => {
       for spot in spots {
-        finger.at(spot)?;
-
-        #[cfg_attr(
-          dylint_lib = "explicit021_no_sleeping",
-          allow(
-            explicit021_no_sleeping,
-            reason = "the gap between two taps from a thumb that is hurrying, which is the rate being asked for rather than a wait for anything"
-          )
-        )]
-        std::thread::sleep(BETWEEN);
+        finger.at(spot, clock)?;
+        let Ok(()) = clock.pause(BETWEEN);
       }
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit021_no_sleeping",
-    allow(
-      explicit021_no_sleeping,
-      reason = "the frames are written into a device this process owns, and it is destroyed the moment this returns; the gap is what lets the compositor read the last lift before the device goes"
-    )
-  )]
-  std::thread::sleep(DOWN_FOR);
+  let Ok(()) = clock.pause(DOWN_FOR);
 
   Ok(())
 }
@@ -230,9 +223,9 @@ enum PanelPlacement {
 
 impl From<bool> for PanelPlacement {
   fn from(inside: bool) -> Self {
-    match bool::then_some(inside, ()) {
-      Some(()) => Self::Inside,
-      None => Self::Outside,
+    match inside {
+      true => Self::Inside,
+      false => Self::Outside,
     }
   }
 }
@@ -300,12 +293,12 @@ impl Touch {
       ],
       ..Setup::default()
     };
-    let device = VirtualDevice::create(&setup).map_err(Untouched::Unbuilt)?;
+    let device = LocalInput::run(VirtualDevice::create(&setup)).map_err(Untouched::Unbuilt)?;
 
     Ok(Touch { device })
   }
 
-  fn at(&mut self, spot: Point<u32>) -> Result<(), Untouched> {
+  fn at(&mut self, spot: Point<u32>, clock: &mut impl Clock) -> Result<(), Untouched> {
     let Ok(across) = fitted::<u32, i32>(spot.x);
     let Ok(down) = fitted::<u32, i32>(spot.y);
 
@@ -327,14 +320,7 @@ impl Touch {
       touching,
     ])?;
 
-    #[cfg_attr(
-      dylint_lib = "explicit021_no_sleeping",
-      allow(
-        explicit021_no_sleeping,
-        reason = "a tap is a finger down and a finger up with a person-shaped gap between them; lifted in the same frame it is not a tap anything downstream counts"
-      )
-    )]
-    std::thread::sleep(DOWN_FOR);
+    let Ok(()) = clock.pause(DOWN_FOR);
 
     let Ok(lifted) = axis_event(AbsoluteAxisCode::ABS_MT_TRACKING_ID, LIFTED);
     let Ok(gone) = touch_event(GONE);
@@ -344,7 +330,12 @@ impl Touch {
     Ok(())
   }
 
-  fn swept(&mut self, from: Point<u32>, to: Point<u32>) -> Result<(), Untouched> {
+  fn swept(
+    &mut self,
+    from: Point<u32>,
+    to: Point<u32>,
+    clock: &mut impl Clock,
+  ) -> Result<(), Untouched> {
     let Ok(from_across) = fitted::<u32, i64>(from.x);
     let Ok(from_down) = fitted::<u32, i64>(from.y);
     let Ok(to_across) = fitted::<u32, i64>(to.x);
@@ -382,14 +373,7 @@ impl Touch {
       let Ok(across) = fitted::<i64, i32>(along(from_across, to_across));
       let Ok(down) = fitted::<i64, i32>(along(from_down, to_down));
 
-      #[cfg_attr(
-        dylint_lib = "explicit021_no_sleeping",
-        allow(
-          explicit021_no_sleeping,
-          reason = "a swipe is a finger moving at a finger's pace, a frame at a time; the gap is the pace being asked for rather than a wait for anything"
-        )
-      )]
-      std::thread::sleep(STEP);
+      let Ok(()) = clock.pause(STEP);
 
       let Ok(finger_across) = axis_event(AbsoluteAxisCode::ABS_MT_POSITION_X, across);
       let Ok(finger_down) = axis_event(AbsoluteAxisCode::ABS_MT_POSITION_Y, down);
@@ -408,7 +392,8 @@ impl Touch {
   }
 
   fn say(&mut self, frame: &[InputEvent]) -> Result<(), Untouched> {
-    self.device.emit(frame).map_err(Untouched::Unwritten)
+    console_operating_system_linux::Effect::run(VirtualDevice::emit(frame), &mut self.device)
+      .map_err(Untouched::Unwritten)
   }
 }
 

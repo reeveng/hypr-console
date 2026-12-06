@@ -39,9 +39,9 @@ pub(crate) fn parse<'a>(stream: &'a [u8], settings: &DecodeSettings) -> Result<I
   let header = &parsed_codestream.header;
   let mut boxes = ImageBoxes::default();
 
-  let cs = match ::core::primitive::bool::then_some(header.component_infos.len() < 3, ()) {
-    ::core::option::Option::Some(()) => ColorSpace::Enumerated(EnumeratedColorspace::Greyscale),
-    ::core::option::Option::None => ColorSpace::Enumerated(EnumeratedColorspace::Srgb),
+  let cs = match header.component_infos.len().cmp(&3) {
+    ::core::cmp::Ordering::Less => ColorSpace::Enumerated(EnumeratedColorspace::Greyscale),
+    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => ColorSpace::Enumerated(EnumeratedColorspace::Srgb),
   };
 
   boxes.color_specification = Some(ColorSpecificationBox { color_space: cs });

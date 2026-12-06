@@ -6,7 +6,7 @@ use console_core_never::Never;
 
 mod identity;
 
-pub use identity::forbidden_names;
+pub use identity::{IdentityServices, LocalIdentity, forbidden_names};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Watched {

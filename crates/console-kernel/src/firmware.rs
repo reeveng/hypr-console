@@ -28,15 +28,14 @@
 
 use core::alloc::Layout;
 use core::ffi::c_void;
-use core::fmt;
 use core::mem::size_of;
 use core::ptr;
 use core::slice;
 use core::sync::atomic::{AtomicPtr, Ordering};
 
-use alloc::vec::Vec;
 use console_core_never::Never;
-use console_kernel::memory::{MemoryError, MemoryMap, PAGE};
+use console_core_state_machine::portable::Effect;
+use console_kernel::memory::{MemoryError, MemoryMap};
 use console_kernel::screen::{Panel, Pixels};
 
 use crate::acpi;
@@ -45,19 +44,115 @@ use crate::acpi;
 pub(crate) mod effect_smoke;
 
 pub(super) mod configuration;
+mod handoff;
 
-pub type Status = u64;
+use handoff::{BUFFER_TOO_SMALL, ERROR, MapReply, Reading};
+pub use handoff::{FirmwareError, SUCCESS, Status};
 
-pub const SUCCESS: Status = 0;
+pub trait BootFirmware {
+  fn publish(&mut self) -> Result<(), Never>;
 
-const ERROR: Status = 1 << 63;
-const INVALID_PARAMETER: Status = ERROR | 2;
-const BUFFER_TOO_SMALL: Status = ERROR | 5;
+  fn graphics(&mut self) -> Result<Option<Graphics>, Never>;
+
+  fn hardware_description(&mut self) -> Result<Option<acpi::Root>, Never>;
+
+  fn calculator_configuration(&mut self) -> Result<configuration::Calculator, Never>;
+
+  fn leave(&mut self, image: *const c_void) -> Result<MemoryMap<'static>, FirmwareError>;
+}
+
+pub struct LiveBootFirmware(*const SystemTable);
+
+impl LiveBootFirmware {
+  pub(super) fn from_entry(system: *const SystemTable) -> Result<Self, Never> {
+    Ok(Self(system))
+  }
+}
+
+impl BootFirmware for LiveBootFirmware {
+  fn publish(&mut self) -> Result<(), Never> {
+    publish_services(self.0)
+  }
+
+  fn graphics(&mut self) -> Result<Option<Graphics>, Never> {
+    find_graphics(self.0)
+  }
+
+  fn hardware_description(&mut self) -> Result<Option<acpi::Root>, Never> {
+    find_hardware_description(self.0)
+  }
+
+  fn calculator_configuration(&mut self) -> Result<configuration::Calculator, Never> {
+    configuration::calculator(self.0)
+  }
+
+  fn leave(&mut self, image: *const c_void) -> Result<MemoryMap<'static>, FirmwareError> {
+    finish_boot_services(image)
+  }
+}
+
+#[must_use]
+pub fn publish<Firmware: BootFirmware>() -> impl Effect<(), Never, Firmware> {
+  Firmware::publish
+}
+
+#[must_use]
+pub fn graphics<Firmware: BootFirmware>() -> impl Effect<Option<Graphics>, Never, Firmware> {
+  Firmware::graphics
+}
+
+#[must_use]
+pub fn hardware_description<Firmware: BootFirmware>()
+-> impl Effect<Option<acpi::Root>, Never, Firmware> {
+  Firmware::hardware_description
+}
+
+#[must_use]
+pub fn calculator_configuration<Firmware: BootFirmware>()
+-> impl Effect<configuration::Calculator, Never, Firmware> {
+  Firmware::calculator_configuration
+}
+
+#[must_use]
+pub fn exit_boot_services<Firmware: BootFirmware>(
+  image: *const c_void,
+) -> impl Effect<MemoryMap<'static>, FirmwareError, Firmware> {
+  move |firmware: &mut Firmware| firmware.leave(image)
+}
+
+pub trait FirmwareMemory {
+  fn allocate(&mut self, layout: Layout) -> Result<*mut u8, Never>;
+
+  fn free(&mut self, at: *mut u8) -> Result<(), Never>;
+}
+
+pub struct LiveFirmwareMemory;
+
+impl FirmwareMemory for LiveFirmwareMemory {
+  fn allocate(&mut self, layout: Layout) -> Result<*mut u8, Never> {
+    allocate_from_pool(layout)
+  }
+
+  fn free(&mut self, at: *mut u8) -> Result<(), Never> {
+    free_from_pool(at)
+  }
+}
+
+#[must_use]
+pub fn pool_allocate<Memory: FirmwareMemory>(
+  layout: Layout,
+) -> impl Effect<*mut u8, Never, Memory> {
+  move |memory: &mut Memory| memory.allocate(layout)
+}
+
+#[must_use]
+pub fn pool_free<Memory: FirmwareMemory>(at: *mut u8) -> impl Effect<(), Never, Memory> {
+  move |memory: &mut Memory| memory.free(at)
+}
+
 const LOADER_DATA: u32 = 2;
 
 const POOL_ALIGNMENT: u64 = 8;
-
-const ATTEMPTS: u32 = 8;
 
 const GRAPHICS_OUTPUT: Guid = Guid {
   first: 0x9042_a9de,
@@ -79,15 +174,6 @@ const RED_GREEN_BLUE: u32 = 0;
 const BLUE_GREEN_RED: u32 = 1;
 
 const BYTES_IN_A_PIXEL: u64 = 4;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FirmwareError {
-  MemoryMap(Status),
-  MapBufferAllocation,
-  ExitBootServices(Status),
-  UnstableMap,
-  Memory(MemoryError),
-}
 
 #[repr(C)]
 struct TableHeader {
@@ -238,7 +324,7 @@ const _: [(); 16] = [(); core::mem::offset_of!(ConfigurationTable, address)];
     reason = "this is the UEFI ABI boundary that borrows the firmware's live configuration entries"
   )
 )]
-pub(super) fn acpi_root(system: *const SystemTable) -> Result<Option<acpi::Root>, Never> {
+fn find_hardware_description(system: *const SystemTable) -> Result<Option<acpi::Root>, Never> {
   // SAFETY: efi_main received the live x86-64 UEFI system table.
   let table = unsafe { &*system };
 
@@ -319,17 +405,6 @@ pub struct Graphics {
   pub panel: Panel,
 }
 
-struct Reading {
-  size: u64,
-  key: u64,
-  descriptor_size: u64,
-}
-
-enum MapReply {
-  Ready(Reading),
-  NeedsBuffer(u64),
-}
-
 #[cfg_attr(
   dylint_lib = "explicit044_no_ambient_value",
   allow(
@@ -360,7 +435,7 @@ static BOOT_SERVICES: AtomicPtr<BootServices> = AtomicPtr::new(ptr::null_mut());
     reason = "this Release publishes the live table to the allocator and map readers that use Acquire"
   )
 )]
-pub fn borrow(system: *const SystemTable) -> Result<(), Never> {
+fn publish_services(system: *const SystemTable) -> Result<(), Never> {
   // SAFETY: the firmware hands `efi_main` a system table that stays valid until boot services are exited, and nothing reads it after that.
   let table = unsafe { &*system };
 
@@ -391,7 +466,7 @@ pub fn borrow(system: *const SystemTable) -> Result<(), Never> {
     reason = "successful LocateHandleBuffer supplies count initialized handles in one live pool buffer"
   )
 )]
-pub fn graphics(system: *const SystemTable) -> Result<Option<Graphics>, Never> {
+fn find_graphics(system: *const SystemTable) -> Result<Option<Graphics>, Never> {
   // SAFETY: efi_main passes the live UEFI system table before boot services exit.
   let table = unsafe { &*system };
   // SAFETY: the live system table references the firmware boot-services table.
@@ -534,20 +609,6 @@ fn graphics_on(
 }
 
 #[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  allow(
-    explicit051_no_machine_width,
-    reason = "the buffer the firmware writes the map into is a slice, measured in `usize`, and `console-core-number-conversion`, where the width is otherwise met, links `std` and so cannot be linked into a kernel"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit059_no_unchecked_api",
-  allow(
-    explicit059_no_unchecked_api,
-    reason = "the map is the kernel's for as long as the machine is up, and the pool its buffer came from is gone once boot services are, so there is no owner left whose end could be said"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
     explicit058_contain_unsafe,
@@ -558,86 +619,19 @@ fn graphics_on(
   dylint_lib = "explicit069_lock_discipline",
   expect(
     explicit069_lock_discipline,
-    reason = "this Acquire reads the boot table published by borrow and Release clears the pointer for later allocator calls"
+    reason = "Acquire reads the boot table published by borrow"
   )
 )]
-#[cfg_attr(
-  dylint_lib = "explicit066_no_heap_after_init",
-  expect(
-    explicit066_no_heap_after_init,
-    reason = "this allocates the memory-map buffer before ExitBootServices, while the firmware allocator is active"
-  )
-)]
-pub fn exit_boot_services(image: *const c_void) -> Result<MemoryMap<'static>, FirmwareError> {
+fn finish_boot_services(image: *const c_void) -> Result<MemoryMap<'static>, FirmwareError> {
   let services = BOOT_SERVICES.load(Ordering::Acquire);
-  let mut buffer = Vec::new();
-
-  for _attempt in 0..ATTEMPTS {
-    let response = read(services, &mut buffer)?;
-    let reading = match response {
-      MapReply::Ready(reading) => reading,
-      MapReply::NeedsBuffer(needed) => {
-        grow_map_buffer(&mut buffer, needed)?;
-        continue;
-      }
-    };
-
-    let read_length = usize::try_from(reading.size)
-      .map_err(|_too_wide| FirmwareError::Memory(MemoryError::Overflow))?;
-    let _reported_bytes = buffer
-      .get(..read_length)
-      .ok_or(FirmwareError::Memory(MemoryError::Overflow))?;
-
-    // SAFETY: `services` is the boot services table, the key came from the last successful read, and no firmware service has run since that read.
-    let status = unsafe { ((*services).exit_boot_services)(image, reading.key) };
-
-    match status {
-      SUCCESS => {
-        BOOT_SERVICES.store(ptr::null_mut(), Ordering::Release);
-
-        buffer.truncate(read_length);
-        let bytes_2 = buffer.leak();
-
-        return MemoryMap::new(bytes_2, reading.descriptor_size).map_err(FirmwareError::Memory);
-      }
-      INVALID_PARAMETER => {}
-      failure => return Err(FirmwareError::ExitBootServices(failure)),
-    }
-  }
-
-  Err(FirmwareError::UnstableMap)
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the checked firmware buffer requirement becomes a Rust vector capacity"
+  handoff::finish(
+    &BOOT_SERVICES,
+    |buffer| read(services, buffer),
+    |key| {
+      // SAFETY: the live table and its latest key come from the immediately preceding map read.
+      unsafe { ((*services).exit_boot_services)(image, key) }
+    },
   )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit088_no_arriving_length",
-  expect(
-    explicit088_no_arriving_length,
-    reason = "a firmware memory-map requirement is checked for overflow and successfully reserved before the buffer is resized"
-  )
-)]
-fn grow_map_buffer(buffer: &mut Vec<u8>, needed: u64) -> Result<(), FirmwareError> {
-  let wanted = needed
-    .checked_add(PAGE)
-    .ok_or(FirmwareError::Memory(MemoryError::Overflow))?;
-  let capacity =
-    usize::try_from(wanted).map_err(|_wide| FirmwareError::Memory(MemoryError::Overflow))?;
-  let additional = capacity
-    .checked_sub(buffer.len())
-    .filter(|additional| *additional > 0)
-    .ok_or(FirmwareError::MemoryMap(BUFFER_TOO_SMALL))?;
-  buffer
-    .try_reserve_exact(additional)
-    .map_err(|_error| FirmwareError::MapBufferAllocation)?;
-  buffer.resize(capacity, 0);
-
-  Ok(())
 }
 
 #[cfg_attr(
@@ -694,7 +688,7 @@ fn read(services: *mut BootServices, buffer: &mut [u8]) -> Result<MapReply, Firm
     reason = "Acquire observes the live table published by boot or the null pointer published at handoff"
   )
 )]
-pub fn pool_allocate(layout: Layout) -> Result<*mut u8, Never> {
+fn allocate_from_pool(layout: Layout) -> Result<*mut u8, Never> {
   let services = BOOT_SERVICES.load(Ordering::Acquire);
   let Ok(alignment) = console_core_number_conversion::fixed_index(layout.align());
   let Ok(bytes) = console_core_number_conversion::fixed_index(layout.size());
@@ -730,7 +724,7 @@ pub fn pool_allocate(layout: Layout) -> Result<*mut u8, Never> {
     reason = "Acquire observes the table publication or its removal once firmware services have exited"
   )
 )]
-pub fn pool_free(at: *mut u8) -> Result<(), Never> {
+fn free_from_pool(at: *mut u8) -> Result<(), Never> {
   let services = BOOT_SERVICES.load(Ordering::Acquire);
 
   match ::core::primitive::bool::then_some(services.is_null(), ()) {
@@ -742,25 +736,4 @@ pub fn pool_free(at: *mut u8) -> Result<(), Never> {
   }
 
   Ok(())
-}
-
-impl fmt::Display for FirmwareError {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      FirmwareError::MemoryMap(status) => write!(
-        to,
-        "the firmware would not give its memory map (status {status:#x})"
-      ),
-      FirmwareError::MapBufferAllocation => {
-        to.write_str("could not allocate the memory map buffer")
-      }
-      FirmwareError::ExitBootServices(status) => {
-        write!(to, "ExitBootServices returned status {status:#x}")
-      }
-      FirmwareError::UnstableMap => {
-        write!(to, "the memory map kept changing during {ATTEMPTS} reads")
-      }
-      FirmwareError::Memory(error) => write!(to, "{error}"),
-    }
-  }
 }

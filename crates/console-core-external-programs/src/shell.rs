@@ -1,5 +1,10 @@
 //! POSIX shell arguments for boundaries that accept command text.
 
+use alloc::borrow::ToOwned;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
 use console_core_never::Never;
 
 pub fn quote(word: &str) -> Result<String, Never> {

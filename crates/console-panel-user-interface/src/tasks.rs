@@ -45,8 +45,6 @@
 //! The host keeps running tasks across panel openings so their rows can still
 //! show progress and offer a way to stop them.
 
-use std::thread;
-
 use console_actor::{Actor, SendError};
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
@@ -55,7 +53,8 @@ use console_notifications::saying::LiveNotification;
 use console_operating_system_linux::program_lifetime::ProcessIdentity;
 use console_operating_system_linux::program_runtime::commands::{self, Linux, Timing};
 use console_program_contract::{Answer, Command, ExitStatus, Notification};
-use console_program_lifetime::{Insistence, Interruption, threads};
+use console_program_lifetime::{Insistence, Interruption};
+use console_program_runtime::Effect;
 use console_program_runtime::commands::{Reporter, Streams};
 
 use crate::page::{
@@ -67,6 +66,7 @@ pub const STOP: &str = "Stop";
 pub type Reply = Retained<dyn Fn(&Answer) -> Result<Option<Notification>, Never> + Send + Sync>;
 
 pub type InProgress = Actor<Tasks>;
+
 
 #[derive(Clone)]
 pub struct Task {
@@ -414,7 +414,7 @@ fn stopping(named: &WhileRunning) -> Result<Act, Never> {
 }
 
 pub fn kept() -> Result<console_actor::Booted<Tasks>, console_actor::BootError> {
-  console_actor::boot::<Tasks>(())
+  console_actor::HostWorkers::run(console_actor::boot::<Tasks, _>(()))
 }
 
 pub fn start_from(tasks: &Actor<Tasks>, task: Task, row: Option<&Command>) -> Result<(), Never> {
@@ -487,11 +487,13 @@ fn carry(
         let Ok(()) = run(tasks, started, (then, speaks, application));
       }
       TaskEffect::Interrupt(identity, insistence) => {
-        let Ok(_its_answer_is_on_the_way_either_way) = identity.interrupt(insistence);
+        let Ok(_its_answer_is_on_the_way_either_way) =
+          console_operating_system_linux::program_lifetime::LocalSignals::run(
+            identity.interrupt(insistence),
+          );
       }
       TaskEffect::Notify(notice) => {
-        let Ok(()) =
-          console_notifications::notify(application, &notice.summary, notice.body.as_deref());
+        let Ok(()) = show_notice(application, &notice);
       }
     }
   }
@@ -513,28 +515,89 @@ fn run(
     )
   )]
   let then_2 = then.clone();
+  let command = started.command.clone();
 
-  let running = thread::spawn(move || {
-    let Ok(ran) = ran(&tasks_2, &started.command, speaks, application);
-    let Ok(running) = running_now(&tasks_2);
-    let Ok(answer) = running.answered(ran);
-    let Ok(notification) = then_2(&answer);
-    let Ok(effects) = sent(
-      &tasks_2,
-      TaskEvent::Ended(Ended {
-        answer,
-        notification,
-      }),
-    );
-    let Ok(nothing) = nothing_to_reply();
-    let Ok(()) = carry(&tasks_2, effects, (&nothing, Speaks::AtTheEnd, application));
-
-    let Ok(()) = crate::frames::tell(crate::frames::Notice::Rows);
+  let submitted = crate::background_work::PROCESS_JOBS.tasks.submit(move || {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+      let Ok(ran) = ran(&tasks_2, &started.command, speaks, application);
+      ran
+    }));
+    let Ok(answer) = match result {
+      Ok(answer) => Ok(answer),
+      Err(panic) => failed(&started.command, console_program_lifetime::Defect::Panic(panic)),
+    };
+    let Ok(()) = completed(&tasks_2, answer, &then_2, application);
   });
 
-  let Ok(()) = crate::frames::tell(crate::frames::Notice::Rows);
+  match submitted {
+    Ok(()) => crate::frames::tell(crate::frames::Notice::Rows),
+    Err(fault) => {
+      let Ok(answer) = failed(&command, &fault);
 
-  threads::let_go(running)
+      completed(tasks, answer, then, application)
+    }
+  }
+}
+
+#[must_use]
+fn failed(command: &Command, fault: impl std::fmt::Display) -> Result<Answer, Never> {
+  let Ok(name) = command.program.name();
+  console_core_logging::warn!("console-panel: {name} would not run: {fault}");
+
+  Ok(Answer {
+    job: None,
+    command: command.clone(),
+    output: String::new(),
+    error_output: format!("{name} would not run: {fault}"),
+    status: ExitStatus::Failure(None),
+  })
+}
+
+fn completed(
+  tasks: &Actor<Tasks>,
+  result: Answer,
+  then: &Reply,
+  application: Application,
+) -> Result<(), Never> {
+  let Ok(running) = running_now(tasks);
+  let Ok(answer) = running.answered(result);
+  let notification =
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| then(&answer))) {
+      Ok(Ok(notification)) => notification,
+      Err(panic) => {
+        let fault = console_program_lifetime::Defect::Panic(panic);
+        console_core_logging::error!("console-panel: task completion callback {fault}");
+        None
+      }
+    };
+  let Ok(effects) = sent(
+    tasks,
+    TaskEvent::Ended(Ended {
+      answer,
+      notification,
+    }),
+  );
+
+  for effect in effects {
+    match effect {
+      TaskEffect::Notify(notice) => {
+        let Ok(()) = show_notice(application, &notice);
+      }
+      TaskEffect::Run(_) | TaskEffect::Interrupt(..) => {
+        console_core_logging::error!("console-panel: a finished task requested a process action");
+      }
+    }
+  }
+
+  crate::frames::tell(crate::frames::Notice::Rows)
+}
+
+fn show_notice(application: Application, notice: &Notification) -> Result<(), Never> {
+  console_notifications::LocalNotifications::run(console_notifications::notify(
+    application,
+    &notice.summary,
+    notice.body.as_deref(),
+  ))
 }
 
 struct TaskOutput {
@@ -550,7 +613,10 @@ impl Reporter for TaskOutput {
     match (self.speaks, line_2.is_empty()) {
       (Speaks::AtTheEnd, true | false) | (Speaks::OutLoud, true) => {}
       (Speaks::OutLoud, false) => {
-        let Ok(()) = self.live.update(&line_2);
+        let Ok(()) = console_notifications::saying::Effect::run(
+          LiveNotification::update(&line_2),
+          &mut self.live,
+        );
       }
     }
 
@@ -567,23 +633,13 @@ fn ran(
   application: Application,
 ) -> Result<Answer, Never> {
   let Ok(mut platform) = Linux::new(Timing::Background);
-  let starting = match console_program_runtime::commands::resolve(&mut platform, command) {
-    Ok(invocation) => platform.fork(&invocation, Streams::COLLECT),
+  let starting = match console_program_runtime::commands::resolve(command).run(&mut platform) {
+    Ok(invocation) => commands::fork(&invocation, Streams::COLLECT).run(&mut platform),
     Err(fault) => Err(fault),
   };
   let started = match starting {
     Ok(started) => started,
-    Err(fault) => {
-      let Ok(name) = command.program.name();
-
-      return Ok(Answer {
-        job: None,
-        command: command.clone(),
-        output: String::new(),
-        error_output: format!("{name} would not run: {fault}"),
-        status: ExitStatus::Failure(None),
-      });
-    }
+    Err(fault) => return failed(command, fault),
   };
   let Ok(identity) = started.identity();
   let Ok(began) = sent(
@@ -603,26 +659,16 @@ fn ran(
   };
   let completion = commands::finished(started, Some(&mut output));
 
-  Ok(match completion {
-    Ok(completion_2) => Answer {
+  match completion {
+    Ok(completion_2) => Ok(Answer {
       job: None,
       command: command.clone(),
       output: output.lines.join("\n").trim().to_string(),
       error_output: completion_2.error_output.trim().to_string(),
       status: completion_2.status,
-    },
-    Err(fault) => {
-      let Ok(name) = command.program.name();
-
-      Answer {
-        job: None,
-        command: command.clone(),
-        output: String::new(),
-        error_output: format!("{name} would not run: {fault}"),
-        status: ExitStatus::Failure(None),
-      }
-    }
-  })
+    }),
+    Err(fault) => failed(command, fault),
+  }
 }
 
 #[cfg(test)]
@@ -669,7 +715,7 @@ mod tests {
       .stdout(Stdio::null())
       .stderr(Stdio::null());
 
-    let fork = forked(&mut sleeping)?;
+    let fork = console_operating_system_linux::Effect::run(forked(), &mut sleeping)?;
     let Ok(identity) = fork.identity();
 
     Ok(identity)
@@ -891,7 +937,7 @@ mod tests {
     assert_eq!(answer.output, "one\ntwo");
     assert_eq!(answer.error_output, "why");
     assert_eq!(answer.status, ExitStatus::Failure(Some(3)));
-    let Ok(()) = kept.scope.close();
+    let Ok(()) = console_actor::HostWorkers::run(kept.scope.close());
 
     Ok(())
   }

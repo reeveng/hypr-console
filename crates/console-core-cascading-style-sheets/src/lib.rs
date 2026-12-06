@@ -19,10 +19,17 @@
 //! used to carry, a sheet written back out as text, and the build without the
 //! standard library.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::vec::Vec;
+
 mod selector;
 mod stream;
 
-use std::fmt;
+use core::fmt;
 
 use console_core_logging::{debug, warn};
 use console_core_never::Never;
@@ -66,7 +73,7 @@ impl fmt::Display for Error {
   }
 }
 
-impl std::error::Error for Error {}
+impl core::error::Error for Error {}
 
 impl From<Never> for Error {
   fn from(never: Never) -> Error {
@@ -348,9 +355,9 @@ fn consume_declaration<'a>(s: &mut Stream<'a>) -> Result<Declaration<'a>, Error>
 
   s.skip_spaces_and_comments()?;
 
-  match ::core::primitive::bool::then_some(value.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Err(Error::InvalidValue),
-    ::core::option::Option::None => Ok(Declaration {
+  match value.len() {
+    0 => Err(Error::InvalidValue),
+    1.. => Ok(Declaration {
       name,
       value,
       important,

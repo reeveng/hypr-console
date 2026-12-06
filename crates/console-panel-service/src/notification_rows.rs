@@ -86,13 +86,13 @@ pub fn waiting_rows(
     })
     .collect();
 
-  match ::core::primitive::bool::then_some(rows.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match rows.len() {
+    0 => {
       let Ok(row) = Row::placeholder("No Notifications");
 
       rows.push(row);
     }
-    ::core::option::Option::None => {
+    1.. => {
       let Ok(row) = Row::new("Clear all", Aside(""), clear);
 
       rows.push(row);
@@ -133,9 +133,9 @@ pub fn one_rows(
 
 fn said_by(notification: &Notification) -> Result<String, Never> {
   Ok(
-    match ::core::primitive::bool::then_some(notification.application.trim().is_empty(), ()) {
-      ::core::option::Option::Some(()) => "Notification".to_string(),
-      ::core::option::Option::None => notification.application.trim().to_string(),
+    match notification.application.trim().as_bytes() {
+      [] => "Notification".to_string(),
+      [_, ..] => notification.application.trim().to_string(),
     },
   )
 }
@@ -148,13 +148,13 @@ pub fn cleared_rows(back: &Chosen) -> Result<Vec<Row>, Never> {
 }
 
 pub fn earlier_rows(held: &[Notification]) -> Result<Vec<Row>, Never> {
-  match ::core::primitive::bool::then_some(held.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match held.len() {
+    0 => {
       let Ok(row) = Row::placeholder("No Earlier Notifications");
 
       return Ok(vec![row]);
     }
-    ::core::option::Option::None => {}
+    1.. => {}
   }
 
   Ok(
@@ -173,13 +173,13 @@ pub fn earlier_rows(held: &[Notification]) -> Result<Vec<Row>, Never> {
 
 fn earlier_aside(notification: &Notification) -> Result<String, Never> {
   Ok(
-    match ::core::primitive::bool::then_some(notification.body.trim().is_empty(), ()) {
-      ::core::option::Option::Some(()) => {
+    match notification.body.trim().as_bytes() {
+      [] => {
         let Ok(said) = aside(notification);
 
         said
       }
-      ::core::option::Option::None => notification.body.trim().to_string(),
+      [_, ..] => notification.body.trim().to_string(),
     },
   )
 }

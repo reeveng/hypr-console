@@ -15,6 +15,7 @@ use core::marker::PhantomData;
 use core::ptr;
 
 use console_core_never::Never;
+use console_core_state_machine::portable::Effect;
 use console_kernel::locking::SpinLock;
 use console_kernel::memory::Heap;
 
@@ -67,9 +68,9 @@ impl Interrupts {
     // SAFETY: the allocator runs in kernel privilege; saving flags and disabling interrupts precedes the lock, and the assembly's memory clobber keeps heap operations inside the critical section.
     unsafe { core::arch::asm!("pushfq", "pop {}", "cli", out(reg) flags) };
 
-    let restore = match ::core::primitive::bool::then_some(flags & 0x200 == 0, ()) {
-      ::core::option::Option::Some(()) => Restore::Disabled,
-      ::core::option::Option::None => Restore::Enabled,
+    let restore = match flags & 0x200 {
+      0 => Restore::Disabled,
+      _ => Restore::Enabled,
     };
 
     Ok(Interrupts {
@@ -124,7 +125,7 @@ unsafe impl GlobalAlloc for Kernel {
 
     match &mut *phase {
       Phase::Firmware => {
-        let Ok(at) = firmware::pool_allocate(layout);
+        let Ok(at) = firmware::pool_allocate(layout).run(&mut firmware::LiveFirmwareMemory);
 
         at
       }
@@ -148,7 +149,7 @@ unsafe impl GlobalAlloc for Kernel {
 
     match &mut *phase {
       Phase::Firmware => {
-        let Ok(()) = firmware::pool_free(at);
+        let Ok(()) = firmware::pool_free(at).run(&mut firmware::LiveFirmwareMemory);
       }
       Phase::Kernel(heap) => match ptr::NonNull::new(at) {
         Some(at_2) => {

@@ -51,7 +51,7 @@ use console_concurrency::{Effect, HostWorkers, Worker, Workers};
 use console_core_arguments::{
   Command, Flag, Operands, Presence, Reason, Subcommand, Takes, ValidationError, read_with,
 };
-use console_core_atomic_writes::Stored;
+use console_core_atomic_writes::{LocalFiles, Stored, filesystem};
 use console_core_external_programs::dependencies::{self, Invocation};
 use console_core_external_programs::{LocalPrograms, Program};
 use console_core_internal_programs::InternalProgram;
@@ -446,9 +446,9 @@ fn manifest_command(words: &[String]) -> Result<ExitCode, Never> {
 }
 
 fn ordinary_root() -> Result<ExitCode, Never> {
-  let mounts = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(snapshot::MOUNTS),
-  ) {
+  let reading =
+    snapshot::mount_table_path().and_then(|path| LocalFiles::run(filesystem::read(path)));
+  let mounts = match reading {
     Ok(mounts) => mounts,
     Err(fault) => {
       console_core_logging::warn!("{}: {fault}", snapshot::MOUNTS);
@@ -1707,18 +1707,16 @@ fn timed(going: going::Going, applying: std::time::Instant, whoever: &str) -> Re
 }
 
 fn on_the_ordinary_root() -> Result<(), Unapplied> {
-  let mounts = Path::new(snapshot::MOUNTS);
-
-  let said = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(mounts),
-  ) {
+  let reading =
+    snapshot::mount_table_path().and_then(|path| LocalFiles::run(filesystem::read_text(path)));
+  let said = match reading {
     Ok(said) => said,
-    Err(fault) => {
-      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => return Ok(()),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Unapplied::Read(mounts.to_path_buf(), fault)),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => return Ok(()),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        return Err(Unapplied::Read(PathBuf::from(snapshot::MOUNTS), fault));
       }
-    }
+    },
   };
   let Ok(running) = snapshot::running(&said);
 

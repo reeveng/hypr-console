@@ -38,6 +38,11 @@
 //! not have it. `/proc/self/mountinfo` says which subvolume `/` is, and one
 //! under `/.snapshots/` is a snapshot whatever its number.
 
+use std::io;
+use std::num::NonZeroU32;
+use std::path::PathBuf;
+
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_external_programs::Program;
 use console_core_never::Never;
 
@@ -171,6 +176,16 @@ fn create(configuration: &str, kind: &[&str], what: Description<'_>) -> Result<S
 }
 
 pub const MOUNTS: &str = "/proc/self/mountinfo";
+
+pub fn mount_table_path() -> io::Result<PathBuf> {
+  let process = LocalFiles::run(filesystem::read_link("/proc/self"))?;
+  let number = process.to_str().ok_or(io::ErrorKind::InvalidData)?;
+  let pid = number
+    .parse::<NonZeroU32>()
+    .map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault))?;
+
+  Ok(PathBuf::from(format!("/proc/{pid}/mountinfo")))
+}
 
 const SNAPSHOTS: &str = "/.snapshots/";
 

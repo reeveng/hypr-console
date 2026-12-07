@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_cha
 
 use console_concurrency::{HostWorkers, Workers};
 use console_core_external_programs::Program;
-use console_core_internal_programs::{CONFIRM_DOES, InternalProgram};
+use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_notifications::delivery::Options;
 use console_panel_user_interface::card::{Build, Card, Door};
@@ -22,7 +22,6 @@ mod commands;
 mod record;
 mod work;
 
-use commands::diagnostic;
 pub use commands::{UpdateProcesses, checked, output};
 pub use record::{Hex, PreviousRelease, ReleaseSlot, UndoFault, hex, undo_target};
 use work::{Check, CheckResult, Rollback, View, Work};
@@ -43,7 +42,6 @@ pub const COMMAND: console_core_arguments::Command = console_core_arguments::Com
 pub const AVAILABLE_UPDATE: &str = "--available-update";
 
 const UNDO: &str = "Undo last update";
-const AUTHENTICATION_CANCELED: i32 = 126;
 
 pub type UpdateError = Box<dyn Error>;
 
@@ -366,101 +364,26 @@ fn undo(
   PreviousRelease { target, label }: &PreviousRelease,
   processes: &mut impl UpdateProcesses,
 ) -> Result<(), UpdateError> {
-  let Ok(updater) = InternalProgram::Update.path();
-  let Ok(mut sudo) = Program::Sudo.command_from(Path::new("/usr/bin"));
-  let approval = output(sudo.args(["-n", "--", updater, "--pattern-status"])).run(processes)?;
-
-  match approval.as_str() {
-    "enrolled" => {
-      let Ok(dialog) = InternalProgram::UpdatePattern.path();
-      return checked(Command::new(dialog).args(["--undo", target.as_str(), label.as_str()]))
-        .run(processes);
-    }
-    "absent" => {}
-    _ => {
-      return Err(UpdateError::from(
-        "the updater returned an invalid pattern status",
-      ));
-    }
-  }
-
-  let Ok(confirm) = InternalProgram::Confirm.path();
-  let confirmed = processes.wait(Command::new(confirm).env(CONFIRM_DOES, UNDO).arg(format!(
-    "Restore {label}? This will restart Console services."
-  )))?;
-
-  match confirmed.code() {
-    Some(0) => {}
-    Some(1) => return Ok(()),
-    Some(_) | None => {
-      return Err(UpdateError::from(
-        "could not show the rollback confirmation",
-      ));
-    }
-  }
-
-  let Ok(mut pkexec) = Program::Pkexec.command();
-  let restored = processes.capture(pkexec.args([updater, "--undo", target.as_str()]))?;
-
-  match restored.status.code() {
-    Some(0) => {}
-    Some(AUTHENTICATION_CANCELED) => return Ok(()),
-    Some(_) | None => {
-      let Ok(details) = diagnostic(&restored.stderr);
-      return Err(UpdateError::from(format!(
-        "rollback exited with {}: {details}",
-        restored.status
-      )));
-    }
-  }
-
-  let Ok(mut notice) =
-    Options::default().command("Previous Console release restored", Some(label));
-
-  match checked(&mut notice).run(processes) {
-    Ok(()) => {}
-    Err(fault) => {
-      console_core_logging::warn!("Console Updates: could not show the rollback result: {fault}")
-    }
-  }
-
-  Ok(())
+  approval_prompt(&["--choose-undo", target, label], processes)
 }
 
 fn install_prompt(tag: &str, processes: &mut impl UpdateProcesses) -> Result<(), UpdateError> {
-  let Ok(updater) = InternalProgram::Update.path();
-  let Ok(mut sudo) = Program::Sudo.command_from(Path::new("/usr/bin"));
+  approval_prompt(&["--choose", tag], processes)
+}
 
-  let status = output(sudo.args(["-n", "--", updater, "--pattern-status"])).run(processes)?;
-
-  match status.as_str() {
-    "enrolled" => {
-      let Ok(dialog) = InternalProgram::UpdatePattern.path();
-      return checked(Command::new(dialog).arg(tag)).run(processes);
-    }
-    "absent" => {}
-    _ => {
-      return Err(UpdateError::from(
-        "the updater returned an invalid pattern status",
-      ));
-    }
-  }
-
-  let question = format!("Install {tag} now? This will restart Console services.");
-  let Ok(confirm) = InternalProgram::Confirm.path();
-  let accepted = processes.wait(
-    Command::new(confirm)
-      .env(console_core_internal_programs::CONFIRM_DOES, "Install")
-      .arg(question),
-  )?;
-
-  match { ::core::primitive::bool::then_some(accepted.success(), ()) } {
-    ::core::option::Option::Some(()) => {
-      let Ok(mut pkexec) = Program::Pkexec.command();
-      checked(pkexec.args([updater, tag])).run(processes)?;
-    }
-    ::core::option::Option::None => {}
-  }
-
-  Ok(())
+fn approval_prompt(
+  arguments: &[&str],
+  processes: &mut impl UpdateProcesses,
+) -> Result<(), UpdateError> {
+  let Ok(dialog) = InternalProgram::UpdatePattern.path();
+  let Ok(mut service) = Program::SystemdRun.command();
+  service.args([
+    "--user",
+    "--quiet",
+    "--collect",
+    "--property=Type=exec",
+    "--",
+    dialog,
+  ]);
+  checked(service.args(arguments)).run(processes)
 }

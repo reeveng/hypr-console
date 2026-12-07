@@ -3767,6 +3767,7 @@ dependencies = [
  "console-core-temporary-directories",
  "console-core-time",
  "console-device-name",
+ "console-login-session",
  "console-login-window",
  "console-notifications",
  "console-operating-system-linux",

@@ -32,6 +32,7 @@ use console_login_window::stored_pattern::{
   self, Hash, PatternAttempts, PatternStoreError, StoredPattern,
 };
 
+pub mod controls;
 pub mod idle;
 
 pub const LOCK_SERVICE: &str = "console-lock.service";

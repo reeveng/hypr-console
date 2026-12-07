@@ -1,0 +1,534 @@
+use std::io::ErrorKind;
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use console_core_external_programs::Program;
+use console_core_internal_programs::UpdateAuthentication;
+use console_core_time::{Effect, MonotonicClock, WallClock};
+use console_login_session::{Request, Rules, authenticate, authenticate_without_secret};
+use console_login_window::Availability;
+use console_login_window::stored_pattern::{self, Hash, Matched, StoredPattern};
+use console_operating_system_linux::program_lifetime::{PipeService, TimedReadPipe};
+
+use super::{
+  UpdateError, desktop_account, optional, recorded_version, release_time, undo_target, write,
+};
+
+const ENROLLED: &str = "update-pattern";
+const ATTEMPT: &str = "update-pattern-attempt";
+const WAIT_SECONDS: u64 = 5;
+
+pub(super) struct Order {
+  pub(super) action: Action,
+  method: UpdateAuthentication,
+  credential: CredentialBytes,
+}
+
+pub(super) enum Action {
+  Install(String),
+  Undo(String),
+}
+
+struct CredentialBytes(Vec<u8>);
+
+impl Drop for CredentialBytes {
+  fn drop(&mut self) {
+    std::hint::black_box(&mut self.0).fill(0);
+  }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Input {
+  Pattern,
+  Selected,
+}
+
+pub(super) enum Configuration {
+  Allow(UpdateAuthentication),
+  Disallow(UpdateAuthentication),
+}
+
+const INVALID: &str = "invalid update approval request";
+
+impl Order {
+  #[must_use]
+  pub(super) fn read<Dependency: PipeService>(
+    format: Input,
+    input: OwnedFd,
+    clock: &impl MonotonicClock<Instant = Instant>,
+  ) -> impl Effect<Self, UpdateError, Dependency> {
+    move |pipes: &mut Dependency| {
+      const WAIT_FOR_REQUEST: Duration = Duration::from_secs(5);
+      let Ok(now) = clock.now();
+      let deadline = now.checked_add(WAIT_FOR_REQUEST).ok_or(INVALID)?;
+      let pipe = TimedReadPipe::new(input).run(pipes)?;
+      let mut bytes = [0_u8; 768];
+      let result = pipe
+        .read_until(&mut bytes, deadline, clock)
+        .run(pipes)
+        .map_err(UpdateError::from)
+        .and_then(|bytes_read| {
+          let request = std::str::from_utf8(bytes_read).map_err(|_| INVALID)?;
+          Self::parse(format, request)
+        });
+      std::hint::black_box(&mut bytes).fill(0);
+      result
+    }
+  }
+
+  fn parse(format: Input, request: &str) -> Result<Self, UpdateError> {
+    let submitted = request.strip_suffix('\n').ok_or(INVALID)?;
+    let (requested, credentials) = submitted.split_once('\n').ok_or(INVALID)?;
+    let (method, secret) = match format {
+      Input::Pattern => (UpdateAuthentication::Pattern, credentials),
+      Input::Selected => {
+        let (key, secret) = credentials.split_once('\n').ok_or(INVALID)?;
+        let Ok(found) = UpdateAuthentication::from_key(key);
+        let method = found.ok_or(INVALID)?;
+        (method, secret)
+      }
+    };
+    let action = match requested.starts_with("undo:").then_some(()) {
+      Some(()) => {
+        let _slot = undo_target(requested).map_err(|_| INVALID)?;
+        Action::Undo(requested.to_owned())
+      }
+      None => {
+        let _version = recorded_version(requested).map_err(|_| INVALID)?;
+        Action::Install(requested.to_owned())
+      }
+    };
+
+    match method {
+      UpdateAuthentication::Pattern => validate_pattern(secret)?,
+      UpdateAuthentication::Fingerprint => match secret {
+        "" => {}
+        _ => return Err(UpdateError::from(INVALID)),
+      },
+      UpdateAuthentication::Password => {
+        let valid = (1..=511).contains(&secret.len()) && !secret.contains(['\0', '\n']);
+        let () = valid.then_some(()).ok_or(INVALID)?;
+      }
+    }
+
+    Ok(Self {
+      action,
+      method,
+      credential: CredentialBytes(secret.as_bytes().to_vec()),
+    })
+  }
+}
+
+fn validate_pattern(pattern: &str) -> Result<(), UpdateError> {
+  match pattern.len() {
+    4..=9 => {}
+    _ => return Err(UpdateError::from(INVALID)),
+  }
+
+  let mut seen = 0_u16;
+
+  for dot in pattern.bytes() {
+    match dot {
+      b'a'..=b'i' => {}
+      _ => return Err(UpdateError::from(INVALID)),
+    }
+
+    let shift = u32::from(dot.wrapping_sub(b'a'));
+    let mark = 1_u16.wrapping_shl(shift);
+
+    match bool::then_some(seen & mark == 0, ()) {
+      Some(()) => seen |= mark,
+      None => return Err(UpdateError::from(INVALID)),
+    }
+  }
+
+  Ok(())
+}
+
+pub(super) enum Enrollment {
+  Present,
+  Absent,
+}
+
+fn marker_path(
+  releases: &Path,
+  method: UpdateAuthentication,
+) -> Result<Option<PathBuf>, console_core_never::Never> {
+  Ok(match method {
+    UpdateAuthentication::Fingerprint => Some(releases.join("update-fingerprint")),
+    UpdateAuthentication::Password => Some(releases.join("update-password")),
+    UpdateAuthentication::Pattern => None,
+  })
+}
+
+pub(super) fn configure(releases: &Path, change: Configuration) -> Result<(), UpdateError> {
+  let (method, allowing) = match change {
+    Configuration::Allow(method) => (method, Some(())),
+    Configuration::Disallow(method) => (method, None),
+  };
+  let Ok(configured) = marker_path(releases, method);
+
+  match (configured, allowing) {
+    (None, Some(())) => enroll(releases),
+    (None, None) => forget(releases),
+    (Some(file), Some(())) => {
+      let _service = pam_service(method)?;
+      write(&file, "enabled")
+    }
+    (Some(file), None) => remove(&file),
+  }
+}
+
+pub(super) fn report_approval(releases: &Path) -> Result<(), UpdateError> {
+  for method in UpdateAuthentication::ALL {
+    let Ok(key) = method.key();
+
+    match available(releases, method) {
+      Ok(Availability::Available) => println!("{key}"),
+      Ok(Availability::Unavailable) => {}
+      Err(fault) => console_core_logging::warn!("cannot check {key} update approval: {fault}"),
+    }
+  }
+
+  Ok(())
+}
+
+fn available(releases: &Path, method: UpdateAuthentication) -> Result<Availability, UpdateError> {
+  let Ok(configured) = marker_path(releases, method);
+  let path = match configured {
+    Some(file) => file,
+    None => {
+      let enrollment = enrolled(releases)?;
+      return Ok(match enrollment {
+        Enrollment::Present => Availability::Available,
+        Enrollment::Absent => Availability::Unavailable,
+      });
+    }
+  };
+
+  let enabled = optional(&path)?;
+
+  match enabled.as_deref() {
+    Some("enabled") => pam_credential_available(method),
+    Some(_) | None => Ok(Availability::Unavailable),
+  }
+}
+
+fn pam_credential_available(method: UpdateAuthentication) -> Result<Availability, UpdateError> {
+  let _service = pam_service(method)?;
+  let account = desktop_account()?;
+  let person = account_name(&account)?;
+
+  Ok(match method {
+    UpdateAuthentication::Fingerprint => {
+      let Ok(now) =
+        console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      let Ok(available) = console_login_window::fingerprint::enrolled_for(person, now);
+      available
+    }
+    UpdateAuthentication::Password => {
+      let Ok(mut passwd) = Program::Passwd.command_from(Path::new("/usr/bin"));
+      let status = super::LocalUpdates::run(super::output(
+        passwd.env("LC_ALL", "C").args(["--status", "--", person]),
+      ))?;
+
+      match status.split_whitespace().nth(1) {
+        Some("P" | "PS") => Availability::Available,
+        Some(_) | None => Availability::Unavailable,
+      }
+    }
+    UpdateAuthentication::Pattern => Availability::Unavailable,
+  })
+}
+
+fn pam_service(method: UpdateAuthentication) -> Result<&'static str, UpdateError> {
+  let (service, config) = match method {
+    UpdateAuthentication::Fingerprint => (
+      "console-update-fingerprint",
+      "/etc/pam.d/console-update-fingerprint",
+    ),
+    UpdateAuthentication::Password => (
+      "console-update-password",
+      "/etc/pam.d/console-update-password",
+    ),
+    UpdateAuthentication::Pattern => {
+      return Err(UpdateError::from("invalid PAM approval method"));
+    }
+  };
+  let attributes = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::link_metadata(Path::new(config)),
+  )?;
+  let trusted = attributes.is_file() && attributes.uid() == 0 && attributes.mode() & 0o022 == 0;
+  trusted
+    .then_some(service)
+    .ok_or_else(|| UpdateError::from("update approval requires a root-owned PAM service"))
+}
+
+fn account_name(account: &str) -> Result<&str, UpdateError> {
+  account
+    .split(':')
+    .next()
+    .filter(|name| !name.is_empty())
+    .ok_or_else(|| UpdateError::from("the desktop account was not found"))
+}
+
+pub(super) fn enrolled(releases: &Path) -> Result<Enrollment, UpdateError> {
+  let enrolled = hash(releases)?;
+
+  Ok(match enrolled {
+    Some(_) => Enrollment::Present,
+    None => Enrollment::Absent,
+  })
+}
+
+pub(super) fn enroll(releases: &Path) -> Result<(), UpdateError> {
+  let account = desktop_account()?;
+  let home = account
+    .split(':')
+    .nth(5)
+    .map(Path::new)
+    .filter(|path| path.is_absolute())
+    .ok_or("the desktop account has no home directory")?;
+
+  let stored = stored_pattern::stored(home)?;
+  let hash = match stored {
+    StoredPattern::Hash(hash) => hash,
+    StoredPattern::Absent => {
+      return Err(UpdateError::from(
+        "set a login pattern before enrolling it for Console updates",
+      ));
+    }
+  };
+
+  validate(&hash.0)?;
+  write(&releases.join(ENROLLED), &hash.0)?;
+  println!("The login pattern is enrolled for Console updates.");
+  Ok(())
+}
+
+pub(super) fn forget(releases: &Path) -> Result<(), UpdateError> {
+  remove(&releases.join(ENROLLED))
+}
+
+fn remove(path: &Path) -> Result<(), UpdateError> {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(path),
+  ) {
+    Ok(()) => Ok(()),
+    Err(fault) => match bool::then_some(fault.kind() == ErrorKind::NotFound, ()) {
+      Some(()) => Ok(()),
+      None => Err(UpdateError::from(fault)),
+    },
+  }
+}
+
+#[must_use]
+pub(super) fn verify<'request, 'clock, Dependency: WallClock>(
+  releases: &'request Path,
+  order: &'request Order,
+) -> impl Effect<(), UpdateError, &'clock Dependency> {
+  move |clock: &mut &'clock Dependency| verify_with(releases, order, *clock)
+}
+
+fn verify_with(
+  releases: &Path,
+  order: &Order,
+  clock: &impl WallClock,
+) -> Result<(), UpdateError> {
+  let secret = std::str::from_utf8(&order.credential.0).map_err(|_| INVALID)?;
+  let Ok(marker) = marker_path(releases, order.method);
+  let configured = match marker {
+    Some(file) => file,
+    None => return verify_pattern(releases, secret, clock),
+  };
+  let enabled = optional(&configured)?;
+
+  match enabled.as_deref() {
+    Some("enabled") => {}
+    Some(_) | None => {
+      return Err(UpdateError::from(
+        "that authentication method is not enabled for Console updates",
+      ));
+    }
+  }
+
+  let account = desktop_account()?;
+  let person = account_name(&account)?;
+  let service = pam_service(order.method)?;
+  let request = Request {
+    service,
+    person,
+    rules: Rules::System,
+  };
+  let verified = match order.method {
+    UpdateAuthentication::Pattern | UpdateAuthentication::Password => {
+      authenticate(request, secret)
+    }
+    UpdateAuthentication::Fingerprint => authenticate_without_secret(request),
+  };
+
+  match verified {
+    Ok(_transaction) => Ok(()),
+    Err(fault) => {
+      console_core_logging::debug!("Console update approval failed: {fault}");
+      Err(UpdateError::from(
+        "administrator authentication was not accepted",
+      ))
+    }
+  }
+}
+
+fn verify_pattern(
+  releases: &Path,
+  pattern: &str,
+  clock: &impl WallClock,
+) -> Result<(), UpdateError> {
+  let enrolled = hash(releases)?;
+  let hash = enrolled.ok_or("no pattern is enrolled for Console updates")?;
+  let elapsed = release_time().run(&mut &*clock)?;
+  let now = elapsed.as_secs();
+  let attempt = releases.join(ATTEMPT);
+
+  let last_attempt = optional(&attempt)?;
+
+  match last_attempt {
+    Some(last) => {
+      let seconds = last.parse::<u64>()?;
+
+      match bool::then_some(now < seconds.saturating_add(WAIT_SECONDS), ()) {
+        Some(()) => {
+          return Err(UpdateError::from(
+            "wait a few seconds before trying the update pattern again",
+          ));
+        }
+        None => {}
+      }
+    }
+    None => {}
+  }
+
+  write(&attempt, &now.to_string())?;
+  let Ok(matched) = stored_pattern::matches(pattern, &hash);
+
+  match matched {
+    Matched::Yes => Ok(()),
+    Matched::No => Err(UpdateError::from("the update pattern did not match")),
+  }
+}
+
+fn hash(releases: &Path) -> Result<Option<Hash>, UpdateError> {
+  let record = optional(&releases.join(ENROLLED))?;
+  record
+    .map(|hash| {
+      validate(&hash)?;
+      Ok(Hash(hash))
+    })
+    .transpose()
+}
+
+fn validate(hash: &str) -> Result<(), UpdateError> {
+  let parts: Vec<_> = hash.split('$').collect();
+
+  match parts.as_slice() {
+    ["", "y", settings, salt, checksum] => {
+      let valid = (1..=8).contains(&settings.len())
+        && salt.len() == 22
+        && checksum.len() == 43
+        && [settings, salt, checksum].iter().all(|part| {
+          part
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'/'))
+        });
+
+      match bool::then_some(valid, ()) {
+        Some(()) => return Ok(()),
+        None => {}
+      }
+    }
+    _ => {}
+  }
+
+  Err(UpdateError::from(
+    "the enrolled update pattern does not contain a supported yescrypt hash",
+  ))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn only_the_release_tag_and_distinct_dots_are_accepted() {
+    assert!(matches!(
+      Order::parse(Input::Pattern, "console-v0.1.7\naidc\n"),
+      Ok(_)
+    ));
+    assert!(matches!(
+      Order::parse(Input::Pattern, "legion-go-v0.1.2\naidc\n"),
+      Ok(_)
+    ));
+
+    for request in [
+      "legion-go-v0.1.2\naabca\n",
+      "legion-go-v0.1.2\nabcj\n",
+      "legion-go-v0.1.2\nabc\n",
+      "legion-go-v0.1.2\nabcd\nignored\n",
+      "--rollback\nabcd\n",
+    ] {
+      assert!(
+        matches!(Order::parse(Input::Pattern, request), Err(fault) if fault.to_string() == INVALID)
+      );
+    }
+  }
+
+  #[test]
+  fn undo_pattern_approval_names_a_slot_and_revision() {
+    let target = format!("undo:release-101-234:{}", "a".repeat(40));
+    let order = Order::parse(Input::Pattern, &format!("{target}\naidc\n"));
+    assert!(matches!(order, Ok(Order { action: Action::Undo(saved), .. }) if saved == target));
+    assert!(
+      matches!(Order::parse(Input::Pattern, "undo:release-101-234:wrong\naidc\n"), Err(fault) if fault.to_string() == INVALID)
+    );
+  }
+
+  #[test]
+  fn an_update_request_specifies_one_method_and_a_matching_credential() {
+    for (request, method) in [
+      (
+        "console-v0.1.7\nfingerprint\n\n",
+        UpdateAuthentication::Fingerprint,
+      ),
+      (
+        "console-v0.1.7\npassword\nexample\n",
+        UpdateAuthentication::Password,
+      ),
+      (
+        "console-v0.1.7\npattern\naidc\n",
+        UpdateAuthentication::Pattern,
+      ),
+    ] {
+      assert!(
+        matches!(Order::parse(Input::Selected, request), Ok(order) if order.method == method)
+      );
+    }
+
+    for request in [
+      "console-v0.1.7\nfingerprint\nexample\n",
+      "console-v0.1.7\npassword\n\n",
+      "console-v0.1.7\npassword\nexample\nignored\n",
+      "console-v0.1.7\nunknown\nexample\n",
+    ] {
+      assert!(
+        matches!(Order::parse(Input::Selected, request), Err(fault) if fault.to_string() == INVALID)
+      );
+    }
+  }
+
+  #[test]
+  fn enrollment_accepts_the_login_windows_hash_format() -> Result<(), UpdateError> {
+    let hash = stored_pattern::hashed("abcd")?;
+    validate(&hash.0)
+  }
+}

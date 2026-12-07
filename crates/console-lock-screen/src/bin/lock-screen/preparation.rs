@@ -172,7 +172,7 @@ fn check_password(pattern: Availability) -> Result<Availability, Never> {
 
 fn await_enrollment(verifier: &mut Verifier) -> Result<(), Never> {
   const WAIT: Timespec = Timespec {
-    tv_sec: 4,
+    tv_sec: 7,
     tv_nsec: 0,
   };
   let Ok(pending) = verifier.fd();

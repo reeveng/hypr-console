@@ -10,6 +10,7 @@ desktop.png
 # The lint suite is a workspace of its own, so it builds into a target of its
 # own, on a nightly of its own. Nothing built is kept here either.
 /tools/explicit-rust/target/
+/tools/just-recipes/target/
 /tools/rename-words/target/
 
 # A fork under forks/ is built inside the workspace, but one built on its own,

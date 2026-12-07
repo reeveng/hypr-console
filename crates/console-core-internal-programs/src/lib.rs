@@ -63,6 +63,42 @@ extern crate std;
 
 use console_core_arguments::{Flag, Takes};
 use console_core_never::Never;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateAuthentication {
+  Fingerprint,
+  Pattern,
+  Password,
+}
+
+impl UpdateAuthentication {
+  pub const ALL: [Self; 3] = [Self::Fingerprint, Self::Pattern, Self::Password];
+
+  pub const fn key(self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Self::Fingerprint => "fingerprint",
+      Self::Pattern => "pattern",
+      Self::Password => "password",
+    })
+  }
+
+  pub const fn label(self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Self::Fingerprint => "Fingerprint",
+      Self::Pattern => "Pattern",
+      Self::Password => "Password",
+    })
+  }
+
+  pub fn from_key(key: &str) -> Result<Option<Self>, Never> {
+    Ok(match key {
+      "fingerprint" => Some(Self::Fingerprint),
+      "pattern" => Some(Self::Pattern),
+      "password" => Some(Self::Password),
+      _ => None,
+    })
+  }
+}
 #[cfg(feature = "std")]
 pub use console_core_state_machine::portable::Effect;
 #[cfg(feature = "std")]

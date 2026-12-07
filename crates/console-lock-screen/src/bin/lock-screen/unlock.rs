@@ -3,36 +3,15 @@ use std::os::fd::{AsFd, BorrowedFd};
 use console_core_color::palette::Wearing;
 use console_core_geometry::{Containment, Point, Rectangle, Size};
 use console_core_never::Never;
-use console_core_shapes::{Edge, Font, Panel, Round, Shape, Text, Weight};
+use console_core_shapes::Shape;
 use console_draw_surface::{KeyPress, Keysym, PointerEvent};
 use console_lock_screen::Method;
+use console_lock_screen::controls::{self, Key, PasswordKeyboard, Style};
 use console_login_greeter::greeting::PatternFocus;
-use console_login_greeter::picture::{FONT, from_the_room, in_the_room};
+use console_login_greeter::picture::in_the_room;
 use console_login_window::fingerprint::{Event, Verifier};
 use console_login_window::password::{Check, CheckError, Entry, Password};
 use console_login_window::{Availability, Verification};
-
-const TABS_Y: i32 = 427;
-const TAB_WIDTH: i32 = 130;
-const TAB_GAP: i32 = 138;
-const KEYS: [&str; 4] = [
-  "1 2 3 4 5 6 7 8 9 0",
-  "q w e r t y u i o p",
-  "a s d f g h j k l",
-  "z x c v b n m , . /",
-];
-const SHIFTED: [&str; 4] = [
-  "! @ # $ % ^ & * ( )",
-  "Q W E R T Y U I O P",
-  "A S D F G H J K L",
-  "Z X C V B N M < > ?",
-];
-const SYMBOLS: [&str; 4] = [
-  "1 2 3 4 5 6 7 8 9 0",
-  r#"- _ = + [ ] { } \ |"#,
-  r#"; : ' " ` ~ @ # $ %"#,
-  "< > ? ! ^ & * ( )",
-];
 
 #[derive(Clone, Copy)]
 enum Action {
@@ -50,14 +29,6 @@ struct Button {
   bounds: Rectangle<i32>,
   label: &'static str,
   action: Action,
-}
-
-#[derive(Default)]
-enum Keyboard {
-  #[default]
-  Letters,
-  Shifted,
-  Symbols,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,11 +59,6 @@ enum FingerprintFeedback {
   Retry,
 }
 
-enum PanelStyle {
-  Highlighted,
-  Ordinary,
-}
-
 struct PasswordAttempt {
   check: Check,
   disposition: AttemptDisposition,
@@ -107,7 +73,7 @@ pub struct Unlock {
   password_ready: Availability,
   password: Password,
   check: Option<PasswordAttempt>,
-  keyboard: Keyboard,
+  keyboard: PasswordKeyboard,
   fingerprint_feedback: FingerprintFeedback,
   verification_feedback: Option<&'static str>,
 }
@@ -129,7 +95,7 @@ impl Unlock {
       password_ready,
       password: Password::default(),
       check: None,
-      keyboard: Keyboard::default(),
+      keyboard: PasswordKeyboard::default(),
       fingerprint_feedback: FingerprintFeedback::Scan,
       verification_feedback: None,
     };
@@ -287,7 +253,7 @@ impl Unlock {
         self.fingerprint_feedback = FingerprintFeedback::Scan;
         self.verification_feedback = None;
         self.method = method;
-        self.keyboard = Keyboard::default();
+        self.keyboard = PasswordKeyboard::default();
       }
       ::core::option::Option::None => {}
     }
@@ -406,16 +372,10 @@ impl Unlock {
         self.verification_feedback = None;
       }
       (Action::Shift, None) => {
-        self.keyboard = match self.keyboard {
-          Keyboard::Shifted => Keyboard::Letters,
-          Keyboard::Letters | Keyboard::Symbols => Keyboard::Shifted,
-        };
+        let Ok(()) = self.keyboard.shift();
       }
       (Action::Symbols, None) => {
-        self.keyboard = match self.keyboard {
-          Keyboard::Symbols => Keyboard::Letters,
-          Keyboard::Letters | Keyboard::Shifted => Keyboard::Symbols,
-        };
+        let Ok(()) = self.keyboard.symbols();
       }
       (Action::Erase, None) => {
         let Ok(()) = self.password.erase();
@@ -456,24 +416,15 @@ impl Unlock {
   fn buttons(&self) -> core::result::Result<Vec<Button>, console_core_never::Never> {
     let mut buttons = Vec::new();
     let Ok(methods) = self.methods();
-    let mut available = methods.peekable();
-    let first = available.next();
-    let first_tab = match available.peek() {
-      Some(_) => first,
-      None => None,
-    };
+    let Ok(tabs) = controls::tabs(methods);
 
-    let positions = (0_i32..).map(|slot| 13_i32.saturating_add(TAB_GAP.saturating_mul(slot)));
-
-    for (method, x) in first_tab.into_iter().chain(available).zip(positions) {
+    for (method, bounds) in tabs {
       let Ok(label) = method.label();
-      let Ok(tab) = button(
-        Point { x, y: TABS_Y },
-        TAB_WIDTH,
+      buttons.push(Button {
+        bounds,
         label,
-        Action::Select(method),
-      );
-      buttons.push(tab);
+        action: Action::Select(method),
+      });
     }
 
     match self.method {
@@ -483,8 +434,11 @@ impl Unlock {
           FingerprintFeedback::Retry => "Try fingerprint again",
           FingerprintFeedback::Scan => "Touch the fingerprint reader",
         };
-        let Ok(scanner) = button(Point { x: 70, y: 224 }, 300, label, Action::Scan);
-        buttons.push(scanner);
+        buttons.push(Button {
+          bounds: controls::FINGERPRINT,
+          label,
+          action: Action::Scan,
+        });
       }
       Method::Password => {
         let Ok(()) = self.keyboard_buttons(&mut buttons);
@@ -495,48 +449,18 @@ impl Unlock {
   }
 
   fn keyboard_buttons(&self, buttons: &mut Vec<Button>) -> Result<(), Never> {
-    let rows = match self.keyboard {
-      Keyboard::Letters => KEYS,
-      Keyboard::Shifted => SHIFTED,
-      Keyboard::Symbols => SYMBOLS,
-    };
-
-    for (row, y) in rows.into_iter().zip([147, 194, 241, 288]) {
-      for (label, x) in row.split_whitespace().zip((2..440).step_by(44)) {
-        match label.chars().next() {
-          Some(character) => {
-            let Ok(key) = button(Point { x, y }, 41, label, Action::Type(character));
-            buttons.push(key);
-          }
-          None => {}
-        }
-      }
-    }
-
-    buttons.extend([
-      ({
-        let Ok(explicit_value) = button(Point { x: 2, y: 335 }, 70, "Shift", Action::Shift);
-        explicit_value
-      }),
-      ({
-        let Ok(explicit_value) = button(Point { x: 76, y: 335 }, 80, "Symbols", Action::Symbols);
-        explicit_value
-      }),
-      ({
-        let Ok(explicit_value) =
-          button(Point { x: 160, y: 335 }, 157, "Space", Action::Type(' '));
-        explicit_value
-      }),
-      ({
-        let Ok(explicit_value) =
-          button(Point { x: 321, y: 335 }, 117, "Backspace", Action::Erase);
-        explicit_value
-      }),
-      ({
-        let Ok(explicit_value) = button(Point { x: 154, y: 381 }, 132, "Unlock", Action::Submit);
-        explicit_value
-      }),
-    ]);
+    let Ok(keys) = self.keyboard.controls("Unlock");
+    buttons.extend(keys.into_iter().map(|key| Button {
+      bounds: key.area,
+      label: key.label,
+      action: match key.action {
+        Key::Type(character) => Action::Type(character),
+        Key::Shift => Action::Shift,
+        Key::Symbols => Action::Symbols,
+        Key::Erase => Action::Erase,
+        Key::Submit => Action::Submit,
+      },
+    }));
     Ok(())
   }
 
@@ -550,19 +474,19 @@ impl Unlock {
 
     for button in buttons {
       let style = match button.action {
-        Action::Select(method) => match (method == self.method).then_some(()) {
-          Some(()) => PanelStyle::Highlighted,
-          None => PanelStyle::Ordinary,
-        },
-        Action::Scan => PanelStyle::Highlighted,
+        Action::Select(method) => {
+          let Ok(style) = Style::for_tab(Some(self.method), method);
+          style
+        }
+        Action::Scan => Style::Highlighted,
         Action::Type(_)
         | Action::Shift
         | Action::Symbols
         | Action::Erase
         | Action::EraseWord
-        | Action::Submit => PanelStyle::Ordinary,
+        | Action::Submit => Style::Ordinary,
       };
-      let Ok(()) = panel(canvas, wearing, button.bounds, style, button.label, shapes);
+      let Ok(()) = controls::panel(canvas, wearing, button.bounds, style, button.label, shapes);
     }
 
     match self.method {
@@ -582,22 +506,20 @@ impl Unlock {
             None => "Account password",
           },
         };
-        let Ok(label_bounds) = rectangle(Point { x: 0, y: 45 }, 440);
-        let Ok(()) = panel(
+        let Ok(()) = controls::panel(
           canvas,
           wearing,
-          label_bounds,
-          PanelStyle::Ordinary,
+          controls::PASSWORD_LABEL,
+          Style::Ordinary,
           label,
           shapes,
         );
-        let Ok(input_bounds) = rectangle(Point { x: 2, y: 97 }, 436);
         let Ok(mask) = self.password.mask();
-        let Ok(()) = panel(
+        let Ok(()) = controls::panel(
           canvas,
           wearing,
-          input_bounds,
-          PanelStyle::Ordinary,
+          controls::PASSWORD_FIELD,
+          Style::Ordinary,
           &mask,
           shapes,
         );
@@ -760,109 +682,4 @@ mod tests {
     );
     assert_eq!(screen.method(), Ok(Method::Password));
   }
-}
-
-#[must_use]
-fn rectangle(
-  origin: Point<i32>,
-  width: i32,
-) -> core::result::Result<Rectangle<i32>, console_core_never::Never> {
-  Ok(Rectangle {
-    origin,
-    size: Size { width, height: 40 },
-  })
-}
-
-#[must_use]
-fn button(
-  at: Point<i32>,
-  width: i32,
-  label: &'static str,
-  action: Action,
-) -> core::result::Result<Button, console_core_never::Never> {
-  let Ok(bounds) = rectangle(at, width);
-  Ok(Button {
-    bounds,
-    label,
-    action,
-  })
-}
-
-fn panel(
-  canvas: Size<u32>,
-  wearing: &Wearing,
-  bounds: Rectangle<i32>,
-  style: PanelStyle,
-  label: &str,
-  shapes: &mut Vec<Shape>,
-) -> Result<(), Never> {
-  let Ok(at) = from_the_room(canvas, bounds.origin);
-  let Ok(corner) = bounds.end();
-  let Ok(end) = from_the_room(canvas, corner);
-  let size = Size {
-    width: end.x.abs_diff(at.x),
-    height: end.y.abs_diff(at.y),
-  };
-  let fill = match style {
-    PanelStyle::Highlighted => wearing.fill,
-    PanelStyle::Ordinary => wearing.panel,
-  };
-  let font = Font {
-    family: FONT.to_owned(),
-    height: ::core::primitive::u32::wrapping_div(size.height.saturating_mul(55), 100),
-  };
-  let Ok(measured) = console_draw_painting::measure_text(
-    console_draw_painting::Run {
-      said: label,
-      weight: Weight::Plain,
-      width: size.width,
-    },
-    &font,
-  );
-
-  let left = {
-    let outcome_left = i32::try_from(::core::primitive::u32::wrapping_div(
-      size.width.saturating_sub(measured.width),
-      2,
-    ));
-
-    match outcome_left {
-      Ok(matched_left) => matched_left,
-      Err(_horizontal_offset_exceeds_coordinate_range) => return Ok(()),
-    }
-  };
-
-  let top = {
-    let outcome_top = i32::try_from(::core::primitive::u32::wrapping_div(
-      size.height.saturating_sub(measured.height),
-      2,
-    ));
-
-    match outcome_top {
-      Ok(matched_top) => matched_top,
-      Err(_vertical_offset_exceeds_coordinate_range) => return Ok(()),
-    }
-  };
-
-  shapes.extend([
-    Shape::Panel(Panel {
-      at,
-      size,
-      round: Round(::core::primitive::u32::wrapping_div(size.height, 5)),
-      fill,
-      edge: Edge::None,
-    }),
-    Shape::Text(Text {
-      at: Point {
-        x: at.x.saturating_add(left),
-        y: at.y.saturating_add(top),
-      },
-      width: size.width,
-      said: label.to_owned(),
-      weight: Weight::Plain,
-      font,
-      ink: wearing.text,
-    }),
-  ]);
-  Ok(())
 }

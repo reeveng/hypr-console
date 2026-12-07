@@ -4,8 +4,8 @@
 
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_places::LocalPlaces;
-use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::ffi::{OsStr, OsString};
 use std::fs::DirBuilder;
 use std::io::ErrorKind;
@@ -18,7 +18,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
 
 use console_core_external_programs::Program;
-use console_core_internal_programs::InternalProgram;
+use console_core_internal_programs::{InternalProgram, UpdateAuthentication};
 use console_core_never::Never;
 use console_core_state_machine::SingleEffectMachine;
 use console_core_time::{Effect, UnixTime, WallClock, wall_time};
@@ -34,12 +34,12 @@ use console_operating_system_linux::unix_stream::{LocalSocket, bind_address};
 use console_program_contract::ExitStatus;
 use console_waiting::clock::SystemMonotonicClock;
 
+#[path = "console-update/approval.rs"]
+mod approval;
 #[path = "console-update/installation.rs"]
 mod installation;
 #[path = "console-update/notices.rs"]
 mod notices;
-#[path = "console-update/pattern.rs"]
-mod pattern;
 #[path = "console-update/release_metadata.rs"]
 mod release_metadata;
 #[path = "console-update/release_switch.rs"]
@@ -68,7 +68,7 @@ const HELD: &str = "held-tag";
 const NOTICED: &str = "noticed-tag";
 const CURL_COULD_NOT_RESOLVE_HOST: i32 = 6;
 const PREPARATION_NOTICE_MS: u32 = 1_800_000;
-const USAGE: &str = "Usage: console-update [console-vX.Y.Z | --check | --prompt | --rollback | --enroll-pattern | --forget-pattern]";
+const USAGE: &str = "Usage: console-update [console-vX.Y.Z | --check | --prompt | --rollback | --enroll-pattern | --forget-pattern | --allow-update-method METHOD | --disallow-update-method METHOD]";
 
 enum Request {
   Help,
@@ -83,8 +83,10 @@ enum Request {
   EnrollPattern,
   ForgetPattern,
   PatternStatus,
-  PatternEntry,
-  VerifyPattern,
+  ApprovalStatus,
+  ConfigureApproval(approval::Configuration),
+  DesktopApproval(approval::Input),
+  VerifyApproval(approval::Input),
 }
 
 struct Release {
@@ -125,8 +127,11 @@ fn parse_request(arguments: &[OsString]) -> Result<Request, UpdateError> {
       Some("--enroll-pattern") => Ok(Request::EnrollPattern),
       Some("--forget-pattern") => Ok(Request::ForgetPattern),
       Some("--pattern-status") => Ok(Request::PatternStatus),
-      Some("--install-with-pattern") => Ok(Request::PatternEntry),
-      Some("--verify-pattern-request") => Ok(Request::VerifyPattern),
+      Some("--approval-status") => Ok(Request::ApprovalStatus),
+      Some("--install-with-pattern") => Ok(Request::DesktopApproval(approval::Input::Pattern)),
+      Some("--install-with-approval") => Ok(Request::DesktopApproval(approval::Input::Selected)),
+      Some("--verify-pattern-request") => Ok(Request::VerifyApproval(approval::Input::Pattern)),
+      Some("--verify-approval-request") => Ok(Request::VerifyApproval(approval::Input::Selected)),
       Some(tag) => match version(tag) {
         Ok(_version) => Ok(Request::Tag(tag.to_owned())),
         Err(InvalidVersion) => Err(UpdateError::from(USAGE)),
@@ -134,6 +139,20 @@ fn parse_request(arguments: &[OsString]) -> Result<Request, UpdateError> {
       None => Err(UpdateError::from(USAGE)),
     },
     [flag, operand] => match (flag.to_str(), operand.to_str()) {
+      (Some("--allow-update-method"), Some(key)) => {
+        let Ok(found) = UpdateAuthentication::from_key(key);
+        let method = found.ok_or(USAGE)?;
+        Ok(Request::ConfigureApproval(approval::Configuration::Allow(
+          method,
+        )))
+      }
+      (Some("--disallow-update-method"), Some(key)) => {
+        let Ok(found) = UpdateAuthentication::from_key(key);
+        let method = found.ok_or(USAGE)?;
+        Ok(Request::ConfigureApproval(
+          approval::Configuration::Disallow(method),
+        ))
+      }
       (Some("--undo"), Some(target)) => {
         let _slot = undo_target(target)?;
         Ok(Request::Undo(target.to_owned()))
@@ -165,17 +184,19 @@ fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
     | Request::EnrollPattern
     | Request::ForgetPattern
     | Request::PatternStatus
-    | Request::PatternEntry
-    | Request::VerifyPattern => {}
+    | Request::ApprovalStatus
+    | Request::ConfigureApproval(_)
+    | Request::DesktopApproval(_)
+    | Request::VerifyApproval(_) => {}
   }
 
   require_root()?;
 
   let order = match request {
-    Request::PatternEntry => return from_desktop(caller),
-    Request::VerifyPattern => {
+    Request::DesktopApproval(input) => return from_desktop(caller, input),
+    Request::VerifyApproval(format) => {
       let input = std::io::stdin().as_fd().try_clone_to_owned()?;
-      let order = LocalPipes::run(pattern::Order::read(input, &SystemMonotonicClock))?;
+      let order = LocalPipes::run(approval::Order::read(format, input, &SystemMonotonicClock))?;
       Some(order)
     }
     Request::Help
@@ -189,17 +210,20 @@ fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
     | Request::Undo(_)
     | Request::EnrollPattern
     | Request::ForgetPattern
-    | Request::PatternStatus => None,
+    | Request::PatternStatus
+    | Request::ApprovalStatus
+    | Request::ConfigureApproval(_) => None,
   };
   let releases = Path::new(RELEASES);
   prepare_release_directory(releases)?;
 
   match request {
+    Request::ApprovalStatus => return approval::report_approval(releases),
     Request::PatternStatus => {
-      let enrolled = pattern::enrolled(releases)?;
+      let enrolled = approval::enrolled(releases)?;
       let status = match enrolled {
-        pattern::Enrollment::Present => "enrolled",
-        pattern::Enrollment::Absent => "absent",
+        approval::Enrollment::Present => "enrolled",
+        approval::Enrollment::Absent => "absent",
       };
       println!("{status}");
       return Ok(());
@@ -215,16 +239,18 @@ fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
     | Request::Undo(_)
     | Request::EnrollPattern
     | Request::ForgetPattern
-    | Request::PatternEntry
-    | Request::VerifyPattern => {}
+    | Request::ConfigureApproval(_)
+    | Request::DesktopApproval(_)
+    | Request::VerifyApproval(_) => {}
   }
 
   let lock_address = SocketAddr::from_abstract_name(b"console/update")?;
   let _lock = LocalSocket::run(bind_address(&lock_address))?;
 
   match request {
-    Request::EnrollPattern => return pattern::enroll(releases),
-    Request::ForgetPattern => return pattern::forget(releases),
+    Request::EnrollPattern => return approval::enroll(releases),
+    Request::ForgetPattern => return approval::forget(releases),
+    Request::ConfigureApproval(change) => return approval::configure(releases, change),
     Request::Help
     | Request::Prompt
     | Request::AvailableUpdate
@@ -235,17 +261,18 @@ fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
     | Request::RollbackStatus
     | Request::Undo(_)
     | Request::PatternStatus
-    | Request::PatternEntry
-    | Request::VerifyPattern => {}
+    | Request::ApprovalStatus
+    | Request::DesktopApproval(_)
+    | Request::VerifyApproval(_) => {}
   }
 
   match &order {
     Some(requested) => {
-      pattern::verify(releases, requested).run(&mut &LinuxClock)?;
+      approval::verify(releases, requested).run(&mut &LinuxClock)?;
 
       match &requested.action {
-        pattern::Action::Install(_) => {}
-        pattern::Action::Undo(target) => request = Request::Undo(target.clone()),
+        approval::Action::Install(_) => {}
+        approval::Action::Undo(target) => request = Request::Undo(target.clone()),
       }
     }
     None => {}
@@ -266,8 +293,10 @@ fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
     | Request::EnrollPattern
     | Request::ForgetPattern
     | Request::PatternStatus
-    | Request::PatternEntry
-    | Request::VerifyPattern => {}
+    | Request::ApprovalStatus
+    | Request::ConfigureApproval(_)
+    | Request::DesktopApproval(_)
+    | Request::VerifyApproval(_) => {}
   }
 
   match pending {
@@ -299,8 +328,8 @@ fn require_root() -> Result<(), UpdateError> {
   }
 }
 
-fn from_desktop(caller: Option<&OsStr>) -> Result<(), UpdateError> {
-  let denied = || UpdateError::from("only the desktop account can submit an update pattern");
+fn from_desktop(caller: Option<&OsStr>, input: approval::Input) -> Result<(), UpdateError> {
+  let denied = || UpdateError::from("only the desktop account can submit update approval");
 
   match caller.and_then(OsStr::to_str) {
     Some("1000") => {}
@@ -310,7 +339,10 @@ fn from_desktop(caller: Option<&OsStr>) -> Result<(), UpdateError> {
   let Ok(updater) = InternalProgram::Update.path();
   let mut command = Command::new(updater);
   command
-    .arg("--verify-pattern-request")
+    .arg(match input {
+      approval::Input::Pattern => "--verify-pattern-request",
+      approval::Input::Selected => "--verify-approval-request",
+    })
     .env_clear()
     .env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/bin")
     .current_dir("/");
@@ -347,7 +379,7 @@ fn authenticate_resume(
   live: &Path,
   releases: &Path,
   change: &Switch,
-  order: &pattern::Order,
+  order: &approval::Order,
 ) -> Result<(), UpdateError> {
   let head = checkout_revision(live)?;
   let target = match bool::then_some(head.as_deref() == Some(change.after.as_str()), ()) {
@@ -360,8 +392,8 @@ fn authenticate_resume(
   };
 
   let matches_order = match (&order.action, state) {
-    (pattern::Action::Install(requested), Some((tag, _))) => *requested == tag,
-    (pattern::Action::Install(_), None) | (pattern::Action::Undo(_), _) => false,
+    (approval::Action::Install(requested), Some((tag, _))) => *requested == tag,
+    (approval::Action::Install(_), None) | (approval::Action::Undo(_), _) => false,
   };
 
   match matches_order.then_some(()) {
@@ -376,7 +408,7 @@ fn request_release(
   live: &Path,
   releases: &Path,
   request: Request,
-  order: Option<pattern::Order>,
+  order: Option<approval::Order>,
 ) -> Result<(), UpdateError> {
   check_checkout(live)?;
 
@@ -397,8 +429,10 @@ fn request_release(
     | Request::EnrollPattern
     | Request::ForgetPattern
     | Request::PatternStatus
-    | Request::PatternEntry
-    | Request::VerifyPattern => None,
+    | Request::ApprovalStatus
+    | Request::ConfigureApproval(_)
+    | Request::DesktopApproval(_)
+    | Request::VerifyApproval(_) => None,
   };
   let release = release(tag, fetch_release)?;
   let installed = marker(live)?;
@@ -477,13 +511,13 @@ fn check_checkout(live: &Path) -> Result<(), UpdateError> {
 fn validate_order(
   live: &Path,
   release: &Release,
-  order: &pattern::Order,
+  order: &approval::Order,
 ) -> Result<(), UpdateError> {
   const CHANGED: &str = "the selected release changed. Open Console Updates again";
 
   let matches_order = match &order.action {
-    pattern::Action::Install(tag) => *tag == release.tag,
-    pattern::Action::Undo(_) => false,
+    approval::Action::Install(tag) => *tag == release.tag,
+    approval::Action::Undo(_) => false,
   };
 
   match matches_order.then_some(()) {

@@ -71,13 +71,21 @@ If a device still runs an updater that requires `legion-go-v` tags, run
 `sudo console-update legion-go-v0.1.7` once. The installed updater can then
 find `console-v` releases and read earlier installation and rollback records.
 
-On a Console desktop with a login pattern, an administrator can enable pattern
-approval with `sudo console-update --enroll-pattern`. Console Updates then
-opens its own dialog with the available tag and accepts the saved login pattern
-by touch or gamepad. Use the close button to dismiss the dialog.
-The updater keeps a root-owned copy of the hash. Re-enroll after changing the
-login pattern. Use `sudo console-update --forget-pattern` to return to password
-approval.
+Console Updates shows the release and lets you choose any available method
+authorized for updates. Enable each method from an administrator shell during
+device setup.
+
+```sh
+sudo console-update --allow-update-method fingerprint
+sudo console-update --allow-update-method password
+sudo console-update --enroll-pattern
+```
+
+Fingerprint and password approval use PAM for the desktop account. Pattern
+approval uses a root-owned copy of the login pattern hash. Re-enroll after
+changing the login pattern. To revoke a method, use
+`sudo console-update --disallow-update-method METHOD`. A device without a
+password can use an authorized fingerprint or pattern.
 
 Console Updates shows separate notices while downloading, verifying, and
 installing. The command line reports the same steps.
@@ -93,7 +101,7 @@ after activation, `sudo console-update` resumes it from the saved release.
 
 To return to the previous release, open **Console Updates** and select
 **Undo last update**. The updater shows which release it will restore and
-asks for the enrolled update pattern or administrator password. Undo works
+offers the available update approval methods. Undo works
 offline. You can also run `sudo console-update --rollback`.
 
 The updater preserves the previous checkout and its binaries, and applies

@@ -72,6 +72,10 @@ impl Default for Password {
 }
 
 impl Password {
+  pub fn text(&self) -> Result<&str, std::str::Utf8Error> {
+    std::str::from_utf8(&self.bytes)
+  }
+
   pub fn push(&mut self, key: char) -> Result<(), Never> {
     match { ::core::primitive::bool::then_some(key.is_control(), ()) } {
       ::core::option::Option::Some(()) => {

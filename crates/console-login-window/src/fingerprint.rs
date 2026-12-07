@@ -21,6 +21,7 @@ use crate::authentication::{
 
 const SERVICE: PamService = PamService::Fingerprint;
 const FPRINT: &str = "net.reactivated.Fprint";
+const ENROLLMENT_ATTEMPT: Duration = Duration::from_secs(3);
 
 pub const WORKER: &str = "--fingerprint-worker";
 
@@ -262,7 +263,7 @@ pub fn work(request: WorkerRequest<'_>, now: Instant) -> Result<ExitCode, Never>
 
       match known {
         Enrollment::Present => ExitCode::SUCCESS,
-        Enrollment::Absent => ExitCode::FAILURE,
+        Enrollment::Absent | Enrollment::Interrupted => ExitCode::FAILURE,
       }
     }
     "verify" => {
@@ -310,23 +311,55 @@ pub(crate) fn session_account(login_name: Option<&str>) -> Result<Option<&str>, 
   Ok((person.user == rustix::process::getuid().as_raw()).then_some(name))
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum Enrollment {
   Present,
   Absent,
+  Interrupted,
 }
 
-fn enrolled(person: &str, now: Instant) -> Result<Enrollment, Never> {
+fn enrolled(mut person: &str, now: Instant) -> Result<Enrollment, Never> {
+  retry_enrollment(now, &mut person, |account, deadline| {
+    enrollment_attempt(account, deadline)
+  })
+}
+
+#[must_use]
+pub fn enrolled_for(person: &str, now: Instant) -> Result<Availability, Never> {
+  let Ok(found) = enrolled(person, now);
+  Ok(match found {
+    Enrollment::Present => Availability::Available,
+    Enrollment::Absent | Enrollment::Interrupted => Availability::Unavailable,
+  })
+}
+
+fn retry_enrollment<Context>(
+  now: Instant,
+  context: &mut Context,
+  check: impl Fn(&mut Context, Instant) -> Result<Enrollment, Never>,
+) -> Result<Enrollment, Never> {
+  let first = match now.checked_add(ENROLLMENT_ATTEMPT) {
+    Some(deadline) => deadline,
+    None => return Ok(Enrollment::Interrupted),
+  };
+  let Ok(result) = check(context, first);
+
+  match result {
+    Enrollment::Present | Enrollment::Absent => Ok(result),
+    Enrollment::Interrupted => match first.checked_add(ENROLLMENT_ATTEMPT) {
+      Some(deadline) => check(context, deadline),
+      None => Ok(Enrollment::Interrupted),
+    },
+  }
+}
+
+fn enrollment_attempt(person: &str, deadline: Instant) -> Result<Enrollment, Never> {
   let mut bus = match Bus::system().run(&mut LocalBus) {
     Ok(connection) => connection,
     Err(fault) => {
       console_core_logging::debug!("cannot check fingerprint enrollment: {fault}");
-      return Ok(Enrollment::Absent);
+      return Ok(Enrollment::Interrupted);
     }
-  };
-
-  let deadline = match now.checked_add(Duration::from_secs(3)) {
-    Some(deadline) => deadline,
-    None => return Ok(Enrollment::Absent),
   };
   let Ok(get_devices) = Message::call(&Whom {
     to: FPRINT,
@@ -339,7 +372,7 @@ fn enrolled(person: &str, now: Instant) -> Result<Enrollment, Never> {
     Ok(devices) => devices,
     Err(fault) => {
       console_core_logging::debug!("cannot list fingerprint devices: {fault}");
-      return Ok(Enrollment::Absent);
+      return Ok(Enrollment::Interrupted);
     }
   };
 
@@ -347,9 +380,19 @@ fn enrolled(person: &str, now: Instant) -> Result<Enrollment, Never> {
     (Kind::Answer, [Value::List(listed)]) => listed,
     _ => {
       console_core_logging::debug!("fingerprint device listing returned {:?}", devices.fault);
-      return Ok(Enrollment::Absent);
+      return Ok(Enrollment::Interrupted);
     }
   };
+  entries(&mut bus, listed, person, deadline)
+}
+
+fn entries(
+  bus: &mut Bus,
+  listed: &[Value],
+  person: &str,
+  deadline: Instant,
+) -> Result<Enrollment, Never> {
+  let mut result = Enrollment::Absent;
 
   for device in listed {
     let path = match device {
@@ -377,24 +420,77 @@ fn enrolled(person: &str, now: Instant) -> Result<Enrollment, Never> {
     });
     let Ok(list) = call.carrying("s", vec![Value::Word(person.to_owned())]);
 
-    match Bus::call_before(&list, deadline).run(&mut bus) {
-      Ok(reply) => match (reply.kind, reply.values.as_slice()) {
-        (Kind::Answer, [Value::List(fingers)]) => match fingers.as_slice() {
-          [_, ..] => return Ok(Enrollment::Present),
-          [] => {}
-        },
-        _ => {
-          console_core_logging::debug!(
-            "fingerprint enrollment listing returned {:?}",
-            reply.fault
-          );
+    match Bus::call_before(&list, deadline).run(bus) {
+      Ok(reply) => {
+        let Ok(found) = enrollment_reply(&reply);
+
+        match found {
+          Enrollment::Present => return Ok(Enrollment::Present),
+          Enrollment::Absent => {}
+          Enrollment::Interrupted => result = Enrollment::Interrupted,
         }
-      },
+      }
       Err(fault) => {
         console_core_logging::debug!("cannot list enrolled fingerprints: {fault}");
+        result = Enrollment::Interrupted;
       }
     }
   }
 
-  Ok(Enrollment::Absent)
+  Ok(result)
+}
+
+fn enrollment_reply(reply: &Message) -> Result<Enrollment, Never> {
+  Ok(
+    match (reply.kind, reply.values.as_slice(), reply.fault.as_deref()) {
+      (Kind::Answer, [Value::List(fingers)], _) => match fingers.as_slice() {
+        [_, ..] => Enrollment::Present,
+        [] => Enrollment::Absent,
+      },
+      (Kind::ErrorReply, _, Some("net.reactivated.Fprint.Error.NoEnrolledPrints")) => {
+        Enrollment::Absent
+      }
+      _ => {
+        console_core_logging::debug!("fingerprint enrollment listing returned {:?}", reply.fault);
+        Enrollment::Interrupted
+      }
+    },
+  )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn an_interrupted_lookup_can_find_an_enrollment_after_the_daemon_restarts() {
+    let now = Instant::now();
+    let mut deadlines = Vec::new();
+    let Ok(result) = retry_enrollment(now, &mut deadlines, |history, deadline| {
+      history.push(deadline.duration_since(now));
+      Ok(match history.as_slice() {
+        [_] => Enrollment::Interrupted,
+        _ => Enrollment::Present,
+      })
+    });
+
+    assert_eq!(result, Enrollment::Present);
+    assert_eq!(deadlines, [ENROLLMENT_ATTEMPT, ENROLLMENT_ATTEMPT * 2]);
+  }
+
+  #[test]
+  fn a_missing_enrollment_does_not_retry() {
+    let mut deadlines = Vec::new();
+    let Ok(result) = retry_enrollment(Instant::now(), &mut deadlines, |history, deadline| {
+      history.push(deadline);
+      enrollment_reply(&Message {
+        kind: Kind::ErrorReply,
+        fault: Some("net.reactivated.Fprint.Error.NoEnrolledPrints".to_owned()),
+        ..Message::default()
+      })
+    });
+
+    assert_eq!(result, Enrollment::Absent);
+    assert_eq!(deadlines.len(), 1);
+  }
 }

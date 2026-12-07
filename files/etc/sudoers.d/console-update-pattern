@@ -1,3 +1,3 @@
-# The update verifier checks the enrolled pattern and the selected release.
-# Prevent sudo I/O logging from recording the pattern sent through stdin.
-@user@ ALL=(root) NOPASSWD: NOSETENV: NOLOG_INPUT: /usr/local/bin/console-update --pattern-status, /usr/local/bin/console-update --rollback-status, /usr/local/bin/console-update --install-with-pattern
+# The update verifier checks the enabled method, credential, and release.
+# Prevent sudo I/O logging from recording credentials sent through stdin.
+@user@ ALL=(root) NOPASSWD: NOSETENV: NOLOG_INPUT: /usr/local/bin/console-update --pattern-status, /usr/local/bin/console-update --rollback-status, /usr/local/bin/console-update --approval-status, /usr/local/bin/console-update --install-with-pattern, /usr/local/bin/console-update --install-with-approval

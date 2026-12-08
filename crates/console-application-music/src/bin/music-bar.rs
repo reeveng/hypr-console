@@ -28,6 +28,7 @@ use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 use std::time::Duration;
 
 use console_application_music::player;
+use console_compositor::LocalCompositor;
 use console_core_arguments::{Command, Operands, ValidationError};
 use console_core_iteration::Step;
 use console_core_never::Never;
@@ -162,7 +163,7 @@ fn line(icon: &str) -> Result<String, Never> {
     player::Sound::Paused => (PAUSE.to_string(), "paused"),
     player::Sound::Playing => (icon.to_string(), "playing"),
   };
-  let lit = match is_open(PANEL) {
+  let lit = match LocalCompositor::run(is_open(PANEL)) {
     Ok(Up::OnScreen) => Some("open"),
     Ok(Up::NotThere) => None,
     Err(fault) => {

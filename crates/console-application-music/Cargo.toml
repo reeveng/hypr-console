@@ -61,6 +61,7 @@ console-waiting.workspace = true
 console-program-contract.workspace = true
 console-core-number-conversion.workspace = true
 console-pictures.workspace = true
+console-compositor.workspace = true
 console-panel-user-interface.workspace = true
 console-music-service.workspace = true
 console-events.workspace = true

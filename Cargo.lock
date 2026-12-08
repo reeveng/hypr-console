@@ -937,6 +937,7 @@ version = "0.1.0"
 dependencies = [
  "console-actor",
  "console-bus",
+ "console-compositor",
  "console-concurrency",
  "console-core-arguments",
  "console-core-atomic-writes",

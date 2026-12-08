@@ -190,9 +190,11 @@ fn perform<E: std::fmt::Display>(
         &destination,
       )) {
         Ok(()) => Renamed::Published,
-        Err(fault) => match (fault.kind() == ErrorKind::AlreadyExists).then_some(()) {
-          Some(()) => Renamed::Occupied,
-          None => Renamed::Failed(format!("{}: {fault}", destination.display())),
+        Err(fault) => match fault.kind().cmp(&ErrorKind::AlreadyExists) {
+          core::cmp::Ordering::Equal => Renamed::Occupied,
+          core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
+            Renamed::Failed(format!("{}: {fault}", destination.display()))
+          }
         },
       };
 
@@ -274,10 +276,7 @@ fn inside(unpacking: &Path) -> Result<Vec<(OsString, Is)>, Never> {
       .map(|entry| {
         let name = entry.file_name();
         let is = match entry.path().metadata() {
-          Ok(metadata) => match metadata.is_dir().then_some(()) {
-            Some(()) => Is::AFolder,
-            None => Is::AFile,
-          },
+          Ok(metadata) => Is::from(metadata.is_dir()),
           Err(_unavailable) => Is::AFile,
         };
 

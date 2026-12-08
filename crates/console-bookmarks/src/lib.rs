@@ -307,6 +307,30 @@ pub struct Where<'a> {
   pub icons: &'a Path,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Indexed {
+  Published,
+  NoDataDirectory,
+}
+
+#[must_use]
+pub fn index<Places: Locations, Files: FileSystem + Writer>(
+  bookmarks: &[Bookmark],
+) -> impl Effect<Indexed, Unkept, (Places, Files)> {
+  move |(places, files): &mut (Places, Files)| {
+    let Ok(entries) = among().run(places);
+    let Ok(pictures) = icons().run(places);
+    let destination = match (entries.as_deref(), pictures.as_deref()) {
+      (Some(among), Some(icons)) => Where { among, icons },
+      (None, _) | (_, None) => return Ok(Indexed::NoDataDirectory),
+    };
+
+    keep(destination, bookmarks).run(files)?;
+
+    Ok(Indexed::Published)
+  }
+}
+
 #[must_use]
 pub fn keep<'a, Files: FileSystem + Writer>(
   where_: Where<'a>,

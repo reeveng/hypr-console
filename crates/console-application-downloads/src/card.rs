@@ -224,7 +224,7 @@ fn thing(
   cache: &Path,
   into: &Path,
 ) -> Result<Row, Never> {
-  let Ok(have) = getting::holds(into, &found.id);
+  let Ok(have) = LocalFiles::run(getting::holds(into, &found.id));
   let Ok(aside) = looking::aside(kind, found, have);
   let Ok(chose) = chose(held, tab, kind, found);
   let Ok(picture) = picture(cache, found);
@@ -245,7 +245,7 @@ fn chose(held: &Panel, tab: u32, kind: Kind, found: &Found) -> Result<Handler, N
 
   Handler::and_stay(move |showing| {
     let Ok(into) = getting::into(kind);
-    let Ok(have) = getting::holds(&into, &found_2.id);
+    let Ok(have) = LocalFiles::run(getting::holds(&into, &found_2.id));
     let Ok(folder) = folder(kind);
 
     let Ok(()) = press(
@@ -352,7 +352,7 @@ fn fetched_together(
     .filter(|found| wanted.contains(&found.id))
   {
     let Ok(into) = getting::into(kind);
-    let Ok(have) = getting::holds(&into, &found.id);
+    let Ok(have) = LocalFiles::run(getting::holds(&into, &found.id));
     let Ok(folder) = folder(kind);
 
     let Ok(()) = press(

@@ -73,16 +73,14 @@ use std::time::{Duration, SystemTime};
 
 use console_application_books::annotating::{
   Annotating, AnnotationEffect, AnnotationEvent, Annotations, Gesture, Made, RAIL, Rail, Target,
-  Tool, Touch, Typed, Visible, VisibleLine,
+  Tool, Touch, Typed, Typing, Visible, VisibleLine,
 };
 use console_application_books::appearance::{
   self, Appearance, READING_EDGE, TextScale, TextSize,
 };
 use console_application_books::flow::{self, Block, Relative};
 use console_application_books::grid::{self, Direction, Grid, ScrollOffset, Selection};
-use console_application_books::library::{
-  self, Book, CatalogEntry, FileName, Format, InvalidFileName,
-};
+use console_application_books::library::{self, Book, FileName, Format, InvalidFileName};
 use console_application_books::live_text::{self, Paragraph};
 use console_application_books::notes::{self, Mark, Note, Popup, Scale, Scope, Spot, Stroke};
 use console_application_books::open::{self, BookError, Comic, OpenPublication};
@@ -563,6 +561,34 @@ fn modified(at: &Path) -> Result<Option<SystemTime>, Never> {
   )
 }
 
+enum CatalogCoverage {
+  MissingBooks,
+  Complete,
+}
+
+impl From<bool> for CatalogCoverage {
+  fn from(unseen: bool) -> Self {
+    match unseen {
+      true => Self::MissingBooks,
+      false => Self::Complete,
+    }
+  }
+}
+
+enum Changed {
+  Yes,
+  No,
+}
+
+impl From<bool> for Changed {
+  fn from(changed: bool) -> Self {
+    match changed {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 impl Library {
   fn of(home: PathBuf) -> Result<Library, Never> {
     let Ok(at) = progress::path(&home);
@@ -600,18 +626,8 @@ impl Library {
   fn reload(&mut self) -> Result<(), Never> {
     let Ok(folder) = library::books_folder(&self.home);
     let Ok(at) = catalog_path(&self.home);
-    let Ok(contents) = LocalFiles::run(console_core_atomic_writes::read(&at));
-
-    let catalog: BTreeMap<String, CatalogEntry> = match contents.text() {
-      Ok(Some(contents_2)) => {
-        let Ok(read) = library::read_catalog(&contents_2);
-
-        read
-      }
-      Ok(None) | Err(_) => BTreeMap::new(),
-    };
-
-    let Ok(names) = library::names(&folder);
+    let Ok(catalog) = LocalFiles::run(library::catalog(&at));
+    let Ok(names) = LocalFiles::run(library::names(&folder));
     let Ok(books) = library::books(&folder, &names, &catalog);
     let unseen = books.iter().any(|book| !catalog.contains_key(&book.name));
 
@@ -620,11 +636,11 @@ impl Library {
 
     self.catalog_changed = changed;
 
-    match ::core::primitive::bool::then_some(unseen, ()) {
-      ::core::option::Option::Some(()) => {
+    match CatalogCoverage::from(unseen) {
+      CatalogCoverage::MissingBooks => {
         let Ok(()) = spawn_detached(InternalProgram::BooksCatalog, &[]);
       }
-      ::core::option::Option::None => {}
+      CatalogCoverage::Complete => {}
     }
 
     Ok(())
@@ -634,11 +650,10 @@ impl Library {
     let Ok(at) = catalog_path(&self.home);
     let Ok(changed) = modified(&at);
 
-    Ok(
-      match ::core::primitive::bool::then_some(changed == self.catalog_changed, ()) {
-        ::core::option::Option::Some(()) => Update::None,
-        ::core::option::Option::None => {
-          let Ok(()) = self.reload();
+    Ok(match changed.cmp(&self.catalog_changed) {
+      core::cmp::Ordering::Equal => Update::None,
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
+        let Ok(()) = self.reload();
 
           Update::Redraw
         }
@@ -656,11 +671,10 @@ impl Library {
       None => None,
     };
 
-    Ok(
-      match ::core::primitive::bool::then_some(changed == self.covers_changed, ()) {
-        ::core::option::Option::Some(()) => Update::None,
-        ::core::option::Option::None => {
-          self.covers_changed = changed;
+    Ok(match changed.cmp(&self.covers_changed) {
+      core::cmp::Ordering::Equal => Update::None,
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
+        self.covers_changed = changed;
 
           Update::Redraw
         }
@@ -838,9 +852,9 @@ impl App {
         };
         self.open_path(Path::new(named))
       }
-      Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => Ok(()),
-        None => {
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        core::cmp::Ordering::Equal => Ok(()),
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
           console_core_logging::warn!("books: reading {}: {fault}", open.display());
           Ok(())
         }
@@ -973,12 +987,10 @@ impl App {
       }
       (Keysym::Escape, _, false, KeyPressKind::Initial) => return Ok(Update::Exit),
       (Keysym::BackSpace, true, false, KeyPressKind::Initial) => {
-        return Ok(
-          match (press.modifiers & KeyPress::CONTROL != 0).then_some(()) {
-            Some(()) => Update::None,
-            None => Update::Exit,
-          },
-        );
+        return Ok(match press.modifiers & KeyPress::CONTROL {
+          1.. => Update::None,
+          0 => Update::Exit,
+        });
       }
 
       (Keysym::BackSpace, true, false, KeyPressKind::Repeated) => return Ok(Update::None),
@@ -1081,12 +1093,10 @@ impl App {
     let Ok(visible) = self.library.visible_books();
     let Ok(count) = fitted::<_, u32>(visible.len());
 
-    Ok(
-      match ::core::primitive::bool::then_some(self.library.selected < count, ()) {
-        ::core::option::Option::Some(()) => Item::Book(self.library.selected),
-        ::core::option::Option::None => Item::BookStore,
-      },
-    )
+    Ok(match self.library.selected.cmp(&count) {
+      core::cmp::Ordering::Less => Item::Book(self.library.selected),
+      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => Item::BookStore,
+    })
   }
 
   fn activate(&mut self, item: Item) -> Result<Update, Never> {
@@ -1117,9 +1127,9 @@ impl App {
       _ => {}
     }
 
-    match self.annotations.writing {
-      Some(_) => return self.write_key(press),
-      None => {}
+    match Typing::from(self.annotations.writing.is_some()) {
+      Typing::Yes => return self.write_key(press),
+      Typing::No => {}
     }
 
     let key = press.key;
@@ -1165,12 +1175,10 @@ impl App {
   fn write_key(&mut self, press: KeyPress) -> Result<Update, Never> {
     let typed = match press.key {
       Keysym::Escape => Some(Typed::Finished),
-      Keysym::BackSpace => Some(
-        match (press.modifiers & KeyPress::CONTROL != 0).then_some(()) {
-          Some(()) => Typed::BackspaceWord,
-          None => Typed::Backspace,
-        },
-      ),
+      Keysym::BackSpace => Some(match press.modifiers & KeyPress::CONTROL {
+        1.. => Typed::BackspaceWord,
+        0 => Typed::Backspace,
+      }),
       Keysym::Return | Keysym::KP_Enter => Some(Typed::Newline),
       key_2 => {
         let Ok(written) = key_2.char();
@@ -1344,9 +1352,9 @@ impl App {
       Content::PortableDocument { .. } | Content::Comic(_) => false,
     };
 
-    match ::core::primitive::bool::then_some(reflows, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(Update::None),
+    match Changed::from(reflows) {
+      Changed::Yes => {}
+      Changed::No => return Ok(Update::None),
     }
 
     self.appearance.text_size = size;
@@ -1949,12 +1957,14 @@ fn through_page(pages: &[Page], page: u32) -> Result<u32, Never> {
       .fold((0_u64, 0_u64), |(before, total), (at, each)| {
         let Ok(letters) = pages::letters(each);
 
-        match ::core::primitive::bool::then_some(at < page_2, ()) {
-          ::core::option::Option::Some(()) => (
+        match at.cmp(&page_2) {
+          core::cmp::Ordering::Less => (
             before.saturating_add(letters),
             total.saturating_add(letters),
           ),
-          ::core::option::Option::None => (before, total.saturating_add(letters)),
+          core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
+            (before, total.saturating_add(letters))
+          }
         }
       });
 
@@ -1971,6 +1981,20 @@ enum Restore {
   None,
   Edge(End),
   Fraction(Fraction),
+}
+
+enum TextHit {
+  Inside,
+  Outside,
+}
+
+impl From<bool> for TextHit {
+  fn from(inside: bool) -> Self {
+    match inside {
+      true => Self::Inside,
+      false => Self::Outside,
+    }
+  }
 }
 
 impl Reader {
@@ -2306,6 +2330,15 @@ fn highlight_shape(grid: Grid, at: Point<i32>, fill: Oklch) -> Result<Shape, Nev
   }))
 }
 
+impl From<bool> for Highlight {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::On,
+      false => Self::Off,
+    }
+  }
+}
+
 fn cover_shapes(
   drawing: &CoverItem<'_>,
   grid: Grid,
@@ -2562,18 +2595,18 @@ impl Library {
 
   fn search_shapes(&self, room: Size<u32>, colors: &Wearing) -> Result<Vec<Shape>, Never> {
     let Ok(area) = search_field(room);
-    let (preedit, active) = match &self.search_focus {
-      SearchFocus::Field(preedit) => (preedit.as_ref(), Some(())),
-      SearchFocus::Covers => (None, None),
+    let preedit = match &self.search_focus {
+      SearchFocus::Field(preedit) => preedit.as_ref(),
+      SearchFocus::Covers => None,
     };
     let Ok(draft) = self.search_draft(preedit);
     let content = match draft.text.as_str() {
       "" => field::Content::Placeholder(SEARCH),
       query => field::Content::Value(query),
     };
-    let editing = match active {
-      Some(()) => draft.editing,
-      None => field::Editing::Inactive,
+    let editing = match &self.search_focus {
+      SearchFocus::Field(_) => draft.editing,
+      SearchFocus::Covers => field::Editing::Inactive,
     };
     let mut shapes = Vec::new();
     let Ok(_caret) = field::Field {
@@ -2652,10 +2685,7 @@ fn library_shapes(app: &App, room: Size<u32>, device: Size<u32>) -> Result<Vec<S
 
   for index in range {
     let Ok(at) = grid::position(grid, index, library.scroll);
-    let highlight = match ::core::primitive::bool::then_some(index == library.selected, ()) {
-      ::core::option::Option::Some(()) => Highlight::On,
-      ::core::option::Option::None => Highlight::Off,
-    };
+    let highlight = Highlight::from(index == library.selected);
     let Ok(position) = console_core_number_conversion::index(index);
 
     let drawn = match visible.get(position) {
@@ -2774,9 +2804,9 @@ impl Reader {
     let key = (self.section, self.page);
 
     match &self.cached_picture {
-      Some((cached, pixels)) => match ::core::primitive::bool::then_some(*cached == key, ()) {
-        ::core::option::Option::Some(()) => return Ok(Some(pixels.clone())),
-        ::core::option::Option::None => {}
+      Some((cached, pixels)) => match cached.cmp(&key) {
+        core::cmp::Ordering::Equal => return Ok(Some(pixels.clone())),
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {}
       },
       None => {}
     }
@@ -2917,9 +2947,9 @@ impl Reader {
       LiveText::Read {
         section,
         paragraphs,
-      } => match ::core::primitive::bool::then_some(*section == self.section, ()) {
-        ::core::option::Option::Some(()) => Some(paragraphs.as_slice()),
-        ::core::option::Option::None => None,
+      } => match section.cmp(&self.section) {
+        core::cmp::Ordering::Equal => Some(paragraphs.as_slice()),
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => None,
       },
       LiveText::Unasked | LiveText::Recognizing { .. } => None,
     })
@@ -2929,9 +2959,9 @@ impl Reader {
     let key = (self.section, self.page);
 
     let pixels = match &self.cached_picture {
-      Some((cached, pixels)) => match ::core::primitive::bool::then_some(*cached == key, ()) {
-        ::core::option::Option::Some(()) => pixels,
-        ::core::option::Option::None => return Ok(None),
+      Some((cached, pixels)) => match cached.cmp(&key) {
+        core::cmp::Ordering::Equal => pixels,
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => return Ok(None),
       },
       None => return Ok(None),
     };
@@ -3072,10 +3102,7 @@ impl Reader {
       std::cmp::Ordering::Less => Ok(0),
     };
 
-    let tapped = match ::core::primitive::bool::then_some(end == from.start, ()) {
-      ::core::option::Option::Some(()) => Some(from),
-      ::core::option::Option::None => None,
-    };
+    let tapped = (end == from.start).then_some(from);
     let Ok(run) = self.widen(from.block, from.start..end);
     let Ok(context) = notes::marked(&text_3, run.clone());
     let Ok(heading) = self.heading();
@@ -3225,17 +3252,12 @@ impl Reader {
         stroke.0.first(),
         spot.section == self.section && was == scope,
       ) {
-        (Some(origin_2), Some(first), true) => match ::core::primitive::bool::then_some(
-          first
-            .x
-            .abs_diff(origin_2.x)
-            .max(first.y.abs_diff(origin_2.y))
-            <= far.unsigned_abs(),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => Some((origin_2, written)),
-          ::core::option::Option::None => None,
-        },
+        (Some(origin_2), Some(first), true) => (first
+          .x
+          .abs_diff(origin_2.x)
+          .max(first.y.abs_diff(origin_2.y))
+          <= far.unsigned_abs())
+        .then_some((origin_2, written)),
         (None, _, _) | (_, None, _) | (_, _, false) => None,
       },
     )
@@ -3417,9 +3439,9 @@ impl Reader {
           None => Ok(false),
         };
 
-        match ::core::primitive::bool::then_some(on_it, ()) {
-          ::core::option::Option::Some(()) => self.spot_at(at, room),
-          ::core::option::Option::None => Ok(None),
+        match TextHit::from(on_it) {
+          TextHit::Inside => self.spot_at(at, room),
+          TextHit::Outside => Ok(None),
         }
       }
     }
@@ -4122,9 +4144,9 @@ fn page_text(lines: &[pages::Line]) -> Result<String, Never> {
   for line in lines {
     let between = match (last, text.is_empty()) {
       (_, true) => "",
-      (Some(block), false) => match ::core::primitive::bool::then_some(block == line.block, ()) {
-        ::core::option::Option::Some(()) => " ",
-        ::core::option::Option::None => "\n",
+      (Some(block), false) => match block.cmp(&line.block) {
+        core::cmp::Ordering::Equal => " ",
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => "\n",
       },
       (None, false) => " ",
     };
@@ -4336,10 +4358,10 @@ fn highlight_runs(
         (std::cmp::Ordering::Greater, Some(text_2)) => length(text_2),
         (std::cmp::Ordering::Greater, None) | (std::cmp::Ordering::Less, _) => Ok(0),
       };
-      let Ok(run) = match text {
-        Some(_) => reader.widen(from.block, from.start..end),
-        None => Ok(from.start..end),
-      };
+      let Ok(run) = text.map_or_else(
+        || Ok(from.start..end),
+        |_| reader.widen(from.block, from.start..end),
+      );
 
       runs.push((from.block, run, Underline::Filled));
     }
@@ -4667,12 +4689,6 @@ fn card_lines(text: &str, writing: Typing, wide: u32) -> Result<Vec<String>, Nev
   Ok(lines)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Typing {
-  Yes,
-  No,
-}
-
 fn note_frames(
   reader: &Reader,
   annotations: &Annotations,
@@ -4693,10 +4709,7 @@ fn note_frames(
       Mark::Text { end, text, popup } => (*end, text, *popup),
       Mark::Highlight { .. } | Mark::Handwriting { .. } => continue,
     };
-    let writing = match ::core::primitive::bool::then_some(written == Some(note.spot), ()) {
-      ::core::option::Option::Some(()) => Typing::Yes,
-      ::core::option::Option::None => Typing::No,
-    };
+    let writing = Typing::from(written == Some(note.spot));
     let Ok(placed) = reader.run_place(note.spot, end, room);
 
     let place = match (placed, writing) {
@@ -4756,9 +4769,9 @@ fn card(text: &str, writing: Typing, place: RunPlace, room: Size<u32>) -> Result
   let Ok(high) = fitted::<u32, i32>(tall);
   let Ok(floor) = fitted::<u32, i32>(room.height.saturating_sub(8));
   let below = place.bottom.saturating_add(6);
-  let down = match ::core::primitive::bool::then_some(below.saturating_add(high) <= floor, ()) {
-    ::core::option::Option::Some(()) => below,
-    ::core::option::Option::None => place.top.saturating_sub(6).saturating_sub(high).max(0),
+  let down = match below.saturating_add(high).cmp(&floor) {
+    core::cmp::Ordering::Less | core::cmp::Ordering::Equal => below,
+    core::cmp::Ordering::Greater => place.top.saturating_sub(6).saturating_sub(high).max(0),
   };
   let at = Point {
     x: place.left.min(across).max(0),
@@ -4948,10 +4961,9 @@ fn rail_shapes(tools: Tools, room: Size<u32>, look: Look) -> Result<Vec<Shape>, 
 
   for (index, rail) in (0_u32..).zip(RAIL) {
     let Ok(button) = rail_button(room, index);
-    let (fill, ink) = match ::core::primitive::bool::then_some(rail == Rail::Tool(tools.tool), ())
-    {
-      ::core::option::Option::Some(()) => (look.ink, look.ground),
-      ::core::option::Option::None => (look.ground, look.ink),
+    let (fill, ink) = match Highlight::from(rail == Rail::Tool(tools.tool)) {
+      Highlight::On => (look.ink, look.ground),
+      Highlight::Off => (look.ground, look.ink),
     };
     let Ok(said) = glyph(rail, tools.scope);
     let Ok(font) = font(console_core_fonts::ICONS, 20);
@@ -5000,12 +5012,10 @@ fn footer(reader: &Reader, room: Size<u32>, look: Look) -> Result<Vec<Shape>, Ne
   let Ok(left) = fitted::<u32, i32>(column.left);
   let Ok(down) = fitted::<u32, i32>(room.height.saturating_sub(34));
   let reading = match &reader.live {
-    LiveText::Recognizing { section, .. } => {
-      match ::core::primitive::bool::then_some(*section == reader.section, ()) {
-        ::core::option::Option::Some(()) => "    Reading the page\u{2026}",
-        ::core::option::Option::None => "",
-      }
-    }
+    LiveText::Recognizing { section, .. } => match section.cmp(&reader.section) {
+      core::cmp::Ordering::Equal => "    Reading the page\u{2026}",
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => "",
+    },
     LiveText::Unasked | LiveText::Read { .. } => "",
   };
   let text = format!("{}    {}%{reading}", reader.book.title, location.percent);
@@ -5170,11 +5180,10 @@ impl App {
   fn reload_appearance(&mut self) -> Result<Update, Never> {
     let Ok(chosen) = Appearance::current();
 
-    Ok(
-      match ::core::primitive::bool::then_some(chosen == self.appearance, ()) {
-        ::core::option::Option::Some(()) => Update::None,
-        ::core::option::Option::None => {
-          self.appearance = chosen;
+    Ok(match Changed::from(chosen != self.appearance) {
+      Changed::No => Update::None,
+      Changed::Yes => {
+        self.appearance = chosen;
 
           match &mut self.view {
             View::Reader(reader) => {

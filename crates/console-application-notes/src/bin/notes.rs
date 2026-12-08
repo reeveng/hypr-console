@@ -145,6 +145,15 @@ enum Prompt {
   Delete,
 }
 
+impl From<bool> for Prompt {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Delete,
+      false => Self::None,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Screen {
   List,
@@ -238,9 +247,9 @@ impl Preview {
       .saturating_add_signed(by)
       .min(count.saturating_sub(1));
 
-    match ::core::primitive::bool::then_some(selected == self.selected, ()) {
-      ::core::option::Option::Some(()) => Ok(Update::None),
-      ::core::option::Option::None => {
+    match selected.cmp(&self.selected) {
+      core::cmp::Ordering::Equal => Ok(Update::None),
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
         self.selected = selected;
 
         let Ok(()) = self.render();
@@ -426,12 +435,12 @@ impl App {
     let Ok(place) = self.editor_menu_place(room);
 
     match place {
-      Some((where_, _)) => match (point.y >= where_.y).then_some(()) {
-        Some(()) => {
+      Some((where_, _)) => match point.y.cmp(&where_.y) {
+        core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
           let Ok(()) = self.edit_menu.open(point, room);
           Ok(Update::Redraw)
         }
-        None => Ok(Update::None),
+        core::cmp::Ordering::Less => Ok(Update::None),
       },
       None => Ok(Update::None),
     }
@@ -702,22 +711,18 @@ impl App {
 
   fn rename_for_session(&self, title: &str, current: &Path) -> Result<Option<String>, Never> {
     let Ok(renamed) = folder::path(&self.folder, title);
-    let candidate = match renamed.to_str().filter(|name| Path::new(*name) != current) {
-      Some(candidate) => candidate,
-      None => return Ok(None),
-    };
 
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::link_metadata(&renamed),
-    ) {
-      Ok(_) => Ok(None),
-      Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => Ok(Some(candidate.to_owned())),
-        None => {
-          console_core_logging::warn!("notes: checking {}: {fault}", renamed.display());
-          Ok(None)
-        }
-      },
+    match renamed.as_path().cmp(current) {
+      Ordering::Equal => return Ok(None),
+      Ordering::Less | Ordering::Greater => {}
+    }
+
+    match LocalFiles::run(folder::rename_hint(&renamed)) {
+      Ok(hint) => Ok(hint.map(str::to_owned)),
+      Err(fault) => {
+        console_core_logging::warn!("notes: checking {}: {fault}", renamed.display());
+        Ok(None)
+      }
     }
   }
 
@@ -725,9 +730,9 @@ impl App {
     let file = match at.as_deref() {
       Some(path) => match LocalFiles::run(read_text(path)) {
         Ok(file) => file,
-        Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-          Some(()) => String::new(),
-          None => {
+        Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+          core::cmp::Ordering::Equal => String::new(),
+          core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
             let Ok(()) = report_open_error(path, &fault);
 
             return Ok(Update::Redraw);
@@ -861,9 +866,9 @@ impl App {
       Keysym::Page_Up | Keysym::Page_Down => {
         let Ok(by) = a_page(&writing.area, &rows, appearance, room);
 
-        let way = match ::core::primitive::bool::then_some(key == Keysym::Page_Up, ()) {
-          ::core::option::Option::Some(()) => Way::Up,
-          ::core::option::Option::None => Way::Down,
+        let way = match key {
+          Keysym::Page_Up => Way::Up,
+          _other => Way::Down,
         };
 
         writing.area.stepped(&rows, way, by)
@@ -942,9 +947,9 @@ impl App {
       None => {}
     }
 
-    match (at.1 < f64::from(HEADER)).then_some(()) {
-      Some(()) => return Ok(Update::None),
-      None => {}
+    match at.1.partial_cmp(&f64::from(HEADER)) {
+      Some(core::cmp::Ordering::Less) => return Ok(Update::None),
+      Some(core::cmp::Ordering::Equal) | Some(core::cmp::Ordering::Greater) | None => {}
     }
 
     let appearance = self.appearance;
@@ -1283,13 +1288,13 @@ impl List {
       (Meaning::More, Prompt::None) => {
         let Ok(note) = self.note(self.selected);
 
-        match note {
-          Some(_) => {
+        match Prompt::from(note.is_some()) {
+          Prompt::Delete => {
             self.prompt = Prompt::Delete;
 
             Choice::Stay(Update::Redraw)
           }
-          None => Choice::Stay(Update::None),
+          Prompt::None => Choice::Stay(Update::None),
         }
       }
       (Meaning::Close | Meaning::Abandon, Prompt::None) => Choice::Exit,
@@ -1904,9 +1909,9 @@ fn diagram_controls(
   let Ok(count) = fitted::<_, u32>(preview.sources.len());
   let top = room.height.saturating_sub(HEADER);
 
-  match (count > 1 && top >= HEADER).then_some(()) {
-    Some(()) => {}
-    None => return Ok(()),
+  match (count, top) {
+    (2.., HEADER..) => {}
+    (0..=1, _) | (2.., 0..HEADER) => return Ok(()),
   }
 
   let Ok(y) = fitted::<_, i32>(top);
@@ -1932,10 +1937,9 @@ fn diagram_controls(
       preview.selected.saturating_add(1) < count,
     ),
   ] {
-    let button = match enabled.then_some(()) {
-      Some(()) => strip::Button::Ready(Control::Step(step)),
-      None => strip::Button::Disabled,
-    };
+    let button = enabled
+      .then_some(Control::Step(step))
+      .map_or(strip::Button::Disabled, strip::Button::Ready);
     let Ok(()) = button.place(canvas, area, label, wearing);
   }
 
@@ -2109,8 +2113,8 @@ fn page_shapes(
 
   let Ok(count) = fitted::<_, u32>(layout.pages.len());
 
-  match ::core::primitive::bool::then_some(count > 1, ()) {
-    ::core::option::Option::Some(()) => {
+  match count {
+    2.. => {
       let folio = format!("{} of {count}", layout.page.saturating_add(1));
       let Ok(wide) = small_width(&folio);
       let across = room
@@ -2130,7 +2134,7 @@ fn page_shapes(
 
       shapes.push(number);
     }
-    ::core::option::Option::None => {}
+    0..=1 => {}
   }
 
   Ok(shapes)
@@ -2199,8 +2203,8 @@ fn diagram_shapes(
 
   let Ok(count) = fitted::<_, u32>(preview.sources.len());
 
-  match (count > 0 && room.height.saturating_sub(HEADER) >= HEADER).then_some(()) {
-    ::core::option::Option::Some(()) => {
+  match (count, room.height.saturating_sub(HEADER)) {
+    (1.., HEADER..) => {
       let folio = format!("{} of {count}", preview.selected.saturating_add(1));
       let Ok(wide) = small_width(&folio);
       let across = room.width.saturating_sub(wide).saturating_div(2);
@@ -2214,7 +2218,7 @@ fn diagram_shapes(
 
       shapes.push(number);
     }
-    ::core::option::Option::None => {}
+    (0, _) | (1.., 0..HEADER) => {}
   }
 
   Ok(shapes)

@@ -47,7 +47,7 @@ use core::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 #[cfg(feature = "std")]
-use console_core_atomic_writes::{Effect, Reader, Stored};
+use console_core_atomic_writes::{Effect, Reader, read_text};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 
@@ -79,7 +79,7 @@ pub struct Table {
 #[cfg(feature = "std")]
 #[derive(Debug)]
 pub enum TableError {
-  Read(PathBuf, String),
+  Read(PathBuf, std::io::Error),
 }
 
 #[cfg(feature = "std")]
@@ -92,19 +92,27 @@ impl core::fmt::Display for TableError {
 }
 
 #[cfg(feature = "std")]
-impl core::error::Error for TableError {}
+impl core::error::Error for TableError {
+  fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+    match self {
+      TableError::Read(_, fault) => Some(fault),
+    }
+  }
+}
 
 impl Table {
   #[cfg(feature = "std")]
   #[must_use]
   pub fn read<Dependency: Reader>(at: &Path) -> impl Effect<Table, TableError, Dependency> {
     move |files: &mut Dependency| {
-      let Ok(held) = console_core_atomic_writes::read(at).run(files);
-
-      let said = match held {
-        Stored::Text(said) => said,
-        Stored::Absent => String::new(),
-        Stored::Failed(why) => return Err(TableError::Read(at.to_path_buf(), why.to_string())),
+      let said = match read_text(at).run(files) {
+        Ok(said) => said,
+        Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+          Ordering::Equal => return Ok(Table::default()),
+          Ordering::Less | Ordering::Greater => {
+            return Err(TableError::Read(at.to_path_buf(), fault));
+          }
+        },
       };
       let Ok(table) = Table::parse(&said);
 
@@ -596,6 +604,31 @@ mod tests {
       of(&table, Path::new("/home/someone/notes")),
       Ok(String::new())
     );
+
+    Ok(())
+  }
+
+  #[cfg(feature = "std")]
+  #[test]
+  fn an_absent_table_is_empty_and_a_read_failure_keeps_its_kind() -> Result<(), TableError> {
+    use std::io::{self, ErrorKind};
+
+    struct Unreadable(ErrorKind);
+
+    impl Reader for Unreadable {
+      fn bytes_up_to(&mut self, _: &Path, _: u64) -> io::Result<Vec<u8>> {
+        Err(io::Error::from(self.0))
+      }
+    }
+
+    let at = Path::new("globs2");
+    let empty = Table::read(at).run(&mut Unreadable(ErrorKind::NotFound))?;
+
+    assert_eq!(empty, Table::default());
+    assert!(matches!(
+      Table::read(at).run(&mut Unreadable(ErrorKind::PermissionDenied)),
+      Err(TableError::Read(path, fault)) if path == at && fault.kind() == ErrorKind::PermissionDenied
+    ));
 
     Ok(())
   }

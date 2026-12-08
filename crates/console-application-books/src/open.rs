@@ -120,6 +120,15 @@ pub enum Picture {
   No,
 }
 
+impl From<bool> for Picture {
+  fn from(supported: bool) -> Self {
+    match supported {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 pub const PICTURES: [&str; 6] = ["jpg", "jpeg", "png", "webp", "gif", "avif"];
 
 pub fn is_a_picture(name: &str) -> Result<Picture, Never> {
@@ -128,12 +137,7 @@ pub fn is_a_picture(name: &str) -> Result<Picture, Never> {
     None => return Ok(Picture::No),
   };
 
-  Ok(
-    match ::core::primitive::bool::then_some(PICTURES.contains(&ending.as_str()), ()) {
-      ::core::option::Option::Some(()) => Picture::Yes,
-      ::core::option::Option::None => Picture::No,
-    },
-  )
+  Ok(Picture::from(PICTURES.contains(&ending.as_str())))
 }
 
 pub struct Comic {

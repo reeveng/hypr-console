@@ -1,8 +1,13 @@
 //! A folder, in the order it is read and the words it is read in.
 
+use std::path::Path;
+
+use console_content_types::Table;
+use console_core_atomic_writes::{Effect, Reader, filesystem};
 use console_core_never::Never;
 use console_core_number_conversion::{Float, whole_u64};
 
+use crate::places::Is;
 use crate::unzipping::{self, Packed};
 
 const SMALLEST: (&str, u64) = ("B", 1);
@@ -13,6 +18,79 @@ pub struct Entry {
   pub folder: bool,
   pub kind: String,
   pub size: u64,
+}
+
+#[must_use]
+pub(crate) fn read<Files: filesystem::FileSystem + Reader>(
+  path: &Path,
+) -> impl Effect<Vec<Entry>, Never, Files> {
+  move |files: &mut Files| {
+    let children = match filesystem::read_directory(path).run(files) {
+      Ok(children) => children,
+      Err(_unreadable) => return Ok(Vec::new()),
+    };
+    let kinds = match Table::here().run(files) {
+      Ok(kinds) => kinds,
+      Err(fault) => {
+        console_core_logging::warn!("nothing says what a file is: {fault}");
+
+        Table::default()
+      }
+    };
+
+    let mut entries = Vec::new();
+
+    for child in children.flatten() {
+      let Ok(entry) = read_entry(child, &kinds, files);
+
+      entries.extend(entry);
+    }
+
+    sorted(entries)
+  }
+}
+
+fn read_entry(
+  child: filesystem::DirectoryEntry,
+  kinds: &Table,
+  files: &mut impl filesystem::FileSystem,
+) -> Result<Option<Entry>, Never> {
+  let at = child.path();
+  let name = match child.file_name().into_string() {
+    Ok(name) => name,
+    Err(_nontext) => {
+      console_core_logging::warn!("{} cannot be shown as a file name", at.display());
+
+      return Ok(None);
+    }
+  };
+
+  let Ok(shown) = visibility(&name);
+
+  match shown {
+    Shown::No => return Ok(None),
+    Shown::Yes => {}
+  }
+
+  let (location, size) = match filesystem::metadata(&at).run(files) {
+    Ok(metadata) => (Is::from(metadata.is_dir()), metadata.len()),
+    Err(_unreadable) => (Is::AFile, 0),
+  };
+  let kind = match location {
+    Is::AFolder => String::new(),
+    Is::AFile => {
+      let Ok(kind) = console_content_types::of(kinds, &at);
+
+      kind
+    }
+  };
+
+  Ok(Some(Entry {
+    name,
+    folder: location == Is::AFolder,
+    kind,
+    size,
+  }))
 }
 
 impl Entry {
@@ -44,31 +122,20 @@ impl Entry {
     let drawn =
       !self.folder && (self.kind.starts_with("image/") || self.kind.starts_with("video/"));
 
-    Ok(match ::core::primitive::bool::then_some(drawn, ()) {
-      ::core::option::Option::Some(()) => Worth::APicture,
-      ::core::option::Option::None => Worth::ItsNameAlone,
-    })
+    Ok(Worth::from(drawn))
   }
 
   pub fn an_archive(&self) -> Result<Packed, Never> {
     let Ok(packed) = unzipping::packed(&self.kind);
 
-    Ok(match ::core::primitive::bool::then_some(self.folder, ()) {
-      ::core::option::Option::Some(()) => Packed::NotOne,
-      ::core::option::Option::None => packed,
+    Ok(match Is::from(self.folder) {
+      Is::AFolder => Packed::NotOne,
+      Is::AFile => packed,
     })
   }
 
   pub fn a_picture(&self) -> Result<Still, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        !self.folder && self.kind.starts_with("image/"),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Still::APicture,
-        ::core::option::Option::None => Still::NotOne,
-      },
-    )
+    Ok(Still::from(!self.folder && self.kind.starts_with("image/")))
   }
 }
 
@@ -96,13 +163,31 @@ pub enum Shown {
   No,
 }
 
+impl From<bool> for Worth {
+  fn from(pictured: bool) -> Self {
+    match pictured {
+      true => Self::APicture,
+      false => Self::ItsNameAlone,
+    }
+  }
+}
+
+impl From<bool> for Still {
+  fn from(image: bool) -> Self {
+    match image {
+      true => Self::APicture,
+      false => Self::NotOne,
+    }
+  }
+}
+
 pub fn wants_room(things: &[Entry]) -> Result<Room, Never> {
   for thing in things {
     let worth = thing.worth_a_picture()?;
 
-    match ::core::primitive::bool::then_some(thing.folder || worth == Worth::APicture, ()) {
-      ::core::option::Option::Some(()) => return Ok(Room::Retained),
-      ::core::option::Option::None => {}
+    match (Is::from(thing.folder), worth) {
+      (Is::AFolder, _) | (Is::AFile, Worth::APicture) => return Ok(Room::Retained),
+      (Is::AFile, Worth::ItsNameAlone) => {}
     }
   }
 
@@ -110,12 +195,10 @@ pub fn wants_room(things: &[Entry]) -> Result<Room, Never> {
 }
 
 pub fn visibility(name: &str) -> Result<Shown, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(name.starts_with('.'), ()) {
-      ::core::option::Option::Some(()) => Shown::No,
-      ::core::option::Option::None => Shown::Yes,
-    },
-  )
+  Ok(match name.as_bytes() {
+    [b'.', ..] => Shown::No,
+    _visible => Shown::Yes,
+  })
 }
 
 pub fn sorted(mut things: Vec<Entry>) -> Result<Vec<Entry>, Never> {
@@ -130,9 +213,9 @@ pub fn sorted(mut things: Vec<Entry>) -> Result<Vec<Entry>, Never> {
 }
 
 pub fn aside(entry: &Entry) -> Result<String, Never> {
-  match ::core::primitive::bool::then_some(entry.folder, ()) {
-    ::core::option::Option::Some(()) => Ok(String::new()),
-    ::core::option::Option::None => format_size(entry.size),
+  match Is::from(entry.folder) {
+    Is::AFolder => Ok(String::new()),
+    Is::AFile => format_size(entry.size),
   }
 }
 
@@ -157,12 +240,12 @@ pub fn format_size(bytes: u64) -> Result<String, Never> {
 
   let Ok(whole) = whole_u64(much);
 
-  Ok(
-    match ::core::primitive::bool::then_some(unit == "B" || much >= 10.0, ()) {
-      ::core::option::Option::Some(()) => format!("{whole} {unit}"),
-      ::core::option::Option::None => format!("{much:.1} {unit}"),
-    },
-  )
+  Ok(match (unit, much.partial_cmp(&10.0)) {
+    ("B", _) | (_, Some(core::cmp::Ordering::Equal | core::cmp::Ordering::Greater)) => {
+      format!("{whole} {unit}")
+    }
+    (_, Some(core::cmp::Ordering::Less) | None) => format!("{much:.1} {unit}"),
+  })
 }
 
 #[cfg(test)]

@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::doing::{self, Carrying, FileAction, Holding, ProgramUse};
-use crate::listing::{self, Entry, Room, Shown, Still, Worth};
+use crate::listing::{self, Entry, Room, Still, Worth};
 use crate::looking::{self, Found};
 use crate::paths::{self, ChildName, InvalidName, NonTextPath};
 use crate::places::{self, Place, WANTED};
@@ -47,7 +47,6 @@ use crate::thumbnails;
 use crate::unzipping::Packed;
 use console_actor::Actor;
 use console_concurrency::{LatestValue, Unsubmitted};
-use console_content_types::Table;
 use console_core_internal_programs::InternalProgram;
 use console_core_places::Folder;
 use console_core_places::LocalPlaces;
@@ -62,8 +61,6 @@ use console_panel_user_interface::page::{
 use console_panel_user_interface::tasks::Task;
 use console_program_contract::Command;
 use console_program_contract::{Effect, Event};
-
-const NOTHING_SAYS_WHAT_IT_IS: &str = "";
 
 type ActorAddress = Actor<Files>;
 
@@ -243,7 +240,7 @@ impl PositionWriter {
 
 fn stand_where_asked(held: &ActorAddress, tab: u32, showing: &dyn Showing) -> Result<(), Never> {
   let here = here_of(held, tab)?;
-  let things = read(&here)?;
+  let Ok(things) = LocalFiles::run(listing::read(&here));
   let names = things.into_iter().map(|thing| thing.name).collect();
 
   press(held, FilesEvent::Arrived { tab, names }, showing)
@@ -265,66 +262,6 @@ fn look(
     },
     showing,
   )
-}
-
-fn kinds() -> Result<Table, Never> {
-  Ok(match LocalFiles::run(Table::here()) {
-    Ok(kinds) => kinds,
-    Err(why) => {
-      console_core_logging::warn!("nothing says what a file is: {why}");
-
-      Table::default()
-    }
-  })
-}
-
-fn read(path: &Path) -> Result<Vec<Entry>, Never> {
-  let children = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(path),
-  ) {
-    Ok(children) => children,
-    Err(_nothing_to_walk) => return Ok(Vec::new()),
-  };
-
-  let Ok(kinds) = kinds();
-
-  let mut things = Vec::new();
-
-  for about in children.flatten() {
-    let at = about.path();
-    let name = match about.file_name().into_string() {
-      Ok(name) => name,
-      Err(_the_name_is_not_text) => {
-        console_core_logging::warn!("{} cannot be shown as a file name", at.display());
-        continue;
-      }
-    };
-    let wanted = listing::visibility(&name)?;
-
-    match wanted {
-      Shown::No => continue,
-      Shown::Yes => {}
-    }
-
-    let Ok(kind) = console_content_types::of(&kinds, &at);
-
-    let (folder, size) = match at.metadata() {
-      Ok(held) => (held.is_dir(), held.len()),
-      Err(_nothing_says) => (false, 0),
-    };
-
-    things.push(Entry {
-      folder,
-      kind: match ::core::primitive::bool::then_some(folder, ()) {
-        ::core::option::Option::Some(()) => NOTHING_SAYS_WHAT_IT_IS.to_string(),
-        ::core::option::Option::None => kind,
-      },
-      size,
-      name,
-    });
-  }
-
-  listing::sorted(things)
 }
 
 fn home() -> Result<Vec<Place>, Never> {
@@ -448,6 +385,20 @@ fn lit_while(row: Row, running: Option<(Command, String)>) -> Result<Row, Never>
   }
 }
 
+enum FolderRows {
+  Actions,
+  HeadingsOnly,
+}
+
+impl From<bool> for FolderRows {
+  fn from(actionable: bool) -> Self {
+    match actionable {
+      true => Self::Actions,
+      false => Self::HeadingsOnly,
+    }
+  }
+}
+
 fn folder_rows(held: &ActorAddress, tab: u32, here: &Path) -> Result<Vec<Row>, Never> {
   let word = typed_in(held, tab)?;
 
@@ -489,7 +440,7 @@ fn folder_rows(held: &ActorAddress, tab: u32, here: &Path) -> Result<Vec<Row>, N
     None => {}
   }
 
-  let things = read(here)?;
+  let Ok(things) = LocalFiles::run(listing::read(here));
   let room = listing::wants_room(&things)?;
   let Ok(store) = cache_store();
 
@@ -502,16 +453,13 @@ fn folder_rows(held: &ActorAddress, tab: u32, here: &Path) -> Result<Vec<Row>, N
     rows.push(row);
   }
 
-  match ::core::primitive::bool::then_some(
-    rows.iter().any(|row| {
-      let Ok(heading) = row.heading();
+  match FolderRows::from(rows.iter().any(|row| {
+    let Ok(heading) = row.heading();
 
-      heading == Heading::No
-    }),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+    heading == Heading::No
+  })) {
+    FolderRows::Actions => {}
+    FolderRows::HeadingsOnly => {
       let row = new_folder_row(held, tab, here, Line(LINE))?;
 
       rows.push(row);
@@ -549,7 +497,7 @@ fn found_rows(held: &ActorAddress, tab: u32, here: &Path, word: &str) -> Result<
   });
   let mut rows = vec![way_back];
 
-  let found = looking::under(here, word, &read)?;
+  let found = looking::under(here, word, &|path| LocalFiles::run(listing::read(path)))?;
 
   match found.len() {
     0 => {
@@ -593,8 +541,8 @@ fn found_row(
 ) -> Result<Row, Never> {
   let aside = one.aside()?;
 
-  let row = match ::core::primitive::bool::then_some(one.thing.folder, ()) {
-    ::core::option::Option::Some(()) => {
+  let row = match places::Is::from(one.thing.folder) {
+    places::Is::AFolder => {
       let held_2 = held.clone();
       let steps = match one.steps() {
         Ok(steps) => steps,
@@ -620,7 +568,7 @@ fn found_row(
 
       opens
     }
-    ::core::option::Option::None => {
+    places::Is::AFile => {
       let said = match paths::text(path) {
         Ok(said) => said,
         Err(_unavailable) => return Row::placeholder("This file name cannot be opened"),
@@ -645,9 +593,9 @@ fn picture(store: &Path, here: &Path, thing: &Entry, room: Room) -> Result<Pictu
     Room::Retained => {}
   }
 
-  match ::core::primitive::bool::then_some(thing.folder, ()) {
-    ::core::option::Option::Some(()) => return Ok(Picture::Named(Icon::Folder)),
-    ::core::option::Option::None => {}
+  match places::Is::from(thing.folder) {
+    places::Is::AFolder => return Ok(Picture::Named(Icon::Folder)),
+    places::Is::AFile => {}
   }
 
   let worth = thing.worth_a_picture()?;
@@ -707,8 +655,8 @@ fn thing_row(
     Err(_unavailable) => return Row::placeholder("This path cannot be passed to a file action"),
   };
 
-  let row = match ::core::primitive::bool::then_some(thing.folder, ()) {
-    ::core::option::Option::Some(()) => {
+  let row = match places::Is::from(thing.folder) {
+    places::Is::AFolder => {
       let held_2 = held.clone();
       let name = thing.name.clone();
 
@@ -730,7 +678,7 @@ fn thing_row(
 
       opens
     }
-    ::core::option::Option::None => {
+    places::Is::AFile => {
       let Ok(opens) = console_default_applications::opening::arguments(key);
       let Ok(row) = Row::new(&thing.name, Aside(&aside), Handler::Run(opens));
       let Ok(running) = in_progress_as(thing, key);
@@ -950,9 +898,9 @@ fn way_rows(
   };
   let path = here.join(name);
   let ways = doing::ways(thing)?;
-  let editors = match ::core::primitive::bool::then_some(thing.folder, ()) {
-    ::core::option::Option::Some(()) => Vec::new(),
-    ::core::option::Option::None => {
+  let editors = match places::Is::from(thing.folder) {
+    places::Is::AFolder => Vec::new(),
+    places::Is::AFile => {
       console_default_applications::LocalDesktopPreferences::run(editors::choices(&thing.kind))?
     }
   };
@@ -1172,10 +1120,7 @@ fn perform(
   match deed {
     FileAction::Open | FileAction::Edit | FileAction::SendToDevice => (),
     FileAction::OpenWith | FileAction::EditWith => {
-      let use_ = match ::core::primitive::bool::then_some(deed == FileAction::EditWith, ()) {
-        ::core::option::Option::Some(()) => ProgramUse::Edit,
-        ::core::option::Option::None => ProgramUse::Open,
-      };
+      let use_ = ProgramUse::from(deed == FileAction::EditWith);
       let onto = Destination::Programs {
         thing: thing.clone(),
         from: from.0,
@@ -1201,10 +1146,7 @@ fn perform(
       showing.sure(doing::SURE, Subject(&thing.name), &[says], then);
     }
     FileAction::Copy | FileAction::Move => {
-      let carrying = match ::core::primitive::bool::then_some(deed == FileAction::Move, ()) {
-        ::core::option::Option::Some(()) => Carrying::ToMove,
-        ::core::option::Option::None => Carrying::ToCopy,
-      };
+      let carrying = Carrying::from(deed == FileAction::Move);
       let holding = Holding::of(thing, path.to_path_buf(), carrying)?;
 
       quietly(held, FilesEvent::Copy(holding))?;
@@ -1482,10 +1424,7 @@ fn went_to(standing: &mut Standing, said: &str) -> Result<Option<String>, Never>
     Ok(metadata) => metadata,
     Err(_unavailable) => return Ok(None),
   };
-  let is = match metadata.is_dir().then_some(()) {
-    Some(()) => places::Is::AFolder,
-    None => places::Is::AFile,
-  };
+  let is = places::Is::from(metadata.is_dir());
 
   let leading = places::leading_to(&standing.places, path, is)?;
 
@@ -1526,11 +1465,11 @@ fn restore(
   let mut opened_at = None;
 
   for (place, walk) in standing.places.iter().zip(&mut standing.walks) {
-    match { ::core::primitive::bool::then_some(saved.active.as_ref() == Some(&place.path), ()) } {
-      ::core::option::Option::Some(()) => {
+    match saved.active.as_ref().cmp(&Some(&place.path)) {
+      core::cmp::Ordering::Equal => {
         opened_at = Some(place.title.clone());
       }
-      ::core::option::Option::None => {}
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {}
     }
 
     let tab = {

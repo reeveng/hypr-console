@@ -51,6 +51,20 @@ enum Made {
   None,
 }
 
+enum SourceFile {
+  Regular,
+  Other,
+}
+
+impl From<bool> for SourceFile {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::Regular,
+      false => Self::Other,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ran {
   Fine,
@@ -178,9 +192,11 @@ fn refresh_music_catalog() -> Result<(), Never> {
   let Ok(mut index) = LocalInternalPrograms::run(InternalProgram::MusicIndex.command());
 
   match Effect::run(wait_for_exit(), &mut index) {
-    Ok(status) => match status.success().then_some(()) {
-      Some(()) => {}
-      None => console_core_logging::warn!("refreshing the converted Music Library: {status}"),
+    Ok(status) => match status.code() {
+      Some(0) => {}
+      Some(_) | None => {
+        console_core_logging::warn!("refreshing the converted Music Library: {status}")
+      }
     },
     Err(fault) => console_core_logging::warn!("refreshing the converted Music Library: {fault}"),
   }
@@ -190,9 +206,9 @@ fn refresh_music_catalog() -> Result<(), Never> {
 
 fn visible_entry(path: &Path) -> Result<Descend, Never> {
   Ok(match path.file_name().map(OsStr::as_encoded_bytes) {
-    Some(name) => match name.starts_with(b".").then_some(()) {
-      Some(()) => Descend::Past,
-      None => Descend::Into,
+    Some(name) => match name {
+      [b'.', ..] => Descend::Past,
+      _other => Descend::Into,
     },
     None => Descend::Into,
   })
@@ -211,9 +227,9 @@ fn music_candidate(path: &Path) -> std::io::Result<Option<Kind>> {
     console_core_atomic_writes::filesystem::link_metadata(path),
   )?;
 
-  match metadata.is_file().then_some(()) {
-    Some(()) => {}
-    None => return Ok(None),
+  match SourceFile::from(metadata.is_file()) {
+    SourceFile::Regular => {}
+    SourceFile::Other => return Ok(None),
   }
 
   let kind = what(path, wanted)?;
@@ -273,9 +289,9 @@ fn made_one(path: &Path, conversion: Kind, purpose: Purpose) -> Result<Made, Nev
     console_core_atomic_writes::filesystem::link_metadata(&to),
   ) {
     Ok(_existing) => return Ok(Made::None),
-    Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => {}
-      None => {
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      core::cmp::Ordering::Equal => {}
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
         eprintln!("checking {}: {fault}", to.display());
 
         return Ok(Made::None);
@@ -383,6 +399,20 @@ fn convert(files: &Conversion<'_>, kind: Kind, threads: Threads) -> Result<Ran, 
   }
 }
 
+enum SourceRevision {
+  Unchanged,
+  Changed,
+}
+
+impl From<bool> for SourceRevision {
+  fn from(same: bool) -> Self {
+    match same {
+      true => Self::Unchanged,
+      false => Self::Changed,
+    }
+  }
+}
+
 fn put_in_place(
   files: &Conversion<'_>,
   revision: FileRevision,
@@ -394,7 +424,7 @@ fn put_in_place(
     Ok(file) => {
       let Ok(current) = FileRevision::of(&file);
 
-      (current == revision).then_some(())
+      SourceRevision::from(current == revision)
     }
     Err(fault) => {
       console_core_logging::warn!(
@@ -407,8 +437,8 @@ fn put_in_place(
   };
 
   match editable {
-    Some(()) => {}
-    None => {
+    SourceRevision::Unchanged => {}
+    SourceRevision::Changed => {
       console_core_logging::warn!("{} changed during conversion", files.original.display());
 
       return Ok(Made::None);
@@ -478,9 +508,9 @@ fn cover(files: &Conversion<'_>, threads: Threads) -> Result<Option<String>, Nev
     }
   };
 
-  Ok(match held.is_empty().then_some(()) {
-    Some(()) => None,
-    None => {
+  Ok(match held.as_slice() {
+    [] => None,
+    [_, ..] => {
       let Ok(block) = same::block("image/jpeg", &held);
 
       Some(block)
@@ -501,9 +531,9 @@ fn invoke(arguments: &[OsString]) -> std::io::Result<Output> {
 
 fn ran(arguments: &[OsString]) -> Result<Ran, Never> {
   Ok(match invoke(arguments) {
-    Ok(done) => match done.status.success().then_some(()) {
-      Some(()) => Ran::Fine,
-      None => Ran::Badly,
+    Ok(done) => match done.status.code() {
+      Some(0) => Ran::Fine,
+      Some(_) | None => Ran::Badly,
     },
     Err(fault) => {
       eprintln!("the conversion tool could not start: {fault}");
@@ -516,9 +546,9 @@ fn ran(arguments: &[OsString]) -> Result<Ran, Never> {
 fn run_output(arguments: &[OsString]) -> std::io::Result<String> {
   let done = invoke(arguments)?;
 
-  match done.status.success().then_some(()) {
-    Some(()) => String::from_utf8(done.stdout).map_err(std::io::Error::other),
-    None => Err(std::io::Error::other(format!(
+  match done.status.code() {
+    Some(0) => String::from_utf8(done.stdout).map_err(std::io::Error::other),
+    Some(_) | None => Err(std::io::Error::other(format!(
       "format probe exited with {}",
       done.status
     ))),
@@ -580,8 +610,8 @@ fn notify(converted: Converted, where_: &[PathBuf]) -> Result<(), Never> {
     }
   }
 
-  match ::core::primitive::bool::then_some(left > 0 && made == 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match (left, made) {
+    (1.., 0) => {
       let Ok(()) =
         console_notifications::LocalNotifications::run(console_notifications::saying::report(
           console_notifications::Application("Downloads"),
@@ -592,7 +622,7 @@ fn notify(converted: Converted, where_: &[PathBuf]) -> Result<(), Never> {
           },
         ));
     }
-    ::core::option::Option::None => {}
+    (0, _) | (1.., 1..) => {}
   }
 
   Ok(())

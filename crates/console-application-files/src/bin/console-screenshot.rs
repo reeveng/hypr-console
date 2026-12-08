@@ -107,9 +107,9 @@ fn announce(path: &Path, message: &str, sharing: &mut impl ScreenshotSharing) ->
   };
   let answer = sharing.capture(notice.stdin(Stdio::null()))?;
 
-  match answer.status.success().then_some(()) {
-    Some(()) => {}
-    None => {
+  match answer.status.code() {
+    Some(0) => {}
+    Some(_) | None => {
       return Err(io::Error::other(format!(
         "notification exited with {}",
         answer.status
@@ -140,9 +140,9 @@ fn share(path: &Path, sharing: &mut impl ScreenshotSharing) -> io::Result<()> {
     .arg(path);
   let status = sharing.wait(&mut service)?;
 
-  match status.success().then_some(()) {
-    Some(()) => Ok(()),
-    None => {
+  match status.code() {
+    Some(0) => Ok(()),
+    Some(_) | None => {
       let Ok(mut failed) = Options::default().command("Could not open LocalSend", None);
       let _posted = sharing.wait(&mut failed);
       Err(io::Error::other(format!(

@@ -51,12 +51,9 @@ pub fn sources(text: &str) -> Result<Vec<String>, Never> {
   for event in Parser::new(text) {
     match event {
       Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
-        source = match ::core::primitive::bool::then_some(
-          info.split_whitespace().next() == Some("mermaid"),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => Some(String::new()),
-          ::core::option::Option::None => None,
+        source = match info.split_whitespace().next() {
+          Some("mermaid") => Some(String::new()),
+          Some(_) | None => None,
         };
       }
       Event::Text(text_2) => match &mut source {
@@ -88,9 +85,9 @@ pub fn sources(text: &str) -> Result<Vec<String>, Never> {
 pub fn drawn(source: &str, within: Size<u32>) -> Result<Pixels, DiagramError> {
   let Ok(long) = fitted::<_, u32>(source.chars().count());
 
-  match ::core::primitive::bool::then_some(long > LONGEST, ()) {
-    ::core::option::Option::Some(()) => return Err(DiagramError::TooLong),
-    ::core::option::Option::None => {}
+  match long.cmp(&LONGEST) {
+    core::cmp::Ordering::Greater => return Err(DiagramError::TooLong),
+    core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {}
   }
 
   let request = SvgRequest {

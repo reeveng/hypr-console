@@ -113,9 +113,9 @@ fn fetch(request: Request) -> Result<(), Never> {
     title: called,
   } = request;
   let Ok(folder) = getting::into(kind);
-  let into = match folder.as_os_str().is_empty().then_some(()) {
-    Some(()) => Path::new("."),
-    None => folder.as_path(),
+  let into = match folder.as_os_str().as_encoded_bytes() {
+    [] => Path::new("."),
+    [_, ..] => folder.as_path(),
   };
   let Ok(nothing) = sentence(&called, NOTHING);
 
@@ -196,9 +196,9 @@ fn staged(destination: Fetch<'_>) -> io::Result<PathBuf> {
   )
   .map_err(|fault| io::Error::other(format!("{missing} {fault}")))?;
 
-  match done.status.success().then_some(()) {
-    Some(()) => {}
-    None => {
+  match done.status.code() {
+    Some(0) => {}
+    Some(_) | None => {
       let why = match std::str::from_utf8(&done.stderr) {
         Ok(error) => {
           let Ok(why) = looking::complaint(error);
@@ -217,12 +217,26 @@ fn staged(destination: Fetch<'_>) -> io::Result<PathBuf> {
     console_core_atomic_writes::filesystem::link_metadata(&part),
   )?;
 
-  match entry.is_file().then_some(()) {
-    Some(()) => publish(destination, &part),
-    None => Err(io::Error::new(
+  match FetchedFile::from(entry.is_file()) {
+    FetchedFile::Regular => publish(destination, &part),
+    FetchedFile::Other => Err(io::Error::new(
       io::ErrorKind::InvalidData,
       "the download tool returned a non-regular file",
     )),
+  }
+}
+
+enum FetchedFile {
+  Regular,
+  Other,
+}
+
+impl From<bool> for FetchedFile {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::Regular,
+      false => Self::Other,
+    }
   }
 }
 
@@ -238,15 +252,10 @@ fn reported_file(folder: &Path, reported: &[u8]) -> io::Result<PathBuf> {
   for entry in entries {
     let entry_2 = entry?;
     let path = entry_2.path();
-    let matching = match bytes.strip_suffix(path.as_os_str().as_bytes()) {
-      Some([]) => true,
-      Some(prefix) => prefix.ends_with(b"\n"),
-      None => false,
-    };
 
-    match matching.then_some(()) {
-      Some(()) => return Ok(path),
-      None => {}
+    match bytes.strip_suffix(path.as_os_str().as_bytes()) {
+      Some([] | [.., b'\n']) => return Ok(path),
+      Some([_, ..]) | None => {}
     }
   }
 

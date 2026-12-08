@@ -91,13 +91,13 @@ fn main() -> ExitCode {
 fn find(kind: Kind, asked: &str, report: Option<&Path>) -> std::io::Result<()> {
   let Ok(cache) = store::cache();
 
-  match ::core::primitive::bool::then_some(cache.is_none() && report.is_none(), ()) {
-    ::core::option::Option::Some(()) => {
+  match (&cache, &report) {
+    (None, None) => {
       return Err(std::io::Error::other(
         "no HOME, so there is nowhere to write what was found",
       ));
     }
-    ::core::option::Option::None => {}
+    (Some(_), _) | (None, Some(_)) => {}
   }
 
   let Ok(looked) = look(kind, asked);
@@ -287,16 +287,16 @@ fn picture(cache: &Path, scratch: &Path, found: &Found) -> Result<(), Never> {
     Ok(None) | Err(_) => return Ok(()),
   };
 
-  match found.picture.is_empty().then_some(()) {
-    Some(()) => return Ok(()),
-    None => {}
+  match found.picture.as_bytes() {
+    [] => return Ok(()),
+    [_, ..] => {}
   }
 
   match LocalFiles::run(console_core_atomic_writes::read_prefix(&at, 1)) {
     Ok(_prefix) => return Ok(()),
-    Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => {}
-      None => eprintln!(
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      core::cmp::Ordering::Equal => {}
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => eprintln!(
         "downloads-find: reloading an unreadable cover {}: {fault}",
         at.display()
       ),

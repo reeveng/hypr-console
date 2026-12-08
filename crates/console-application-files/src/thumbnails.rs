@@ -65,12 +65,12 @@ pub fn address(path: &Path) -> Result<Option<String>, Never> {
     Err(_not_resolved) => path.to_path_buf(),
   };
 
-  match ::core::primitive::bool::then_some(real.is_absolute(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(None),
-  }
+  let absolute = match real.is_absolute().then_some(real) {
+    Some(absolute) => absolute,
+    None => return Ok(None),
+  };
 
-  let Ok(url) = console_core_file_uniform_resource_locators::url(&real);
+  let Ok(url) = console_core_file_uniform_resource_locators::url(&absolute);
 
   Ok(Some(url))
 }
@@ -98,9 +98,9 @@ pub fn drawn(
     height: SIDE,
   };
 
-  let into_it = match ::core::primitive::bool::then_some(kind.starts_with("video/"), ()) {
-    ::core::option::Option::Some(()) => into_a_film(cores, thing, within),
-    ::core::option::Option::None => Ok(None),
+  let into_it = match kind.split_once('/') {
+    Some(("video", _)) => into_a_film(cores, thing, within),
+    Some(_) | None => Ok(None),
   };
 
   let into_it_2 = into_it.map_err(ThumbnailError::Unplayed)?;
@@ -191,12 +191,10 @@ pub struct Stamp<'a> {
 }
 
 pub fn fresh(made: SystemTime, changed: SystemTime) -> Result<Fresh, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(made >= changed, ()) {
-      ::core::option::Option::Some(()) => Fresh::Yes,
-      ::core::option::Option::None => Fresh::Stale,
-    },
-  )
+  Ok(match made.cmp(&changed) {
+    core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => Fresh::Yes,
+    core::cmp::Ordering::Less => Fresh::Stale,
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

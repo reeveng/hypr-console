@@ -53,17 +53,11 @@ impl Found {
 pub struct Word<'a>(pub &'a str);
 
 pub fn answers(name: &str, word: Word<'_>) -> Result<Answers, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(
-      name
-        .to_lowercase()
-        .contains(word.0.trim().to_lowercase().as_str()),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Answers::Yes,
-      ::core::option::Option::None => Answers::No,
-    },
-  )
+  Ok(Answers::from(
+    name
+      .to_lowercase()
+      .contains(word.0.trim().to_lowercase().as_str()),
+  ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +68,15 @@ pub enum Answers {
 
 const ENOUGH: u32 = 120;
 const FAR: u32 = 600;
+
+impl From<bool> for Answers {
+  fn from(matching: bool) -> Self {
+    match matching {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
 
 pub fn under(
   here: &Path,
@@ -134,9 +137,12 @@ impl Looking<'_> {
     let walked_4 = deeper.into_iter().try_fold(begun, |walked_2, within| {
       let Ok(many) = console_core_number_conversion::fitted::<_, u32>(walked_2.found.len());
 
-      match ::core::primitive::bool::then_some(many >= ENOUGH || walked_2.opened >= FAR, ()) {
-        ::core::option::Option::Some(()) => ControlFlow::Break(walked_2),
-        ::core::option::Option::None => {
+      match (many.cmp(&ENOUGH), walked_2.opened.cmp(&FAR)) {
+        (core::cmp::Ordering::Equal | core::cmp::Ordering::Greater, _)
+        | (_, core::cmp::Ordering::Equal | core::cmp::Ordering::Greater) => {
+          ControlFlow::Break(walked_2)
+        }
+        (core::cmp::Ordering::Less, core::cmp::Ordering::Less) => {
           let Ok(walked_3) = self.opened(walked_2, within);
 
           ControlFlow::Continue(walked_3)
@@ -169,9 +175,9 @@ impl Looking<'_> {
         });
       }
     };
-    let at = match within.as_os_str().is_empty().then_some(()) {
-      Some(()) => self.here.to_path_buf(),
-      None => self.here.join(relative),
+    let at = match within.as_os_str().as_encoded_bytes() {
+      [] => self.here.to_path_buf(),
+      [_, ..] => self.here.join(relative),
     };
 
     let things = (self.read)(&at)?;
@@ -182,9 +188,9 @@ impl Looking<'_> {
         Err(InvalidName) => continue,
       };
 
-      match ::core::primitive::bool::then_some(thing.folder, ()) {
-        ::core::option::Option::Some(()) => deeper.push(within.join(name)),
-        ::core::option::Option::None => {}
+      match crate::places::Is::from(thing.folder) {
+        crate::places::Is::AFolder => deeper.push(within.join(name)),
+        crate::places::Is::AFile => {}
       }
 
       let answers = answers(&thing.name, self.word)?;

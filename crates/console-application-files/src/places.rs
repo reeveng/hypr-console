@@ -68,6 +68,15 @@ pub enum Is {
   AFile,
 }
 
+impl From<bool> for Is {
+  fn from(directory: bool) -> Self {
+    match directory {
+      true => Self::AFolder,
+      false => Self::AFile,
+    }
+  }
+}
+
 pub fn leading_to(places: &[Place], path: &Path, folder: Is) -> Result<Option<Leading>, Never> {
   let (into, stand_on) = match folder {
     Is::AFolder => (path.to_path_buf(), None),
@@ -135,19 +144,17 @@ pub fn plugged_in(said: &str) -> Result<Vec<Place>, Never> {
 
     let said_4 = unescaped(said_3)?;
     let at = PathBuf::from(said_4);
-
     let under = PLUGGED_IN
       .iter()
       .any(|root| at.starts_with(root) && at != Path::new(root));
+    let mount = match under.then_some(at) {
+      Some(matched) => matched,
+      None => continue,
+    };
 
-    match ::core::primitive::bool::then_some(under, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => continue,
-    }
+    let Ok(title) = paths::display_name(&mount);
 
-    let Ok(title) = paths::display_name(&at);
-
-    let place = Place::new(&title, at)?;
+    let place = Place::new(&title, mount)?;
 
     places.push(place);
   }

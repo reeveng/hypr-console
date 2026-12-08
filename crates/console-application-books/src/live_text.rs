@@ -119,11 +119,24 @@ impl Paragraph {
   }
 }
 
+enum PageDimensions {
+  Measured,
+  Unavailable,
+}
+
+impl From<bool> for PageDimensions {
+  fn from(positive: bool) -> Self {
+    match positive {
+      true => Self::Measured,
+      false => Self::Unavailable,
+    }
+  }
+}
+
 fn share(area: Area<PagePixels>, page: Size<PagePixels>) -> Result<Area, Never> {
-  let shares = (page.width.0 > 0.0 && page.height.0 > 0.0).then_some(());
-  let (across, down) = match shares {
-    Some(()) => (page.width.0, page.height.0),
-    None => (1.0, 1.0),
+  let (across, down) = match PageDimensions::from(page.width.0 > 0.0 && page.height.0 > 0.0) {
+    PageDimensions::Measured => (page.width.0, page.height.0),
+    PageDimensions::Unavailable => (1.0, 1.0),
   };
 
   Ok(Area {
@@ -318,10 +331,7 @@ pub fn word_at(paragraphs: &[Paragraph], at: Point<f64>) -> Result<Option<Found>
 }
 
 pub fn widen(paragraph: &Paragraph, run: Range<u32>) -> Result<Range<u32>, Never> {
-  let (low, high) = match ::core::primitive::bool::then_some(run.start <= run.end, ()) {
-    ::core::option::Option::Some(()) => (run.start, run.end),
-    ::core::option::Option::None => (run.end, run.start),
-  };
+  let (low, high) = (run.start.min(run.end), run.start.max(run.end));
 
   let mut touched = paragraph
     .words
@@ -414,10 +424,7 @@ pub fn languages(script: Option<&str>, installed: &[String]) -> Result<String, N
         .fold(
           (Vec::new(), std::collections::BTreeSet::new()),
           |(mut kept, mut seen), language| {
-            match ::core::primitive::bool::then_some(seen.insert(language), ()) {
-              ::core::option::Option::Some(()) => kept.push(language),
-              ::core::option::Option::None => {}
-            }
+            kept.extend(seen.insert(language).then_some(language));
 
             (kept, seen)
           },

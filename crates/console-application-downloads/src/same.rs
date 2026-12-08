@@ -39,14 +39,6 @@ pub enum Wants {
   Made(Kind),
 }
 
-const SOUNDS: [&str; 7] = ["aac", "flac", "m4a", "mp3", "oga", "wav", "wma"];
-
-const FILMS: [&str; 10] = [
-  "avi", "flv", "m4v", "mov", "mp4", "mpeg", "mpg", "ts", "webm", "wmv",
-];
-
-const EITHER: [&str; 2] = ["ogg", "webm"];
-
 pub fn wants(name: &str) -> Result<Wants, Never> {
   let (_taken, end) = match name.rsplit_once('.') {
     Some((_taken, end)) => (_taken, end),
@@ -73,32 +65,15 @@ pub fn wants_at(path: &Path) -> Result<Wants, Never> {
 }
 
 fn want_extension(end: &str) -> Result<Wants, Never> {
-  let end_2 = end.to_lowercase();
-
-  match ::core::primitive::bool::then_some(
-    end_2 == crate::getting::SOUND || end_2 == crate::getting::FILM,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => return Ok(Wants::None),
-    ::core::option::Option::None => {}
-  }
-
-  match ::core::primitive::bool::then_some(EITHER.contains(&end_2.as_str()), ()) {
-    ::core::option::Option::Some(()) => return Ok(Wants::Ask),
-    ::core::option::Option::None => {}
-  }
-
-  match ::core::primitive::bool::then_some(SOUNDS.contains(&end_2.as_str()), ()) {
-    ::core::option::Option::Some(()) => return Ok(Wants::Made(Kind::Sound)),
-    ::core::option::Option::None => {}
-  }
-
-  Ok(
-    match ::core::primitive::bool::then_some(FILMS.contains(&end_2.as_str()), ()) {
-      ::core::option::Option::Some(()) => Wants::Made(Kind::Film),
-      ::core::option::Option::None => Wants::Leave,
-    },
-  )
+  Ok(match end.to_lowercase().as_str() {
+    crate::getting::SOUND | crate::getting::FILM => Wants::None,
+    "ogg" | "webm" => Wants::Ask,
+    "aac" | "flac" | "m4a" | "mp3" | "oga" | "wav" | "wma" => Wants::Made(Kind::Sound),
+    "avi" | "flv" | "m4v" | "mov" | "mp4" | "mpeg" | "mpg" | "ts" | "wmv" => {
+      Wants::Made(Kind::Film)
+    }
+    _unknown => Wants::Leave,
+  })
 }
 
 pub fn beside(path: &Path, kind: Kind) -> Result<PathBuf, Never> {
@@ -107,6 +82,20 @@ pub fn beside(path: &Path, kind: Kind) -> Result<PathBuf, Never> {
     Kind::Film => crate::getting::FILM,
     Kind::Book => crate::getting::BOOK,
   }))
+}
+
+enum Motion {
+  Video,
+  AudioOnly,
+}
+
+impl From<bool> for Motion {
+  fn from(moving: bool) -> Self {
+    match moving {
+      true => Self::Video,
+      false => Self::AudioOnly,
+    }
+  }
 }
 
 pub fn inside(said: &str) -> Result<Kind, Never> {
@@ -125,9 +114,9 @@ pub fn inside(said: &str) -> Result<Kind, Never> {
     kind == "video" && still != "1"
   });
 
-  Ok(match ::core::primitive::bool::then_some(moving, ()) {
-    ::core::option::Option::Some(()) => Kind::Film,
-    ::core::option::Option::None => Kind::Sound,
+  Ok(match Motion::from(moving) {
+    Motion::Video => Kind::Film,
+    Motion::AudioOnly => Kind::Sound,
   })
 }
 
@@ -248,8 +237,8 @@ pub fn sixty_four(held: &[u8]) -> Result<String, Never> {
     let held_4 = held_3.wrapping_shl(pad);
 
     for at in 0..4 {
-      match ::core::primitive::bool::then_some(at <= lot.len(), ()) {
-        ::core::option::Option::Some(()) => {
+      match at.cmp(&lot.len()) {
+        core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {
           let Ok(down) = fitted::<_, u32>(18usize.saturating_sub(at.saturating_mul(6)));
           let Ok(which) = console_core_number_conversion::index(held_4.wrapping_shr(down) & 63);
 
@@ -258,7 +247,7 @@ pub fn sixty_four(held: &[u8]) -> Result<String, Never> {
             None => said.push('='),
           }
         }
-        ::core::option::Option::None => said.push('='),
+        core::cmp::Ordering::Greater => said.push('='),
       }
     }
   }
@@ -294,10 +283,18 @@ mod tests {
 
   #[test]
   fn every_ending_this_calls_a_sound_is_one_the_player_lists() {
-    let sounds = SOUNDS
-      .iter()
-      .chain(EITHER.iter())
-      .chain([&crate::getting::SOUND]);
+    let sounds = [
+      "aac",
+      "flac",
+      "m4a",
+      "mp3",
+      "oga",
+      "wav",
+      "wma",
+      "ogg",
+      "webm",
+      crate::getting::SOUND,
+    ];
 
     for ending in sounds {
       let named = format!("a song.{ending}");

@@ -150,10 +150,7 @@ pub fn path(home: &Path, title: &str) -> Result<PathBuf, Never> {
 }
 
 pub fn widen(text: &str, run: std::ops::Range<u32>) -> Result<std::ops::Range<u32>, Never> {
-  let (start, end) = match ::core::primitive::bool::then_some(run.start <= run.end, ()) {
-    ::core::option::Option::Some(()) => (run.start, run.end),
-    ::core::option::Option::None => (run.end, run.start),
-  };
+  let (start, end) = (run.start.min(run.end), run.start.max(run.end));
 
   let Ok(from) = index(start);
   let Ok(to) = index(end);
@@ -314,12 +311,14 @@ fn escaped(text: &str) -> Result<String, Never> {
   Ok(
     text
       .lines()
-      .map(
-        |line| match ::core::primitive::bool::then_some(line.starts_with(ESCAPED), ()) {
-          ::core::option::Option::Some(()) => format!("\\{line}\n"),
-          ::core::option::Option::None => format!("{line}\n"),
-        },
-      )
+      .map(|line| {
+        let escape = match line.starts_with(ESCAPED).then_some("\\") {
+          Some(prefix) => prefix,
+          None => "",
+        };
+
+        format!("{escape}{line}\n")
+      })
       .collect(),
   )
 }
@@ -488,13 +487,11 @@ pub fn parse(text: &str) -> Result<Vec<Note>, Never> {
     let anchor = line
       .strip_prefix(ANCHOR)
       .and_then(|rest| rest.strip_suffix(ANCHOR_END));
-    let picture = match ::core::primitive::bool::then_some(line.starts_with(PICTURE), ()) {
-      ::core::option::Option::Some(()) => line
-        .split_once(PATH)
-        .and_then(|(_, rest)| rest.split_once('"'))
-        .map(|(path, _)| path),
-      ::core::option::Option::None => None,
-    };
+    let picture = line
+      .strip_prefix(PICTURE)
+      .and_then(|picture| picture.split_once(PATH))
+      .and_then(|(_, rest)| rest.split_once('"'))
+      .map(|(path, _)| path);
 
     match (
       line.strip_prefix("## "),

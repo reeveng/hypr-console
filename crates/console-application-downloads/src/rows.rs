@@ -61,13 +61,13 @@ pub fn rows(
     None => word != looked.asked || !looked.fault.is_empty(),
   };
 
-  match ::core::primitive::bool::then_some(can_search && !word.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match (can_search, word.as_bytes()) {
+    (true, [_, ..]) => {
       let Ok(row) = Row::new(&format!("{LOOK_FOR} {word}"), Aside(""), look);
 
       rows.push(row);
     }
-    ::core::option::Option::None => {}
+    (false, _) | (true, []) => {}
   }
 
   match asking {

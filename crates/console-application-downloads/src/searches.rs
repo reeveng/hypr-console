@@ -399,9 +399,11 @@ fn reviewed(
     ExitStatus::Success => {
       let Ok(looked) = looking::parse(&completed.output);
 
-      match ::core::primitive::bool::then_some(looked.asked == word, ()) {
-        ::core::option::Option::Some(()) => Ok(looked),
-        ::core::option::Option::None => Err(SearchFailure::InvalidReply),
+      match looked.asked.as_str().cmp(word) {
+        core::cmp::Ordering::Equal => Ok(looked),
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
+          Err(SearchFailure::InvalidReply)
+        }
       }
     }
     ExitStatus::Failure(_) | ExitStatus::Interrupt => {

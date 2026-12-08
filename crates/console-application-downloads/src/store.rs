@@ -134,9 +134,9 @@ pub fn remove_if_present(at: &Path) -> std::io::Result<()> {
     console_core_atomic_writes::filesystem::remove_file(at),
   )
   .or_else(
-    |fault| match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => Ok(()),
-      None => Err(fault),
+    |fault| match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      core::cmp::Ordering::Equal => Ok(()),
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => Err(fault),
     },
   )
 }
@@ -194,12 +194,7 @@ pub fn picture_of(cache: &Path, id: &str) -> Result<Option<PathBuf>, Never> {
 pub fn valid_id(id: &str) -> Result<Option<String>, Never> {
   let plain = |letter: char| letter.is_ascii_alphanumeric() || letter == '-' || letter == '_';
 
-  Ok(
-    match ::core::primitive::bool::then_some(!id.is_empty() && id.chars().all(plain), ()) {
-      ::core::option::Option::Some(()) => Some(id.to_string()),
-      ::core::option::Option::None => None,
-    },
-  )
+  Ok((!id.is_empty() && id.chars().all(plain)).then(|| id.to_string()))
 }
 
 #[cfg(test)]

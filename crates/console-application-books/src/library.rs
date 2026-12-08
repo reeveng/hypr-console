@@ -19,6 +19,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::{Effect, Reader, Stored, filesystem};
 use console_core_never::Never;
 use console_core_places::Base;
 
@@ -84,20 +85,40 @@ pub fn books_folder(home: &Path) -> Result<PathBuf, Never> {
   console_core_places::books_under(home)
 }
 
-pub fn names(folder: &Path) -> Result<Vec<String>, Never> {
-  Ok(
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_directory(folder),
+#[must_use]
+pub fn names<Files: filesystem::FileSystem>(
+  folder: &Path,
+) -> impl Effect<Vec<String>, Never, Files> {
+  move |files: &mut Files| {
+    let entries = match filesystem::read_directory(folder).run(files) {
+      Ok(entries) => entries,
+      Err(_unreadable) => return Ok(Vec::new()),
+    };
+
+    Ok(
+      entries
+        .flatten()
+        .filter_map(|entry| match entry.file_name().into_string() {
+          Ok(name) => Some(name),
+          Err(_the_filename_is_not_text) => None,
+        })
+        .collect(),
     )
-    .into_iter()
-    .flatten()
-    .flatten()
-    .filter_map(|entry| match entry.file_name().into_string() {
-      Ok(name) => Some(name),
-      Err(_the_filename_is_not_text) => None,
-    })
-    .collect(),
-  )
+  }
+}
+
+#[must_use]
+pub fn catalog<Files: Reader>(
+  at: &Path,
+) -> impl Effect<BTreeMap<String, CatalogEntry>, Never, Files> {
+  move |files: &mut Files| {
+    let Ok(contents) = console_core_atomic_writes::read(at).run(files);
+
+    match contents {
+      Stored::Text(text) => read_catalog(&text),
+      Stored::Absent | Stored::Failed(_) => Ok(BTreeMap::new()),
+    }
+  }
 }
 
 pub fn cache_folder(home: &Path) -> Result<PathBuf, Never> {

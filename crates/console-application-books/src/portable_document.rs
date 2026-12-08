@@ -248,9 +248,11 @@ impl Corners {
   }
 
   fn area(self, sheet: Sheet) -> Result<Area, Never> {
-    let share = |length: Points, of: Points| match (of.0 > 0.0).then_some(()) {
-      Some(()) => PageFraction(f64::from(length.0 / of.0)),
-      None => PageFraction(f64::from(length.0)),
+    let share = |length: Points, of: Points| match of.0.partial_cmp(&0.0) {
+      Some(core::cmp::Ordering::Greater) => PageFraction(f64::from(length.0 / of.0)),
+      Some(core::cmp::Ordering::Less) | Some(core::cmp::Ordering::Equal) | None => {
+        PageFraction(f64::from(length.0))
+      }
     };
 
     Ok(Area {
@@ -267,6 +269,20 @@ struct Reading {
   paragraphs: Vec<Paragraph>,
   word: Option<(String, Corners)>,
   line: Option<(u32, Corners)>,
+}
+
+enum ParagraphFlow {
+  New,
+  Continued,
+}
+
+impl From<bool> for ParagraphFlow {
+  fn from(separated: bool) -> Self {
+    match separated {
+      true => Self::New,
+      false => Self::Continued,
+    }
+  }
 }
 
 impl Reading {
@@ -294,14 +310,42 @@ impl Reading {
       None => true,
     };
 
-    match ::core::primitive::bool::then_some(apart, ()) {
-      ::core::option::Option::Some(()) => self.paragraphs.push(Paragraph::default()),
-      ::core::option::Option::None => {}
+    match ParagraphFlow::from(apart) {
+      ParagraphFlow::New => self.paragraphs.push(Paragraph::default()),
+      ParagraphFlow::Continued => {}
     }
 
     self.line = Some((line, corners));
 
     Ok(())
+  }
+}
+
+enum WordFlow {
+  Finished,
+  Continued,
+}
+
+impl From<bool> for WordFlow {
+  fn from(word_break: bool) -> Self {
+    match word_break {
+      true => Self::Finished,
+      false => Self::Continued,
+    }
+  }
+}
+
+enum LineFlow {
+  New,
+  Continued,
+}
+
+impl From<bool> for LineFlow {
+  fn from(new_line: bool) -> Self {
+    match new_line {
+      true => Self::New,
+      false => Self::Continued,
+    }
   }
 }
 
@@ -318,17 +362,16 @@ fn paragraphs(text: &PageText, sheet: Sheet) -> Result<Vec<Paragraph>, Never> {
     let new_line = reading.line.map(|(at, _corners)| at) != Some(*line);
     let blank = glyph.text.trim().is_empty();
 
-    let Ok(()) = match ::core::primitive::bool::then_some(
+    let Ok(()) = match WordFlow::from(
       new_line || matches!(space_before, GlyphSpacing::WordBreak) || blank,
-      (),
     ) {
-      ::core::option::Option::Some(()) => reading.finish_word(sheet),
-      ::core::option::Option::None => Ok(()),
+      WordFlow::Finished => reading.finish_word(sheet),
+      WordFlow::Continued => Ok(()),
     };
 
-    let Ok(()) = match ::core::primitive::bool::then_some(new_line, ()) {
-      ::core::option::Option::Some(()) => reading.start_line(*line, corners),
-      ::core::option::Option::None => Ok(()),
+    let Ok(()) = match LineFlow::from(new_line) {
+      LineFlow::New => reading.start_line(*line, corners),
+      LineFlow::Continued => Ok(()),
     };
 
     let Ok(along) = reading

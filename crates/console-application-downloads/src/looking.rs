@@ -60,13 +60,9 @@ pub fn target(asked: &str) -> Result<String, Never> {
   let asked_2 = asked.trim();
 
   Ok(
-    match ::core::primitive::bool::then_some(
-      asked_2.starts_with("http://") || asked_2.starts_with("https://"),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => asked_2.to_string(),
-      ::core::option::Option::None => format!("ytsearch{MANY}:{asked}", asked = asked_2),
-    },
+    (asked_2.starts_with("http://") || asked_2.starts_with("https://"))
+      .then_some(asked_2)
+      .map_or_else(|| format!("ytsearch{MANY}:{asked_2}"), str::to_owned),
   )
 }
 
@@ -98,13 +94,13 @@ fn reply(said: &str) -> Result<Option<Value>, Never> {
   let Ok(bytes) = console_core_number_conversion::fitted::<_, u64>(said.len());
   let ceiling = u64::from(console_core_atomic_writes::MAX_TEXT_BYTES);
 
-  match (bytes > ceiling).then_some(()) {
-    Some(()) => {
+  match bytes.cmp(&ceiling) {
+    core::cmp::Ordering::Greater => {
       console_core_logging::warn!("downloads: search reply is larger than {ceiling} bytes");
 
       return Ok(None);
     }
-    None => {}
+    core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {}
   }
 
   Ok(match serde_json::from_str(said) {
@@ -147,9 +143,9 @@ pub fn found_in(said: &str) -> Result<Vec<Found>, Never> {
 fn first_word_in(entry: &Value, [preferred, fallback]: [&str; 2]) -> Result<String, Never> {
   let Ok(word) = word_in(entry, preferred);
 
-  match word.is_empty().then_some(()) {
-    Some(()) => word_in(entry, fallback),
-    None => Ok(word),
+  match word.as_bytes() {
+    [] => word_in(entry, fallback),
+    [_, ..] => Ok(word),
   }
 }
 
@@ -157,15 +153,15 @@ fn one(entry: &Value) -> Result<Option<Found>, Never> {
   let Ok(id) = word_in(entry, "id");
   let Ok(title) = word_in(entry, "title");
 
-  match (id.is_empty() || title.is_empty()).then_some(()) {
-    Some(()) => return Ok(None),
-    None => {}
+  match (id.as_bytes(), title.as_bytes()) {
+    ([], _) | (_, []) => return Ok(None),
+    ([_, ..], [_, ..]) => {}
   }
 
   let Ok(link) = first_word_in(entry, ["url", "webpage_url"]);
-  let url = match link.is_empty().then_some(()) {
-    Some(()) => format!("https://www.youtube.com/watch?v={id}"),
-    None => link,
+  let url = match link.as_bytes() {
+    [] => format!("https://www.youtube.com/watch?v={id}"),
+    [_, ..] => link,
   };
   let Ok(duration) = measured_in(entry, "duration");
   let Ok(view_count) = measured_in(entry, "view_count");
@@ -302,9 +298,11 @@ pub fn counted(views: u64) -> Result<String, Never> {
   let said = |many: f64, what: &str| {
     let Ok(whole) = whole_u64(many);
 
-    match ::core::primitive::bool::then_some(many < 10.0, ()) {
-      ::core::option::Option::Some(()) => format!("{many:.1}{what} views"),
-      ::core::option::Option::None => format!("{whole}{what} views"),
+    match many.partial_cmp(&10.0) {
+      Some(core::cmp::Ordering::Less) => format!("{many:.1}{what} views"),
+      Some(core::cmp::Ordering::Equal) | Some(core::cmp::Ordering::Greater) | None => {
+        format!("{whole}{what} views")
+      }
     }
   };
   let Ok(many) = views.float();

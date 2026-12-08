@@ -238,9 +238,9 @@ fn decide(
 
       let Ok(with) = with_typed(&state, *tab, word);
 
-      match ::core::primitive::bool::then_some(typed == *word, ()) {
-        ::core::option::Option::Some(()) => Transition::without_effects(state),
-        ::core::option::Option::None => {
+      match typed.cmp(word) {
+        core::cmp::Ordering::Equal => Transition::without_effects(state),
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
           Transition::new(with, vec![Effect::Custom(FilesEffect::Replace(0))])
         }
       }
@@ -382,9 +382,9 @@ fn viewed(
   let Ok(current) = viewport(&state, tab);
   let remember = matches!(&current.pane, Pane::Folder(word) if word.is_empty());
 
-  match remember.then_some(()) {
-    Some(()) => {}
-    None => {
+  match ScrollPosition::from(remember) {
+    ScrollPosition::Persisted => {}
+    ScrollPosition::Temporary => {
       let _ = state.viewports.insert(current, position);
       return Transition::without_effects(state);
     }
@@ -395,17 +395,14 @@ fn viewed(
     position: position.clone(),
   };
 
-  match {
-    ::core::primitive::bool::then_some(
-      state.recalled.active.as_ref() == Some(&place.path)
-        && state.recalled.tabs.get(&place.path) == Some(&saved),
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => {
+  match SavedViewport::from(
+    state.recalled.active.as_ref() == Some(&place.path)
+      && state.recalled.tabs.get(&place.path) == Some(&saved),
+  ) {
+    SavedViewport::Current => {
       return Transition::without_effects(state);
     }
-    ::core::option::Option::None => {}
+    SavedViewport::Changed => {}
   }
 
   let _ = state.viewports.insert(current, position);
@@ -415,6 +412,34 @@ fn viewed(
   let effects = encoded.map(|text| Effect::Custom(FilesEffect::Remember(text)));
 
   Transition::new(state, effects.into_iter().collect())
+}
+
+enum ScrollPosition {
+  Persisted,
+  Temporary,
+}
+
+impl From<bool> for ScrollPosition {
+  fn from(persist: bool) -> Self {
+    match persist {
+      true => Self::Persisted,
+      false => Self::Temporary,
+    }
+  }
+}
+
+enum SavedViewport {
+  Current,
+  Changed,
+}
+
+impl From<bool> for SavedViewport {
+  fn from(already_saved: bool) -> Self {
+    match already_saved {
+      true => Self::Current,
+      false => Self::Changed,
+    }
+  }
 }
 
 fn back(state: &Standing, tab: u32) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
@@ -497,8 +522,8 @@ fn arrived(
   let asked = state.stand_on.clone();
 
   match asked {
-    Some((at, name)) => match ::core::primitive::bool::then_some(at == tab, ()) {
-      ::core::option::Option::Some(()) => {
+    Some((at, name)) => match at.cmp(&tab) {
+      core::cmp::Ordering::Equal => {
         let row = row_of(state, tab, &name, names)?;
 
         Transition::new(
@@ -509,7 +534,9 @@ fn arrived(
           vec![Effect::Custom(FilesEffect::Replace(row))],
         )
       }
-      ::core::option::Option::None => Transition::without_effects(state.clone()),
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
+        Transition::without_effects(state.clone())
+      }
     },
     None => Transition::without_effects(state.clone()),
   }
@@ -542,12 +569,10 @@ fn with_typed(state: &Standing, tab: u32, word: &str) -> Result<Standing, Never>
     .typed
     .iter()
     .enumerate()
-    .map(
-      |(at, was)| match ::core::primitive::bool::then_some(at == slot, ()) {
-        ::core::option::Option::Some(()) => word.to_string(),
-        ::core::option::Option::None => was.clone(),
-      },
-    )
+    .map(|(at, was)| match at.cmp(&slot) {
+      core::cmp::Ordering::Equal => word.to_string(),
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => was.clone(),
+    })
     .collect();
 
   Ok(Standing {
@@ -563,12 +588,10 @@ fn with_onto(state: &Standing, tab: u32, onto: Destination) -> Result<Standing, 
     .onto
     .iter()
     .enumerate()
-    .map(
-      |(at, was)| match ::core::primitive::bool::then_some(at == slot, ()) {
-        ::core::option::Option::Some(()) => onto.clone(),
-        ::core::option::Option::None => was.clone(),
-      },
-    )
+    .map(|(at, was)| match at.cmp(&slot) {
+      core::cmp::Ordering::Equal => onto.clone(),
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => was.clone(),
+    })
     .collect();
 
   Ok(Standing {

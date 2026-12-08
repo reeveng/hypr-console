@@ -53,12 +53,20 @@ impl FileAction {
   }
 
   pub fn asks(self) -> Result<Asks, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self == FileAction::Delete, ()) {
-        ::core::option::Option::Some(()) => Asks::First,
-        ::core::option::Option::None => Asks::None,
-      },
-    )
+    Ok(match self {
+      FileAction::Delete => Asks::First,
+      FileAction::Copy
+      | FileAction::Edit
+      | FileAction::EditWith
+      | FileAction::Move
+      | FileAction::Open
+      | FileAction::OpenWith
+      | FileAction::Rename
+      | FileAction::Select
+      | FileAction::SendToDevice
+      | FileAction::Unzip
+      | FileAction::Wallpaper => Asks::None,
+    })
   }
 }
 
@@ -91,10 +99,7 @@ pub fn ways(entry: &Entry) -> Result<Vec<FileAction>, Never> {
       && (wants != Wants::AnArchive || packed == Packed::AnArchive)
       && (wants != Wants::AnEditor || editable);
 
-    match ::core::primitive::bool::then_some(allowed, ()) {
-      ::core::option::Option::Some(()) => ways.push(deed),
-      ::core::option::Option::None => {}
-    }
+    ways.extend(allowed.then_some(deed));
   }
 
   Ok(ways)
@@ -171,6 +176,24 @@ pub fn items(paths: &[PathBuf]) -> Result<String, Never> {
 }
 
 pub const SURE: &str = "Delete this?";
+
+impl From<bool> for ProgramUse {
+  fn from(editing: bool) -> Self {
+    match editing {
+      true => Self::Edit,
+      false => Self::Open,
+    }
+  }
+}
+
+impl From<bool> for Carrying {
+  fn from(moving: bool) -> Self {
+    match moving {
+      true => Self::ToMove,
+      false => Self::ToCopy,
+    }
+  }
+}
 
 #[cfg(test)]
 mod tests {

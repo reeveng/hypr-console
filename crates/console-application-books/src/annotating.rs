@@ -181,6 +181,21 @@ impl EffectDependencies for AnnotationEffect {
   }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Typing {
+  Yes,
+  No,
+}
+
+impl From<bool> for Typing {
+  fn from(typing: bool) -> Self {
+    match typing {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 pub struct Annotating;
 
 type Effects = Queue<AnnotationEffect>;
@@ -189,6 +204,15 @@ type Effects = Queue<AnnotationEffect>;
 enum Here {
   Yes,
   No,
+}
+
+impl From<bool> for Here {
+  fn from(visible: bool) -> Self {
+    match visible {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -387,19 +411,17 @@ fn finished(mut state: Annotations, effects: &mut Effects) -> Result<Annotations
 
       saved(state_2, effects)
     }
-    (Some(_), Some(_), Some(was), Some(now_2), Some(false)) => {
-      match ::core::primitive::bool::then_some(was == now_2, ()) {
-        ::core::option::Option::Some(()) => Ok(state),
-        ::core::option::Option::None => recorded(
-          state,
-          Edit::Rewritten {
-            at: writing.at,
-            was,
-            now: now_2,
-          },
-        ),
-      }
-    }
+    (Some(_), Some(_), Some(was), Some(now_2), Some(false)) => match was.cmp(&now_2) {
+      core::cmp::Ordering::Equal => Ok(state),
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => recorded(
+        state,
+        Edit::Rewritten {
+          at: writing.at,
+          was,
+          now: now_2,
+        },
+      ),
+    },
     (None, _, _, _, _)
     | (_, None, _, _, _)
     | (_, _, _, _, None)
@@ -761,20 +783,20 @@ fn popped(
   now: Popup,
   effects: &mut Effects,
 ) -> Result<Annotations, Never> {
-  let changed = state
+  let selected = state
     .notes
     .iter_mut()
     .find_map(|note| match (note.spot == at, &mut note.mark) {
-      (true, Mark::Text { popup, .. }) => {
-        *popup = now;
-
-        Some(())
-      }
+      (true, Mark::Text { popup, .. }) => Some(popup),
       (false, _) | (true, Mark::Highlight { .. } | Mark::Handwriting { .. }) => None,
     });
 
-  match changed {
-    Some(()) => saved(state, effects),
+  match selected {
+    Some(popup) => {
+      *popup = now;
+
+      saved(state, effects)
+    }
     None => Ok(state),
   }
 }
@@ -788,13 +810,13 @@ fn tapped(state: Annotations, at: Spot, effects: &mut Effects) -> Result<Annotat
   let Ok(state_2) = finished(state, effects);
   let Ok(state_3) = written(state_2, at);
 
-  match state_3.writing {
-    Some(_) => {
+  match Typing::from(state_3.writing.is_some()) {
+    Typing::Yes => {
       let Ok(()) = effects.offer(AnnotationEffect::ShowKeyboard);
 
       saved(state_3, effects)
     }
-    None => Ok(state_3),
+    Typing::No => Ok(state_3),
   }
 }
 
@@ -844,9 +866,9 @@ fn backed(
   page: &Visible,
   effects: &mut Effects,
 ) -> Result<Annotations, Never> {
-  match state.writing {
-    Some(_) => return finished(state, effects),
-    None => {}
+  match Typing::from(state.writing.is_some()) {
+    Typing::Yes => return finished(state, effects),
+    Typing::No => {}
   }
 
   let mut closed = Vec::new();
@@ -909,10 +931,7 @@ fn here(note: &Note, page: &Visible) -> Result<Here, Never> {
     }),
   };
 
-  Ok(match ::core::primitive::bool::then_some(seen, ()) {
-    ::core::option::Option::Some(()) => Here::Yes,
-    ::core::option::Option::None => Here::No,
-  })
+  Ok(Here::from(seen))
 }
 
 fn edit_here(notes: &[Note], edit: &Edit, page: &Visible) -> Result<Here, Never> {
@@ -970,10 +989,10 @@ fn put(mut state: Annotations, edit: &Edit, way: Way) -> Result<Annotations, Nev
         (Some(Mark::Highlight { .. } | Mark::Text { .. }) | None, _) => {}
       }
     }
-    (Edit::Rewritten { at, was, now }, adds_3) => {
-      let chosen = match ::core::primitive::bool::then_some(adds_3, ()) {
-        ::core::option::Option::Some(()) => now,
-        ::core::option::Option::None => was,
+    (Edit::Rewritten { at, was, now }, _) => {
+      let chosen = match way {
+        Way::Forward => now,
+        Way::Back => was,
       };
 
       match state

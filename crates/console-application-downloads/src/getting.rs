@@ -25,6 +25,7 @@ use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::{Effect, filesystem};
 use console_core_external_programs::Program;
 use console_core_file_names::Stored;
 use console_core_never::Never;
@@ -195,11 +196,9 @@ pub fn file_name(title: &str) -> Result<String, Never> {
 
   let plain: String = title
     .chars()
-    .map(|letter| {
-      match ::core::primitive::bool::then_some(letter == '/' || letter.is_control(), ()) {
-        ::core::option::Option::Some(()) => ' ',
-        ::core::option::Option::None => letter,
-      }
+    .map(|letter| match (letter != '/' && !letter.is_control()).then_some(letter) {
+      Some(kept) => kept,
+      None => ' ',
     })
     .take(longest)
     .collect();
@@ -258,16 +257,31 @@ pub enum Have {
   Not,
 }
 
+impl From<bool> for Litter {
+  fn from(unfinished: bool) -> Self {
+    match unfinished {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
+impl From<bool> for Have {
+  fn from(present: bool) -> Self {
+    match present {
+      true => Self::It,
+      false => Self::Not,
+    }
+  }
+}
+
 pub fn leftover(name: impl AsRef<OsStr>) -> Result<Litter, Never> {
   let bytes = name.as_ref().as_encoded_bytes();
   let ends = [b".part".as_slice(), b".ytdl", b".meta"];
   let half = bytes.windows(6).any(|window| window == b".temp.")
     || ends.iter().any(|ending| bytes.ends_with(ending));
 
-  Ok(match half.then_some(()) {
-    Some(()) => Litter::Yes,
-    None => Litter::No,
-  })
+  Ok(Litter::from(half))
 }
 
 pub fn matches_id(name: &OsStr, id: &str) -> Result<Have, Never> {
@@ -284,26 +298,18 @@ pub fn matches_id(name: &OsStr, id: &str) -> Result<Have, Never> {
         .is_some_and(|tail| tail.starts_with(mark.as_bytes()))
     });
 
-  Ok(match (litter == Litter::No && marked).then_some(()) {
-    Some(()) => Have::It,
-    None => Have::Not,
-  })
+  Ok(Have::from(litter == Litter::No && marked))
 }
 
 pub fn have_it(
   names: impl IntoIterator<Item = impl AsRef<OsStr>>,
   id: &str,
 ) -> Result<Have, Never> {
-  Ok(
-    match names
+  Ok(Have::from(
+    names
       .into_iter()
-      .any(|name| matches_id(name.as_ref(), id) == Ok(Have::It))
-      .then_some(())
-    {
-      Some(()) => Have::It,
-      None => Have::Not,
-    },
-  )
+      .any(|name| matches_id(name.as_ref(), id) == Ok(Have::It)),
+  ))
 }
 
 pub const UNFINISHED: &str = ".part";
@@ -340,17 +346,19 @@ pub fn copies(
   )
 }
 
-pub fn holds(folder: &Path, id: &str) -> Result<Have, Never> {
-  let reading = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(folder),
-  ) {
-    Ok(reading) => reading,
-    Err(_unreadable) => return Ok(Have::Not),
-  };
+#[must_use]
+pub fn holds<'a, Files: filesystem::FileSystem>(
+  folder: &'a Path,
+  id: &'a str,
+) -> impl Effect<Have, Never, Files> {
+  move |files: &mut Files| {
+    let reading = match filesystem::read_directory(folder).run(files) {
+      Ok(reading) => reading,
+      Err(_unreadable) => return Ok(Have::Not),
+    };
 
-  let names = reading.flatten().map(|entry| entry.file_name());
-
-  have_it(names, id)
+    have_it(reading.flatten().map(|entry| entry.file_name()), id)
+  }
 }
 
 #[cfg(test)]

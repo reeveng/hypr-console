@@ -168,18 +168,34 @@ fn members(listing: &str) -> io::Result<BTreeMap<MemberName<'_>, Member>> {
       }
     }
 
-    match entries.insert(name, member) {
-      Some(_) => {
+    match entries.entry(name) {
+      std::collections::btree_map::Entry::Vacant(slot) => {
+        slot.insert(member);
+      }
+      std::collections::btree_map::Entry::Occupied(_) => {
         return Err(io::Error::new(
           INVALID,
           format!("duplicate archive member {path_text:?}"),
         ));
       }
-      None => {}
     }
   }
 
   Ok(entries)
+}
+
+enum EntryType {
+  Special,
+  Regular,
+}
+
+impl From<bool> for EntryType {
+  fn from(special: bool) -> Self {
+    match special {
+      true => Self::Special,
+      false => Self::Regular,
+    }
+  }
 }
 
 fn member_kind(record: &MemberRecord<'_>) -> io::Result<Member> {
@@ -193,14 +209,14 @@ fn member_kind(record: &MemberRecord<'_>) -> io::Result<Member> {
   let stream = record.field("Alternate Stream = ")?;
   let links = symbolic.is_some() || hard.is_some() || stream == Some("+");
 
-  match (special_mode || links).then_some(()) {
-    Some(()) => {
+  match EntryType::from(special_mode || links) {
+    EntryType::Special => {
       return Err(io::Error::new(
         INVALID,
         "the archive contains a link, stream, or special file",
       ));
     }
-    None => {}
+    EntryType::Regular => {}
   }
 
   let folder = record.field("Folder = ")?;
@@ -234,12 +250,12 @@ impl<'a> MemberRecord<'a> {
     let mut values = self.0.lines().filter_map(|line| line.strip_prefix(label));
     let field = values.next();
 
-    match values.next() {
-      Some(_) => Err(io::Error::new(
+    match (field, values.next()) {
+      (_, Some(_)) => Err(io::Error::new(
         INVALID,
         format!("duplicate archive field {label:?}"),
       )),
-      None => Ok(field),
+      (value, None) => Ok(value),
     }
   }
 }

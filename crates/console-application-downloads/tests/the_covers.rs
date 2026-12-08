@@ -48,9 +48,9 @@ fn connected(listening: TcpListener) -> std::io::Result<TcpStream> {
   for _ in 0..200 {
     match listening.accept() {
       Ok((stream, _from)) => return Ok(stream),
-      Err(fault) => match (fault.kind() == std::io::ErrorKind::WouldBlock).then_some(()) {
-        Some(()) => std::thread::sleep(Duration::from_millis(10)),
-        None => return Err(fault),
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::WouldBlock) {
+        core::cmp::Ordering::Equal => std::thread::sleep(Duration::from_millis(10)),
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => return Err(fault),
       },
     }
   }

@@ -79,14 +79,8 @@ fn update_catalog(home: &Path) -> Result<(), CatalogError> {
   ))
   .map_err(|fault| CatalogError::Folder(covers.clone(), fault))?;
 
-  let Ok(contents) = LocalFiles::run(console_core_atomic_writes::read(&at));
-  let contents_3 = match contents.text() {
-    Ok(Some(contents_2)) => contents_2,
-    Ok(None) | Err(_) => String::new(),
-  };
-
-  let Ok(mut catalog) = library::read_catalog(&contents_3);
-  let Ok(names) = library::names(&folder);
+  let Ok(mut catalog) = LocalFiles::run(library::catalog(&at));
+  let Ok(names) = LocalFiles::run(library::names(&folder));
   let Ok(books) = library::books(&folder, &names, &BTreeMap::new());
 
   let present: std::collections::BTreeSet<&String> = names.iter().collect();
@@ -113,14 +107,14 @@ fn add_missing(
   catalog: &mut BTreeMap<String, CatalogEntry>,
 ) -> Result<(), Never> {
   for book in books {
-    match ::core::primitive::bool::then_some(catalog.contains_key(&book.name), ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+    match catalog.entry(book.name.clone()) {
+      std::collections::btree_map::Entry::Occupied(_) => {}
+      std::collections::btree_map::Entry::Vacant(slot) => {
+        let Ok(found) = entry(book, covers);
+
+        slot.insert(found);
+      }
     }
-
-    let Ok(entry) = entry(book, covers);
-
-    catalog.insert(book.name.clone(), entry);
   }
 
   Ok(())

@@ -134,9 +134,9 @@ fn wanting(folder: &Path, store: &Path) -> Result<Vec<(PathBuf, String)>, Never>
     let worth = entry.worth_a_picture()?;
     let found = thumbnails::find_thumbnail(store, &path)?;
 
-    match ::core::primitive::bool::then_some(worth == Worth::APicture && found.is_none(), ()) {
-      ::core::option::Option::Some(()) => wanting.push((path, entry.kind)),
-      ::core::option::Option::None => {}
+    match (worth, found) {
+      (Worth::APicture, None) => wanting.push((path, entry.kind)),
+      (Worth::APicture, Some(_)) | (Worth::ItsNameAlone, _) => {}
     }
   }
 

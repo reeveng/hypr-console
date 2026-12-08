@@ -12,12 +12,12 @@ fn folder_listing(criterion: &mut Criterion) -> Result<(), Never> {
       .filter_map(|index| {
         let number = index.wrapping_mul(53).checked_rem(count)?;
 
-        match { ::core::primitive::bool::then_some(number.is_multiple_of(8), ()) } {
-          ::core::option::Option::Some(()) => {
+        match console_application_files::places::Is::from(number.is_multiple_of(8)) {
+          console_application_files::places::Is::AFolder => {
             let Ok(folder) = Entry::folder(&format!("Album {number:04}"));
             Some(folder)
           }
-          ::core::option::Option::None => {
+          console_application_files::places::Is::AFile => {
             let Ok(file) = Entry::file(
               &format!("Photo {number:04}.jpg"),
               920_000_u64.wrapping_add(number),

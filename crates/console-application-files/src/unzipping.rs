@@ -39,13 +39,17 @@ pub const KINDS: &[&str] = &[
 
 pub const TRIES: u32 = 64;
 
+impl From<bool> for Packed {
+  fn from(supported: bool) -> Self {
+    match supported {
+      true => Self::AnArchive,
+      false => Self::NotOne,
+    }
+  }
+}
+
 pub fn packed(kind: &str) -> Result<Packed, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(KINDS.contains(&kind), ()) {
-      ::core::option::Option::Some(()) => Packed::AnArchive,
-      ::core::option::Option::None => Packed::NotOne,
-    },
-  )
+  Ok(Packed::from(KINDS.contains(&kind)))
 }
 
 pub fn named_for(archive: &str) -> Result<String, Never> {

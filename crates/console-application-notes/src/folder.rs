@@ -205,6 +205,26 @@ pub fn path(folder: &Path, title: &str) -> Result<PathBuf, Never> {
   Ok(folder.join(NoteFile(format!("{name}.{ENDING}"))))
 }
 
+#[must_use]
+pub fn rename_hint<Files: FileSystem>(
+  at: &Path,
+) -> impl Effect<Option<&str>, std::io::Error, Files> {
+  move |files: &mut Files| {
+    let name = match at.to_str() {
+      Some(name) => name,
+      None => return Ok(None),
+    };
+
+    match filesystem::link_metadata(at).run(files) {
+      Ok(_) => Ok(None),
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        std::cmp::Ordering::Equal => Ok(Some(name)),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(fault),
+      },
+    }
+  }
+}
+
 pub fn text(file: &str, at: &Path) -> Result<String, Never> {
   let name = match at.file_stem().and_then(|stem| stem.to_str()) {
     Some(stem) => stem,
@@ -333,8 +353,8 @@ fn save_note(
     Some(at_2) => {
       let now = console_core_atomic_writes::text_or_empty(at_2).run(files)?;
 
-      match ::core::primitive::bool::then_some(now == known, ()) {
-        ::core::option::Option::Some(()) => {
+      match now.as_str().cmp(known) {
+        core::cmp::Ordering::Equal => {
           console_core_atomic_writes::whole_with_folders(at_2, whole.as_bytes()).run(files)?;
 
           return Ok(Record {
@@ -343,7 +363,7 @@ fn save_note(
             destination: Destination::Original,
           });
         }
-        ::core::option::Option::None => Destination::Copy,
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => Destination::Copy,
       }
     }
     None => Destination::Original,
@@ -383,9 +403,9 @@ fn finish_note(
 
   let now = console_core_atomic_writes::text_or_empty(at).run(files)?;
 
-  match ::core::primitive::bool::then_some(now == known, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(Leave::Retain),
+  match now.as_str().cmp(known) {
+    core::cmp::Ordering::Equal => {}
+    core::cmp::Ordering::Less | core::cmp::Ordering::Greater => return Ok(Leave::Retain),
   }
 
   match text.trim().as_bytes() {
@@ -406,9 +426,9 @@ fn finish_note(
   let Ok(title) = title(text);
   let Ok(named) = path(folder, &title);
 
-  match ::core::primitive::bool::then_some(named == at, ()) {
-    ::core::option::Option::Some(()) => Ok(Leave::Retain),
-    ::core::option::Option::None => {
+  match named.as_path().cmp(at) {
+    core::cmp::Ordering::Equal => Ok(Leave::Retain),
+    core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
       match console_core_atomic_writes::rename_without_overwriting(at, &named).run(files) {
         Ok(()) => Ok(Leave::Rename(named)),
         Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::AlreadyExists) {

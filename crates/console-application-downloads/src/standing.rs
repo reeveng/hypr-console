@@ -86,12 +86,10 @@ impl Standing {
       .tabs
       .iter()
       .enumerate()
-      .map(
-        |(at, was)| match ::core::primitive::bool::then_some(at == tab_2, ()) {
-          ::core::option::Option::Some(()) => held.clone(),
-          ::core::option::Option::None => was.clone(),
-        },
-      )
+      .map(|(at, was)| match at.cmp(&tab_2) {
+        core::cmp::Ordering::Equal => held.clone(),
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => was.clone(),
+      })
       .collect();
 
     Ok(Standing { tabs })
@@ -238,9 +236,9 @@ fn turning(
     DownloadsEvent::Typed { tab, word } => {
       let Ok(held) = state.at(*tab);
 
-      match ::core::primitive::bool::then_some(held.typed == *word, ()) {
-        ::core::option::Option::Some(()) => Transition::without_effects(state.clone()),
-        ::core::option::Option::None => {
+      match held.typed.cmp(word) {
+        core::cmp::Ordering::Equal => Transition::without_effects(state.clone()),
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
           let Ok(with) = state.with(
             *tab,
             Tab {

@@ -47,10 +47,7 @@ impl<'a> RelativePath<'a> {
       .all(|part| matches!(part, Component::Normal(_)))
       && !path.as_os_str().as_encoded_bytes().contains(&0);
 
-    match inside.then_some(()) {
-      Some(()) => Ok(Self(path)),
-      None => Err(InvalidName),
-    }
+    inside.then_some(Self(path)).ok_or(InvalidName)
   }
 }
 

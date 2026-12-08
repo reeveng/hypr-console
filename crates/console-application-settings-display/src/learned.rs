@@ -35,8 +35,7 @@
 
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::Stored;
+use console_core_atomic_writes::{Effect, Reader, Stored, Unwritten, Writer};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -239,23 +238,26 @@ pub enum Standing {
   Invalid(String),
 }
 
-pub fn load(home: &Path) -> Result<Standing, Never> {
-  let Ok(at) = at(home);
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at));
+#[must_use]
+pub fn load<Files: Reader>(home: &Path) -> impl Effect<Standing, Never, Files> {
+  move |files: &mut Files| {
+    let Ok(at) = at(home);
+    let Ok(held) = console_core_atomic_writes::read(&at).run(files);
 
-  Ok(match held {
-    Stored::Text(said) => {
-      let Ok(levels) = Levels::read(&said);
+    Ok(match held {
+      Stored::Text(said) => {
+        let Ok(levels) = Levels::read(&said);
 
-      Standing::Loaded(levels)
-    }
-    Stored::Absent => {
-      let Ok(nothing) = Levels::empty();
+        Standing::Loaded(levels)
+      }
+      Stored::Absent => {
+        let Ok(nothing) = Levels::empty();
 
-      Standing::Loaded(nothing)
-    }
-    Stored::Failed(why) => Standing::Invalid(why),
-  })
+        Standing::Loaded(nothing)
+      }
+      Stored::Failed(why) => Standing::Invalid(why),
+    })
+  }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -293,20 +295,25 @@ pub fn asked_at(home: &Path) -> Result<PathBuf, Never> {
   Ok(ours.join(ASKED))
 }
 
-pub fn following(home: &Path) -> Result<Following, Never> {
-  let Ok(at) = asked_at(home);
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at));
+#[must_use]
+pub fn following<Files: Reader>(home: &Path) -> impl Effect<Following, Never, Files> {
+  move |files: &mut Files| {
+    let Ok(at) = asked_at(home);
+    let Ok(held) = console_core_atomic_writes::read(&at).run(files);
 
-  Ok(match held {
-    Stored::Text(said) => Following::read(&said)?,
-    Stored::Absent => Following::Yes,
-    Stored::Failed(_a_switch_that_will_not_say_is_a_switch_nobody_set) => Following::Yes,
-  })
+    match held {
+      Stored::Text(said) => Following::read(&said),
+      Stored::Absent | Stored::Failed(_) => Ok(Following::Yes),
+    }
+  }
 }
 
-pub fn keep(home: &Path, levels: &Levels) -> Result<(), console_core_atomic_writes::Unwritten> {
-  let Ok(at) = at(home);
-  let Ok(written) = levels.serialize();
+#[must_use]
+pub fn keep<Files: Writer>(home: &Path, levels: &Levels) -> impl Effect<(), Unwritten, Files> {
+  move |files: &mut Files| {
+    let Ok(at) = at(home);
+    let Ok(written) = levels.serialize();
 
-  LocalFiles::run(console_core_atomic_writes::whole(&at, written.as_bytes()))
+    console_core_atomic_writes::whole(&at, written.as_bytes()).run(files)
+  }
 }

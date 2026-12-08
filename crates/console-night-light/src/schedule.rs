@@ -6,15 +6,38 @@
 
 use std::cmp::Ordering;
 
+use console_core_atomic_writes::filesystem::FileSystem;
+use console_core_atomic_writes::{Effect, Reader};
 use console_core_never::Never;
-use console_core_number_conversion::fitted;
+use console_core_number_conversion::{Float, fitted};
+use console_defaults::Store;
 use console_location::Coordinates;
 use console_location::sun::{self, UnixSeconds};
+use console_location::timezone;
 
 use crate::{Along, DAWN, DAYLIGHT, DUSK, Kelvin, Step, Temperature, WARM, interpolate};
 
 const HORIZON_DEGREES: f64 = -0.833;
 const SECONDS_PER_MINUTE: f64 = 60.0;
+
+#[must_use = "run this effect to read the location and calculate the temperature"]
+pub fn temperature<Settings: Store, Files: FileSystem + Reader>(
+  fallback: &[Step],
+  unix_seconds: i64,
+) -> impl Effect<Temperature, Never, (Settings, Files)> {
+  move |services: &mut (Settings, Files)| {
+    let Ok(location) = timezone::known_location().run(services);
+
+    match location {
+      Some(place) => {
+        let Ok(seconds) = unix_seconds.float();
+
+        at_location(&place, UnixSeconds(seconds))
+      }
+      None => at_utc(fallback, unix_seconds),
+    }
+  }
+}
 
 pub fn at_utc(curve: &[Step], unix_seconds: i64) -> Result<Temperature, Never> {
   let Ok(minute) = fitted::<i64, u32>(unix_seconds.rem_euclid(86_400).saturating_div(60));
@@ -33,9 +56,9 @@ pub fn at_utc(curve: &[Step], unix_seconds: i64) -> Result<Temperature, Never> {
 pub fn at_location(place: &Coordinates, unix: UnixSeconds) -> Result<Temperature, Never> {
   let Ok(now) = sun::height(place, unix);
 
-  match (now >= HORIZON_DEGREES).then_some(()) {
-    Some(()) => return Ok(Temperature::Neutral),
-    None => {}
+  match now.partial_cmp(&HORIZON_DEGREES) {
+    Some(Ordering::Equal | Ordering::Greater) => return Ok(Temperature::Neutral),
+    Some(Ordering::Less) | None => {}
   }
 
   let dusk_minutes = DUSK.1.saturating_sub(DUSK.0);

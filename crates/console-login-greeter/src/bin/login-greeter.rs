@@ -348,12 +348,10 @@ fn handled(
       }
     }
 
-    Ok(
-      match later.len() {
-        0 => Step::Halt(Ok(Handled::Going(state_3))),
-        1.. => Step::Again((state_3, later)),
-      },
-    )
+    Ok(match later.len() {
+      0 => Step::Halt(Ok(Handled::Going(state_3))),
+      1.. => Step::Again((state_3, later)),
+    })
   });
 
   match ended {

@@ -230,8 +230,7 @@ type Effects = Queue<Effect<console_core_never::Never>>;
 fn initial(
   migration: &Migration,
 ) -> Result<Transition<Migrating, Effect<console_core_never::Never>>, Never> {
-  let Ok(opening) = match migration.host.trim().as_bytes()
-  {
+  let Ok(opening) = match migration.host.trim().as_bytes() {
     [] => Transition::without_effects(Migrating::Nowhere),
     [_, ..] => Transition::without_effects(Migrating::At(
       Step::Owning,
@@ -416,24 +415,22 @@ fn at(
 
     (Step::Locally, Event::Replied(answer)) => after_local_listing(&at, going, &answer.output),
 
-    (Step::Committed, Event::Replied(answer)) => {
-      match answer.output.trim().as_bytes() {
-        [] => {
-          let Ok(runs) = once(going, &format!("pgrep -u {} -x librewolf", going.whom));
+    (Step::Committed, Event::Replied(answer)) => match answer.output.trim().as_bytes() {
+      [] => {
+        let Ok(runs) = once(going, &format!("pgrep -u {} -x librewolf", going.whom));
 
-          Transition::new(
-            Migrating::At(Step::Browsing, going.clone()),
-            vec![Effect::Run(runs)],
-          )
-        }
-        [_, ..] => stopped(
-          step,
-          going,
-          "there are changes here that are not committed; the machine is brought to a \
-                 commit, not to a working tree",
-        ),
+        Transition::new(
+          Migrating::At(Step::Browsing, going.clone()),
+          vec![Effect::Run(runs)],
+        )
       }
-    }
+      [_, ..] => stopped(
+        step,
+        going,
+        "there are changes here that are not committed; the machine is brought to a \
+                 commit, not to a working tree",
+      ),
+    },
 
     (Step::Browsing, Event::Replied(answer)) => match answer.status {
       ExitStatus::Success => stopped(
@@ -532,8 +529,7 @@ fn at(
           going,
           "a step of the migration would not go, and the machine is halfway",
         ),
-        (Some(_), _) | (None, _) => match rest.len()
-        {
+        (Some(_), _) | (None, _) => match rest.len() {
           1.. => {
             let Ok(said) = sending(&rest);
 
@@ -909,12 +905,10 @@ fn lines(said: &str) -> Result<Vec<String>, Never> {
 }
 
 fn listed(what: &[String]) -> Result<String, Never> {
-  Ok(
-    match what.len() {
-      0 => "none".to_string(),
-      1.. => what.join(" "),
-    },
-  )
+  Ok(match what.len() {
+    0 => "none".to_string(),
+    1.. => what.join(" "),
+  })
 }
 
 struct AccountRecord<'a> {

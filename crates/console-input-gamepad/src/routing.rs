@@ -112,16 +112,22 @@ pub fn is_hat(code: u16) -> Result<Hat, Never> {
     .iter()
     .any(|(_, how)| matches!(how, Arrives::Hat(axis, _) if axis.0 == code));
 
-  Ok(match ::core::primitive::bool::then_some(found, ()) {
-    ::core::option::Option::Some(()) => Hat::Axis,
-    ::core::option::Option::None => Hat::NotAnAxis,
-  })
+  Ok(Hat::from(found))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hat {
   Axis,
   NotAnAxis,
+}
+
+impl From<bool> for Hat {
+  fn from(is_axis: bool) -> Self {
+    match is_axis {
+      true => Self::Axis,
+      false => Self::NotAnAxis,
+    }
+  }
 }
 
 pub fn mapping_for(profile_name: &str) -> Result<Option<String>, Never> {

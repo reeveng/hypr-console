@@ -6,7 +6,8 @@
 //! before it and GTK did after that. What decides anything is
 //! `console_notifications::serving`, which has never heard of a socket or a
 //! screen; what is here is the three machines that module was written to be
-//! kept away from -- a bus connection, a layer surface, and a clock.
+//! kept away from -- a bus connection, a layer surface, and a clock. A worker
+//! resolves a clicked notification's origin and asks the compositor to focus it.
 //!
 //! **It draws itself now, and that is the whole of this file's history.** The
 //! card was a GTK box of labels under a stylesheet, and a stylesheet is a second
@@ -45,13 +46,9 @@
 //! configure or a scale arriving late still redraws while a card that has not
 //! moved does not.
 //!
-//! **A card is taken down by touching it.** It is the only thing on this
-//! desktop a person can reach without opening anything, and it was mako's
-//! `on-touch=dismiss` before it was ours: a card that stands over what someone
-//! is doing and cannot be got rid of is worse than one that never came. The hit
-//! test is `Panel::covers` over the same stack that was drawn, so what a thumb
-//! lands on is decided by the arithmetic rather than by a second opinion about
-//! where the cards ended up.
+//! **Touching a card activates it.** The app's action or the source window
+//! opens, and the card clears. The hit test is `Panel::covers` over the same
+//! stack that was drawn.
 //!
 //! **The pipe refuses to block at both ends, which it did not.** A loop woken
 //! by either the compositor's socket or the pipe drained the pipe on every
@@ -76,19 +73,23 @@
 //! is written here.
 
 use console_core_atomic_writes::LocalFiles;
+use std::cmp::Ordering;
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Write};
 use std::net::Shutdown;
+use std::num::NonZeroU32;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::process::ExitCode;
-use std::sync::mpsc::{self, SyncSender, TryRecvError};
+use std::sync::mpsc::{self, SyncSender, TryRecvError, TrySendError};
 use std::time::{Duration, Instant};
 
 use console_bus::connection::{Bus, ConnectionError, NameRequestResult, Receiver, Sender};
 use console_bus::connection::{Effect, LocalBus};
 use console_bus::messages::Message;
-use console_concurrency::{Failed, HostWorkers, Worker, Workers};
+use console_compositor::{DispatchResult, LocalCompositor};
+use console_concurrency::{Failed, HostWorkers, WorkQueue, Worker, Workers};
 use console_core_color::palette::LocalPalette;
 use console_core_color::palette::WearingError;
 use console_core_geometry::{Point, Size};
@@ -100,6 +101,7 @@ use console_draw_surface::layer_focus::Selection;
 use console_draw_surface::scale::Scale;
 use console_draw_surface::standing::{Anchor, Closed, Keyboard, Margin, Room, Under, Wanted};
 use console_draw_surface::{KeyboardEvent, PointerCursor, PointerEvent, Surface, SurfaceError};
+use console_notifications::activation::{Opened, Origin};
 use console_notifications::reading::serialize;
 use console_notifications::saying::Expiry;
 use console_notifications::serving::{
@@ -117,6 +119,7 @@ enum Cannot {
   Palette(WearingError),
   Pipe(std::io::Error),
   Listener(std::io::Error),
+  ActivationWorker(std::io::Error),
   Compositor(SurfaceError),
 }
 
@@ -132,6 +135,10 @@ impl std::fmt::Display for Cannot {
       Cannot::Palette(why) => write!(to, "{why}"),
       Cannot::Pipe(why) => write!(to, "nothing to be woken down: {why}"),
       Cannot::Listener(why) => write!(to, "could not start the notification listener: {why}"),
+      Cannot::ActivationWorker(why) => write!(
+        to,
+        "could not start the notification activation worker: {why}"
+      ),
       Cannot::Compositor(why) => write!(to, "{why}"),
     }
   }
@@ -158,15 +165,10 @@ impl From<SurfaceError> for Cannot {
 }
 
 fn main() -> ExitCode {
-  match ::core::primitive::bool::then_some(
-    {
-      std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == focus::FLAG)
-    },
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  let action = std::env::args_os().nth(1);
+
+  match action.as_deref().and_then(OsStr::to_str) {
+    Some(focus::FLAG) => {
       return match focus::Layer::Popups.take() {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
@@ -176,7 +178,7 @@ fn main() -> ExitCode {
         }
       };
     }
-    ::core::option::Option::None => {}
+    Some(_) | None => {}
   }
 
   match answering() {
@@ -211,6 +213,16 @@ fn answering() -> Result<(), Cannot> {
   };
   let Ok((hearing, saying)) = bus.split();
   let queue = spawn_listener(hearing).run(&mut (LocalWakeups, HostWorkers))?;
+  let activation = WorkQueue::start(
+    "notification activation",
+    NonZeroU32::MIN,
+    ACTIVATION_CAPACITY,
+    |origin| {
+      let Ok(()) = open_origin(&origin);
+    },
+  )
+  .run(&mut HostWorkers)
+  .map_err(Cannot::ActivationWorker)?;
 
   run(
     &mut surface,
@@ -218,10 +230,27 @@ fn answering() -> Result<(), Cannot> {
     &saying,
     &wearing,
     focus_requests.as_ref(),
+    &activation,
   )
 }
 
 const QUEUE_CAPACITY: u32 = 256;
+const ACTIVATION_CAPACITY: NonZeroU32 = NonZeroU32::MIN.saturating_add(7);
+
+fn open_origin(origin: &Origin) -> Result<(), Never> {
+  match origin
+    .open()
+    .run(&mut (LocalBus, LocalCompositor::default()))
+  {
+    Ok(Opened::NoWindow | Opened::Dispatched(DispatchResult::Success)) => {}
+    Ok(Opened::Dispatched(DispatchResult::Failure(fault))) => {
+      console_core_logging::warn!("Focusing the notification's window: {fault}");
+    }
+    Err(fault) => console_core_logging::warn!("Looking up the notification's window: {fault}"),
+  }
+
+  Ok(())
+}
 
 struct Queue {
   heard: Option<mpsc::Receiver<Message>>,
@@ -329,12 +358,10 @@ fn relay_bus(
 fn wake(latch: &mut File) -> io::Result<()> {
   match latch.write_all(&[1]) {
     Ok(()) => Ok(()),
-    Err(fault) => {
-      match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
-        ::core::cmp::Ordering::Equal => Ok(()),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(fault),
-      }
-    }
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+      ::core::cmp::Ordering::Equal => Ok(()),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(fault),
+    },
   }
 }
 
@@ -355,6 +382,20 @@ struct Rendered {
   scale: Scale,
 }
 
+enum FrameStatus {
+  Current,
+  Stale,
+}
+
+impl From<bool> for FrameStatus {
+  fn from(current: bool) -> Self {
+    match current {
+      true => Self::Current,
+      false => Self::Stale,
+    }
+  }
+}
+
 fn snapshot(surface: &Surface, stack: &Stack) -> Result<Rendered, Never> {
   let Ok(logical) = surface.logical();
   let Ok(scale) = surface.scale();
@@ -372,6 +413,7 @@ fn run(
   saying: &Sender,
   wearing: &Wearing,
   focus_requests: Option<&UnixDatagram>,
+  activation: &WorkQueue<Origin>,
 ) -> Result<(), Cannot> {
   let running = Running {
     surface,
@@ -388,6 +430,7 @@ fn run(
     wearing,
     woken: queue.woken.as_fd(),
     focus_requests,
+    activation,
   };
 
   match console_core_iteration::iterate(running, |running_2| turned(running_2, &asked)) {
@@ -404,6 +447,15 @@ fn run(
 enum FocusLayer {
   Popups,
   Passive,
+}
+
+impl From<bool> for FocusLayer {
+  fn from(has_target: bool) -> Self {
+    match has_target {
+      true => Self::Popups,
+      false => Self::Passive,
+    }
+  }
 }
 
 struct Running<'a> {
@@ -427,6 +479,7 @@ struct Context<'a> {
   wearing: &'a Wearing,
   woken: BorrowedFd<'a>,
   focus_requests: Option<&'a UnixDatagram>,
+  activation: &'a WorkQueue<Origin>,
 }
 
 fn turned<'a>(
@@ -438,6 +491,7 @@ fn turned<'a>(
     &mut running.holding,
     asked.saying,
     &mut running.waiting,
+    asked.activation,
   );
 
   match ended {
@@ -459,10 +513,7 @@ fn turned<'a>(
   let actions: Vec<_> = stack.touching.iter().map(|region| region.target).collect();
   let Ok(()) = running.selection.keep(&actions);
   let Ok(target) = running.selection.target();
-  let focus_layer = match target {
-    Some(_) => FocusLayer::Popups,
-    None => FocusLayer::Passive,
-  };
+  let focus_layer = FocusLayer::from(target.is_some());
 
   match (running.focus_layer, focus_layer) {
     (FocusLayer::Passive, FocusLayer::Popups) | (FocusLayer::Popups, FocusLayer::Passive) => {
@@ -492,9 +543,9 @@ fn turned<'a>(
   let Ok(()) = show_pointer(running.surface, &mut stack, asked.wearing);
   let Ok(wanted) = snapshot(running.surface, &stack);
 
-  match ::core::primitive::bool::then_some(running.drew.as_ref() == Some(&wanted), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match FrameStatus::from(running.drew.as_ref() == Some(&wanted)) {
+    FrameStatus::Current => {}
+    FrameStatus::Stale => {
       match draw(running.surface, &stack, focus_layer) {
         Ok(()) => {}
         Err(fault) => return Ok(Step::Halt(Err(fault))),
@@ -540,11 +591,11 @@ fn turned<'a>(
   let Ok(observed_at) = SystemMonotonicClock::run(monotonic_time());
   let Ok(()) = running.selection.observe(owns_keyboard, observed_at);
 
-  match ::core::primitive::bool::then_some(focus_request == Some(focus::Request::Release), ()) {
-    ::core::option::Option::Some(()) => {
+  match focus_request {
+    Some(focus::Request::Release) => {
       running.selection = Selection::Idle;
     }
-    ::core::option::Option::None => {}
+    Some(focus::Request::Take) | None => {}
   }
 
   let Ok(keys) = running.surface.keyboard_events();
@@ -554,28 +605,28 @@ fn turned<'a>(
 
     match pressed {
       Some(popup) => {
-        let Ok(()) = activated(popup, &mut running.holding, asked.saying);
+        let Ok(()) = activated(popup, &mut running, asked);
       }
       ::core::option::Option::None => {}
     }
   }
 
-  let Ok(()) = handle_pointer(&mut running, &stack, asked.saying);
+  let Ok(()) = handle_pointer(&mut running, &stack, asked);
 
-  match ::core::primitive::bool::then_some(focus_request == Some(focus::Request::Take), ()) {
-    ::core::option::Option::Some(()) => {
+  match focus_request {
+    Some(focus::Request::Take) => {
       let Ok(entered_at) = SystemMonotonicClock::run(monotonic_time());
       let Ok(()) = running.selection.enter(&actions, entered_at);
       let Ok(focused_target) = running.selection.target();
 
-      match focused_target {
-        Some(_) => {
+      match FocusLayer::from(focused_target.is_some()) {
+        FocusLayer::Popups => {
           let _peer_may_be_absent = focus::Layer::Popups.release_peer();
         }
-        None => {}
+        FocusLayer::Passive => {}
       }
     }
-    ::core::option::Option::None => {}
+    Some(focus::Request::Release) | None => {}
   }
 
   Ok(Step::Again(running))
@@ -586,6 +637,7 @@ fn drain_queue(
   holding: &mut Holding,
   saying: &Sender,
   waiting: &mut Vec<Waiting>,
+  activation: &WorkQueue<Origin>,
 ) -> Result<Ended, Never> {
   let Ok(()) = console_operating_system_linux::latch::LocalWakeups::run(
     console_operating_system_linux::latch::drain(&queue.woken),
@@ -603,20 +655,19 @@ fn drain_queue(
     };
 
     let Ok(turn) = serving::handle_message(holding, &message);
-    let Ok(()) = apply_turn(&turn, saying, waiting);
-
-    match turn.changed {
-      Modified::Yes => {
-        let Ok(()) = save_inbox(holding);
-      }
-      Modified::No => {}
-    }
+    let Ok(()) = apply_turn(turn, saying, waiting, holding, activation);
   }
 
   Ok(Ended::No)
 }
 
-fn apply_turn(turn: &Turn, saying: &Sender, waiting: &mut Vec<Waiting>) -> Result<(), Never> {
+fn apply_turn(
+  turn: Turn,
+  saying: &Sender,
+  waiting: &mut Vec<Waiting>,
+  holding: &Holding,
+  activation: &WorkQueue<Origin>,
+) -> Result<(), Never> {
   for signal in &turn.signals {
     let Ok(()) = reply(saying, signal);
   }
@@ -635,7 +686,23 @@ fn apply_turn(turn: &Turn, saying: &Sender, waiting: &mut Vec<Waiting>) -> Resul
     None => {}
   }
 
-  Ok(())
+  match turn.open {
+    Some(origin) => match activation.try_submit(origin) {
+      Ok(()) => {}
+      Err(TrySendError::Full(_)) => {
+        console_core_logging::warn!("Notification activation queue is full")
+      }
+      Err(TrySendError::Disconnected(_)) => {
+        console_core_logging::warn!("Notification activation worker stopped")
+      }
+    },
+    None => {}
+  }
+
+  match turn.changed {
+    Modified::No => Ok(()),
+    Modified::Yes => save_inbox(holding),
+  }
 }
 
 fn reply(saying: &Sender, message: &Message) -> Result<(), Never> {
@@ -701,13 +768,13 @@ fn ran_out(
   let mut still = Vec::new();
 
   for one in std::mem::take(waiting) {
-    let elapsed = match one.deadline {
-      Deadline::At(until) => (until <= now).then_some(()),
+    let expired = match one.deadline {
+      Deadline::At(until) => (until <= now).then_some(one.armed),
       Deadline::Paused(_) => None,
     };
 
-    match elapsed {
-      Some(()) => over.push(one.armed),
+    match expired {
+      Some(armed) => over.push(armed),
       None => still.push(one),
     }
   }
@@ -740,24 +807,17 @@ fn pause_hovered(running: &mut Running<'_>, now: Instant) -> Result<(), Never> {
 
   match running.hover.as_ref() {
     Some(hover) => {
-      for active in visible {
+      hovered.extend(visible.iter().filter_map(|active| {
         let Ok(name) = showing::application(active);
 
-        match (name == Some(hover.application.as_str())).then_some(()) {
-          Some(()) => {
-            let _new = hovered.insert((active.notification.id, active.raised));
-          }
-          None => {}
-        }
-      }
+        (name == Some(hover.application.as_str()))
+          .then_some((active.notification.id, active.raised))
+      }));
     }
     None => {}
   }
 
-  match hovered.is_empty().then_some(()) {
-    Some(()) => running.hover = None,
-    None => {}
-  }
+  running.hover = running.hover.take().filter(|_| !hovered.is_empty());
 
   for wait in &mut running.waiting {
     let on = hovered
@@ -967,7 +1027,7 @@ fn wanted(size: Size<u32>, layer: FocusLayer) -> Result<Wanted, Never> {
 fn handle_pointer(
   running: &mut Running<'_>,
   stack: &Stack,
-  saying: &Sender,
+  asked: &Context<'_>,
 ) -> Result<(), Never> {
   let Ok(pointer_events) = running.surface.pointer_events();
 
@@ -986,7 +1046,7 @@ fn handle_pointer(
 
         match target {
           Some(pressed) => {
-            let Ok(()) = activated(pressed, &mut running.holding, saying);
+            let Ok(()) = activated(pressed, running, asked);
           }
           None => running.selection = Selection::Idle,
         }
@@ -1055,14 +1115,14 @@ fn hovered(running: &mut Running<'_>, hit: Option<Target>) -> Result<(), Never> 
     .as_ref()
     .map(|hover| hover.application.as_str());
 
-  match (previous != application).then_some(()) {
-    Some(()) => {
+  match previous.cmp(&application) {
+    Ordering::Less | Ordering::Greater => {
       running.hover = application.map(|name| Hover {
         application: name.to_owned(),
         offset: 0,
       });
     }
-    None => {}
+    Ordering::Equal => {}
   }
 
   Ok(())
@@ -1098,17 +1158,20 @@ fn scroll_group(
   Ok(())
 }
 
-fn activated(target: Target, holding: &mut Holding, saying: &Sender) -> Result<(), Never> {
-  let Ok(turn) = holding.activated(target);
+fn activated(
+  target: Target,
+  running: &mut Running<'_>,
+  asked: &Context<'_>,
+) -> Result<(), Never> {
+  let Ok(turn) = running.holding.activated(target);
 
-  for signal in &turn.signals {
-    let Ok(()) = reply(saying, signal);
-  }
-
-  match turn.changed {
-    Modified::No => Ok(()),
-    Modified::Yes => save_inbox(holding),
-  }
+  apply_turn(
+    turn,
+    asked.saying,
+    &mut running.waiting,
+    &running.holding,
+    asked.activation,
+  )
 }
 
 fn save_inbox(holding: &Holding) -> Result<(), Never> {

@@ -17,6 +17,7 @@ use std::time::Duration;
 use console_concurrency::for_each;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use console_night_light::NightShift;
 use console_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
@@ -260,14 +261,15 @@ impl Wire {
 
 #[cfg(test)]
 fn exercise(binary_path: &Path, control: Control) -> Result<(), Failure> {
-  let label = match control {
-    Control::Available => "night-light-available",
-    Control::Busy => "night-light-busy",
+  let (label, setting) = match control {
+    Control::Available => ("night-light-available", NightShift::On),
+    Control::Busy => ("night-light-busy", NightShift::Scheduled),
   };
   let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
     console_core_temporary_directories::fresh(label),
   )?;
-  preference(&home, "always\n")?;
+  let Ok(written) = setting.written();
+  preference(&home, written)?;
   let listener = UnixListener::bind(home.join("wayland-warm"))?;
   listener.set_nonblocking(true)?;
   let Ok(mut command) = daemon(binary_path, &home);

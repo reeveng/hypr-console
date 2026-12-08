@@ -979,14 +979,12 @@ pub fn wifi(
     })
   };
 
-  Ok(
-    match credential.len() {
-      0 => format!("WIFI:T:nopass;S:{};;", escaped(name)),
-      1.. => {
-        format!("WIFI:T:WPA;S:{};P:{};;", escaped(name), escaped(credential))
-      }
-    },
-  )
+  Ok(match credential.len() {
+    0 => format!("WIFI:T:nopass;S:{};;", escaped(name)),
+    1.. => {
+      format!("WIFI:T:WPA;S:{};P:{};;", escaped(name), escaped(credential))
+    }
+  })
 }
 
 #[cfg(test)]

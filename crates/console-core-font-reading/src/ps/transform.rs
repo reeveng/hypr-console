@@ -132,7 +132,10 @@ impl Transform {
 
     let Ok(mut metric_2) = Fixed::from_bits(value_4);
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(self.matrix.xx), &::core::convert::identity(Fixed::ONE)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(self.matrix.xx),
+      &::core::convert::identity(Fixed::ONE),
+    ) {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         metric_2 *= self.matrix.xx;
       }
@@ -186,7 +189,10 @@ impl ScaledFontMatrix {
         None => return Ok(None),
       };
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(v), &::core::convert::identity(Fixed::ZERO)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(v),
+        &::core::convert::identity(Fixed::ZERO),
+      ) {
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           max_scaling = max_scaling.max(s);
           min_scaling = min_scaling.min(s);
@@ -211,7 +217,10 @@ impl ScaledFontMatrix {
     }
 
     for (value, scaling) in values.iter_mut().zip(scalings) {
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(*value), &::core::convert::identity(Fixed::ZERO)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(*value),
+        &::core::convert::identity(Fixed::ZERO),
+      ) {
         ::core::cmp::Ordering::Equal => {
           continue;
         }
@@ -289,9 +298,12 @@ impl ScaledFontMatrix {
 
     let mut matrix = value_50;
     let mut scaled_upem = self.scale;
-    let Ok(factor) = match ::core::cmp::Ord::cmp(&::core::convert::identity(*match &matrix {
+    let Ok(factor) = match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(*match &matrix {
         [_, _, _, element_2, ..] => element_2,
-      }), &::core::convert::identity(Fixed::ZERO)) {
+      }),
+      &::core::convert::identity(Fixed::ZERO),
+    ) {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => (*match &matrix {
         [_, _, _, element_2, ..] => element_2,
       })
@@ -302,7 +314,10 @@ impl ScaledFontMatrix {
       .abs(),
     };
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(factor), &::core::convert::identity(Fixed::ONE)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(factor),
+      &::core::convert::identity(Fixed::ONE),
+    ) {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         let Ok(value_23) = Fixed::from_bits(scaled_upem);
 

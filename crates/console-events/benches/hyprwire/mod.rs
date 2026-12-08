@@ -231,9 +231,9 @@ pub enum Mode {
 }
 
 fn checked(output: Output) -> Result<Vec<u8>, Box<dyn Error>> {
-  match output.status.success().then_some(()) {
-    Some(()) => Ok(output.stdout),
-    None => {
+  match output.status.code() {
+    Some(0) => Ok(output.stdout),
+    Some(_) | None => {
       let diagnostic = String::from_utf8(output.stderr)?;
       Err(Box::from(diagnostic))
     }

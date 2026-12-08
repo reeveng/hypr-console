@@ -670,7 +670,10 @@ impl CoverageFormat2<'_> {
           for record in range_records {
             let Ok(start_glyph) = record.start_glyph_id();
 
-            match ::core::cmp::Ord::cmp(&::core::convert::identity(start_glyph), &::core::convert::identity(last)) {
+            match ::core::cmp::Ord::cmp(
+              &::core::convert::identity(start_glyph),
+              &::core::convert::identity(last),
+            ) {
               ::core::cmp::Ordering::Less => {
                 break;
               }
@@ -805,7 +808,10 @@ impl RangeRecord {
       migrated_value
     };
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(start), &::core::convert::identity(end)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(start),
+      &::core::convert::identity(end),
+    ) {
       ::core::cmp::Ordering::Greater => 0,
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
         ::core::primitive::u64::wrapping_add(::core::primitive::u64::wrapping_sub(end, start), 1)
@@ -1007,7 +1013,10 @@ impl<'a> ClassDefFormat1<'a> {
 
       let g_2 = value_52;
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(g_2), &::core::convert::identity(end_glyph)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(g_2),
+        &::core::convert::identity(end_glyph),
+      ) {
         ::core::cmp::Ordering::Greater => {
           break;
         }
@@ -1074,7 +1083,10 @@ impl<'a> ClassDefFormat1<'a> {
         };
         let Ok(value_53) = first.to_u32();
 
-        match ::core::cmp::Ord::cmp(&::core::convert::identity(value_53), &::core::convert::identity(start_glyph)) {
+        match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(value_53),
+          &::core::convert::identity(start_glyph),
+        ) {
           ::core::cmp::Ordering::Less => {
             let Ok(value_96) = glyphs.range(first..GlyphId::from(start_glyph));
 
@@ -1085,7 +1097,10 @@ impl<'a> ClassDefFormat1<'a> {
 
         let Ok(value_54) = last.to_u32();
 
-        match ::core::cmp::Ord::cmp(&::core::convert::identity(value_54), &::core::convert::identity(end_glyph)) {
+        match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(value_54),
+          &::core::convert::identity(end_glyph),
+        ) {
           ::core::cmp::Ordering::Greater => {
             let Ok(value_98) = glyphs
               .range(GlyphId::from(::core::primitive::u32::wrapping_add(end_glyph, 1))..=last);
@@ -1335,7 +1350,7 @@ impl<'a> ClassDefFormat2<'a> {
           let class = self.get(g);
 
           match class {
-            0 => {},
+            0 => {}
             _ => {
               let Ok(_previous_presence) = out.insert(class);
             }
@@ -1397,7 +1412,10 @@ impl<'a> ClassDefFormat2<'a> {
 
           let range_start = value_62;
 
-          match ::core::cmp::Ord::cmp(&::core::convert::identity(start), &::core::convert::identity(range_start)) {
+          match ::core::cmp::Ord::cmp(
+            &::core::convert::identity(start),
+            &::core::convert::identity(range_start),
+          ) {
             ::core::cmp::Ordering::Less => {
               let Ok(value_111) = glyphs.range(GlyphId::from(start)..GlyphId::from(range_start));
 
@@ -1409,7 +1427,10 @@ impl<'a> ClassDefFormat2<'a> {
           let Ok(end_glyph_id) = range.end_glyph_id();
           let Ok(range_end) = end_glyph_id.to_u32();
 
-          match ::core::cmp::Ord::cmp(&::core::convert::identity(range_end), &::core::convert::identity(last)) {
+          match ::core::cmp::Ord::cmp(
+            &::core::convert::identity(range_end),
+            &::core::convert::identity(last),
+          ) {
             ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
               break;
             }
@@ -1419,7 +1440,10 @@ impl<'a> ClassDefFormat2<'a> {
           start = ::core::primitive::u32::wrapping_add(range_end, 1);
         }
 
-        match ::core::cmp::Ord::cmp(&::core::convert::identity(start), &::core::convert::identity(last)) {
+        match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(start),
+          &::core::convert::identity(last),
+        ) {
           ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
             let Ok(value_112) = glyphs.range(GlyphId::from(start)..=GlyphId::from(last));
 
@@ -1473,7 +1497,10 @@ impl<'a> ClassDefFormat2<'a> {
 
           let range_end = value_64;
 
-          match ::core::cmp::Ord::cmp(&::core::convert::identity(range_start), &::core::convert::identity(last)) {
+          match ::core::cmp::Ord::cmp(
+            &::core::convert::identity(range_start),
+            &::core::convert::identity(last),
+          ) {
             ::core::cmp::Ordering::Greater => {
               break;
             }
@@ -1554,7 +1581,10 @@ impl ClassRangeRecord {
       migrated_value
     };
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(start), &::core::convert::identity(end)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(start),
+      &::core::convert::identity(end),
+    ) {
       ::core::cmp::Ordering::Greater => 0,
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
         ::core::primitive::u64::wrapping_add(::core::primitive::u64::wrapping_sub(end, start), 1)

@@ -350,8 +350,7 @@ fn ran(
         .args(arguments)
         .envs(told.iter().map(|(name, value)| (*name, value)))
         .current_dir(where_),
-    )
-    {
+    ) {
       Ok(status) => match ::core::primitive::bool::then_some(status.success(), ()) {
         ::core::option::Option::Some(()) => Passed::Yes,
         ::core::option::Option::None => Passed::No,
@@ -406,7 +405,9 @@ fn files_naming(
       Ok(bytes) => bytes,
       Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::IsADirectory) {
         ::core::cmp::Ordering::Equal => continue,
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Unpublished::Read(path, fault)),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          return Err(Unpublished::Read(path, fault));
+        }
       },
     };
     let Ok(leaks) = names::leaks(&bytes, names);

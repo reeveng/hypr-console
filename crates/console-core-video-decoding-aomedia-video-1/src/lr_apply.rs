@@ -202,7 +202,10 @@ fn lr_stripe<BD: BitDepth>(
   let Ok(row_count) = index(limit);
   let mut left_rows: &[_] = left;
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(row_count), &::core::convert::identity(left_rows.len())) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(row_count),
+    &::core::convert::identity(left_rows.len()),
+  ) {
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
     ::core::cmp::Ordering::Greater => return Err(EINVAL),
   }

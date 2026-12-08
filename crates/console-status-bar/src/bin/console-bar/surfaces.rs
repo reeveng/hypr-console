@@ -9,7 +9,9 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_cha
 
 use console_compositor::{Action, Carrying, DispatchResult, Layer, Workspace, WorkspaceTarget};
 use console_concurrency::Latest;
+use console_core_atomic_writes::LocalFiles;
 use console_core_effect::{Cause, Exit, Fiber, ScopeStatus};
+use console_core_places::LocalPlaces;
 use console_core_state_machine::{
   EffectDependencies, Machine, Never, Queue, Service, SingleEffectMachine, SingleTransition,
   Transition,
@@ -238,7 +240,10 @@ fn panel_snapshot() -> Result<Option<PanelSnapshot>, Never> {
 
   Ok(observed.map(|layers| PanelSnapshot {
     layers,
-    tab: console_onscreen::tab(),
+    tab: console_core_state_machine::portable::Effect::run(
+      console_onscreen::tab(),
+      &mut (LocalPlaces, LocalFiles),
+    ),
   }))
 }
 

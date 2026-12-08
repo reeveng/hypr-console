@@ -16,7 +16,10 @@ impl std::fmt::Display for FixtureError {
     match self {
       Self::MissingPage => out.write_str("calculator opens without a page"),
       Self::MissingKey(label) => write!(out, "calculator key {label} is missing"),
-      Self::Display(actual) => write!(out, "calculator displayed {actual:?} after changing the sign"),
+      Self::Display(actual) => write!(
+        out,
+        "calculator displayed {actual:?} after changing the sign"
+      ),
     }
   }
 }

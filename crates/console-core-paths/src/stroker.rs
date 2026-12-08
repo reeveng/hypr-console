@@ -349,11 +349,16 @@ impl PathStroker {
       ::core::option::Option::Some(()) => {
         let scale = sx.max(sy);
 
-        match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(scale), &::core::convert::identity(0.0)) {
+        match ::core::cmp::PartialOrd::partial_cmp(
+          &::core::convert::identity(scale),
+          &::core::convert::identity(0.0),
+        ) {
           ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
             return Ok(scale);
           }
-          ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::None => {}
+          ::core::option::Option::Some(::core::cmp::Ordering::Less)
+          | ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+          | ::core::option::Option::None => {}
         }
       }
       ::core::option::Option::None => {}
@@ -944,8 +949,13 @@ impl PathStroker {
         let Ok(depth) = fixed_index(frames.len());
         let Ok(limit) = self.approximation_depth(curve);
 
-        match ::core::cmp::Ord::cmp(&::core::convert::identity(depth), &::core::convert::identity(u64::from(limit))) {
-          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => return Ok(CurveTraversal::Incomplete),
+        match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(depth),
+          &::core::convert::identity(u64::from(limit)),
+        ) {
+          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
+            return Ok(CurveTraversal::Incomplete);
+          }
           ::core::cmp::Ordering::Less => {}
         }
 
@@ -1023,12 +1033,14 @@ impl PathStroker {
     }
 
     let [_, _, endpoint] = piece.quad;
-    Ok(
-      match (endpoint.x).classify() {
-        ::core::num::FpCategory::Normal | ::core::num::FpCategory::Subnormal | ::core::num::FpCategory::Zero => ApproximationPiece::Split,
-        ::core::num::FpCategory::Nan | ::core::num::FpCategory::Infinite => ApproximationPiece::Invalid,
-      },
-    )
+    Ok(match (endpoint.x).classify() {
+      ::core::num::FpCategory::Normal
+      | ::core::num::FpCategory::Subnormal
+      | ::core::num::FpCategory::Zero => ApproximationPiece::Split,
+      ::core::num::FpCategory::Nan | ::core::num::FpCategory::Infinite => {
+        ApproximationPiece::Invalid
+      }
+    })
   }
 
   fn seek_cubic_tangents(
@@ -1077,9 +1089,16 @@ impl PathStroker {
     );
 
     Ok(
-      match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(dist), &::core::convert::identity(self.metrics.squared_tolerance)) {
-        ::core::option::Option::Some(::core::cmp::Ordering::Less) => crate::CubicMidOnLineAnswer::Yes,
-        ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => crate::CubicMidOnLineAnswer::No,
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &::core::convert::identity(dist),
+        &::core::convert::identity(self.metrics.squared_tolerance),
+      ) {
+        ::core::option::Option::Some(::core::cmp::Ordering::Less) => {
+          crate::CubicMidOnLineAnswer::Yes
+        }
+        ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+        | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+        | ::core::option::Option::None => crate::CubicMidOnLineAnswer::No,
       },
     )
   }
@@ -1707,9 +1726,14 @@ impl PathStroker {
     ) {
       ::core::option::Option::Some(()) => {
         let Ok(dot) = a_len.dot(b_len);
-        quad_points.tangent_alignment = match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(dot), &::core::convert::identity(0.0)) {
+        quad_points.tangent_alignment = match ::core::cmp::PartialOrd::partial_cmp(
+          &::core::convert::identity(dot),
+          &::core::convert::identity(0.0),
+        ) {
           ::core::option::Option::Some(::core::cmp::Ordering::Less) => TangentAlignment::Opposed,
-          ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => TangentAlignment::CoDirected,
+          ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+          | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+          | ::core::option::Option::None => TangentAlignment::CoDirected,
         };
         return Ok(ResultType::Degenerate);
       }
@@ -1721,16 +1745,24 @@ impl PathStroker {
     let Ok(mut numer_a) = b_len.cross(ab0);
     let Ok(numer_b) = a_len.cross(ab0);
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity((numer_a >= 0.0)), &::core::convert::identity((numer_b >= 0.0))) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity((numer_a >= 0.0)),
+      &::core::convert::identity((numer_b >= 0.0)),
+    ) {
       ::core::cmp::Ordering::Equal => {
         let Ok(dist1) = pt_to_line(start, end, end_tangent);
         let Ok(dist2) = pt_to_line(end, start, start_tangent);
 
-        match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(dist1.max(dist2)), &::core::convert::identity(self.metrics.squared_tolerance)) {
-          ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) => {
+        match ::core::cmp::PartialOrd::partial_cmp(
+          &::core::convert::identity(dist1.max(dist2)),
+          &::core::convert::identity(self.metrics.squared_tolerance),
+        ) {
+          ::core::option::Option::Some(::core::cmp::Ordering::Less)
+          | ::core::option::Option::Some(::core::cmp::Ordering::Equal) => {
             return Ok(ResultType::Degenerate);
           }
-          ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => {}
+          ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+          | ::core::option::Option::None => {}
         }
 
         return Ok(ResultType::Split);
@@ -1768,9 +1800,14 @@ impl PathStroker {
     }
 
     let Ok(dot) = a_len.dot(b_len);
-    quad_points.tangent_alignment = match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(dot), &::core::convert::identity(0.0)) {
+    quad_points.tangent_alignment = match ::core::cmp::PartialOrd::partial_cmp(
+      &::core::convert::identity(dot),
+      &::core::convert::identity(0.0),
+    ) {
       ::core::option::Option::Some(::core::cmp::Ordering::Less) => TangentAlignment::Opposed,
-      ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => TangentAlignment::CoDirected,
+      ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+      | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+      | ::core::option::Option::None => TangentAlignment::CoDirected,
     };
 
     Ok(ResultType::Degenerate)
@@ -1971,22 +2008,31 @@ fn angle_between([before, after]: [Point; 2]) -> Result<AngleType, Never> {
 }
 
 fn classify_angle(UnitDot(dot): UnitDot) -> Result<AngleType, Never> {
-  Ok(match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(dot), &::core::convert::identity(0.0)) {
-    ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) => match ::core::primitive::bool::then_some(
-      (1.0 - dot).is_nearly_zero() == crate::ScalarProximity::WithinTolerance,
-      (),
+  Ok(
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &::core::convert::identity(dot),
+      &::core::convert::identity(0.0),
     ) {
-      ::core::option::Option::Some(()) => AngleType::NearlyLine,
-      ::core::option::Option::None => AngleType::Shallow,
+      ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+      | ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
+        match ::core::primitive::bool::then_some(
+          (1.0 - dot).is_nearly_zero() == crate::ScalarProximity::WithinTolerance,
+          (),
+        ) {
+          ::core::option::Option::Some(()) => AngleType::NearlyLine,
+          ::core::option::Option::None => AngleType::Shallow,
+        }
+      }
+      ::core::option::Option::Some(::core::cmp::Ordering::Less)
+      | ::core::option::Option::None => match ::core::primitive::bool::then_some(
+        (1.0 + dot).is_nearly_zero() == crate::ScalarProximity::WithinTolerance,
+        (),
+      ) {
+        ::core::option::Option::Some(()) => AngleType::Nearly180,
+        ::core::option::Option::None => AngleType::Sharp,
+      },
     },
-    ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::None => match ::core::primitive::bool::then_some(
-      (1.0 + dot).is_nearly_zero() == crate::ScalarProximity::WithinTolerance,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => AngleType::Nearly180,
-      ::core::option::Option::None => AngleType::Sharp,
-    },
-  })
+  )
 }
 
 fn handle_inner_join(
@@ -2121,12 +2167,17 @@ fn miter_joiner_inner(
   };
   let sin_half_angle = (1.0 + dot).half().sqrt();
 
-  match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(sin_half_angle), &::core::convert::identity(reciprocal)) {
+  match ::core::cmp::PartialOrd::partial_cmp(
+    &::core::convert::identity(sin_half_angle),
+    &::core::convert::identity(reciprocal),
+  ) {
     ::core::option::Option::Some(::core::cmp::Ordering::Less) => {
       join.current = SegmentShape::Other;
       return finish_blunt_join(join, mid, overflow, builders);
     }
-    ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => {}
+    ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+    | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+    | ::core::option::Option::None => {}
   }
 
   let Ok(_set_length) = mid.set_length(radius / sin_half_angle);
@@ -2148,11 +2199,15 @@ fn finish_blunt_join(
       let Ok(cosine) = join.before.dot(mid);
       let Ok(sine) = join.before.cross(mid);
       let limit = 1.0 / join.metrics.inverse_miter_limit;
-      let distance =
-        match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(sine.abs()), &::core::convert::identity(SCALAR_NEARLY_ZERO)) {
-          ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) => limit,
-          ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => (limit - cosine) / sine,
-        };
+      let distance = match ::core::cmp::PartialOrd::partial_cmp(
+        &::core::convert::identity(sine.abs()),
+        &::core::convert::identity(SCALAR_NEARLY_ZERO),
+      ) {
+        ::core::option::Option::Some(::core::cmp::Ordering::Less)
+        | ::core::option::Option::Some(::core::cmp::Ordering::Equal) => limit,
+        ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+        | ::core::option::Option::None => (limit - cosine) / sine,
+      };
 
       let Ok(before) = join.before.scaled(radius);
       let mut before_tangent = before;
@@ -2542,12 +2597,17 @@ fn widest_line<'a>(
     let delta = end - start;
     let width = delta.x.abs().max(delta.y.abs());
 
-    match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(extent), &::core::convert::identity(width)) {
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &::core::convert::identity(extent),
+      &::core::convert::identity(width),
+    ) {
       ::core::option::Option::Some(::core::cmp::Ordering::Less) => {
         widest = Some(line);
         extent = width;
       }
-      ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => {}
+      ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+      | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+      | ::core::option::Option::None => {}
     }
   }
 
@@ -2673,9 +2733,16 @@ fn points_within_dist(
   let Ok(distance_to_sqd) = near_pt.distance_to_sqd(far_pt);
 
   Ok(
-    match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(distance_to_sqd), &::core::convert::identity(limit * limit)) {
-      ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) => crate::PointsWithinDistAnswer::Yes,
-      ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => crate::PointsWithinDistAnswer::No,
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &::core::convert::identity(distance_to_sqd),
+      &::core::convert::identity(limit * limit),
+    ) {
+      ::core::option::Option::Some(::core::cmp::Ordering::Less)
+      | ::core::option::Option::Some(::core::cmp::Ordering::Equal) => {
+        crate::PointsWithinDistAnswer::Yes
+      }
+      ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+      | ::core::option::Option::None => crate::PointsWithinDistAnswer::No,
     },
   )
 }
@@ -2700,12 +2767,17 @@ fn sharp_angle(
   let Ok(smaller_len) = smaller.length_sqd();
   let Ok(mut larger_len) = larger.length_sqd();
 
-  match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(smaller_len), &::core::convert::identity(larger_len)) {
+  match ::core::cmp::PartialOrd::partial_cmp(
+    &::core::convert::identity(smaller_len),
+    &::core::convert::identity(larger_len),
+  ) {
     ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
       core::mem::swap(&mut smaller, &mut larger);
       larger_len = smaller_len;
     }
-    ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::None => {}
+    ::core::option::Option::Some(::core::cmp::Ordering::Less)
+    | ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+    | ::core::option::Option::None => {}
   }
 
   let Ok(set_length) = smaller.set_length(larger_len);
@@ -2723,10 +2795,19 @@ fn sharp_angle(
 
   let Ok(dot) = smaller.dot(larger);
 
-  Ok(match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(dot), &::core::convert::identity(0.0)) {
-    ::core::option::Option::Some(::core::cmp::Ordering::Greater) => crate::SharpAngleAnswer::Yes,
-    ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::None => crate::SharpAngleAnswer::No,
-  })
+  Ok(
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &::core::convert::identity(dot),
+      &::core::convert::identity(0.0),
+    ) {
+      ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
+        crate::SharpAngleAnswer::Yes
+      }
+      ::core::option::Option::Some(::core::cmp::Ordering::Less)
+      | ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+      | ::core::option::Option::None => crate::SharpAngleAnswer::No,
+    },
+  )
 }
 
 fn pt_in_quad_bounds(

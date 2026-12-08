@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::fmt;
 use std::fs::File;
 use std::io;
@@ -102,6 +103,15 @@ enum Applied {
   Pending,
 }
 
+impl From<bool> for Applied {
+  fn from(matches: bool) -> Self {
+    match matches {
+      true => Self::Ready,
+      false => Self::Pending,
+    }
+  }
+}
+
 fn expected(
   rule: OutputRule<'_>,
   current: &Output,
@@ -119,10 +129,7 @@ fn expected(
     && reading.mirror == rule.mirror
     && (rule.mirror.is_some() || reading.position == rule.position);
 
-  Ok(match bool::then_some(matches, ()) {
-    Some(()) => Applied::Ready,
-    None => Applied::Pending,
-  })
+  Ok(Applied::from(matches))
 }
 
 pub(super) fn apply(rule: OutputRule<'_>, id: i64) -> Result<(), Fault> {
@@ -188,19 +195,13 @@ fn restore(mut previous: OutputRule<'_>, wanted: OutputRule<'_>, id: i64) -> Res
   let live = console_compositor::LocalCompositor::run(console_compositor::ask(Outputs))
     .map_err(Fault::Compositor)?;
 
-  match {
-    bool::then_some(
-      !live
-        .iter()
-        .any(|output| output.id == id && output.connector == previous.connector),
-      (),
-    )
-  } {
-    Some(()) => {
-      return Ok(());
-    }
-    None => {}
-  }
+  let current = live
+    .iter()
+    .find(|output| output.id == id && output.connector == previous.connector);
+  let connected = match current {
+    Some(output) => output,
+    None => return Ok(()),
+  };
 
   previous.touch = wanted.touch;
 
@@ -208,7 +209,7 @@ fn restore(mut previous: OutputRule<'_>, wanted: OutputRule<'_>, id: i64) -> Res
     .mirror
     .filter(|mirror| live.iter().any(|output| output.connector == *mirror));
 
-  apply(previous, id)
+  apply(previous, connected.id)
 }
 
 enum Confirmation {
@@ -217,12 +218,16 @@ enum Confirmation {
 }
 
 #[must_use]
-fn keep<TimeSource: Clock>(children: &mut impl Children)
--> impl Effect<Confirmation, Fault, TimeSource> {
+fn keep<TimeSource: Clock>(
+  children: &mut impl Children,
+) -> impl Effect<Confirmation, Fault, TimeSource> {
   move |clock: &mut TimeSource| keep_with(children, clock)
 }
 
-fn keep_with(children: &mut impl Children, clock: &mut impl Clock) -> Result<Confirmation, Fault> {
+fn keep_with(
+  children: &mut impl Children,
+  clock: &mut impl Clock,
+) -> Result<Confirmation, Fault> {
   let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Confirm.command());
   command
     .env(CONFIRM_DOES, "Keep")
@@ -232,18 +237,19 @@ fn keep_with(children: &mut impl Children, clock: &mut impl Clock) -> Result<Con
     .map_err(Fault::Confirmation)?;
   let Ok(patience) = Schedule::asking_every(KEEP_WAIT, POLL);
   let mut checking = (&mut dialog, &mut *children);
-  let Ok(answer) = console_waiting::until_some_handed(patience, &mut checking, |(dialog_2, children_2)| {
-    Ok(match dialog_2.try_wait().run(&mut **children_2) {
-      Ok(Some(status)) => Some(match status.code() {
-        Some(0) => Ok(Confirmation::Keep),
-        Some(1) => Ok(Confirmation::Revert),
-        Some(_) | None => Err(Fault::ConfirmationStatus(status)),
-      }),
-      Ok(None) => None,
-      Err(fault) => Some(Err(Fault::Confirmation(fault))),
+  let Ok(answer) =
+    console_waiting::until_some_handed(patience, &mut checking, |(dialog_2, children_2)| {
+      Ok(match dialog_2.try_wait().run(&mut **children_2) {
+        Ok(Some(status)) => Some(match status.code() {
+          Some(0) => Ok(Confirmation::Keep),
+          Some(1) => Ok(Confirmation::Revert),
+          Some(_) | None => Err(Fault::ConfirmationStatus(status)),
+        }),
+        Ok(None) => None,
+        Err(fault) => Some(Err(Fault::Confirmation(fault))),
+      })
     })
-  })
-  .run(clock);
+    .run(clock);
 
   let outcome = match answer {
     Some(Ok(confirmed)) => return Ok(confirmed),
@@ -253,9 +259,9 @@ fn keep_with(children: &mut impl Children, clock: &mut impl Clock) -> Result<Con
 
   match dialog.kill().run(children) {
     Ok(()) => {}
-    Err(fault) => match (fault.kind() == io::ErrorKind::InvalidInput).then_some(()) {
-      Some(()) => {}
-      None => return Err(Fault::Confirmation(fault)),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::InvalidInput) {
+      Ordering::Equal => {}
+      Ordering::Less | Ordering::Greater => return Err(Fault::Confirmation(fault)),
     },
   }
 
@@ -303,11 +309,9 @@ fn restore_workspaces(before: &[setup::WorkspaceLocation]) -> Result<(), Fault> 
     })
     .collect();
 
-  match bool::then_some(moved.is_empty(), ()) {
-    Some(()) => {
-      return Ok(());
-    }
-    None => {}
+  match moved.as_slice() {
+    [] => return Ok(()),
+    [_, ..] => {}
   }
 
   let operations: Vec<_> = moved
@@ -342,14 +346,15 @@ fn with_mode<'a>(
     ModeMatch::Different => {}
   }
 
-  match display.available_modes.contains(&mode).then_some(()) {
-    Some(()) => {}
-    None => return Err(Fault::UnsupportedMode),
-  }
+  let () = display
+    .available_modes
+    .contains(&mode)
+    .then_some(())
+    .ok_or(Fault::UnsupportedMode)?;
 
-  let scale = match (mode.size == display.mode).then_some(()) {
-    Some(()) => rule.scale,
-    None => {
+  let scale = match mode.size.cmp(&display.mode) {
+    Ordering::Equal => rule.scale,
+    Ordering::Less | Ordering::Greater => {
       let Ok(adjusted) = display::pixel_aligned_scale(mode.size, display.scale);
       adjusted
     }
@@ -397,14 +402,14 @@ fn change<'a>(
       rule.position = at;
       rule.mirror = None;
     }
-    ("extend", []) => match bool::then_some(rule.mirror.is_some(), ()) {
-      Some(()) => {
+    ("extend", []) => match rule.mirror.cmp(&None) {
+      Ordering::Equal => {}
+      Ordering::Less | Ordering::Greater => {
         let Ok(extended) = display::extend(display, outputs);
         let checked_value = extended.ok_or(Fault::MissingExtendedDisplay)?;
         rule.position = checked_value;
         rule.mirror = None;
       }
-      None => {}
     },
     ("mirror", [source]) => {
       let Ok(mut sources) = display::mirror_sources(display, outputs);
@@ -467,18 +472,19 @@ fn trial(arguments: &[String]) -> Result<ExitCode, TrialFault> {
   };
 
   let Ok(previous) = display.rule(&outputs);
-  let workspaces = match bool::then_some(previous.mirror != wanted.mirror, ()) {
-    Some(()) => {
+  let workspaces = match previous.mirror.cmp(&wanted.mirror) {
+    Ordering::Equal => Vec::new(),
+    Ordering::Less | Ordering::Greater => {
       console_compositor::LocalCompositor::run(console_compositor::ask(WorkspaceLocations))
         .map_err(Fault::Compositor)?
     }
-    None => Vec::new(),
   };
-  let initial = match apply(wanted, display.id).and_then(|()| LiveClock::run(keep(&mut LocalChildren))) {
-    Ok(Confirmation::Keep) => return Ok(ExitCode::SUCCESS),
-    Ok(Confirmation::Revert) => None,
-    Err(fault) => Some(fault),
-  };
+  let initial =
+    match apply(wanted, display.id).and_then(|()| LiveClock::run(keep(&mut LocalChildren))) {
+      Ok(Confirmation::Keep) => return Ok(ExitCode::SUCCESS),
+      Ok(Confirmation::Revert) => None,
+      Err(fault) => Some(fault),
+    };
   let restored =
     restore(previous, wanted, display.id).and_then(|()| restore_workspaces(&workspaces));
 

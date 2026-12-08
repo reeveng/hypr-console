@@ -1,5 +1,7 @@
 //! The Display settings tab, including the home screen grid.
 
+use std::cmp::Ordering;
+
 use console_compositor::HyprctlError;
 use console_compositor::setup::{Output, Outputs};
 use console_compositor::socket::Connection;
@@ -41,9 +43,9 @@ fn brightness() -> Result<Option<i32>, Never> {
 
 fn dim() -> Result<Level, Never> {
   adjustment(|step| {
-    let way = match ::core::primitive::bool::then_some(step > 0, ()) {
-      ::core::option::Option::Some(()) => screen::Way::Up,
-      ::core::option::Option::None => screen::Way::Down,
+    let way = match step.cmp(&0) {
+      Ordering::Greater => screen::Way::Up,
+      Ordering::Less | Ordering::Equal => screen::Way::Down,
     };
 
     let Ok(panel) = screen::LocalFiles::run(screen::here());
@@ -67,18 +69,14 @@ fn dim() -> Result<Level, Never> {
 }
 
 fn warmth() -> Result<NightShift, Never> {
-  let Ok(said) = LocalPlaces::run(console_core_places::home());
+  use console_core_atomic_writes::Effect;
+  use console_night_light::Standing;
 
-  let home = match said {
-    Some(home) => home,
-    None => return Ok(NightShift::Scheduled),
-  };
+  let Ok(preference) = console_night_light::load_for_user().run(&mut (LocalPlaces, LocalFiles));
 
-  let Ok(standing) = console_night_light::load(&home);
-
-  match standing {
-    console_night_light::Standing::Loaded(warmth) => Ok(warmth),
-    console_night_light::Standing::Invalid(fault) => {
+  match preference {
+    Some((_home, Standing::Loaded(warmth))) => Ok(warmth),
+    Some((home, Standing::Invalid(fault))) => {
       let Ok(at) = console_night_light::at(&home);
 
       console_core_logging::warn!(
@@ -90,6 +88,7 @@ fn warmth() -> Result<NightShift, Never> {
 
       Ok(NightShift::Scheduled)
     }
+    None => Ok(NightShift::Scheduled),
   }
 }
 
@@ -135,7 +134,7 @@ fn screen_orientation(
 }
 
 fn room() -> Result<Option<Following>, Never> {
-  let Ok(found) = light::here();
+  let Ok(found) = LocalFiles::run(light::here());
 
   match found {
     Some(_a_machine_with_eyes) => {}
@@ -149,7 +148,7 @@ fn room() -> Result<Option<Following>, Never> {
     None => return Ok(None),
   };
 
-  let Ok(following) = learned::following(&home_3);
+  let Ok(following) = LocalFiles::run(learned::following(&home_3));
 
   Ok(Some(following))
 }
@@ -220,26 +219,15 @@ fn display_rows(
 }
 
 fn home_standing() -> Result<console_screen::Shape, Never> {
-  Ok(match console_home_screen::standing() {
+  let observed = console_screen::LocalCompositor::run(console_home_screen::standing());
+
+  Ok(match observed {
     Ok(standing) => standing,
     Err(fault) => {
       console_core_logging::warn!("settings-panel: which way up the screen stands: {fault}");
 
       console_screen::Shape::Wider
     }
-  })
-}
-
-fn home_at(standing: console_screen::Shape) -> Result<Option<std::path::PathBuf>, Never> {
-  let Ok(said) = LocalPlaces::run(console_core_places::home());
-
-  Ok(match said {
-    Some(home) => {
-      let Ok(at) = shape::at(&home, standing);
-
-      Some(at)
-    }
-    None => None,
   })
 }
 
@@ -250,37 +238,29 @@ fn home_shape() -> Result<Shape, Never> {
 }
 
 fn home_shape_at(standing: console_screen::Shape) -> Result<Shape, Never> {
-  let Ok(usual) = Shape::usual(standing);
-  let Ok(home) = home_at(standing);
+  let Ok(hers) = LocalPlaces::run(console_core_places::home());
 
-  let at = match home {
-    Some(at) => at,
-    None => return Ok(usual),
+  let home = match hers {
+    Some(home) => home,
+    None => return Shape::usual(standing),
   };
 
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at));
+  match LocalFiles::run(console_home_screen::grid(&home, standing)) {
+    Ok(grid) => Ok(grid),
+    Err(fault) => {
+      console_core_logging::warn!("settings-panel: {fault}");
 
-  Ok(match held {
-    console_core_atomic_writes::Stored::Text(said) => {
-      let Ok(shape) = Shape::read(&said, standing);
-
-      shape
+      Shape::usual(standing)
     }
-    console_core_atomic_writes::Stored::Absent => usual,
-    console_core_atomic_writes::Stored::Failed(fault) => {
-      console_core_logging::warn!("settings-panel: {}: {fault}", at.display());
-
-      usual
-    }
-  })
+  }
 }
 
 pub fn home_set(shape: Shape) -> Result<(), Never> {
   let Ok(standing) = home_standing();
-  let Ok(home) = home_at(standing);
+  let Ok(hers) = LocalPlaces::run(console_core_places::home());
 
-  let at = match home {
-    Some(at) => at,
+  let home = match hers {
+    Some(home) => home,
     None => {
       console_core_logging::warn!(
         "settings-panel: this machine will not say whose home to write the grid in"
@@ -290,21 +270,10 @@ pub fn home_set(shape: Shape) -> Result<(), Never> {
     }
   };
 
-  match at.parent().map(std::fs::create_dir_all) {
-    Some(Err(fault)) => {
-      console_core_logging::warn!("settings-panel: {}: {fault}", at.display());
-
-      return Ok(());
-    }
-    Some(Ok(())) | None => {}
-  }
-
-  let Ok(written) = shape.serialize();
-
-  match LocalFiles::run(console_core_atomic_writes::whole(&at, written.as_bytes())) {
+  match LocalFiles::run(console_home_screen::set_grid(&home, standing, shape)) {
     Ok(()) => {}
     Err(fault) => {
-      console_core_logging::warn!("settings-panel: {}: {fault}", at.display());
+      console_core_logging::warn!("settings-panel: {fault}");
 
       return Ok(());
     }
@@ -429,22 +398,30 @@ pub fn page(
     rows
   });
   page_2.with_subscription(console_program_contract::EventGroup::Compositor, |line| {
-    use console_compositor::events::OutputChange;
+    use console_compositor::events::{CompositorEvent, OutputChange};
     use console_events::again::Worth;
     let Ok(event) = console_compositor::events::read(line);
     let Ok(outputs) = console_compositor::events::outputs_changed(line);
-    Ok(
-      match {
-        ::core::primitive::bool::then_some(
-          outputs == OutputChange::Changed
-            || event == console_compositor::events::CompositorEvent::ConfigurationReloaded,
-          (),
-        )
-      } {
-        ::core::option::Option::Some(()) => Worth::Querying,
-        ::core::option::Option::None => Worth::Ignoring,
-      },
-    )
+    Ok(match (outputs, event) {
+      (OutputChange::Changed, _)
+      | (OutputChange::Unchanged, CompositorEvent::ConfigurationReloaded) => Worth::Querying,
+      (
+        OutputChange::Unchanged,
+        CompositorEvent::WindowOpened(_)
+        | CompositorEvent::WindowClosed(_)
+        | CompositorEvent::WindowRenamed(_)
+        | CompositorEvent::WindowMoved
+        | CompositorEvent::WindowFloated
+        | CompositorEvent::WindowPinned
+        | CompositorEvent::WindowFilled
+        | CompositorEvent::WindowFocused
+        | CompositorEvent::LayerOpened
+        | CompositorEvent::LayerClosed
+        | CompositorEvent::WorkspaceChanged
+        | CompositorEvent::ScreenFocused
+        | CompositorEvent::Ignored,
+      ) => Worth::Ignoring,
+    })
   })
 }
 

@@ -46,10 +46,9 @@ pub fn attic() -> Result<PathBuf, Unapplied> {
 
   let said = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new(date)
-      .args(["+%Y%m%d-%H%M%S"]),
+    Command::new(date).args(["+%Y%m%d-%H%M%S"]),
   )
-    .map_err(Unapplied::WhatTimeItIs)?;
+  .map_err(Unapplied::WhatTimeItIs)?;
 
   match said.status.code() {
     Some(0) => {}
@@ -242,12 +241,12 @@ fn probe(at: &Path) -> Result<Found, Unapplied> {
     console_core_atomic_writes::filesystem::link_metadata(at),
   ) {
     Ok(_metadata) => Ok(Found::There),
-    Err(fault) => {
-      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => Ok(Found::Absent),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Unapplied::Read(at.to_path_buf(), fault)),
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => Ok(Found::Absent),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        Err(Unapplied::Read(at.to_path_buf(), fault))
       }
-    }
+    },
   }
 }
 
@@ -257,12 +256,12 @@ fn every_one(under: &Path, named: &str, attic: &Path) -> Result<(), Unapplied> {
     console_core_atomic_writes::filesystem::read_directory(under),
   ) {
     Ok(entries) => entries,
-    Err(fault) => {
-      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => return Ok(()),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Unapplied::Read(under.to_path_buf(), fault)),
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => return Ok(()),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        return Err(Unapplied::Read(under.to_path_buf(), fault));
       }
-    }
+    },
   };
 
   for entry in entries.flatten() {
@@ -277,12 +276,12 @@ fn read(at: &Path) -> Result<Option<String>, Unapplied> {
     console_core_atomic_writes::filesystem::read_text(at),
   ) {
     Ok(said) => Ok(Some(said)),
-    Err(fault) => {
-      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => Ok(None),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Unapplied::Read(at.to_path_buf(), fault)),
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => Ok(None),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        Err(Unapplied::Read(at.to_path_buf(), fault))
       }
-    }
+    },
   }
 }
 

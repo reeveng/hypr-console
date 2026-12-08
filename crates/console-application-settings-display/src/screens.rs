@@ -59,16 +59,14 @@ enum Spelled {
 }
 
 fn classify_name(named: &str) -> Result<Spelled, Never> {
-  let letters = named
+  let invalid = named
     .chars()
-    .all(|one| one.is_ascii_alphanumeric() || one == '-');
+    .find(|character| !character.is_ascii_alphanumeric() && *character != '-');
 
-  Ok(
-    match ::core::primitive::bool::then_some(named.is_empty() || !letters, ()) {
-      ::core::option::Option::Some(()) => Spelled::LikeSomethingElse,
-      ::core::option::Option::None => Spelled::LikeAConnector,
-    },
-  )
+  Ok(match (named, invalid) {
+    ("", _) | (_, Some(_)) => Spelled::LikeSomethingElse,
+    (_, None) => Spelled::LikeAConnector,
+  })
 }
 
 struct FileName<'a>(&'a OsStr);

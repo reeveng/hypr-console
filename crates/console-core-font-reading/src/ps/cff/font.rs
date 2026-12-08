@@ -487,7 +487,10 @@ impl<'a> CffFontRef<'a> {
     };
 
     match scaled_matrix.as_ref() {
-      Some(matrix) => match ::core::cmp::Ord::cmp(&::core::convert::identity(matrix.scale), &::core::convert::identity(self.upem)) {
+      Some(matrix) => match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(matrix.scale),
+        &::core::convert::identity(self.upem),
+      ) {
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           let Ok(value_3) = Fixed::from_i32(64);
 

@@ -42,6 +42,7 @@
 
 use console_core_atomic_writes::LocalFiles;
 use console_core_places::LocalPlaces;
+use std::cmp::Ordering;
 use std::path::Path;
 use std::time::Duration;
 
@@ -132,11 +133,17 @@ fn main() -> std::process::ExitCode {
     }
   };
 
-  match (asked == Brightness::Undim).then_some(()) {
-    Some(()) => {
+  match asked {
+    Brightness::Undim => {
       let Ok(()) = panel_on();
     }
-    None => {}
+    Brightness::Up
+    | Brightness::Down
+    | Brightness::Get
+    | Brightness::Dim
+    | Brightness::Follow
+    | Brightness::SwitchedOn
+    | Brightness::FollowOrNot => {}
   }
 
   let Ok(found) = LocalFiles::run(screen::here());
@@ -220,16 +227,16 @@ fn main() -> std::process::ExitCode {
 }
 
 fn lit() -> Result<Option<Lit>, Never> {
-  let Ok(found) = light::here();
+  let Ok(found) = LocalFiles::run(light::here());
 
   match found {
-    Some(sensor) => sensor.now(),
+    Some(sensor) => LocalFiles::run(sensor.now()),
     None => Ok(None),
   }
 }
 
 fn levels(home: &Path) -> Result<Option<learned::Levels>, Never> {
-  let Ok(standing) = learned::load(home);
+  let Ok(standing) = LocalFiles::run(learned::load(home));
 
   Ok(match standing {
     Standing::Loaded(levels) => Some(levels),
@@ -267,7 +274,7 @@ fn learn(panel: &Panel, going: i64) -> Result<(), Never> {
   let Ok(parts) = panel.as_parts(going);
   let Ok(taught) = held.taught(band, parts);
 
-  match learned::keep(&home_3, &taught) {
+  match LocalFiles::run(learned::keep(&home_3, &taught)) {
     Ok(()) => {}
     Err(fault) => eprintln!("console-brightness: {fault}"),
   }
@@ -276,7 +283,7 @@ fn learn(panel: &Panel, going: i64) -> Result<(), Never> {
 }
 
 fn switched_on() -> Result<std::process::ExitCode, Never> {
-  let Ok(found) = light::here();
+  let Ok(found) = LocalFiles::run(light::here());
 
   match found {
     Some(_a_machine_with_eyes) => {}
@@ -290,7 +297,7 @@ fn switched_on() -> Result<std::process::ExitCode, Never> {
     None => return Ok(std::process::ExitCode::FAILURE),
   };
 
-  let Ok(asked) = learned::following(&home_3);
+  let Ok(asked) = LocalFiles::run(learned::following(&home_3));
 
   Ok(match asked {
     Following::Yes => std::process::ExitCode::SUCCESS,
@@ -317,12 +324,14 @@ fn follow_or_not() -> Result<std::process::ExitCode, Never> {
   };
 
   let Ok(at) = learned::asked_at(&home_3);
-  let Ok(standing) = learned::following(&home_3);
+  let Ok(standing) = LocalFiles::run(learned::following(&home_3));
   let Ok(other) = standing.other();
   let Ok(written) = other.as_str();
 
   match at.parent().map(|directory| {
-    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(directory))
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      directory,
+    ))
   }) {
     Some(Err(fault)) => {
       eprintln!(
@@ -383,9 +392,9 @@ fn dimmed() -> Result<DimState, Never> {
       console_core_atomic_writes::filesystem::metadata(&kept),
     ) {
       Ok(_metadata) => DimState::Yes,
-      Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => DimState::No,
-        None => {
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        Ordering::Equal => DimState::No,
+        Ordering::Less | Ordering::Greater => {
           eprintln!(
             "console-brightness: could not check {}: {fault}",
             kept.display()
@@ -405,7 +414,7 @@ fn moved_to(sensor: &light::Sensor, acted: Option<Band>) -> Result<Option<Band>,
     DimState::No => {}
   }
 
-  let Ok(now) = sensor.now();
+  let Ok(now) = LocalFiles::run(sensor.now());
 
   let now_3 = match now {
     Some(now_2) => now_2,
@@ -414,12 +423,10 @@ fn moved_to(sensor: &light::Sensor, acted: Option<Band>) -> Result<Option<Band>,
 
   let Ok(band) = learned::band(now_3);
 
-  Ok(
-    match ::core::primitive::bool::then_some(acted == Some(band), ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(band),
-    },
-  )
+  Ok(match acted.cmp(&Some(band)) {
+    Ordering::Equal => None,
+    Ordering::Less | Ordering::Greater => Some(band),
+  })
 }
 
 fn wear(panel: &Panel, home: &Path, band: Band) -> Result<(), Never> {
@@ -462,7 +469,7 @@ fn follow(panel: &Panel) -> Result<std::process::ExitCode, Never> {
     }
   };
 
-  let Ok(found) = light::here();
+  let Ok(found) = LocalFiles::run(light::here());
 
   let sensor = match found {
     Some(sensor) => sensor,
@@ -530,9 +537,9 @@ fn dim(panel: &Panel, now: i64) -> Result<std::process::ExitCode, Never> {
   )) {
     Ok(()) => {}
     Err(console_core_atomic_writes::Unwritten::Moving(_, fault)) => {
-      match (fault.kind() == std::io::ErrorKind::AlreadyExists).then_some(()) {
-        Some(()) => return Ok(std::process::ExitCode::SUCCESS),
-        None => {
+      match fault.kind().cmp(&std::io::ErrorKind::AlreadyExists) {
+        Ordering::Equal => return Ok(std::process::ExitCode::SUCCESS),
+        Ordering::Less | Ordering::Greater => {
           eprintln!(
             "console-brightness: could not keep {}: {fault}",
             kept.display()
@@ -592,9 +599,9 @@ fn undim(panel: &Panel, now: i64) -> Result<std::process::ExitCode, Never> {
     console_core_atomic_writes::filesystem::remove_file(&kept),
   ) {
     Ok(()) => {}
-    Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => {}
-      None => eprintln!(
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      Ordering::Equal => {}
+      Ordering::Less | Ordering::Greater => eprintln!(
         "console-brightness: could not remove {}: {fault}",
         kept.display()
       ),

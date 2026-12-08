@@ -196,15 +196,13 @@ fn zipped(holding: &Path, into: &Path) -> Result<Ran, Never> {
     }
   };
 
-  Ok(
-    match done.status.code() {
-      Some(0) => Ran::Fine,
-      Some(_) | None => match String::from_utf8(done.stderr) {
-        Ok(text) => Ran::Badly(text.trim().to_string()),
-        Err(fault) => Ran::Badly(format!("7z wrote invalid UTF-8: {fault}")),
-      },
+  Ok(match done.status.code() {
+    Some(0) => Ran::Fine,
+    Some(_) | None => match String::from_utf8(done.stderr) {
+      Ok(text) => Ran::Badly(text.trim().to_string()),
+      Err(fault) => Ran::Badly(format!("7z wrote invalid UTF-8: {fault}")),
     },
-  )
+  })
 }
 
 fn list_names(folder: &Path) -> Result<Vec<OsString>, Never> {

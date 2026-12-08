@@ -220,19 +220,17 @@ fn listen() -> Result<Option<UnixDatagram>, Never> {
 
   match std::fs::remove_file(&at) {
     Ok(()) => {}
-    Err(fault) => {
-      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => {}
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          eprintln!(
-            "console-overview: could not prepare {}: {fault}",
-            at.display()
-          );
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        eprintln!(
+          "console-overview: could not prepare {}: {fault}",
+          at.display()
+        );
 
-          return Ok(None);
-        }
+        return Ok(None);
       }
-    }
+    },
   }
 
   let bound = LocalDatagrams::run(unix_datagram::bind(&at)).and_then(|told| {

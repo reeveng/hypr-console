@@ -170,18 +170,18 @@ fn recovery_of(error: &Unserved) -> Result<Recovery, Never> {
 fn io_recovery(fault: &std::io::Error) -> Result<Recovery, Never> {
   use std::io::ErrorKind;
 
+  let fatal = [
+    ErrorKind::PermissionDenied,
+    ErrorKind::InvalidInput,
+    ErrorKind::NotADirectory,
+    ErrorKind::AddrInUse,
+  ];
+  let kind = fault.kind();
+
   Ok(
-    match matches!(
-      fault.kind(),
-      ErrorKind::PermissionDenied
-        | ErrorKind::InvalidInput
-        | ErrorKind::NotADirectory
-        | ErrorKind::AddrInUse
-    )
-    .then_some(())
-    {
-      Some(()) => Recovery::Fatal,
-      None => Recovery::Retryable,
-    },
+    fatal
+      .into_iter()
+      .find(|fatal_kind| *fatal_kind == kind)
+      .map_or(Recovery::Retryable, |_| Recovery::Fatal),
   )
 }

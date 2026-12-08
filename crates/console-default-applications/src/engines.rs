@@ -14,7 +14,13 @@ use console_defaults::Store;
 
 pub struct Known {
   pub called: &'static str,
-  pub given: bool,
+  pub registration: Registration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Registration {
+  BuiltIn,
+  AddViaPolicy,
 }
 
 pub struct Engine {
@@ -32,11 +38,11 @@ pub const EVERY: [Engine; 3] = [
     asks: "https://duckduckgo.com/?q={}",
     firefox: Known {
       called: "DuckDuckGo",
-      given: false,
+      registration: Registration::BuiltIn,
     },
     librewolf: Known {
       called: "DuckDuckGo No-AI",
-      given: false,
+      registration: Registration::BuiltIn,
     },
   },
   Engine {
@@ -45,11 +51,11 @@ pub const EVERY: [Engine; 3] = [
     asks: "https://www.startpage.com/sp/search?query={}",
     firefox: Known {
       called: "Startpage",
-      given: true,
+      registration: Registration::AddViaPolicy,
     },
     librewolf: Known {
       called: "Startpage",
-      given: false,
+      registration: Registration::BuiltIn,
     },
   },
   Engine {
@@ -58,11 +64,11 @@ pub const EVERY: [Engine; 3] = [
     asks: "https://en.wikipedia.org/w/index.php?search={}",
     firefox: Known {
       called: "Wikipedia (en)",
-      given: false,
+      registration: Registration::BuiltIn,
     },
     librewolf: Known {
       called: "Wikipedia (en)",
-      given: false,
+      registration: Registration::BuiltIn,
     },
   },
 ];
@@ -122,6 +128,15 @@ enum Typed {
   AQuestion,
 }
 
+impl From<bool> for Typed {
+  fn from(site: bool) -> Self {
+    match site {
+      true => Self::ASite,
+      false => Self::AQuestion,
+    }
+  }
+}
+
 fn a_site(said: &str) -> Result<Typed, Never> {
   let mut words = said.split_whitespace();
 
@@ -137,12 +152,7 @@ fn a_site(said: &str) -> Result<Typed, Never> {
 
   let host = a_host(before)?;
 
-  Ok(
-    match ::core::primitive::bool::then_some(said.contains("://") || host == Typed::ASite, ()) {
-      ::core::option::Option::Some(()) => Typed::ASite,
-      ::core::option::Option::None => Typed::AQuestion,
-    },
-  )
+  Ok(Typed::from(said.contains("://") || host == Typed::ASite))
 }
 
 fn a_host(said: &str) -> Result<Typed, Never> {
@@ -158,19 +168,28 @@ fn a_host(said: &str) -> Result<Typed, Never> {
     && last.len() > 1
     && last.chars().all(char::is_alphabetic);
 
-  Ok(match ::core::primitive::bool::then_some(named, ()) {
-    ::core::option::Option::Some(()) => Typed::ASite,
-    ::core::option::Option::None => Typed::AQuestion,
-  })
+  Ok(Typed::from(named))
+}
+
+enum Scheme {
+  Supplied,
+  DefaultHttps,
+}
+
+impl From<bool> for Scheme {
+  fn from(supplied: bool) -> Self {
+    match supplied {
+      true => Self::Supplied,
+      false => Self::DefaultHttps,
+    }
+  }
 }
 
 fn with_a_scheme(said: &str) -> Result<String, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(said.contains("://"), ()) {
-      ::core::option::Option::Some(()) => said.to_string(),
-      ::core::option::Option::None => format!("https://{said}"),
-    },
-  )
+  Ok(match Scheme::from(said.contains("://")) {
+    Scheme::Supplied => said.to_string(),
+    Scheme::DefaultHttps => format!("https://{said}"),
+  })
 }
 
 fn encoded(said: &str) -> Result<String, Never> {
@@ -338,13 +357,13 @@ mod tests {
     let Ok(found) = one("duckduckgo");
     let duckduckgo = found.ok_or("duckduckgo")?;
 
-    assert!(!duckduckgo.librewolf.given, "librewolf ships it");
+    assert_eq!(duckduckgo.librewolf.registration, Registration::BuiltIn);
     assert_eq!(duckduckgo.librewolf.called, "DuckDuckGo No-AI");
 
     let Ok(found_2) = one("startpage");
     let startpage = found_2.ok_or("startpage")?;
 
-    assert!(startpage.firefox.given, "firefox does not ship it");
+    assert_eq!(startpage.firefox.registration, Registration::AddViaPolicy);
 
     Ok(())
   }

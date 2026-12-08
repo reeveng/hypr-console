@@ -33,12 +33,14 @@ fn find_in(
   };
 
   for candidate in roots.iter().map(|root| root.join(&filename)) {
-    match filesystem::metadata(&candidate).run(files) {
-      Ok(metadata) => match metadata.is_file().then_some(()) {
-        Some(()) => return Ok(Some(candidate)),
-        None => {}
-      },
-      Err(_candidate_unavailable) => continue,
+    let found = match filesystem::metadata(&candidate).run(files) {
+      Ok(metadata) => metadata.is_file().then_some(candidate),
+      Err(_candidate_unavailable) => None,
+    };
+
+    match found {
+      Some(path) => return Ok(Some(path)),
+      None => {}
     }
   }
 
@@ -144,11 +146,13 @@ const FILE_FIELDS: [&str; 4] = ["%f", "%F", "%u", "%U"];
 fn file_arguments(mut words: Vec<String>, path: &str) -> Result<Vec<String>, Never> {
   let mut fields = words
     .iter_mut()
-    .filter(|word| FILE_FIELDS.contains(&word.as_str()))
-    .peekable();
+    .filter(|word| FILE_FIELDS.contains(&word.as_str()));
 
-  match fields.peek() {
-    Some(_) => fields.for_each(|field| *field = path.to_owned()),
+  match fields.next() {
+    Some(first) => {
+      *first = path.to_owned();
+      fields.for_each(|field| *field = path.to_owned());
+    }
     None => words.push(path.to_owned()),
   }
 

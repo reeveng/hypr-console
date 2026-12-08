@@ -146,12 +146,10 @@ impl Looking<'_> {
 
     Ok(match walked_4 {
       ControlFlow::Break(walked_5) => Step::Halt(walked_5.found),
-      ControlFlow::Continue(walked_6) => {
-        match walked_6.deeper.len() {
-          0 => Step::Halt(walked_6.found),
-          1.. => Step::Again(walked_6),
-        }
-      }
+      ControlFlow::Continue(walked_6) => match walked_6.deeper.len() {
+        0 => Step::Halt(walked_6.found),
+        1.. => Step::Again(walked_6),
+      },
     })
   }
 
@@ -352,12 +350,10 @@ mod tests {
       let Ok(folder) = Entry::folder("down");
       let Ok(file) = Entry::file("notes.txt", 1);
 
-      Ok(
-        match at.as_os_str().len().cmp(&4000) {
-          ::core::cmp::Ordering::Less => vec![folder, file],
-          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => Vec::new(),
-        },
-      )
+      Ok(match at.as_os_str().len().cmp(&4000) {
+        ::core::cmp::Ordering::Less => vec![folder, file],
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => Vec::new(),
+      })
     };
 
     let Ok(found) = under(Path::new("/home"), "notes", &round);

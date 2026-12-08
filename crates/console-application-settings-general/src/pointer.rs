@@ -22,9 +22,9 @@ impl Speed {
   fn parse(value: &str) -> Result<Self, InvalidSpeed> {
     let speed = value.trim().parse::<i32>().map_err(|_| InvalidSpeed)?;
 
-    match (-100..=100).contains(&speed).then_some(()) {
-      Some(()) => Ok(Self(speed)),
-      None => Err(InvalidSpeed),
+    match speed {
+      -100..=100 => Ok(Self(speed)),
+      ..=-101 | 101.. => Err(InvalidSpeed),
     }
   }
 }

@@ -173,13 +173,10 @@ fn describe(path: &str, device: &Device) -> Result<DeviceInfo, Never> {
 fn drain(device: &mut Device) -> Result<Vec<InputEvent>, Closed> {
   match console_operating_system_linux::Effect::run(Device::read_events(), device) {
     Ok(arrived) => Ok(arrived),
-    Err(fault) => {
-      match fault.kind().cmp(&std::io::ErrorKind::WouldBlock)
-      {
-        ::core::cmp::Ordering::Equal => Ok(Vec::new()),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Closed),
-      }
-    }
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::WouldBlock) {
+      ::core::cmp::Ordering::Equal => Ok(Vec::new()),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Closed),
+    },
   }
 }
 

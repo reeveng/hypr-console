@@ -1,6 +1,7 @@
 //! One compositor subscription and one capture in flight for workspace clients.
 
 use console_operating_system_linux::unix_stream::LocalSocket;
+use std::cmp::Ordering;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::ops::ControlFlow;
@@ -28,7 +29,7 @@ use crate::ipc::Workspace;
 
 const INPUT_BYTES: u64 = 16 << 10;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Ticket {
   generation: u64,
   operation: u64,
@@ -146,12 +147,12 @@ impl State {
         }
       }
       (Phase::Fetching { ticket, .. }, Request::CaptureFailed(receipt)) => {
-        match (*ticket == receipt).then_some(()) {
-          Some(()) => {
+        match (*ticket).cmp(&receipt) {
+          Ordering::Equal => {
             let Ok(()) = self.lost(effects);
             let Ok(()) = effects.offer(Effect::Reconnect);
           }
-          None => {}
+          Ordering::Less | Ordering::Greater => {}
         }
       }
       (Phase::Opening | Phase::Listening | Phase::Fetching { .. }, Request::Lost) => {
@@ -435,21 +436,19 @@ impl Driver {
 
     let [stop, events, ready] = sockets.map(|fd| fd.revents());
 
-    match stop.is_empty().then_some(()) {
-      Some(()) => {}
-      None => return Ok(Turn::Stop),
+    match stop.bits() {
+      0 => {}
+      _ => return Ok(Turn::Stop),
     }
 
-    match events
-      .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
-      .then_some(())
-    {
-      Some(()) => return Ok(Turn::Retry),
-      None => {}
+    match (events & (PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)).bits() {
+      0 => {}
+      _ => return Ok(Turn::Retry),
     }
 
-    match events.contains(PollFlags::IN).then_some(()) {
-      Some(()) => {
+    match (events & PollFlags::IN).bits() {
+      0 => {}
+      _ => {
         let changed = self.read_changes(stream, frame, at)?;
 
         match changed {
@@ -458,12 +457,11 @@ impl Driver {
           Turn::Stop => return Ok(Turn::Stop),
         }
       }
-      None => {}
     }
 
-    match ready.is_empty().then_some(()) {
-      Some(()) => {}
-      None => self.finish_captures(at)?,
+    match ready.bits() {
+      0 => {}
+      _ => self.finish_captures(at)?,
     }
 
     Ok(Turn::Continue)
@@ -489,12 +487,11 @@ impl Driver {
       Err(fault) => {
         let kind = fault.kind();
 
-        return match (kind == io::ErrorKind::Interrupted || kind == io::ErrorKind::WouldBlock)
-          .then_some(())
-        {
-          Some(()) => Ok(Turn::Continue),
-          None => Err(Failure::from(fault)),
-        };
+        let retry = kind == io::ErrorKind::Interrupted || kind == io::ErrorKind::WouldBlock;
+
+        return retry
+          .then_some(Turn::Continue)
+          .ok_or_else(|| Failure::from(fault));
       }
     };
     let update = changed(frame, observed)?;
@@ -575,7 +572,9 @@ impl Driver {
             Ok(_notified) => {}
             Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
               ::core::cmp::Ordering::Equal => continue,
-              ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Failure::from(fault)),
+              ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+                return Err(Failure::from(fault));
+              }
             },
           }
         }
@@ -593,14 +592,14 @@ fn changed(frame: &mut Vec<u8>, bytes: &[u8]) -> io::Result<Changed> {
   for part in bytes.split_inclusive(|byte| *byte == b'\n') {
     let Ok(total) = fixed_index(frame.len().saturating_add(part.len()));
 
-    match (total > INPUT_BYTES).then_some(()) {
-      Some(()) => {
+    match total.cmp(&INPUT_BYTES) {
+      Ordering::Greater => {
         return Err(io::Error::new(
           io::ErrorKind::InvalidData,
           "compositor event too large",
         ));
       }
-      None => frame.extend_from_slice(part),
+      Ordering::Less | Ordering::Equal => frame.extend_from_slice(part),
     }
 
     match part.last() {

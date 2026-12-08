@@ -618,7 +618,10 @@ fn visit_transform_node(
       *mask |= 1u16.wrapping_shl(shift);
       let Ok(small) = TxfmSize::S8x8.ordinal();
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(dimensions.max), &::core::convert::identity(small)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(dimensions.max),
+        &::core::convert::identity(small),
+      ) {
         ::core::cmp::Ordering::Greater => return subdivide_transform(node, dimensions, frame),
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => [TxfmSize::S4x4; 2],
       }
@@ -667,13 +670,19 @@ fn neg_deinterleave(
 
   let mirrored = limit.wrapping_sub(difference.wrapping_add(1));
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(center.wrapping_add(1)), &::core::convert::identity(limit)) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(center.wrapping_add(1)),
+    &::core::convert::identity(limit),
+  ) {
     ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => return Ok(mirrored),
     ::core::cmp::Ordering::Less => {}
   }
 
   let twice_center = center.wrapping_mul(2);
-  let (paired, unpaired) = match ::core::cmp::Ord::cmp(&::core::convert::identity(twice_center), &::core::convert::identity(limit)) {
+  let (paired, unpaired) = match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(twice_center),
+    &::core::convert::identity(limit),
+  ) {
     ::core::cmp::Ordering::Less => (twice_center, difference),
     ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => (
       limit.wrapping_sub(center).wrapping_sub(1).wrapping_mul(2),
@@ -681,15 +690,25 @@ fn neg_deinterleave(
     ),
   };
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(difference), &::core::convert::identity(paired)) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(difference),
+    &::core::convert::identity(paired),
+  ) {
     ::core::cmp::Ordering::Greater => return Ok(unpaired),
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
   }
 
-  Ok(match ::core::cmp::Ord::cmp(&::core::convert::identity(difference & 1), &::core::convert::identity(0)) {
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => center.wrapping_add(difference.wrapping_add(1).wrapping_shr(1)),
-    ::core::cmp::Ordering::Equal => center.wrapping_sub(difference.wrapping_shr(1)),
-  })
+  Ok(
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(difference & 1),
+      &::core::convert::identity(0),
+    ) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        center.wrapping_add(difference.wrapping_add(1).wrapping_shr(1))
+      }
+      ::core::cmp::Ordering::Equal => center.wrapping_sub(difference.wrapping_shr(1)),
+    },
+  )
 }
 
 struct WarpNeighborGrid<'a> {
@@ -776,7 +795,10 @@ fn scan_warp_edge(
 
   let Ok(block_span) = edge.extent(query.block);
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(first_span), &::core::convert::identity(block_span)) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(first_span),
+    &::core::convert::identity(block_span),
+  ) {
     ::core::cmp::Ordering::Less => {}
     ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => return Ok(found),
   }
@@ -793,7 +815,10 @@ fn scan_warp_edge(
     let Ok(cell) = edge.neighbor(distance);
     let neighbor = grid.sample(cell)?;
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(neighbor.r#ref.r#ref), &::core::convert::identity(references)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(neighbor.r#ref.r#ref),
+      &::core::convert::identity(references),
+    ) {
       ::core::cmp::Ordering::Equal => {
         let bit = u32::try_from(distance).map_err(|_| EINVAL)?;
         found.mask |= 1_u64.wrapping_shl(bit);
@@ -860,7 +885,10 @@ fn find_matching_ref(
     Some(()) => {
       let corner = grid.sample(Point { x: -1, y: -1 })?;
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(corner.r#ref.r#ref), &::core::convert::identity(references)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(corner.r#ref.r#ref),
+        &::core::convert::identity(references),
+      ) {
         ::core::cmp::Ordering::Equal => {
           left.mask |= CORNER;
           samples = samples.wrapping_add(1);
@@ -1596,7 +1624,10 @@ fn get_prev_frame_segid(
       .copied()
       .fold(lowest_seen, cmp::min);
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(lowest_seen), &::core::convert::identity(lowest_segment)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(lowest_seen),
+      &::core::convert::identity(lowest_segment),
+    ) {
       ::core::cmp::Ordering::Equal => break,
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
     }
@@ -2040,7 +2071,12 @@ fn obmc_lowest_px(
         })?;
         let [reference, _] = block.r#ref.r#ref;
 
-        match { ::core::cmp::Ord::cmp(&::core::convert::identity(reference), &::core::convert::identity(0)) } {
+        match {
+          ::core::cmp::Ord::cmp(
+            &::core::convert::identity(reference),
+            &::core::convert::identity(0),
+          )
+        } {
           ::core::cmp::Ordering::Greater => {
             let start = t.b.y;
             track_overlap_neighbor(
@@ -2382,7 +2418,10 @@ struct SignAbs(i32);
 
 impl std::fmt::Display for SignAbs {
   fn fmt(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
-    let sign = match ::core::cmp::Ord::cmp(&::core::convert::identity(self.0), &::core::convert::identity(0)) {
+    let sign = match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(self.0),
+      &::core::convert::identity(0),
+    ) {
       ::core::cmp::Ordering::Less => "-",
       ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => " ",
     };
@@ -2563,7 +2602,10 @@ fn reconstruct_decoded_block(
     Av1BlockIntraInter::Intra(intra) => {
       (bd_fn.recon_b_intra)(f, t, None, bs, intra_edge_flags, b, intra)
         .map_err(|_invalid_reconstruction| ())?;
-      let mode = match ::core::cmp::Ord::cmp(&::core::convert::identity(intra.y_mode), &::core::convert::identity(FILTER_PRED)) {
+      let mode = match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(intra.y_mode),
+        &::core::convert::identity(FILTER_PRED),
+      ) {
         ::core::cmp::Ordering::Equal => DC_PRED,
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => intra.y_mode,
       };
@@ -2659,7 +2701,10 @@ fn decode_drl_index(
   };
 
   for (reference, next) in tested {
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(available), &::core::convert::identity(reference.saturating_add(1))) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(available),
+      &::core::convert::identity(reference.saturating_add(1)),
+    ) {
       ::core::cmp::Ordering::Greater => {}
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => break,
     }
@@ -2962,7 +3007,10 @@ fn read_chroma_intra_direction(
     BlockTrace::Disabled => {}
   }
 
-  let (angle, alpha) = match ::core::cmp::Ord::cmp(&::core::convert::identity(mode), &::core::convert::identity(CFL_PRED)) {
+  let (angle, alpha) = match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(mode),
+    &::core::convert::identity(CFL_PRED),
+  ) {
     ::core::cmp::Ordering::Equal => {
       let factors = read_intra_chroma_alpha(syntax, task, entropy)?;
       (0, factors)
@@ -3063,7 +3111,10 @@ fn read_intra_palette_sizes(
 
   let &[_, _, width_log, height_log] = syntax.geometry.dimensions;
   let size_context = width_log.wrapping_add(height_log).wrapping_sub(2);
-  let y = match ::core::cmp::Ord::cmp(&::core::convert::identity(luma_mode), &::core::convert::identity(DC_PRED)) {
+  let y = match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(luma_mode),
+    &::core::convert::identity(DC_PRED),
+  ) {
     ::core::cmp::Ordering::Equal => read_luma_palette_size(
       syntax,
       task,
@@ -3687,7 +3738,10 @@ fn fit_intrabc_source(
   let superblock_bottom = superblock.origin.y.wrapping_add(superblock.size.height);
   let bottom_after_shift = source.origin.y.wrapping_add(source.size.height);
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(bottom_after_shift), &::core::convert::identity(superblock_bottom)) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(bottom_after_shift),
+    &::core::convert::identity(superblock_bottom),
+  ) {
     ::core::cmp::Ordering::Greater => {
       source.origin.y = source
         .origin
@@ -4278,22 +4332,24 @@ fn read_masked_compound(
   tile: &mut Rav1dTileStateContext,
 ) -> Result<CompoundBlend, ()> {
   let Ok(ordinal) = syntax.block.ordinal();
-  let wedge =
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(wedge_allowed_mask & 1_u32.wrapping_shl(u32::from(ordinal))), &::core::convert::identity(0)) {
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-        let context = wedge_context(syntax.block)?;
-        let kind = reference_bit(&mut tile.msac, &mut *tile.cdf.mi.wedge_comp, context)?;
+  let wedge = match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(wedge_allowed_mask & 1_u32.wrapping_shl(u32::from(ordinal))),
+    &::core::convert::identity(0),
+  ) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+      let context = wedge_context(syntax.block)?;
+      let kind = reference_bit(&mut tile.msac, &mut *tile.cdf.mi.wedge_comp, context)?;
 
-        match kind {
-          EntropyBit::One => None,
-          EntropyBit::Zero => {
-            let index = read_wedge_index(tile, context)?;
-            Some(index)
-          }
+      match kind {
+        EntropyBit::One => None,
+        EntropyBit::Zero => {
+          let index = read_wedge_index(tile, context)?;
+          Some(index)
         }
       }
-      ::core::cmp::Ordering::Equal => None,
-    };
+    }
+    ::core::cmp::Ordering::Equal => None,
+  };
   let Ok(sign) = rav1d_msac_decode_bool_equi(&mut tile.msac);
   let blend = match wedge {
     Some(index) => CompoundBlend::Wedge { index, sign },
@@ -4866,7 +4922,10 @@ fn select_single_reference(
 ) -> Result<i8, ()> {
   match syntax.segment {
     Some(segment) => {
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(segment.r#ref), &::core::convert::identity(0)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(segment.r#ref),
+        &::core::convert::identity(0),
+      ) {
         ::core::cmp::Ordering::Greater => {
           let Ok(reference) = console_core_number_conversion::wrapped::<_, i8>(segment.r#ref);
           return Ok(reference.wrapping_sub(1));
@@ -5068,7 +5127,10 @@ fn choose_single_motion_mode(
     Some(()) => {
       let global = header.gmv.get(index).ok_or(())?;
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(global.r#type), &::core::convert::identity(Rav1dWarpedMotionType::Translation)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(global.r#type),
+        &::core::convert::identity(Rav1dWarpedMotionType::Translation),
+      ) {
         ::core::cmp::Ordering::Greater => return Ok(SingleMotionMode::Translation),
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
       }
@@ -6296,7 +6358,10 @@ impl ReferenceTracking<'_> {
       ReferenceArity::Compound => GLOBALMV_GLOBALMV,
     };
     let Ok(index) = console_core_number_conversion::index(reference);
-    let global_warp = match ::core::cmp::Ord::cmp(&::core::convert::identity(self.inter.inter_mode), &::core::convert::identity(global_mode)) {
+    let global_warp = match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(self.inter.inter_mode),
+      &::core::convert::identity(global_mode),
+    ) {
       ::core::cmp::Ordering::Equal => {
         let &allowed = self.frame.gmv_warp_allowed.get(index).ok_or(EINVAL)?;
         allowed != 0
@@ -9737,7 +9802,7 @@ pub(crate) fn rav1d_decode_frame_init_cdf(
   let frame_hdr = f.frame_hdr.as_deref().ok_or(EINVAL)?;
 
   match frame_hdr.refresh_context {
-    0 => {},
+    0 => {}
     _ => {
       let initialized_cdf = rav1d_cdf_thread_copy(in_cdf)?;
       let mut output_cdf = f.out_cdf.cdf_write()?;
@@ -9809,7 +9874,10 @@ pub(crate) fn rav1d_decode_frame_init_cdf(
 
       tile_position.x = tile_position.x.wrapping_add(1);
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(tile_position.x), &::core::convert::identity(cols)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(tile_position.x),
+        &::core::convert::identity(cols),
+      ) {
         ::core::cmp::Ordering::Equal => {
           tile_position.x = 0;
           tile_position.y = tile_position.y.wrapping_add(1);
@@ -10343,8 +10411,8 @@ fn publish_reference_frames(
       0 => {
         let current = context.in_cdf()?;
         current.clone()
-      },
-      _ => frame.out_cdf.clone()
+      }
+      _ => frame.out_cdf.clone(),
     };
     reference.segmap = frame.cur_segmap.clone();
     drop(mem::take(&mut reference.refmvs));
@@ -10467,7 +10535,10 @@ fn initialize_reference_motion(
       height: picture.p.p.h,
     });
     let output = frame.ref_mvs.get_mut(slot).ok_or(EINVAL)?;
-    *output = match ::core::cmp::Ord::cmp(&::core::convert::identity(grid), &::core::convert::identity(current)) {
+    *output = match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(grid),
+      &::core::convert::identity(current),
+    ) {
       ::core::cmp::Ordering::Equal => {
         let source = references.get(index).ok_or(EINVAL)?;
         source.refmvs.clone()
@@ -10662,8 +10733,7 @@ fn inspect_primary_reference(
 }
 
 pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResult {
-  let (fc, out, _task_thread_lock) = match c.fc.len().cmp(&1)
-  {
+  let (fc, out, _task_thread_lock) = match c.fc.len().cmp(&1) {
     ::core::cmp::Ordering::Greater => {
       let FrameReservation {
         frame,

@@ -94,9 +94,9 @@ impl Settings {
           over
         });
 
-        match inside {
-          Some(_) => Action::Handled,
-          None => {
+        match SettingsHit::from(inside.is_some()) {
+          SettingsHit::Inside => Action::Handled,
+          SettingsHit::Outside => {
             let Ok(close) = self.close();
 
             close
@@ -238,9 +238,9 @@ impl Settings {
         let Ok(()) = self.open();
         Action::Switch(renderer)
       }
-      Control::Reader(mode) => match (status.reader == mode).then_some(()) {
-        Some(()) => Action::Handled,
-        None => match mode {
+      Control::Reader(mode) => match ReaderControl::from(status.reader == mode) {
+        ReaderControl::Unchanged => Action::Handled,
+        ReaderControl::Changed => match mode {
           Some(mode_2) => Action::Reader(mode_2),
           None => Action::PageView,
         },
@@ -475,16 +475,16 @@ impl Settings {
           (text, None, Alignment::Center, None)
         }
       };
-      let edge = match (self.focus == Some(index_2)).then_some(()).or(active) {
-        Some(()) => Edge::Of {
+      let edge = match ControlEdge::from(self.focus == Some(index_2) || active.is_some()) {
+        ControlEdge::Highlighted => Edge::Of {
           wide: 1,
           color: palette.pink,
         },
-        None => Edge::None,
+        ControlEdge::Plain => Edge::None,
       };
-      let fill = match active {
-        Some(()) => palette.night,
-        None => palette.fill,
+      let fill = match ControlActivity::from(active.is_some()) {
+        ControlActivity::Active => palette.night,
+        ControlActivity::Inactive => palette.fill,
       };
       let Ok(button) = panel(*area, 6, fill, edge);
       shapes.push(button);
@@ -629,6 +629,62 @@ fn rectangle(
   size: Size<i32>,
 ) -> Result<Rectangle<i32>, console_core_never::Never> {
   Ok(Rectangle { origin, size })
+}
+
+enum SettingsHit {
+  Inside,
+  Outside,
+}
+
+impl From<bool> for SettingsHit {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Inside,
+      false => Self::Outside,
+    }
+  }
+}
+
+enum ReaderControl {
+  Unchanged,
+  Changed,
+}
+
+impl From<bool> for ReaderControl {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Unchanged,
+      false => Self::Changed,
+    }
+  }
+}
+
+enum ControlEdge {
+  Highlighted,
+  Plain,
+}
+
+impl From<bool> for ControlEdge {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Highlighted,
+      false => Self::Plain,
+    }
+  }
+}
+
+enum ControlActivity {
+  Active,
+  Inactive,
+}
+
+impl From<bool> for ControlActivity {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Active,
+      false => Self::Inactive,
+    }
+  }
 }
 
 #[cfg(test)]

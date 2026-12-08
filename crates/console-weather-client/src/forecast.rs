@@ -23,6 +23,7 @@
 //! said it was describing, so a clock that was wrong when it was kept cannot
 //! make it look new.
 
+use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 use serde::de::IgnoredAny;
@@ -32,6 +33,7 @@ use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, whole_i32, whole_u8, whole_u32};
+use console_core_places::{Base, Locations};
 use console_location::Coordinates;
 
 use crate::conditions::{self, FetchError, SERVICE, Service};
@@ -193,17 +195,24 @@ impl Forecast {
   pub fn freshness(&self, now: Unix) -> Result<Freshness, Never> {
     let age = Seconds(now.0.saturating_sub(self.asked.0));
 
-    Ok(
-      match ::core::primitive::bool::then_some(age < FRESH_FOR, ()) {
-        ::core::option::Option::Some(()) => Freshness::Fresh,
-        ::core::option::Option::None => Freshness::Stale,
-      },
-    )
+    Ok(match age.cmp(&FRESH_FOR) {
+      Ordering::Less => Freshness::Fresh,
+      Ordering::Equal | Ordering::Greater => Freshness::Stale,
+    })
   }
 }
 
-pub fn kept_at(cache: &Path) -> Result<PathBuf, Never> {
+fn kept_at(cache: &Path) -> Result<PathBuf, Never> {
   Ok(cache.join(KEPT))
+}
+
+#[must_use = "run this effect to resolve the forecast cache path"]
+pub fn cache_path<Places: Locations>() -> impl Effect<Option<PathBuf>, Never, Places> {
+  |places: &mut Places| {
+    let Ok(cache) = Base::Cache.user().run(places);
+
+    cache.as_deref().map(kept_at).transpose()
+  }
 }
 
 pub trait Cache {
@@ -234,10 +243,80 @@ pub fn read_cache<ForecastCache: Cache>(
 }
 
 #[must_use]
-pub fn forget_cache<ForecastCache: Cache>(
-  at: &Path,
-) -> impl Effect<(), std::io::Error, ForecastCache> {
-  move |cache: &mut ForecastCache| cache.forget(at)
+pub fn cached<Places: Locations, ForecastCache: Cache>()
+-> impl Effect<Option<Forecast>, Never, (Places, ForecastCache)> {
+  |(places, cache): &mut (Places, ForecastCache)| {
+    let Ok(path) = cache_path().run(places);
+
+    cached_at(path.as_deref(), cache)
+  }
+}
+
+fn cached_at(at: Option<&Path>, cache: &mut impl Cache) -> Result<Option<Forecast>, Never> {
+  match at {
+    Some(path) => read_cache(path).run(cache),
+    None => Ok(None),
+  }
+}
+
+#[must_use]
+pub fn refresh<Places: Locations, ForecastService: Service + Cache, Location>(
+  now: Unix,
+  locate: impl Effect<Coordinates, Never, Location>,
+) -> impl Effect<Forecast, Unforecast, (Places, ForecastService, Location)> {
+  move |(places, service, location): &mut (Places, ForecastService, Location)| {
+    let Ok(path) = cache_path().run(places);
+    let keep = path.as_deref();
+    let Ok(cached) = cached_at(keep, service);
+
+    match cached {
+      Some(kept) => {
+        let Ok(freshness) = kept.freshness(now);
+
+        match freshness {
+          Freshness::Fresh => return Ok(kept),
+          Freshness::Stale => {}
+        }
+      }
+      None => {}
+    }
+
+    let Ok(coordinates) = locate.run(location);
+
+    match fetch(&coordinates, keep).run(service) {
+      Ok(forecast) => Ok(forecast),
+      Err(fault) => {
+        let Ok(fallback) = cached_at(keep, service);
+
+        fallback.ok_or(fault)
+      }
+    }
+  }
+}
+
+#[must_use = "run this effect to discard the cached forecast"]
+pub fn forget_cache<Places: Locations, ForecastCache: Cache>()
+-> impl Effect<(), Never, (Places, ForecastCache)> {
+  |(places, cache): &mut (Places, ForecastCache)| {
+    let Ok(at) = cache_path().run(places);
+
+    let path = match at {
+      Some(path) => path,
+      None => return Ok(()),
+    };
+
+    match cache.forget(&path) {
+      Ok(()) => {}
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        Ordering::Equal => {}
+        Ordering::Less | Ordering::Greater => {
+          console_core_logging::warn!("console-weather: {}: {fault}", path.display());
+        }
+      },
+    }
+
+    Ok(())
+  }
 }
 
 pub fn request_url(at: &Coordinates) -> Result<String, Never> {
@@ -617,6 +696,95 @@ mod tests {
       &folder,
     ))?;
     assert_eq!(read_cache(&at).run(&mut Local), Ok(None));
+
+    Ok(())
+  }
+
+  struct CacheHome;
+
+  impl Locations for CacheHome {
+    fn variable(&mut self, _name: &str) -> Result<Option<std::ffi::OsString>, Never> {
+      Ok(None)
+    }
+
+    fn variable_text(&mut self, name: &str) -> Result<Option<String>, Never> {
+      assert_eq!(name, "XDG_CACHE_HOME");
+
+      Ok(Some("/weather-cache".to_string()))
+    }
+
+    fn user_id(&mut self) -> Result<u32, Never> {
+      Ok(1000)
+    }
+
+    fn user_directories(&mut self, _at: &Path) -> Result<Stored, Never> {
+      Ok(Stored::Absent)
+    }
+  }
+
+  #[derive(Default)]
+  struct OfflineWeather {
+    reads: u32,
+    requests: u32,
+  }
+
+  impl Cache for OfflineWeather {
+    fn load(&mut self, at: &Path) -> Result<Stored, Never> {
+      assert_eq!(at, Path::new("/weather-cache/console/forecast.json"));
+      self.reads = self.reads.saturating_add(1);
+
+      Ok(Stored::Text(ANSWER.to_string()))
+    }
+
+    fn store(&mut self, _at: &Path, _reply: &str) -> Result<(), Never> {
+      Ok(())
+    }
+
+    fn forget(&mut self, _at: &Path) -> std::io::Result<()> {
+      Ok(())
+    }
+  }
+
+  impl Service for OfflineWeather {
+    fn answer(&mut self, address: &str) -> Result<String, FetchError> {
+      assert!(address.contains("latitude=50.8500"), "{address}");
+      self.requests = self.requests.saturating_add(1);
+
+      let fault = std::io::Error::from(std::io::ErrorKind::NotConnected);
+
+      Err(FetchError::NotAsked(fault))
+    }
+  }
+
+  #[test]
+  fn refresh_uses_a_fresh_cache_and_rereads_a_stale_cache_when_offline()
+  -> Result<(), Box<dyn Error>> {
+    let expected = forecast()?;
+    let requested = expected.asked;
+    let expired = Unix(requested.0.saturating_add(FRESH_FOR.0));
+    let locate = |lookups: &mut u32| {
+      *lookups = lookups.saturating_add(1);
+
+      Ok(Coordinates {
+        latitude: Latitude(50.85),
+        longitude: Longitude(4.35),
+      })
+    };
+    let mut services = (CacheHome, OfflineWeather::default(), 0);
+
+    let fresh = refresh(requested, locate).run(&mut services);
+    assert_eq!(fresh.as_ref().map_err(ToString::to_string), Ok(&expected));
+    assert_eq!(
+      (services.1.reads, services.1.requests, services.2),
+      (1, 0, 0)
+    );
+
+    let stale = refresh(expired, locate).run(&mut services);
+    assert_eq!(stale.as_ref().map_err(ToString::to_string), Ok(&expected));
+    assert_eq!(
+      (services.1.reads, services.1.requests, services.2),
+      (3, 1, 1)
+    );
 
     Ok(())
   }

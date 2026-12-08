@@ -140,7 +140,10 @@ pub fn char_to_nth_name(ch: impl Into<u32>, n: u64, dst: &mut [u8]) -> Option<&'
     };
     let Ok(value) = child.value();
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(value.map(u32::from)), &::core::convert::identity(Some(character))) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(value.map(u32::from)),
+      &::core::convert::identity(Some(character)),
+    ) {
       ::core::cmp::Ordering::Equal => match ::core::cmp::Ord::cmp(
         &::core::convert::identity(found),
         &::core::convert::identity(n),
@@ -443,7 +446,10 @@ impl Iterator for CharIter<'_> {
       Self::Uni(src, cur, count) => {
         let i = *cur;
 
-        match ::core::cmp::Ord::cmp(&::core::convert::identity(i), &::core::convert::identity(*count)) {
+        match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(i),
+          &::core::convert::identity(*count),
+        ) {
           ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
             return None;
           }
@@ -537,7 +543,10 @@ impl<'a> Node<'a> {
       None => return Ok(None),
     };
     let num_children = control & 0x7F;
-    let value = match ::core::cmp::Ord::cmp(&::core::convert::identity(control & 0x80), &::core::convert::identity(0)) {
+    let value = match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(control & 0x80),
+      &::core::convert::identity(0),
+    ) {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         let ch_start = ::core::primitive::u64::wrapping_add(offset_2, 1);
         offset_2 = ::core::primitive::u64::wrapping_add(offset_2, 3);

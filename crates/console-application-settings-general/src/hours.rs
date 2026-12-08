@@ -18,6 +18,7 @@
 //! only offers it, so `console_default_applications::clock` is where it lives
 //! and both of them read the one answer.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use console_core_never::Never;
@@ -78,8 +79,8 @@ pub fn places(zones: &[String], region: &str) -> Result<Vec<Place>, Never> {
   for zone in zones {
     let Ok(part) = part_of(zone);
 
-    match ::core::primitive::bool::then_some(part == region, ()) {
-      ::core::option::Option::Some(()) => {
+    match part.as_str().cmp(region) {
+      Ordering::Equal => {
         let Ok(says) = says(zone);
 
         kept.push(Place {
@@ -87,7 +88,7 @@ pub fn places(zones: &[String], region: &str) -> Result<Vec<Place>, Never> {
           says,
         });
       }
-      ::core::option::Option::None => {}
+      Ordering::Less | Ordering::Greater => {}
     }
   }
 
@@ -99,12 +100,10 @@ pub fn places(zones: &[String], region: &str) -> Result<Vec<Place>, Never> {
 pub fn parse_zone(said: &str) -> Result<Option<String>, Never> {
   let zone = said.trim();
 
-  Ok(
-    match zone.len() {
-      0 => None,
-      1.. => Some(zone.to_string()),
-    },
-  )
+  Ok(match zone.len() {
+    0 => None,
+    1.. => Some(zone.to_string()),
+  })
 }
 
 #[cfg(test)]

@@ -146,6 +146,7 @@ use console_operating_system_linux::{
   run_shared,
   unix_datagram::{self, LocalDatagrams},
 };
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -210,10 +211,25 @@ enum Showing {
   No,
 }
 
+#[derive(Clone, Copy)]
+enum Change {
+  Unchanged,
+  Changed,
+}
+
+impl From<bool> for Change {
+  fn from(changed: bool) -> Self {
+    match changed {
+      true => Self::Changed,
+      false => Self::Unchanged,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Holds {
   AWindow,
-  None,
+  NoWindows,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,7 +241,7 @@ enum Woke {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Put {
   Back,
-  None,
+  NothingCarried,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -237,7 +253,7 @@ enum Pointer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shows {
   AHighlight,
-  None,
+  Unhighlighted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,7 +271,7 @@ enum Carried {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Waiting {
   ForAPicture,
-  None,
+  Ready,
 }
 
 struct Carrying {
@@ -378,7 +394,7 @@ impl Screen {
 
         match put {
           Put::Back => Ok(()),
-          Put::None => self.sleeps(),
+          Put::NothingCarried => self.sleeps(),
         }
       }
       PadInput::Again => self.reshaped(),
@@ -423,7 +439,7 @@ impl Screen {
   fn shows(&self) -> Result<Shows, Never> {
     Ok(match (self.woken, self.pointer) {
       (WakeState::Yes, _) | (_, Pointer::OnASquare) => Shows::AHighlight,
-      (WakeState::No, Pointer::Elsewhere) => Shows::None,
+      (WakeState::No, Pointer::Elsewhere) => Shows::Unhighlighted,
     })
   }
 
@@ -462,10 +478,12 @@ impl Screen {
   }
 
   fn hand(&self) -> Result<Hand, Never> {
-    Ok(match self.carrying {
-      Some(_) => Hand::Carries,
-      None => Hand::Empty,
-    })
+    Ok(
+      self
+        .carrying
+        .as_ref()
+        .map_or(Hand::Empty, |_| Hand::Carries),
+    )
   }
 
   fn told_hand(&self) -> Result<(), Never> {
@@ -631,9 +649,11 @@ impl Screen {
   }
 
   fn put_back(&mut self) -> Result<Put, Never> {
-    match self.carrying.take() {
-      Some(_) => {}
-      None => return Ok(Put::None),
+    let Ok(hand) = self.hand();
+
+    match hand {
+      Hand::Carries => self.carrying = None,
+      Hand::Empty => return Ok(Put::NothingCarried),
     }
 
     self.told_hand()?;
@@ -693,9 +713,9 @@ impl Screen {
   fn reshaped(&mut self) -> Result<(), Never> {
     let grid = asked_shape()?;
 
-    match ::core::primitive::bool::then_some(self.grid == grid, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match Change::from(self.grid != grid) {
+      Change::Unchanged => {}
+      Change::Changed => {
         self.grid = grid;
         self.labels.clear();
       }
@@ -706,7 +726,7 @@ impl Screen {
     let on = self.here.on_the_grid(grid)?;
 
     match on {
-      On::None => self.here = Spot::FIRST,
+      On::OutsideGrid => self.here = Spot::FIRST,
       On::TheGrid => {}
     }
 
@@ -722,7 +742,7 @@ impl Screen {
     };
 
     let Ok(standing) = standing();
-    let Ok(held) = console_home_screen::kept(&hers, standing);
+    let Ok(held) = LocalFiles::run(console_home_screen::kept(&hers, standing));
 
     let mut home_3 = match held {
       Stored::Text(said) => HomeScreen::read(&said)?,
@@ -737,9 +757,9 @@ impl Screen {
     let Ok(()) = home_3.update_application_names(|name| self.applications.contains_key(name));
     let home_2 = home_3.fitted(self.grid)?;
 
-    match ::core::primitive::bool::then_some(self.home == home_2, ()) {
-      ::core::option::Option::Some(()) => return Ok(()),
-      ::core::option::Option::None => {}
+    match Change::from(self.home != home_2) {
+      Change::Unchanged => return Ok(()),
+      Change::Changed => {}
     }
 
     self.home = home_2;
@@ -772,11 +792,11 @@ impl Screen {
     let Ok(standing) = standing();
     let Ok(at) = console_home_screen::file(&hers, standing);
 
-    let Ok(mut every) = self.home.every();
+    let Ok(occupancy) = self.home.occupancy();
 
-    match every.next() {
-      Some(_) => {}
-      None => {
+    match occupancy {
+      console_home_screen::Holding::Occupied => {}
+      console_home_screen::Holding::Empty => {
         let Ok(existing) = LocalFiles::run(console_core_atomic_writes::read(&at));
 
         match existing {
@@ -786,7 +806,7 @@ impl Screen {
       }
     }
 
-    match console_home_screen::keep(&hers, standing, &self.home) {
+    match LocalFiles::run(console_home_screen::keep(&hers, standing, &self.home)) {
       Ok(()) => {}
       Err(fault) => eprintln!("console-home: {fault}"),
     }
@@ -799,18 +819,18 @@ impl Screen {
 
     let showing = match holds {
       Holds::AWindow => Showing::No,
-      Holds::None => Showing::Yes,
+      Holds::NoWindows => Showing::Yes,
     };
 
-    match ::core::primitive::bool::then_some(self.settled.replace(showing) == Some(showing), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match Change::from(self.settled.replace(showing) != Some(showing)) {
+      Change::Unchanged => {}
+      Change::Changed => {
         let Ok(()) = self.change_surface(showing, surface, drew);
       }
     }
 
     match (showing, over) {
-      (Showing::Yes, Over::None) => {}
+      (Showing::Yes, Over::Clear) => {}
       _ => {
         self.nothing_pointed()?;
 
@@ -937,14 +957,14 @@ fn words(said: &str, wide: u32, font: &Font) -> Result<MeasuredText, Never> {
     font,
   )?;
 
-  match ::core::primitive::bool::then_some(whole.width <= wide, ()) {
-    ::core::option::Option::Some(()) => {
+  match whole.width.cmp(&wide) {
+    Ordering::Less | Ordering::Equal => {
       return Ok(MeasuredText {
         said: said.to_string(),
         width: whole.width,
       });
     }
-    ::core::option::Option::None => {}
+    Ordering::Greater => {}
   }
 
   let letters: Vec<char> = said.chars().collect();
@@ -963,12 +983,12 @@ fn words(said: &str, wide: u32, font: &Font) -> Result<MeasuredText, Never> {
       font,
     );
 
-    match ::core::primitive::bool::then_some(size.width <= wide, ()) {
-      ::core::option::Option::Some(()) => Some(MeasuredText {
+    match size.width.cmp(&wide) {
+      Ordering::Less | Ordering::Equal => Some(MeasuredText {
         said: cut,
         width: size.width,
       }),
-      ::core::option::Option::None => None,
+      Ordering::Greater => None,
     }
   });
 
@@ -1007,9 +1027,9 @@ fn drawing(screen: &mut Screen, wears: &Wears, room: (i32, i32)) -> Result<Drawi
   };
   let panes = screen.panes()?;
 
-  match ::core::primitive::bool::then_some(screen.here.pane >= panes, ()) {
-    ::core::option::Option::Some(()) => screen.here.pane = panes.saturating_sub(1),
-    ::core::option::Option::None => {}
+  match screen.here.pane.cmp(&panes) {
+    Ordering::Equal | Ordering::Greater => screen.here.pane = panes.saturating_sub(1),
+    Ordering::Less => {}
   }
 
   let here = screen.here;
@@ -1068,7 +1088,7 @@ fn drawing(screen: &mut Screen, wears: &Wears, room: (i32, i32)) -> Result<Drawi
   shapes.extend(dots);
 
   let waiting = match wanted.len() {
-    0 => Waiting::None,
+    0 => Waiting::Ready,
     1.. => {
       let Ok(()) = console_panel_user_interface::pictures::make_at(&wanted, Side(side));
 
@@ -1154,9 +1174,9 @@ fn dots(
   let mut drawn = Vec::new();
 
   for pane in first..first.saturating_add(visible) {
-    let fill = match (pane == here).then_some(()) {
-      Some(()) => wears.here,
-      None => wears.dot,
+    let fill = match pane.cmp(&here) {
+      Ordering::Equal => wears.here,
+      Ordering::Less | Ordering::Greater => wears.dot,
     };
 
     drawn.push(Shape::Panel(Panel {
@@ -1277,9 +1297,9 @@ fn open_home_socket(at: &Path) -> Result<UnixDatagram, std::io::Error> {
     console_core_atomic_writes::filesystem::remove_file(at),
   )
   .or_else(
-    |fault| match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => Ok(()),
-      None => Err(fault),
+    |fault| match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      Ordering::Equal => Ok(()),
+      Ordering::Less | Ordering::Greater => Err(fault),
     },
   );
   cleared?;
@@ -1296,19 +1316,19 @@ fn listened(socket: &UnixDatagram) -> Result<Option<PadInput>, Never> {
   let heard = match run_shared(unix_datagram::receive(&mut said), socket) {
     Ok(got) => said.get(..got),
     Err(fault) => {
-      let interrupted = matches!(
-        fault.kind(),
-        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
-      );
+      let kind = fault.kind();
 
-      match interrupted.then_some(()) {
-        Some(()) => return Ok(None),
-        None => {
+      match (
+        kind.cmp(&std::io::ErrorKind::WouldBlock),
+        kind.cmp(&std::io::ErrorKind::Interrupted),
+      ) {
+        (Ordering::Equal, _) | (_, Ordering::Equal) => {}
+        (Ordering::Less | Ordering::Greater, Ordering::Less | Ordering::Greater) => {
           eprintln!("console-home: nothing more can be said to me: {fault}");
-
-          return Ok(None);
         }
       }
+
+      return Ok(None);
     }
   };
 
@@ -1724,7 +1744,9 @@ fn worth_asking_after(line: &str) -> Result<Worth, Never> {
 }
 
 fn standing() -> Result<console_screen::Shape, Never> {
-  Ok(match console_home_screen::standing() {
+  let observed = console_screen::LocalCompositor::run(console_home_screen::standing());
+
+  Ok(match observed {
     Ok(standing) => standing,
     Err(fault) => {
       eprintln!("console-home: which way up the screen stands: {fault}");
@@ -1736,23 +1758,19 @@ fn standing() -> Result<console_screen::Shape, Never> {
 
 fn asked_shape() -> Result<shape::Shape, Never> {
   let Ok(standing) = standing();
-  let usual = shape::Shape::usual(standing)?;
   let hers = LocalPlaces::run(console_core_places::home())?;
 
-  let at = match hers {
-    Some(hers_2) => shape::at(&hers_2, standing)?,
-    None => return Ok(usual),
+  let home = match hers {
+    Some(home) => home,
+    None => return shape::Shape::usual(standing),
   };
 
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at));
+  match LocalFiles::run(console_home_screen::grid(&home, standing)) {
+    Ok(grid) => Ok(grid),
+    Err(fault) => {
+      eprintln!("console-home: {fault}");
 
-  match held {
-    Stored::Text(said) => shape::Shape::read(&said, standing),
-    Stored::Absent => Ok(usual),
-    Stored::Failed(fault) => {
-      eprintln!("console-home: {}: {fault}", at.display());
-
-      Ok(usual)
+      shape::Shape::usual(standing)
     }
   }
 }
@@ -1764,12 +1782,12 @@ fn see_desktop() -> Result<(Holds, Over), Never> {
       console_compositor::Layers,
     )) {
       Ok(observed) => observed,
-      Err(_the_compositor_said_nothing) => return Ok((Holds::AWindow, Over::Some)),
+      Err(_the_compositor_said_nothing) => return Ok((Holds::AWindow, Over::Covered)),
     };
 
   let holds = match workspace {
     Some(front) => match front.windows {
-      Some(0) => Holds::None,
+      Some(0) => Holds::NoWindows,
       Some(_held) => Holds::AWindow,
       None => Holds::AWindow,
     },
@@ -1913,6 +1931,15 @@ enum Refresh {
   Highlight,
 }
 
+impl From<bool> for Refresh {
+  fn from(grid_needs_redraw: bool) -> Self {
+    match grid_needs_redraw {
+      true => Self::Grid,
+      false => Self::Highlight,
+    }
+  }
+}
+
 struct Presented {
   scene: Scene,
   drawing: Drawing,
@@ -1932,25 +1959,22 @@ fn present(
 ) -> Result<(), SurfaceError> {
   let Ok(scale) = surface.scale();
   let Ok(scene) = Scene::current(screen, size, scale);
-  let resized = drew
-    .as_ref()
-    .is_none_or(|old| old.scene.size != size || old.scene.grid != screen.grid);
+  let resized = Change::from(
+    drew
+      .as_ref()
+      .is_none_or(|old| old.scene.size != size || old.scene.grid != screen.grid),
+  );
   let refresh = match drew.as_ref() {
-    Some(old) => {
-      match (old.scene == scene && old.retry.is_none_or(|retry| now < retry)).then_some(()) {
-        Some(()) => Refresh::Highlight,
-        None => Refresh::Grid,
-      }
-    }
+    Some(old) => Refresh::from(old.scene != scene || old.retry.is_some_and(|retry| now >= retry)),
     None => Refresh::Grid,
   };
 
   let mut frame = match (drew.take(), refresh) {
     (Some(old), Refresh::Highlight) => old,
     (None, _) | (_, Refresh::Grid) => {
-      match resized.then_some(()) {
-        Some(()) => screen.labels.clear(),
-        None => {}
+      match resized {
+        Change::Changed => screen.labels.clear(),
+        Change::Unchanged => {}
       }
 
       let Ok(drawing) = drawing(screen, wears, room);
@@ -1958,7 +1982,7 @@ fn present(
       let Ok(layer) = surface.layer_support();
       let retry = match drawing.waiting {
         Waiting::ForAPicture => now.checked_add(SOON),
-        Waiting::None => None,
+        Waiting::Ready => None,
       };
       Presented {
         scene: scene_2,
@@ -1977,16 +2001,13 @@ fn present(
   });
   let clickable =
     pointed.filter(|tile| tile.holding == Holding::Application || screen.carrying.is_some());
-  let cursor = match clickable {
-    Some(_) => PointerCursor::Hand,
-    None => PointerCursor::Default,
-  };
+  let cursor = clickable.map_or(PointerCursor::Default, |_| PointerCursor::Hand);
   let Ok(()) = surface.set_pointer_cursor(cursor);
 
   let Ok(position) = surface.pointer_position();
 
   match (resized, screen.carrying.as_ref(), position) {
-    (true, None, Some(at)) => match pointed {
+    (Change::Changed, None, Some(at)) => match pointed {
       Some(tile) => {
         let Ok(()) = screen.pointed(tile.spot, (at.x, at.y));
       }
@@ -1994,7 +2015,8 @@ fn present(
         let Ok(()) = screen.nothing_pointed();
       }
     },
-    (false, _, _) | (true, Some(_), _) | (true, None, None) => {}
+    (Change::Unchanged, _, _) | (Change::Changed, Some(_), _) | (Change::Changed, None, None) => {
+    }
   }
 
   let Ok(shows) = screen.shows();
@@ -2005,17 +2027,17 @@ fn present(
         && tile.plate.size.width >= 4
         && tile.plate.size.height >= 4
     }),
-    Shows::None => None,
+    Shows::Unhighlighted => None,
   };
   let focused = focus.map(|tile| tile.spot);
 
-  match (refresh == Refresh::Grid || frame.focus != focused).then_some(()) {
-    Some(()) => {
+  match Change::from(refresh == Refresh::Grid || frame.focus != focused) {
+    Change::Changed => {
       let Ok(highlight) = focus.map(|tile| highlight(tile, wears)).transpose();
       frame.show(surface, highlight.as_ref(), refresh)?;
       frame.focus = focused;
     }
-    None => {}
+    Change::Unchanged => {}
   }
 
   *drew = Some(frame);
@@ -2193,9 +2215,9 @@ fn turned(turning: Turning, around: Around<'_>) -> Result<Step<Turning, ()>, Nev
       let Ok(across) = out(logical_2.width);
       let Ok(down) = out(logical_2.height);
 
-      match ::core::primitive::bool::then_some(room == (across, down), ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => {
+      match room.cmp(&(across, down)) {
+        Ordering::Equal => {}
+        Ordering::Less | Ordering::Greater => {
           let Ok(()) = screen.reshaped();
         }
       }
@@ -2373,7 +2395,7 @@ mod tests {
     let gap = (inside.0 - 1.0, inside.1);
     let Ok(()) = wandered(&mut screen, &touching, gap);
 
-    assert_eq!(screen.shows(), Ok(Shows::None));
+    assert_eq!(screen.shows(), Ok(Shows::Unhighlighted));
 
     let Ok(()) = wandered(&mut screen, &touching, inside);
 

@@ -139,12 +139,10 @@ impl Song {
   }
 
   pub fn says(&self) -> Result<&str, Never> {
-    Ok(
-      match self.tags.title.len() {
-        0 => &self.name,
-        1.. => &self.tags.title,
-      },
-    )
+    Ok(match self.tags.title.len() {
+      0 => &self.name,
+      1.. => &self.tags.title,
+    })
   }
 
   pub fn aside(&self, folder: &Path) -> Result<String, Never> {

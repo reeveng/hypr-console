@@ -407,17 +407,21 @@ fn save_with(
   };
 
   let Ok(written) = written(format);
-  let named = beside(at, written, services.files(), |files, candidate| {
-    match filesystem::link_metadata(candidate).run(files) {
-      Ok(_existing) => Ok(NameAvailability::Occupied),
-      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        std::cmp::Ordering::Equal => Ok(NameAvailability::Free),
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-          Err(EditError::CheckingName(candidate.to_path_buf(), fault))
-        }
+  let named =
+    beside(
+      at,
+      written,
+      services.files(),
+      |files, candidate| match filesystem::link_metadata(candidate).run(files) {
+        Ok(_existing) => Ok(NameAvailability::Occupied),
+        Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+          std::cmp::Ordering::Equal => Ok(NameAvailability::Free),
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+            Err(EditError::CheckingName(candidate.to_path_buf(), fault))
+          }
+        },
       },
-    }
-  })?;
+    )?;
 
   let into = match named {
     Some(into) => into,
@@ -452,7 +456,9 @@ mod tests {
 
   fn free_name(at: &str, written: Written, taken: &[&str]) -> Result<Option<String>, Never> {
     let Ok(named) = beside(Path::new(at), written, &mut &taken, |names, asked| {
-      Ok::<_, Never>(NameAvailability::from(names.iter().any(|named| Path::new(named) == asked)))
+      Ok::<_, Never>(NameAvailability::from(
+        names.iter().any(|named| Path::new(named) == asked),
+      ))
     });
 
     Ok(named.and_then(|path| path.to_str().map(str::to_owned)))
@@ -462,7 +468,9 @@ mod tests {
   fn a_versioned_edit_preserves_a_native_stem() {
     let at = Path::new(OsStr::from_bytes(b"/p/beach\xff edited 3.png"));
     let Ok(named) = beside(at, Written::Png, &mut (), |_, candidate| {
-      Ok::<_, Never>(NameAvailability::from(candidate.as_os_str().as_bytes() == b"/p/beach\xff edited.png"))
+      Ok::<_, Never>(NameAvailability::from(
+        candidate.as_os_str().as_bytes() == b"/p/beach\xff edited.png",
+      ))
     });
     let bytes = named.as_deref().map(Path::as_os_str).map(OsStr::as_bytes);
 

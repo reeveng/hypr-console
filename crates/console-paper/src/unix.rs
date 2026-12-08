@@ -95,12 +95,17 @@ pub struct LocalWallpaper {
 }
 
 impl LocalWallpaper {
-  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self {
+  pub fn new() -> Result<Self, Never> {
+    Ok(Self {
       files: LocalFiles,
       places: LocalPlaces,
       sockets: LocalDatagrams,
     })
+  }
+
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    let Ok(mut wallpaper) = Self::new();
+    effect.run(&mut wallpaper)
   }
 }
 
@@ -219,7 +224,10 @@ pub struct Socket {
   _lock: std::fs::File,
 }
 
-fn open_lock(path: &Path, files: &mut impl console_core_atomic_writes::Writer) -> io::Result<File> {
+fn open_lock(
+  path: &Path,
+  files: &mut impl console_core_atomic_writes::Writer,
+) -> io::Result<File> {
   console_core_atomic_writes::open_lock_file(path).run(files)
 }
 

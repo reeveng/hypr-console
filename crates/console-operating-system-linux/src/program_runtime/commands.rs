@@ -21,17 +21,15 @@ use std::io;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
-use crate::program_lifetime::{
-  BoundToParent, Forked, alongside, forked, hooks,
-};
+use crate::program_lifetime::{BoundToParent, Forked, alongside, forked, hooks};
 use crate::systemd::{Wrapped, command_in_a_scope_of_its_own};
 use console_core_never::Never;
-use console_core_time::monotonic_time;
-use console_program_contract::{Executable, ExitStatus};
 use console_core_processes::commands;
 pub use console_core_processes::commands::{
   COMMAND_BUDGET, CaptureBudget, capture_command, capture_stdout, command_status,
 };
+use console_core_time::monotonic_time;
+use console_program_contract::{Executable, ExitStatus};
 use console_program_lifetime::{Detached, let_go};
 use console_program_runtime::Effect;
 use console_program_runtime::commands::{Completion, Launch, Platform, Report, Stream, Streams};
@@ -273,7 +271,10 @@ struct Lines<'a> {
 
 impl<'a> Lines<'a> {
   fn new(reporter: Option<Report<'a>>) -> Result<Self, Never> {
-    Ok(Self { reporter, partial: Vec::new() })
+    Ok(Self {
+      reporter,
+      partial: Vec::new(),
+    })
   }
 
   fn finish(self) -> io::Result<()> {

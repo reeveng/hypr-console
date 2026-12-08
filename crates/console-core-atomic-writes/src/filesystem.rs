@@ -43,7 +43,10 @@ impl DirectoryEntry {
   #[must_use]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
-    expect(explicit002_infallible_result, reason = "this adapter preserves the standard DirEntry path accessor contract")
+    expect(
+      explicit002_infallible_result,
+      reason = "this adapter preserves the standard DirEntry path accessor contract"
+    )
   )]
   pub fn path(&self) -> PathBuf {
     self.path.clone()
@@ -52,7 +55,10 @@ impl DirectoryEntry {
   #[must_use]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
-    expect(explicit002_infallible_result, reason = "this adapter preserves the standard DirEntry basename accessor contract")
+    expect(
+      explicit002_infallible_result,
+      reason = "this adapter preserves the standard DirEntry basename accessor contract"
+    )
   )]
   pub fn file_name(&self) -> std::ffi::OsString {
     self.native.file_name()
@@ -337,7 +343,12 @@ impl FileSystem for LocalFiles {
       let Ok(mode) = privilege();
 
       match mode {
-        Privilege::Root => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "privileged opens require an explicit file operation")),
+        Privilege::Root => {
+          return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "privileged opens require an explicit file operation",
+          ));
+        }
         Privilege::User => {}
       }
     }
@@ -375,16 +386,21 @@ impl FileSystem for LocalFiles {
       let Ok(mode) = privilege();
 
       match mode {
-        Privilege::Root => return privileged::read_directory(at).map(|native| ReadDir {
-          path: at.to_path_buf(),
-          native,
-        }),
+        Privilege::Root => {
+          return privileged::read_directory(at).map(|native| ReadDir {
+            path: at.to_path_buf(),
+            native,
+          });
+        }
         Privilege::User => {}
       }
     }
 
     let native = std::fs::read_dir(at)?;
-    Ok(ReadDir { path: at.to_path_buf(), native })
+    Ok(ReadDir {
+      path: at.to_path_buf(),
+      native,
+    })
   }
 }
 

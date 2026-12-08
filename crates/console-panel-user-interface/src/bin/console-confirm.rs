@@ -112,12 +112,10 @@ fn word() -> Result<Option<String>, Never> {
     Err(std::env::VarError::NotPresent | std::env::VarError::NotUnicode(_)) => String::new(),
   };
 
-  Ok(
-    match said.trim().as_bytes() {
-      [] => None,
-      [_, ..] => Some(said.trim().to_string()),
-    },
-  )
+  Ok(match said.trim().as_bytes() {
+    [] => None,
+    [_, ..] => Some(said.trim().to_string()),
+  })
 }
 
 fn main() -> ExitCode {

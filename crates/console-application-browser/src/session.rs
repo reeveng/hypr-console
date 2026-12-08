@@ -37,12 +37,10 @@ fn address(text: &str) -> core::result::Result<&str, console_core_never::Never> 
     || text.starts_with("http://")
     || text.starts_with("file://");
 
-  Ok(
-    match bool::then_some(length <= MAX_ADDRESS && allowed, ()) {
-      Some(()) => text,
-      None => BLANK,
-    },
-  )
+  Ok(match SavedAddress::from(length <= MAX_ADDRESS && allowed) {
+    SavedAddress::Restorable => text,
+    SavedAddress::Blocked => BLANK,
+  })
 }
 
 #[must_use]
@@ -84,9 +82,9 @@ impl Window {
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     let Ok(length) = fixed_index(said.len());
 
-    match bool::then_some(length <= MAX_BYTES, ()) {
-      Some(()) => {}
-      None => return Ok(None),
+    match length.cmp(&MAX_BYTES) {
+      std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {}
+      std::cmp::Ordering::Greater => return Ok(None),
     }
 
     let fields = match serde_json::from_str::<Map<String, Value>>(said) {
@@ -116,9 +114,9 @@ impl Window {
     };
     let Ok(count) = fixed_index(tabs.len());
 
-    match (active < count).then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    match active.cmp(&count) {
+      std::cmp::Ordering::Less => {}
+      std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => return Ok(None),
     }
 
     let saved_default = match fields.get("default").and_then(Value::as_str) {
@@ -167,6 +165,20 @@ pub(crate) fn encode(
   let Ok(length) = fixed_index(text.len());
 
   Ok((length <= MAX_BYTES).then_some(text))
+}
+
+enum SavedAddress {
+  Restorable,
+  Blocked,
+}
+
+impl From<bool> for SavedAddress {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Restorable,
+      false => Self::Blocked,
+    }
+  }
 }
 
 #[cfg(test)]

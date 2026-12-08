@@ -316,12 +316,10 @@ fn boot_menu() -> io::Result<()> {
       String::from_utf16(&text)
         .map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault))?
     }
-    Err(fault) => {
-      match fault.kind().cmp(&io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => String::new(),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
-      }
-    }
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => String::new(),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
+    },
   };
   println!("{root}\n{left}");
   Ok(())

@@ -3276,8 +3276,7 @@ impl<'a> SliceDecoder<'a> {
     }
 
     for block in 0u8..4 {
-      match cbp & 1u8.wrapping_shl(u32::from(block))
-      {
+      match cbp & 1u8.wrapping_shl(u32::from(block)) {
         0 => {
           continue;
         }

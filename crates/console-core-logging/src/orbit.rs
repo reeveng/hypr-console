@@ -323,19 +323,16 @@ fn save(directory: &Path, envelope: &[u8], services: &mut impl OrbitServices) ->
   for slot in candidates {
     match filesystem::link_metadata(&slot).run(services.files()) {
       Ok(_occupied) => continue,
-      Err(fault) => {
-        match fault.kind().cmp(&io::ErrorKind::NotFound) {
-          ::core::cmp::Ordering::Equal => {}
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
-        }
-      }
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
+      },
     }
 
     match whole_without_overwriting(&slot, envelope).run(services.files()) {
       Ok(()) => return Ok(()),
       Err(Unwritten::Moving(at, fault)) => {
-        match fault.kind().cmp(&io::ErrorKind::AlreadyExists)
-        {
+        match fault.kind().cmp(&io::ErrorKind::AlreadyExists) {
           ::core::cmp::Ordering::Equal => continue,
           ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
             return Err(io::Error::other(Unwritten::Moving(at, fault)));

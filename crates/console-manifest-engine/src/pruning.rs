@@ -185,12 +185,10 @@ pub fn status(
     console_core_atomic_writes::filesystem::link_metadata(on),
   ) {
     Ok(_there) => Standing::Left,
-    Err(fault) => {
-      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => Standing::Gone,
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Standing::Invalid,
-      }
-    }
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => Standing::Gone,
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Standing::Invalid,
+    },
   };
 
   match there {
@@ -288,7 +286,7 @@ pub fn take(on: &Path, attic: &Path) -> Result<PathBuf, Unapplied> {
       .arg(on)
       .arg(&under),
   )
-    .map_err(|fault| Unapplied::Pruning(on.to_path_buf(), fault.to_string()))?;
+  .map_err(|fault| Unapplied::Pruning(on.to_path_buf(), fault.to_string()))?;
 
   match moved.status.code() {
     Some(0) => Ok(under),
@@ -321,14 +319,12 @@ pub fn pending(root: &Path, now: &Manifest, user: User<'_>) -> Result<Pending, U
 
       answered.extend(on_purpose);
     }
-    Err(fault) => {
-      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => {}
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          return Err(Unapplied::Read(under.join(sweeping::ON_PURPOSE), fault));
-        }
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        return Err(Unapplied::Read(under.join(sweeping::ON_PURPOSE), fault));
       }
-    }
+    },
   }
 
   let Ok(left) = leftovers(&recorded, now, &answered);

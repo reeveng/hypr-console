@@ -654,9 +654,9 @@ fn compile(shader: &std::path::Path, source: &str) -> io::Result<()> {
   input.write_all(source.as_bytes())?;
   drop(input);
   let compiled = console_program_lifetime::Children::wait(
-      &mut console_program_lifetime::LocalChildren,
-      &mut compiler,
-    )?;
+    &mut console_program_lifetime::LocalChildren,
+    &mut compiler,
+  )?;
   assert!(compiled.success());
 
   Ok(())

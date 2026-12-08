@@ -408,9 +408,7 @@ fn reviewed(
       let detail = completed.error_output.trim();
 
       match detail.len() {
-        0 => {
-          Err(SearchFailure::Process("the finder stopped".to_string()))
-        }
+        0 => Err(SearchFailure::Process("the finder stopped".to_string())),
         1.. => Err(SearchFailure::Process(detail.to_string())),
       }
     }

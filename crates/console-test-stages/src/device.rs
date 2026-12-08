@@ -269,12 +269,10 @@ fn suggestions(table: &[(&str, &str)]) -> Result<String, Never> {
 fn menus_up(seen: &mut Device) -> Result<Ready, Never> {
   let Ok(menus) = seen.menus();
 
-  Ok(
-    match menus.len() {
-      0 => Ready::NotYet,
-      1.. => Ready::Yes,
-    },
-  )
+  Ok(match menus.len() {
+    0 => Ready::NotYet,
+    1.. => Ready::Yes,
+  })
 }
 
 pub use console_waiting::{Outcome, Ready};
@@ -507,8 +505,7 @@ impl<'watch> Device<'watch> {
     let Ok(mut asking) = Program::Ssh.command();
     let output = console_program_lifetime::Effect::run(
       console_program_lifetime::capture_output(),
-      asking
-        .args(["-o", "BatchMode=yes", "--", &self.host, recorded.script]),
+      asking.args(["-o", "BatchMode=yes", "--", &self.host, recorded.script]),
     )?;
     let Ok(complained) = self.ssh_text(&output.stderr, "stderr");
     let Ok(links) = logins(complained);

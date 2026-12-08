@@ -134,18 +134,16 @@ impl Properties {
   ) -> Result<Option<(&str, &Property)>, Never> {
     let (interface_2, name_2) = (interface.0, name.0);
 
-    Ok(
-      match interface_2.len() {
-        0 => self
-          .held
-          .iter()
-          .find_map(|(on, named)| named.get(name_2).map(|property| (on.as_str(), property))),
-        1.. => self
-          .held
-          .get_key_value(interface_2)
-          .and_then(|(on, named)| named.get(name_2).map(|property| (on.as_str(), property))),
-      },
-    )
+    Ok(match interface_2.len() {
+      0 => self
+        .held
+        .iter()
+        .find_map(|(on, named)| named.get(name_2).map(|property| (on.as_str(), property))),
+      1.. => self
+        .held
+        .get_key_value(interface_2)
+        .and_then(|(on, named)| named.get(name_2).map(|property| (on.as_str(), property))),
+    })
   }
 }
 

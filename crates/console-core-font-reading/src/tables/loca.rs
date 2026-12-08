@@ -167,7 +167,10 @@ impl<'a> Loca<'a> {
       .get_raw(::core::primitive::u64::wrapping_add(idx, 1))
       .ok_or(ReadError::OutOfBounds)?;
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(start), &::core::convert::identity(end)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(start),
+      &::core::convert::identity(end),
+    ) {
       ::core::cmp::Ordering::Equal => {
         return Ok(None);
       }

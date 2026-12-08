@@ -12,6 +12,7 @@
 //! quarter as wide. Only the sampled rows are read from the shared buffer,
 //! and every few pixels from each are kept until the picture fits.
 
+use std::cmp::Ordering;
 use std::fmt;
 use std::io;
 
@@ -321,11 +322,11 @@ fn until_told(
 fn smaller(captured: &Captured, widest: u32) -> io::Result<Pixels> {
   let step = captured.width.div_ceil(widest.max(1)).max(1);
   const MAX_POOL_BYTES: u32 = 2_147_483_647;
-  let row_bytes = captured.stride.min(MAX_POOL_BYTES);
+  let row_bytes = captured.stride;
 
-  match (row_bytes == captured.stride).then_some(()) {
-    Some(()) => {}
-    None => {
+  match row_bytes.cmp(&MAX_POOL_BYTES) {
+    Ordering::Less | Ordering::Equal => {}
+    Ordering::Greater => {
       return Err(io::Error::new(
         io::ErrorKind::InvalidInput,
         "thumbnail row exceeds the Wayland pool limit",

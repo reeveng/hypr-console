@@ -700,7 +700,10 @@ fn validate_filter_window<BD: BitDepth>(
     }
   };
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(position.saturating_add(reach)), &::core::convert::identity(limit)) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(position.saturating_add(reach)),
+    &::core::convert::identity(limit),
+  ) {
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ok(()),
     ::core::cmp::Ordering::Greater => Err(Rav1dError::EINVAL),
   }
@@ -1937,7 +1940,10 @@ fn scalar_filter_groups(
   for (ordinal, slot) in (0..width_in_blocks).zip(groups.iter_mut()) {
     let bit = 1u32.wrapping_shl(ordinal);
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(active & bit), &::core::convert::identity(0)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(active & bit),
+      &::core::convert::identity(0),
+    ) {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
       ::core::cmp::Ordering::Equal => continue,
     }
@@ -2912,9 +2918,14 @@ pub(crate) fn loop_filter_scalar_for_test(
       let Ok(offset) = taps.offset(point);
 
       match offset {
-        Some(position) => match ::core::cmp::Ord::cmp(&::core::convert::identity(position), &::core::convert::identity(available)) {
+        Some(position) => match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(position),
+          &::core::convert::identity(available),
+        ) {
           ::core::cmp::Ordering::Less => {}
-          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => return Err(Rav1dError::EINVAL),
+          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
+            return Err(Rav1dError::EINVAL);
+          }
         },
         None => return Err(Rav1dError::EINVAL),
       }

@@ -103,12 +103,10 @@ impl HintInstance {
   }
 
   pub fn execution(&self) -> Result<crate::Execution, Never> {
-    Ok(
-      match self.graphics.instruct_control & 1 {
-        0 => crate::Execution::Enabled,
-        _ => crate::Execution::Disabled,
-      },
-    )
+    Ok(match self.graphics.instruct_control & 1 {
+      0 => crate::Execution::Enabled,
+      _ => crate::Execution::Disabled,
+    })
   }
 
   pub fn backward_compatibility(&self) -> Result<crate::BackwardCompatibility, Never> {

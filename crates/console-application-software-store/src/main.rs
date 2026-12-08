@@ -249,12 +249,12 @@ impl Shop {
   ) -> io::Result<Self> {
     let (send, replies) = mpsc::sync_channel(4);
     let width = match NonZeroU32::new(4) {
-        ::core::option::Option::Some(option_value) => option_value,
-        ::core::option::Option::None => NonZeroU32::MIN,
+      ::core::option::Option::Some(option_value) => option_value,
+      ::core::option::Option::None => NonZeroU32::MIN,
     };
     let capacity = match NonZeroU32::new(16) {
-        ::core::option::Option::Some(option_value) => option_value,
-        ::core::option::Option::None => NonZeroU32::MIN,
+      ::core::option::Option::Some(option_value) => option_value,
+      ::core::option::Option::None => NonZeroU32::MIN,
     };
     let worker_queue = console_concurrency::Effect::run(
       WorkQueue::start(
@@ -1597,7 +1597,7 @@ impl Shop {
           Err(panic) => {
             let fault = console_program_lifetime::Defect::Panic(panic);
             failed(io::Error::other(format!("software store worker {fault}")))
-          },
+          }
         },
       );
     queue.try_submit(guarded).map_err(|fault| match fault {

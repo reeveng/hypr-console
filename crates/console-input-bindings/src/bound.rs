@@ -72,6 +72,15 @@ pub enum Fits {
   No,
 }
 
+impl From<bool> for Fits {
+  fn from(fits: bool) -> Self {
+    match fits {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Binding {
   pub on: Input,
@@ -101,12 +110,10 @@ impl Binding {
   }
 
   pub fn played(&self) -> Result<Played, Never> {
-    Ok(
-      match self.pressed.len() {
-        0 => Played::ByNothing,
-        1.. => Played::ByAPress,
-      },
-    )
+    Ok(match self.pressed.len() {
+      0 => Played::ByNothing,
+      1.. => Played::ByAPress,
+    })
   }
 
   pub fn depth(&self) -> Result<u32, Never> {
@@ -128,10 +135,7 @@ impl Binding {
       && self.pressed == pressed
       && self.held.iter().all(|word| held.contains(&word.as_str()));
 
-    Ok(match ::core::primitive::bool::then_some(ours, ()) {
-      ::core::option::Option::Some(()) => Fits::Yes,
-      ::core::option::Option::None => Fits::No,
-    })
+    Ok(Fits::from(ours))
   }
 
   pub fn read(said: &str) -> Result<Self, Unbound> {

@@ -45,9 +45,9 @@ impl Preference {
     let path = folder.join(name);
     let bytes = match LocalFiles::run(console_core_atomic_writes::read_prefix(&path, 16)) {
       Ok(bytes) => bytes,
-      Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => return Ok(None),
-        None => return Err(fault),
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        std::cmp::Ordering::Equal => return Ok(None),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(fault),
       },
     };
     let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;

@@ -142,11 +142,9 @@ fn asks_a_child() -> Result<Verdict, Unrun> {
 
   let done = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
-    Command::new(me)
-      .arg(CHILD)
-      .arg(folder.join("host")),
+    Command::new(me).arg(CHILD).arg(folder.join("host")),
   )
-    .map_err(Unrun::Child)?;
+  .map_err(Unrun::Child)?;
 
   verdict(done)
 }

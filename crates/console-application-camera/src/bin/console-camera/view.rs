@@ -222,12 +222,11 @@ pub(super) fn paint(
 
   let Ok(picture) = preview_picture(layout.preview, camera.frame.as_ref());
 
-  match { ::core::primitive::bool::then_some(!camera.message.is_empty(), ()) } {
-    ::core::option::Option::Some(()) => {
-      let (area, lines) = match picture {
-        ::core::option::Option::Some(_) => (layout.status, 1),
-        ::core::option::Option::None => (layout.preview, 3),
-      };
+  match CameraMessage::from(!camera.message.is_empty()) {
+    CameraMessage::Present => {
+      let (area, lines) = picture
+        .as_ref()
+        .map_or((layout.preview, 3), |_| (layout.status, 1));
       let Ok(message) = label(
         area,
         &camera.message,
@@ -237,7 +236,7 @@ pub(super) fn paint(
       );
       controls.push(message);
     }
-    ::core::option::Option::None => {}
+    CameraMessage::Empty => {}
   }
 
   match hover {
@@ -361,6 +360,20 @@ fn label(
     font,
     ink,
   }))
+}
+
+enum CameraMessage {
+  Present,
+  Empty,
+}
+
+impl From<bool> for CameraMessage {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Present,
+      false => Self::Empty,
+    }
+  }
 }
 
 #[cfg(test)]

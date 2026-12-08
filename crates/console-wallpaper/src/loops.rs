@@ -150,7 +150,10 @@ pub fn changed(
         after.get(at..at.saturating_add(3)),
       ) {
         (Some(before_2), Some(after_2)) => PixelChange::from(
-          before_2.iter().zip(after_2).any(|(prior, next)| prior.abs_diff(*next) > tolerance),
+          before_2
+            .iter()
+            .zip(after_2)
+            .any(|(prior, next)| prior.abs_diff(*next) > tolerance),
         ),
         (Some(_), None) | (None, _) => PixelChange::Still,
       };

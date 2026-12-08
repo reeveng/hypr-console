@@ -89,12 +89,12 @@ pub fn already(at: &Path) -> Result<Applied, Undone> {
     console_core_atomic_writes::filesystem::read_directory(at),
   ) {
     Ok(entries) => entries,
-    Err(fault) => {
-      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => return Ok(Applied::Never),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Undone::Listing(at.to_path_buf(), fault)),
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => return Ok(Applied::Never),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        return Err(Undone::Listing(at.to_path_buf(), fault));
       }
-    }
+    },
   };
 
   Ok(Applied::Before(

@@ -11,8 +11,8 @@ use console_core_never::Never;
 use rustix::fs::{self, AtFlags, Mode, OFlags};
 use rustix::process::{Gid, Uid};
 
-use crate::location::{Location, make_directories, open_directory};
 use super::Ownership;
+use crate::location::{Location, make_directories, open_directory};
 
 pub(super) fn copy(from: &Path, to: &Path) -> io::Result<u64> {
   let input = open_read_only(from)?;
@@ -29,21 +29,33 @@ pub(super) fn copy(from: &Path, to: &Path) -> io::Result<u64> {
 
   let target = location(to)?;
   let mode = Mode::from_raw_mode(source.mode() & 0o777);
-  crate::commit(&target, to, &bytes, crate::Replacement::WithMode(mode)).map_err(io::Error::other)?;
+  crate::commit(&target, to, &bytes, crate::Replacement::WithMode(mode))
+    .map_err(io::Error::other)?;
   Ok(written)
 }
 
 pub(super) fn rename(from: &Path, to: &Path) -> io::Result<()> {
   let source = location(from)?;
   let target = location(to)?;
-  fs::renameat(&source.directory, &source.name, &target.directory, &target.name)?;
+  fs::renameat(
+    &source.directory,
+    &source.name,
+    &target.directory,
+    &target.name,
+  )?;
   Ok(())
 }
 
 pub(super) fn hard_link(from: &Path, to: &Path) -> io::Result<()> {
   let source = location(from)?;
   let target = location(to)?;
-  fs::linkat(&source.directory, &source.name, &target.directory, &target.name, AtFlags::empty())?;
+  fs::linkat(
+    &source.directory,
+    &source.name,
+    &target.directory,
+    &target.name,
+    AtFlags::empty(),
+  )?;
   Ok(())
 }
 
@@ -57,7 +69,13 @@ pub(super) fn set_owner(at: &Path, owner: Ownership) -> io::Result<()> {
   let target = location(at)?;
   let user = Uid::from_raw(owner.user);
   let group = Gid::from_raw(owner.group);
-  fs::chownat(&target.directory, &target.name, Some(user), Some(group), AtFlags::SYMLINK_NOFOLLOW)?;
+  fs::chownat(
+    &target.directory,
+    &target.name,
+    Some(user),
+    Some(group),
+    AtFlags::SYMLINK_NOFOLLOW,
+  )?;
   Ok(())
 }
 
@@ -88,7 +106,10 @@ pub(super) fn remove(at: &Path, flags: AtFlags) -> io::Result<()> {
 )]
 #[cfg_attr(
   dylint_lib = "explicit086_no_climbing_join",
-  expect(explicit086_no_climbing_join, reason = "Location takes the leaf from Path::file_name and pins its parent")
+  expect(
+    explicit086_no_climbing_join,
+    reason = "Location takes the leaf from Path::file_name and pins its parent"
+  )
 )]
 pub(super) fn remove_folder_tree(at: &Path) -> io::Result<()> {
   let target = location(at)?;
@@ -125,7 +146,9 @@ fn open_path(at: &Path) -> io::Result<File> {
       let target = Location::new(checked_at)?;
       target.open(OFlags::PATH, Mode::empty())?
     }
-    Some(Component::CurDir | Component::RootDir | Component::ParentDir | Component::Prefix(_))
+    Some(
+      Component::CurDir | Component::RootDir | Component::ParentDir | Component::Prefix(_),
+    )
     | None => open_directory(checked_at)?,
   };
   Ok(File::from(descriptor))
@@ -142,7 +165,9 @@ pub(super) fn canonicalize(at: &Path) -> io::Result<PathBuf> {
     Kind::Other => {
       let Ok(path) = descriptor_path(&file);
       let target = fs::readlink(path, Vec::new())?;
-      Ok(PathBuf::from(std::ffi::OsString::from_vec(target.into_bytes())))
+      Ok(PathBuf::from(std::ffi::OsString::from_vec(
+        target.into_bytes(),
+      )))
     }
   }
 }
@@ -155,8 +180,13 @@ enum Kind {
 fn kind_of(metadata: &Metadata) -> Result<Kind, Never> {
   Ok(match fs::FileType::from_raw_mode(metadata.mode()) {
     fs::FileType::Symlink => Kind::Link,
-    fs::FileType::RegularFile | fs::FileType::Directory | fs::FileType::Fifo | fs::FileType::Socket
-    | fs::FileType::CharacterDevice | fs::FileType::BlockDevice | fs::FileType::Unknown => Kind::Other,
+    fs::FileType::RegularFile
+    | fs::FileType::Directory
+    | fs::FileType::Fifo
+    | fs::FileType::Socket
+    | fs::FileType::CharacterDevice
+    | fs::FileType::BlockDevice
+    | fs::FileType::Unknown => Kind::Other,
   })
 }
 
@@ -180,7 +210,9 @@ fn checked(at: &Path) -> io::Result<&Path> {
 pub(super) fn read_link(at: &Path) -> io::Result<PathBuf> {
   let target = location(at)?;
   let link = fs::readlinkat(&target.directory, &target.name, Vec::new())?;
-  Ok(PathBuf::from(std::ffi::OsString::from_vec(link.into_bytes())))
+  Ok(PathBuf::from(std::ffi::OsString::from_vec(
+    link.into_bytes(),
+  )))
 }
 
 #[cfg_attr(
@@ -205,7 +237,10 @@ pub(super) fn read_directory(at: &Path) -> io::Result<ReadDir> {
   )
 )]
 fn descriptor_path(descriptor: &impl AsRawFd) -> Result<PathBuf, Never> {
-  Ok(PathBuf::from(format!("/proc/self/fd/{}", descriptor.as_raw_fd())))
+  Ok(PathBuf::from(format!(
+    "/proc/self/fd/{}",
+    descriptor.as_raw_fd()
+  )))
 }
 
 #[cfg(test)]
@@ -230,7 +265,10 @@ mod tests {
 
     #[cfg_attr(
       dylint_lib = "explicit086_no_climbing_join",
-      expect(explicit086_no_climbing_join, reason = "this fixture deliberately submits a parent component and asserts that creation rejects it")
+      expect(
+        explicit086_no_climbing_join,
+        reason = "this fixture deliberately submits a parent component and asserts that creation rejects it"
+      )
     )]
     let climbed = create_directory(&root.join("unused/../outside"));
     assert!(matches!(climbed, Err(fault) if fault.kind() == io::ErrorKind::InvalidInput));

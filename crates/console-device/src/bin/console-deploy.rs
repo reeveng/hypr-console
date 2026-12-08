@@ -81,7 +81,9 @@ impl Locking {
       Err(error) => {
         return match error.kind().cmp(&io::ErrorKind::AlreadyExists) {
           ::core::cmp::Ordering::Equal => Ok(DeployingEvent::Busy),
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(LockError::Create(at.to_path_buf(), error)),
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+            Err(LockError::Create(at.to_path_buf(), error))
+          }
         };
       }
     }
@@ -151,12 +153,12 @@ fn remove_lock(at: &Path) -> Result<(), LockError> {
     at,
   )) {
     Ok(()) => Ok(()),
-    Err(error) => {
-      match error.kind().cmp(&io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => Ok(()),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(LockError::Remove(at.to_path_buf(), error)),
+    Err(error) => match error.kind().cmp(&io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => Ok(()),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        Err(LockError::Remove(at.to_path_buf(), error))
       }
-    }
+    },
   }
 }
 

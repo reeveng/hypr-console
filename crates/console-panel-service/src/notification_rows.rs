@@ -106,6 +106,7 @@ pub fn one_rows(
   notification: &Notification,
   back: &Chosen,
   dismiss: Handler,
+  open: Option<Handler>,
 ) -> Result<Vec<Row>, Never> {
   let Ok(way_back) = back_row(back);
   let Ok(by) = said_by(notification);
@@ -124,6 +125,14 @@ pub fn one_rows(
     ::core::option::Option::None => {}
   }
 
+  match open {
+    Some(handler) => {
+      let Ok(row) = Row::new("Open", Aside(""), handler);
+      rows.push(row);
+    }
+    None => {}
+  }
+
   let Ok(row) = Row::new("Clear", Aside(""), dismiss);
 
   rows.push(row);
@@ -132,12 +141,10 @@ pub fn one_rows(
 }
 
 fn said_by(notification: &Notification) -> Result<String, Never> {
-  Ok(
-    match notification.application.trim().as_bytes() {
-      [] => "Notification".to_string(),
-      [_, ..] => notification.application.trim().to_string(),
-    },
-  )
+  Ok(match notification.application.trim().as_bytes() {
+    [] => "Notification".to_string(),
+    [_, ..] => notification.application.trim().to_string(),
+  })
 }
 
 pub fn cleared_rows(back: &Chosen) -> Result<Vec<Row>, Never> {
@@ -147,7 +154,10 @@ pub fn cleared_rows(back: &Chosen) -> Result<Vec<Row>, Never> {
   Ok(vec![way_back, cleared])
 }
 
-pub fn earlier_rows(held: &[Notification]) -> Result<Vec<Row>, Never> {
+pub fn earlier_rows(
+  held: &[Notification],
+  open: impl Fn(&Notification) -> Option<Handler>,
+) -> Result<Vec<Row>, Never> {
   match held.len() {
     0 => {
       let Ok(row) = Row::placeholder("No Earlier Notifications");
@@ -163,7 +173,10 @@ pub fn earlier_rows(held: &[Notification]) -> Result<Vec<Row>, Never> {
       .map(|notification| {
         let Ok(said) = earlier_aside(notification);
         let Ok(says) = notification.says();
-        let Ok(row) = Row::text(&says, Aside(&said));
+        let Ok(row) = match open(notification) {
+          Some(handler) => Row::new(&says, Aside(&said), handler),
+          None => Row::text(&says, Aside(&said)),
+        };
 
         row
       })
@@ -172,16 +185,14 @@ pub fn earlier_rows(held: &[Notification]) -> Result<Vec<Row>, Never> {
 }
 
 fn earlier_aside(notification: &Notification) -> Result<String, Never> {
-  Ok(
-    match notification.body.trim().as_bytes() {
-      [] => {
-        let Ok(said) = aside(notification);
+  Ok(match notification.body.trim().as_bytes() {
+    [] => {
+      let Ok(said) = aside(notification);
 
-        said
-      }
-      [_, ..] => notification.body.trim().to_string(),
-    },
-  )
+      said
+    }
+    [_, ..] => notification.body.trim().to_string(),
+  })
 }
 
 #[cfg(test)]
@@ -218,7 +229,7 @@ mod tests {
     let Ok(back) = back();
     let Ok(dismiss) = nothing();
 
-    one_rows(notification, &back, dismiss)
+    one_rows(notification, &back, dismiss, None)
   }
 
   fn cleared() -> Result<Vec<Row>, Never> {
@@ -230,6 +241,7 @@ mod tests {
   fn fault() -> Result<Notification, Never> {
     Ok(Notification {
       id: 4,
+      raised: None,
       application: "Console".to_string(),
       summary: "Notifications fell over".to_string(),
       body: "console-notify.service stopped".to_string(),
@@ -390,7 +402,7 @@ mod tests {
   #[test]
   fn what_was_cleared_is_read_where_it_stands() -> Result<(), NotFound> {
     let Ok(fault) = fault();
-    let Ok(rows) = earlier_rows(&[fault]);
+    let Ok(rows) = earlier_rows(&[fault], |_| None);
     let row = rows.first().ok_or("there are no rows")?;
 
     assert_eq!(rows.len(), 1);
@@ -403,7 +415,7 @@ mod tests {
 
   #[test]
   fn an_empty_history_says_so_rather_than_drawing_nothing() -> Result<(), NotFound> {
-    let Ok(rows) = earlier_rows(&[]);
+    let Ok(rows) = earlier_rows(&[], |_| None);
     let row = rows.first().ok_or("there are no rows")?;
 
     assert_eq!(rows.len(), 1);

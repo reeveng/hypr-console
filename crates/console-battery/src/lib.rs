@@ -41,6 +41,7 @@
 extern crate alloc;
 
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 use core::num::ParseIntError;
 
 use console_core_never::Never;
@@ -104,16 +105,13 @@ impl Step {
   }
 
   pub fn of_number(number: u32) -> Result<Option<Self>, Never> {
-    for step in EVERY {
-      let numbered = step.number()?;
+    let step = EVERY.into_iter().find(|step| {
+      let Ok(numbered) = step.number();
 
-      match ::core::primitive::bool::then_some(numbered == number, ()) {
-        ::core::option::Option::Some(()) => return Ok(Some(step)),
-        ::core::option::Option::None => {}
-      }
-    }
+      numbered == number
+    });
 
-    Ok(None)
+    Ok(step)
   }
 }
 
@@ -225,16 +223,13 @@ impl Levels {
   }
 
   pub fn step_at(self, charge: i32) -> Result<Option<Step>, Never> {
-    for step in EVERY.into_iter().rev() {
-      let level = self.at(step)?;
+    let step = EVERY.into_iter().rev().find(|step| {
+      let Ok(level) = self.at(*step);
 
-      match ::core::primitive::bool::then_some(level != NEVER && charge <= level, ()) {
-        ::core::option::Option::Some(()) => return Ok(Some(step)),
-        ::core::option::Option::None => {}
-      }
-    }
+      level != NEVER && charge <= level
+    });
 
-    Ok(None)
+    Ok(step)
   }
 }
 
@@ -417,37 +412,26 @@ pub fn alert(
         Action::Emergency => EMERGENCY_PERCENT,
       };
 
-      match ::core::primitive::bool::then_some(charge < level.saturating_add(MARGIN), ()) {
-        ::core::option::Option::Some(()) => Some(action),
-        ::core::option::Option::None => None,
-      }
+      (charge < level.saturating_add(MARGIN)).then_some(action)
     }
     None => None,
   };
 
-  let reached = match ::core::primitive::bool::then_some(charge <= EMERGENCY_PERCENT, ()) {
-    ::core::option::Option::Some(()) => Some(Action::Emergency),
-    ::core::option::Option::None => {
+  let reached = match charge.cmp(&EMERGENCY_PERCENT) {
+    Ordering::Less | Ordering::Equal => Some(Action::Emergency),
+    Ordering::Greater => {
       let Ok(step) = levels.step_at(charge);
 
       step.map(Action::Configured)
     }
   };
 
-  Ok(match reached {
-    Some(now) => {
-      match ::core::primitive::bool::then_some(held.is_none_or(|before| now > before), ()) {
-        ::core::option::Option::Some(()) => Alert {
-          act: Some(now),
-          told: Some(now),
-        },
-        ::core::option::Option::None => Alert {
-          act: None,
-          told: held,
-        },
-      }
-    }
-    None => Alert {
+  Ok(match reached.cmp(&held) {
+    Ordering::Greater => Alert {
+      act: reached,
+      told: reached,
+    },
+    Ordering::Less | Ordering::Equal => Alert {
       act: None,
       told: held,
     },

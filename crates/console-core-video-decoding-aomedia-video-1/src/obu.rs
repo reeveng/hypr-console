@@ -1310,7 +1310,10 @@ fn verify_reference_id(
   let expected = frame_id.wrapping_sub(delta) & mask;
   let header = reference_header(state, slot)?;
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(header.frame_id), &::core::convert::identity(expected)) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(header.frame_id),
+    &::core::convert::identity(expected),
+  ) {
     ::core::cmp::Ordering::Equal => Ok(()),
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(EINVAL),
   }
@@ -1591,7 +1594,10 @@ impl TileAxes {
     let Ok(update) = console_core_number_conversion::wrapped::<_, u16>(update_bits);
     let tile_count = u16::from(self.columns.count).wrapping_mul(u16::from(self.rows.count));
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(update), &::core::convert::identity(tile_count)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(update),
+      &::core::convert::identity(tile_count),
+    ) {
       ::core::cmp::Ordering::Less => {}
       ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => return Err(EINVAL),
     }
@@ -1895,7 +1901,7 @@ fn parse_delta(
           let Ok(gb_bits) = console_core_number_conversion::wrapped::<_, u8>(bits);
 
           gb_bits
-        },
+        }
       };
       Rav1dFrameHeaderDeltaQ { present, res_log2 }
     };
@@ -1912,7 +1918,7 @@ fn parse_delta(
           let Ok(gb_bits) = console_core_number_conversion::wrapped::<_, u8>(bits);
 
           gb_bits
-        },
+        }
       };
       let multi = match present {
         0 => 0,
@@ -2617,7 +2623,10 @@ fn parse_existing_frame_header(
       let Ok(id) = gb.get_bits(i32::from(sequence.frame_id_n_bits));
       let reference = reference_header(state, slot)?;
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(reference.frame_id), &::core::convert::identity(id)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(reference.frame_id),
+        &::core::convert::identity(id),
+      ) {
         ::core::cmp::Ordering::Equal => id,
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(EINVAL),
       }
@@ -2680,7 +2689,7 @@ fn parse_new_frame_prefix(
   match show_frame {
     0 => {
       showable_frame = u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One)));
-    },
+    }
     _ => {
       match ::core::primitive::bool::then_some(
         seqhdr.decoder_model_info_present != 0 && seqhdr.equal_picture_interval == 0,
@@ -3242,7 +3251,10 @@ fn parse_tile_hdr(
     let Ok(cols) = console_core_number_conversion::wrapped::<_, i32>(tiling.cols);
     let Ok(rows) = console_core_number_conversion::wrapped::<_, i32>(tiling.rows);
     let n_tiles = i32::wrapping_mul(cols, rows);
-    let have_tile_pos = match ::core::cmp::Ord::cmp(&::core::convert::identity(n_tiles), &::core::convert::identity(1)) {
+    let have_tile_pos = match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(n_tiles),
+      &::core::convert::identity(1),
+    ) {
       ::core::cmp::Ordering::Greater => i32::from(matches!(gb.get_bit(), Ok(HeaderBit::One))),
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => 0,
     };
@@ -3343,9 +3355,14 @@ impl ParsedObuHeader {
         let spatial_bit = 1u32.wrapping_shl(u32::from(spatial.wrapping_add(8)));
         let required = temporal_bit | spatial_bit;
         Ok(
-          match ::core::cmp::Ord::cmp(&::core::convert::identity(layer_mask & required), &::core::convert::identity(required)) {
+          match ::core::cmp::Ord::cmp(
+            &::core::convert::identity(layer_mask & required),
+            &::core::convert::identity(required),
+          ) {
             ::core::cmp::Ordering::Equal => ObuAdmission::Selected,
-            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => ObuAdmission::Filtered,
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+              ObuAdmission::Filtered
+            }
           },
         )
       }

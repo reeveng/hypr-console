@@ -70,7 +70,9 @@ impl SingleEffectMachine for Wheel {
     }: Motion,
   ) -> Result<SingleTransition<Position, ScrollTo>, Never> {
     match (by).classify() {
-      ::core::num::FpCategory::Normal | ::core::num::FpCategory::Subnormal | ::core::num::FpCategory::Zero => {}
+      ::core::num::FpCategory::Normal
+      | ::core::num::FpCategory::Subnormal
+      | ::core::num::FpCategory::Zero => {}
       ::core::num::FpCategory::Nan | ::core::num::FpCategory::Infinite => {
         return Ok(SingleTransition {
           state,
@@ -83,7 +85,10 @@ impl SingleEffectMachine for Wheel {
       Offset::BetweenPixels {
         at: previous,
         fraction,
-      } => match ::core::cmp::Ord::cmp(&::core::convert::identity(previous), &::core::convert::identity(at)) {
+      } => match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(previous),
+        &::core::convert::identity(at),
+      ) {
         ::core::cmp::Ordering::Equal => fraction,
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => 0.0,
       },

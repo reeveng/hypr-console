@@ -12,10 +12,17 @@ struct File(u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Busy;
 
+#[derive(Debug, Default, PartialEq, Eq)]
+enum TrashSlot {
+  #[default]
+  Empty,
+  Taken(File),
+}
+
 #[derive(Default)]
 struct Desktop {
   launched: Option<Application>,
-  trashed: Option<File>,
+  trashed: TrashSlot,
 }
 
 impl Launcher for Desktop {
@@ -39,9 +46,9 @@ impl Trash for Desktop {
 
   fn trash(&mut self, file: &File) -> Result<(), Busy> {
     match self.trashed {
-      Some(_) => Err(Busy),
-      None => {
-        self.trashed = Some(*file);
+      TrashSlot::Taken(_) => Err(Busy),
+      TrashSlot::Empty => {
+        self.trashed = TrashSlot::Taken(*file);
         Ok(())
       }
     }
@@ -59,6 +66,6 @@ fn the_platform_supplies_application_and_file_identifiers() -> Result<(), Never>
 
   assert_eq!(service::trash(&File(1)).run(&mut desktop), Ok(()));
   assert_eq!(service::trash(&File(2)).run(&mut desktop), Err(Busy));
-  assert_eq!(desktop.trashed, Some(File(1)));
+  assert_eq!(desktop.trashed, TrashSlot::Taken(File(1)));
   Ok(())
 }

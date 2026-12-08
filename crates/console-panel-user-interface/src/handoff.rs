@@ -103,8 +103,8 @@ impl HandoffServices for LocalHandoff {
   }
 
   fn send(&mut self, socket: &UnixStream, packet: &[u8]) -> io::Result<u64> {
-    let measured = rustix::net::send(socket, packet, rustix::net::SendFlags::NOSIGNAL)
-      .map(fixed_index)?;
+    let measured =
+      rustix::net::send(socket, packet, rustix::net::SendFlags::NOSIGNAL).map(fixed_index)?;
     let Ok(count) = measured;
 
     Ok(count)
@@ -138,7 +138,10 @@ pub fn read_host(line: &str) -> Result<Option<HostRequest>, Never> {
 
       Ok(request.map(HostRequest::Resident))
     }
-    None => match ::core::cmp::Ord::cmp(&::core::convert::identity(line), &::core::convert::identity(DISMISS)) {
+    None => match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(line),
+      &::core::convert::identity(DISMISS),
+    ) {
       ::core::cmp::Ordering::Equal => Ok(Some(HostRequest::Dismiss)),
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         let Ok(request) = read(line);
@@ -190,16 +193,24 @@ fn send_to_host(packet: &str, services: &mut impl HandoffServices) -> io::Result
   let written = services.send(&socket, packet.as_bytes())?;
   let Ok(length) = console_core_number_conversion::fitted::<_, u64>(packet.len());
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(written), &::core::convert::identity(length)) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(written),
+    &::core::convert::identity(length),
+  ) {
     ::core::cmp::Ordering::Equal => Ok(()),
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(std::io::Error::from(std::io::ErrorKind::WriteZero)),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+      Err(std::io::Error::from(std::io::ErrorKind::WriteZero))
+    }
   }
 }
 
 fn check_request(frame: &str) -> io::Result<()> {
   let Ok(length) = fixed_index(frame.len());
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(length), &::core::convert::identity(u64::from(REQUEST_BYTES))) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(length),
+    &::core::convert::identity(u64::from(REQUEST_BYTES)),
+  ) {
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ok(()),
     ::core::cmp::Ordering::Greater => Err(io::Error::new(
       io::ErrorKind::InvalidInput,
@@ -367,7 +378,10 @@ fn escaped(said: &str) -> Result<String, Never> {
 }
 
 fn plain(said: &str) -> Result<String, Never> {
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(said), &::core::convert::identity(NOTHING)) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(said),
+    &::core::convert::identity(NOTHING),
+  ) {
     ::core::cmp::Ordering::Equal => return Ok(String::new()),
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
   }

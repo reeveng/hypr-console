@@ -92,7 +92,10 @@ fn parse_svg_text_element_impl<'input>(
     } = frame;
     pending.push(frame);
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(depth), &::core::convert::identity(super::parse::MAX_XML_DEPTH)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(depth),
+      &::core::convert::identity(super::parse::MAX_XML_DEPTH),
+    ) {
       ::core::cmp::Ordering::Greater => return Err(Error::NodesLimitReached),
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
     }
@@ -245,12 +248,10 @@ fn resolve_tref_text(
     })
     .collect();
 
-  Ok(
-    match text.len() {
-      0 => None,
-      1.. => Some(text),
-    },
-  )
+  Ok(match text.len() {
+    0 => None,
+    1.. => Some(text),
+  })
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

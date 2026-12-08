@@ -215,7 +215,10 @@ impl Value {
 
           const VARIATION_INDEX_FORMAT: u16 = 0x8000;
 
-          match ::core::cmp::Ord::cmp(&::core::convert::identity(format_2), &::core::convert::identity(VARIATION_INDEX_FORMAT)) {
+          match ::core::cmp::Ord::cmp(
+            &::core::convert::identity(format_2),
+            &::core::convert::identity(VARIATION_INDEX_FORMAT),
+          ) {
             ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
               return Some(0);
             }

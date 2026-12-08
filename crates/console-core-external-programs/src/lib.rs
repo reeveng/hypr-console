@@ -94,10 +94,7 @@ impl Programs for LocalPrograms {
   }
 
   fn capture(&mut self, command: &mut Command) -> std::io::Result<std::process::Output> {
-    console_core_processes::Effect::run(
-      console_core_processes::capture_output(),
-      command,
-    )
+    console_core_processes::Effect::run(console_core_processes::capture_output(), command)
   }
 }
 

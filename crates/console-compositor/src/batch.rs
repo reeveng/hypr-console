@@ -97,10 +97,9 @@ pub(crate) fn decode<T>(
   let mut replies = serde_json::Deserializer::from_str(&text).into_iter();
   let result = read(&mut replies)?;
 
-  match replies.next() {
-    None => Ok(result),
-    Some(_) => Err(Error::ExtraReply),
-  }
+  replies
+    .next()
+    .map_or(Ok(result), |_extra| Err(Error::ExtraReply))
 }
 
 pub(crate) fn next<Q: Question>(

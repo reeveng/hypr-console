@@ -56,6 +56,7 @@
 //! other to find out.
 
 use console_core_atomic_writes::LocalFiles;
+use console_core_places::LocalPlaces;
 use console_operating_system_linux::{
   run_shared,
   unix_datagram::{self, LocalDatagrams},
@@ -115,13 +116,9 @@ pub const EVERY: [PadInput; 10] = [
 ];
 
 pub fn homeward() -> Result<PathBuf, Error> {
-  let runtime = crate::runtime()?;
+  let runtime = LocalPlaces::run(crate::application_runtime())?;
 
-  Ok(
-    runtime
-      .join(console_core_places::APPLICATION)
-      .join("home.sock"),
-  )
+  Ok(runtime.join("home.sock"))
 }
 
 pub fn send_to_home(said: PadInput) -> Result<(), Error> {
@@ -178,8 +175,7 @@ fn marked(marker: Marker) -> Result<Presence, Never> {
 }
 
 fn note(marker: Marker) -> Result<PathBuf, Error> {
-  let runtime = crate::runtime()?;
-  let application = runtime.join(console_core_places::APPLICATION);
+  let application = LocalPlaces::run(crate::application_runtime())?;
 
   Ok(match marker {
     Marker::Wake => application.join("home-awake"),
@@ -212,13 +208,12 @@ fn write_note(marker: Marker, said: Note) -> Result<(), Error> {
       console_core_atomic_writes::filesystem::remove_file(&note),
     ) {
       Ok(()) => Ok(()),
-      Err(fault) => {
-        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
-        {
-          ::core::cmp::Ordering::Equal => Ok(()),
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Error::Removing(note, fault)),
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => Ok(()),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          Err(Error::Removing(note, fault))
         }
-      }
+      },
     },
   }
 }

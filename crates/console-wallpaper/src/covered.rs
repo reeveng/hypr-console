@@ -81,8 +81,8 @@ pub fn something_over_it(layers: &[console_compositor::Layer]) -> Result<Covered
   let over = over_the_desktop(layers)?;
 
   Ok(match over {
-    Over::Some => Covered::Yes,
-    Over::None => Covered::No,
+    Over::Covered => Covered::Yes,
+    Over::Clear => Covered::No,
   })
 }
 

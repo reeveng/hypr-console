@@ -28,9 +28,13 @@
 //! it. So the warm curve keeps its clock, and this reads the one channel that
 //! answers.
 
+use std::cmp::Ordering;
 use std::ffi::OsString;
+use std::io;
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::Effect;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_never::Never;
 
 use crate::screen::whole;
@@ -52,36 +56,34 @@ impl Sensor {
     Ok(self.at.join(RAW))
   }
 
-  pub fn now(&self) -> Result<Option<Lit>, Never> {
-    let Ok(at) = self.reading();
+  #[must_use]
+  pub fn now<Files: FileSystem>(&self) -> impl Effect<Option<Lit>, Never, Files> {
+    move |files: &mut Files| {
+      let Ok(at) = self.reading();
+      let said = match filesystem::read_text(at).run(files) {
+        Ok(said) => said,
+        Err(_the_sensor_would_not_say) => return Ok(None),
+      };
+      let Ok(reading) = whole(&said);
 
-    let said = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(at),
-    ) {
-      Err(_the_sensor_would_not_say) => return Ok(None),
-      Ok(said) => said,
-    };
-
-    let Ok(read) = whole(&said);
-
-    Ok(read.map(Lit))
+      Ok(reading.map(Lit))
+    }
   }
 }
 
-pub fn read(at: &Path) -> Result<Option<Sensor>, Never> {
-  let sensor = Sensor {
-    at: at.to_path_buf(),
-  };
-  let Ok(reading) = sensor.reading();
+#[must_use]
+pub fn read<Files: FileSystem>(at: &Path) -> impl Effect<Option<Sensor>, Never, Files> {
+  move |files: &mut Files| {
+    let sensor = Sensor {
+      at: at.to_path_buf(),
+    };
+    let Ok(reading) = sensor.reading();
 
-  Ok(
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(&reading),
-    ) {
+    Ok(match filesystem::metadata(&reading).run(files) {
       Ok(_metadata) => Some(sensor),
-      Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => None,
-        None => {
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        Ordering::Equal => None,
+        Ordering::Less | Ordering::Greater => {
           console_core_logging::warn!(
             "could not check light sensor {}: {fault}",
             reading.display()
@@ -89,24 +91,27 @@ pub fn read(at: &Path) -> Result<Option<Sensor>, Never> {
           None
         }
       },
-    },
-  )
+    })
+  }
 }
 
-pub fn find_sensor(under: &Path) -> Result<Option<Sensor>, Never> {
-  let held = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(under),
-  ) {
-    Err(_no_sensors_on_this_machine) => return Ok(None),
+#[must_use]
+pub fn find_sensor<Files: FileSystem>(under: &Path) -> impl Effect<Option<Sensor>, Never, Files> {
+  move |files: &mut Files| choose_sensor(under, files)
+}
+
+fn choose_sensor(under: &Path, files: &mut impl FileSystem) -> Result<Option<Sensor>, Never> {
+  let held = match filesystem::read_directory(under).run(files) {
     Ok(held) => held,
+    Err(_no_sensors_on_this_machine) => return Ok(None),
   };
 
   let mut every: Vec<(OsString, Sensor)> = Vec::new();
 
   for one in held.flatten() {
-    let Ok(read) = read(&one.path());
+    let Ok(reading) = read(&one.path()).run(files);
 
-    match read {
+    match reading {
       Some(sensor) => every.push((one.file_name(), sensor)),
       None => {}
     }
@@ -122,6 +127,7 @@ pub fn find_sensor(under: &Path) -> Result<Option<Sensor>, Never> {
   )
 }
 
-pub fn here() -> Result<Option<Sensor>, Never> {
+#[must_use]
+pub fn here<Files: FileSystem>() -> impl Effect<Option<Sensor>, Never, Files> {
   find_sensor(Path::new(UNDER))
 }

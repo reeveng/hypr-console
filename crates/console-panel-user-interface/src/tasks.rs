@@ -67,7 +67,6 @@ pub type Reply = Retained<dyn Fn(&Answer) -> Result<Option<Notification>, Never>
 
 pub type InProgress = Actor<Tasks>;
 
-
 #[derive(Clone)]
 pub struct Task {
   pub command: Command,
@@ -524,7 +523,10 @@ fn run(
     }));
     let Ok(answer) = match result {
       Ok(answer) => Ok(answer),
-      Err(panic) => failed(&started.command, console_program_lifetime::Defect::Panic(panic)),
+      Err(panic) => failed(
+        &started.command,
+        console_program_lifetime::Defect::Panic(panic),
+      ),
     };
     let Ok(()) = completed(&tasks_2, answer, &then_2, application);
   });

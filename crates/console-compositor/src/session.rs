@@ -3,11 +3,11 @@
 //! Session discovery can inspect another account's runtime directory. It opens
 //! the lock relative to the instance directory and refuses symlinks and FIFOs.
 
-use rustix::fs::{Mode, OFlags, open, openat};
+use rustix::fs::{FileType, Mode, OFlags, open, openat};
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io;
-use std::os::unix::fs::FileTypeExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -73,9 +73,9 @@ pub fn responds<ProgramService: Programs>(
 
     Ok(
       match programs.capture(command.args(["-i", signature, "version"])) {
-        Ok(output) => match output.status.success().then_some(()) {
-          Some(()) => InstanceStatus::Responding,
-          None => InstanceStatus::Unreachable,
+        Ok(output) => match output.status.code() {
+          Some(0) => InstanceStatus::Responding,
+          Some(_) | None => InstanceStatus::Unreachable,
         },
         Err(_unavailable) => InstanceStatus::Unreachable,
       },
@@ -169,16 +169,13 @@ impl Session {
         Err(_unavailable) => continue,
       };
 
-      match metadata.is_dir().then_some(()) {
-        Some(()) => {
-          let modified = match metadata.modified() {
-            Ok(modified) => Some(modified),
-            Err(_modification_time_unavailable) => None,
-          };
-          candidates.push((modified, signature));
-        }
-        None => {}
-      }
+      candidates.extend(metadata.is_dir().then(|| {
+        let modified = match metadata.modified() {
+          Ok(modified) => Some(modified),
+          Err(_modification_time_unavailable) => None,
+        };
+        (modified, signature)
+      }));
     }
 
     candidates.sort_unstable();
@@ -214,9 +211,15 @@ impl Session {
         Err(_display_unavailable) => continue,
       };
 
-      match display_metadata.file_type().is_socket().then_some(()) {
-        Some(()) => {}
-        None => continue,
+      match FileType::from_raw_mode(display_metadata.mode()) {
+        FileType::Socket => {}
+        FileType::RegularFile
+        | FileType::Directory
+        | FileType::Symlink
+        | FileType::Fifo
+        | FileType::CharacterDevice
+        | FileType::BlockDevice
+        | FileType::Unknown => continue,
       }
 
       match connect_locally(&directory.join(Socket::Requests)) {
@@ -296,9 +299,9 @@ fn display_at(directory: impl std::os::fd::AsFd) -> io::Result<Option<String>> {
   let file = File::from(descriptor);
   let metadata = file.metadata()?;
 
-  match metadata.is_file().then_some(()) {
-    Some(()) => {
-      let said = console_core_bounded_reads::run(file, console_core_bounded_reads::text(4096))?;
+  match metadata.is_file().then_some(file) {
+    Some(lock) => {
+      let said = console_core_bounded_reads::run(lock, console_core_bounded_reads::text(4096))?;
       let Ok(display) = display_from_lock(&said);
 
       Ok(display)
@@ -342,15 +345,12 @@ fn classify_display(name: &str) -> Result<DisplayName, Never> {
     None => return Ok(DisplayName::SomethingElse),
   };
 
-  Ok(
-    match ::core::primitive::bool::then_some(
-      !rest.is_empty() && rest.chars().all(|said| said.is_ascii_digit()),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => DisplayName::ADisplay,
-      ::core::option::Option::None => DisplayName::SomethingElse,
-    },
-  )
+  let non_digit = rest.bytes().find(|byte| !byte.is_ascii_digit());
+
+  Ok(match (rest.as_bytes(), non_digit) {
+    ([_, ..], None) => DisplayName::ADisplay,
+    ([], _) | (_, Some(_)) => DisplayName::SomethingElse,
+  })
 }
 
 pub const LOCK_FILE: &str = "hyprland.lock";

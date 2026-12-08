@@ -10,6 +10,7 @@
 //! applied, so nothing of hers is kept there. The ones under her own directory
 //! are the ones she added, and nothing but she takes them away.
 
+use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 pub use console_core_atomic_writes::LocalFiles;
@@ -160,6 +161,59 @@ pub fn dropped<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, D
   }
 }
 
+#[must_use]
+pub fn count_dropped<Dependency: WallpaperFiles>() -> impl Effect<u32, Never, Dependency> {
+  |wallpapers: &mut Dependency| count_dropped_files(wallpapers)
+}
+
+fn count_dropped_files(wallpapers: &mut impl WallpaperFiles) -> Result<u32, Never> {
+  let Ok(location) = dropped().run(wallpapers.places());
+  let path = match location {
+    Some(path) => path,
+    None => return Ok(0),
+  };
+  let entries = match filesystem::read_directory(&path).run(wallpapers.files()) {
+    Ok(entries) => entries,
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      Ordering::Equal => return Ok(0),
+      Ordering::Less | Ordering::Greater => {
+        console_core_logging::warn!(
+          "could not read dropped wallpapers at {}: {fault}",
+          path.display()
+        );
+        return Ok(0);
+      }
+    },
+  };
+
+  let mut count = 0u32;
+
+  for entry in entries {
+    let file = match entry {
+      Ok(found) => found.path(),
+      Err(fault) => {
+        console_core_logging::warn!("could not read a dropped wallpaper entry: {fault}");
+        continue;
+      }
+    };
+
+    match filesystem::metadata(&file).run(wallpapers.files()) {
+      Ok(metadata) => count = count.saturating_add(u32::from(metadata.is_file())),
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        Ordering::Equal => {}
+        Ordering::Less | Ordering::Greater => {
+          console_core_logging::warn!(
+            "could not check dropped wallpaper {}: {fault}",
+            file.display()
+          );
+        }
+      },
+    }
+  }
+
+  Ok(count)
+}
+
 pub(crate) const SELECTION: &str = "sky.toml";
 
 #[must_use]
@@ -214,17 +268,14 @@ fn list_wallpapers(wallpapers: &mut impl WallpaperFiles) -> Result<Vec<String>, 
   for at in [hers, Some(PathBuf::from(CAME_WITH))].into_iter().flatten() {
     let found = match filesystem::read_directory(&at).run(wallpapers.files()) {
       Ok(found) => found,
-      Err(fault) => {
-        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
-        {
-          ::core::cmp::Ordering::Equal => continue,
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-            console_core_logging::warn!("{}: {fault}", at.display());
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => continue,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          console_core_logging::warn!("{}: {fault}", at.display());
 
-            continue;
-          }
+          continue;
         }
-      }
+      },
     };
 
     'over_entries: for entry in found {

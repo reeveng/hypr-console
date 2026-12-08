@@ -105,14 +105,12 @@ fn where_it_went(went: &[Place]) -> Result<String, Never> {
     })
     .collect();
 
-  Ok(
-    match named.len() {
-      0 => String::new(),
-      1.. => {
-        format!(" Most of the room has gone to {}.", named.join(", "))
-      }
-    },
-  )
+  Ok(match named.len() {
+    0 => String::new(),
+    1.. => {
+      format!(" Most of the room has gone to {}.", named.join(", "))
+    }
+  })
 }
 
 pub fn free_in(said: &str) -> Result<Left, Never> {

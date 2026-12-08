@@ -68,13 +68,12 @@ fn subscribe(socket: &std::path::Path) -> Result<UnixStream, Failure> {
   let connected = console_waiting::Effect::run(
     until_some_handed_result(schedule, &mut (), |_| match UnixStream::connect(socket) {
       Ok(stream) => Ok(Some(stream)),
-      Err(fault) => match (fault.kind() == io::ErrorKind::NotFound
-        || fault.kind() == io::ErrorKind::ConnectionRefused)
-        .then_some(())
-      {
-        Some(()) => Ok(None),
-        None => Err(fault),
-      },
+      Err(fault) => {
+        let kind = fault.kind();
+        let retry = kind == io::ErrorKind::NotFound || kind == io::ErrorKind::ConnectionRefused;
+
+        retry.then_some(None).ok_or(fault)
+      }
     }),
     &mut clock,
   )?;

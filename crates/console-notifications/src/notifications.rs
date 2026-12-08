@@ -33,6 +33,7 @@ pub enum Destination {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotificationsEvent {
   Chosen(u32),
+  Open { id: u32, raised: u64 },
   Back,
   Dismissed(u32),
   ClearAll,
@@ -104,6 +105,12 @@ fn decide(
       Destination::One(*id),
       vec![Effect::Custom(NotificationsEffect::Replace(DEEPER))],
     ),
+
+    Event::Custom(NotificationsEvent::Open { id, raised }) => {
+      let Ok(open) = crate::serving::opening_one(*id, *raised);
+
+      Transition::new(Destination::List, vec![Effect::Run(open)])
+    }
 
     Event::Custom(NotificationsEvent::Back) => match state {
       Destination::One(_) => Transition::new(

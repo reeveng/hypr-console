@@ -333,12 +333,12 @@ pub fn serialize(title: &str, notes: &[Note]) -> Result<String, Never> {
     let Ok(body) = match &note.mark {
       Mark::Highlight { .. } => Ok(String::new()),
       Mark::Handwriting { strokes, .. } => drawn(strokes).map(|svg| format!("{svg}\n")),
-      Mark::Text { text, .. } => escaped(text.trim_matches('\n')).map(|typed| {
-        match typed.len() {
+      Mark::Text { text, .. } => {
+        escaped(text.trim_matches('\n')).map(|typed| match typed.len() {
           0 => typed,
           1.. => format!("{typed}\n"),
-        }
-      }),
+        })
+      }
     };
 
     written.push_str(&format!("\n## {}\n\n{quote}\n{body}{anchor}", note.heading));

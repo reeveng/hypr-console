@@ -5,24 +5,17 @@
 //! chosen on the settings panel's Defaults tab. A name kept here would be a
 //! second answer, and the two would part company the day either of them moved.
 
-use console_core_places::LocalPlaces;
 use std::ffi::OsStr;
 use std::process::ExitCode;
 
-use console_applications::launch::find_desktop_file;
-use console_default_applications::{browsers, opening};
+use console_default_applications::{LocalDesktopPreferences, browsers, opening};
 use console_operating_system_linux::gio;
 
 const ANYWHERE: &str = "https://duckduckgo.com";
 
 fn main() -> ExitCode {
-  let found = match browsers::LocalPrograms::run(browsers::current()) {
-    Ok(chosen) => {
-      let Ok(among) = LocalPlaces::run(console_core_places::applications());
-      let Ok(desktop_file) =
-        console_core_atomic_writes::LocalFiles::run(find_desktop_file(&chosen, &among));
-      desktop_file
-    }
+  let found = match LocalDesktopPreferences::run(browsers::current_entry()) {
+    Ok(entry) => entry,
     Err(fault) => {
       eprintln!("console-browser: could not query the default browser: {fault}");
 
@@ -34,12 +27,15 @@ fn main() -> ExitCode {
     Some(at) => gio::launch_command(&at),
     None => opening::command(OsStr::new(ANYWHERE)),
   };
-  let launched = console_program_lifetime::Effect::run(console_program_lifetime::wait_for_exit(), &mut command);
+  let launched = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    &mut command,
+  );
 
   match launched {
-    Ok(status) => match ::core::primitive::bool::then_some(status.success(), ()) {
-      ::core::option::Option::Some(()) => ExitCode::SUCCESS,
-      ::core::option::Option::None => {
+    Ok(status) => match status.code() {
+      Some(0) => ExitCode::SUCCESS,
+      Some(_) | None => {
         eprintln!("console-browser: launch failed ({status})");
 
         ExitCode::FAILURE
@@ -55,7 +51,7 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-  use super::*;
+  use console_applications::launch::find_desktop_file;
   use console_core_atomic_writes::LocalFiles;
   use console_core_atomic_writes::whole;
   use std::error::Error;

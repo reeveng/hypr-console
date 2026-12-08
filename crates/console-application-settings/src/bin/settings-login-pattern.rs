@@ -273,9 +273,9 @@ fn reload_idle() -> core::result::Result<(), console_core_never::Never> {
       console_program_lifetime::wait_for_exit(),
       systemctl.args(["--user", "--no-block", "try-restart", unit]),
     ) {
-      Ok(status) => match status.success().then_some(()) {
-        Some(()) => {}
-        None => eprintln!("{WHO}: reloading {unit}: {status}"),
+      Ok(status) => match status.code() {
+        Some(0) => {}
+        Some(_) | None => eprintln!("{WHO}: reloading {unit}: {status}"),
       },
       Err(fault) => eprintln!("{WHO}: reloading {unit}: {fault}"),
     }

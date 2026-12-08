@@ -1539,7 +1539,10 @@ impl XmlWriterExt for XmlWriter {
     let Ok(parent_x) = parent_rect.x();
     let Ok(filter_x) = fe.rect().and_then(|rect| rect.x());
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(parent_x.partial_cmp(&filter_x)), &::core::convert::identity(Some(core::cmp::Ordering::Equal))) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(parent_x.partial_cmp(&filter_x)),
+      &::core::convert::identity(Some(core::cmp::Ordering::Equal)),
+    ) {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         let Ok(rect) = fe.rect();
         self.write_svg_attribute(
@@ -1556,7 +1559,10 @@ impl XmlWriterExt for XmlWriter {
     let Ok(parent_y) = parent_rect.y();
     let Ok(filter_y) = fe.rect().and_then(|rect| rect.y());
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(parent_y.partial_cmp(&filter_y)), &::core::convert::identity(Some(core::cmp::Ordering::Equal))) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(parent_y.partial_cmp(&filter_y)),
+      &::core::convert::identity(Some(core::cmp::Ordering::Equal)),
+    ) {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         let Ok(rect) = fe.rect();
         self.write_svg_attribute(
@@ -1574,7 +1580,12 @@ impl XmlWriterExt for XmlWriter {
     let Ok(rect) = fe.rect();
     let Ok(rect_width) = rect.width();
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(<::core::primitive::f32 as ::core::cmp::PartialOrd>::partial_cmp(&width, &rect_width)), &::core::convert::identity(::core::option::Option::Some(::core::cmp::Ordering::Equal))) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(
+        <::core::primitive::f32 as ::core::cmp::PartialOrd>::partial_cmp(&width, &rect_width),
+      ),
+      &::core::convert::identity(::core::option::Option::Some(::core::cmp::Ordering::Equal)),
+    ) {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         let Ok(fe_rect) = fe.rect();
         self.write_svg_attribute(
@@ -1592,7 +1603,12 @@ impl XmlWriterExt for XmlWriter {
     let Ok(fe_rect) = fe.rect();
     let Ok(rect_height) = fe_rect.height();
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(<::core::primitive::f32 as ::core::cmp::PartialOrd>::partial_cmp(&height, &rect_height)), &::core::convert::identity(::core::option::Option::Some(::core::cmp::Ordering::Equal))) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(
+        <::core::primitive::f32 as ::core::cmp::PartialOrd>::partial_cmp(&height, &rect_height),
+      ),
+      &::core::convert::identity(::core::option::Option::Some(::core::cmp::Ordering::Equal)),
+    ) {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         self.write_svg_attribute(
           AId::Height,
@@ -1749,7 +1765,10 @@ fn write_base_grad(
     xml.write_svg_attribute(AId::Offset, &s.offset.get())?;
     xml.write_color(AId::StopColor, s.color)?;
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(s.opacity), &::core::convert::identity(Opacity::ONE)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(s.opacity),
+      &::core::convert::identity(Opacity::ONE),
+    ) {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         xml.write_svg_attribute(AId::StopOpacity, &s.opacity.get())?;
       }
@@ -1879,7 +1898,10 @@ fn write_fill(
     Some(fill_2) => {
       write_paint(AId::Fill, &fill_2.paint, opt, xml)?;
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(fill_2.opacity), &::core::convert::identity(Opacity::ONE)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(fill_2.opacity),
+        &::core::convert::identity(Opacity::ONE),
+      ) {
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           xml.write_svg_attribute(AId::FillOpacity, &fill_2.opacity.get())?;
         }
@@ -1915,7 +1937,10 @@ fn write_stroke(
     Some(stroke_2) => {
       write_paint(AId::Stroke, &stroke_2.paint, opt, xml)?;
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(stroke_2.opacity), &::core::convert::identity(Opacity::ONE)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(stroke_2.opacity),
+        &::core::convert::identity(Opacity::ONE),
+      ) {
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           xml.write_svg_attribute(AId::StrokeOpacity, &stroke_2.opacity.get())?;
         }
@@ -1937,7 +1962,10 @@ fn write_stroke(
         DefaultValue::Default => {}
       }
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(::core::primitive::f32::to_bits(stroke_2.width.get())), &::core::convert::identity(::core::primitive::f32::to_bits(1.0))) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(::core::primitive::f32::to_bits(stroke_2.width.get())),
+        &::core::convert::identity(::core::primitive::f32::to_bits(1.0)),
+      ) {
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           xml.write_svg_attribute(AId::StrokeWidth, &stroke_2.width.get())?;
         }

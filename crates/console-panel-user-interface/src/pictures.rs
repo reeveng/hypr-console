@@ -351,7 +351,10 @@ fn with_cache<T>(
   let Ok(held) = held_store();
   let prior = match held {
     Some(guard) => match guard.as_ref() {
-      Some(record) => match ::core::cmp::Ord::cmp(&::core::convert::identity(record.written), &::core::convert::identity(stamp)) {
+      Some(record) => match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(record.written),
+        &::core::convert::identity(stamp),
+      ) {
         ::core::cmp::Ordering::Equal => return read_cache(&record.contents).map(Some),
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Some(record.written),
       },
@@ -368,7 +371,10 @@ fn with_cache<T>(
   let checked = std::fs::metadata(&path).and_then(|metadata| metadata.modified());
 
   match checked {
-    Ok(written) => match ::core::cmp::Ord::cmp(&::core::convert::identity(written), &::core::convert::identity(stamp)) {
+    Ok(written) => match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(written),
+      &::core::convert::identity(stamp),
+    ) {
       ::core::cmp::Ordering::Equal => {}
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Ok(None),
     },
@@ -387,7 +393,10 @@ fn with_cache<T>(
   };
   let current = guard.as_ref().map(|record| record.written);
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(current), &::core::convert::identity(prior)) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(current),
+    &::core::convert::identity(prior),
+  ) {
     ::core::cmp::Ordering::Equal => {
       *guard = Some(Stored {
         written: stamp,

@@ -72,15 +72,13 @@ fn settle<'a>(
   all: Vec<&'a String>,
 ) -> Result<Palette, Short> {
   let settled = console_core_iteration::iterate((first, all), |(done, pending)| {
-    Ok(
-      match pending.len() {
-        0 => Step::Halt(Ok(done)),
-        1.. => match settled_round(declared, done, pending) {
-          Ok(next) => Step::Again(next),
-          Err(fault) => Step::Halt(Err(fault)),
-        },
+    Ok(match pending.len() {
+      0 => Step::Halt(Ok(done)),
+      1.. => match settled_round(declared, done, pending) {
+        Ok(next) => Step::Again(next),
+        Err(fault) => Step::Halt(Err(fault)),
       },
-    )
+    })
   });
 
   match settled {

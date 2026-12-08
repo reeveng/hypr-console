@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+
 use console_compositor::setup::{ModeMatch, Output};
 use console_core_internal_programs::InternalProgram;
 use console_core_localization::{LocalLocale, text};
@@ -14,17 +16,13 @@ use super::{Side, mode_at_resolution, modes, outputs_for_layout, placed};
 
 #[must_use]
 fn label(output: &Output) -> core::result::Result<String, Never> {
-  Ok(
-    match bool::then_some(
-      output.model.trim().is_empty() || output.model == output.connector,
-      (),
-    ) {
-      Some(()) => output.connector.clone(),
-      None => {
-        format!("{} ({})", output.model, output.connector)
-      }
-    },
-  )
+  let model = output.model.trim();
+  let ordering = output.model.cmp(&output.connector);
+
+  Ok(match (model, ordering) {
+    ("", _) | (_, Ordering::Equal) => output.connector.clone(),
+    (_, Ordering::Less | Ordering::Greater) => format!("{} ({})", output.model, output.connector),
+  })
 }
 
 pub(crate) fn selector(
@@ -32,17 +30,16 @@ pub(crate) fn selector(
   selected: &Output,
   choose: impl Fn(&dyn Showing, String) + Send + Sync + 'static,
 ) -> Result<Row, Never> {
-  match bool::then_some(outputs.len() < 2, ()) {
-    Some(()) => {
-      let model = selected.model.trim();
-      let name = match bool::then_some(model.is_empty(), ()) {
-        Some(()) => selected.connector.as_str(),
-        None => model,
+  match outputs {
+    [] | [_] => {
+      let name = match selected.model.trim() {
+        "" => selected.connector.as_str(),
+        model => model,
       };
 
       return Row::naming(name, Aside(""));
     }
-    None => {}
+    [_, _, ..] => {}
   }
 
   let Ok(name) = LocalLocale::run(text(&Word::ConnectedDisplay));
@@ -127,9 +124,9 @@ pub(crate) fn display_task(runs: Command) -> Result<Task, Never> {
   let Ok(attributed) = task.from_application(console_notifications::Application("Settings"));
   attributed.then(|answer| {
     let summary = match answer.status {
-      ExitStatus::Success => match bool::then_some(answer.output.trim().is_empty(), ()) {
-        Some(()) => return Ok(None),
-        None => answer.output.trim(),
+      ExitStatus::Success => match answer.output.trim() {
+        "" => return Ok(None),
+        summary => summary,
       },
       ExitStatus::Interrupt => return Ok(None),
       ExitStatus::Failure(_) => "Could not change display settings",
@@ -263,8 +260,8 @@ fn position(display: &Output, outputs: &[Output]) -> Result<Row, Never> {
     }
   }
 
-  match bool::then_some(!offered.iter().any(|choice| choice.command.is_none()), ()) {
-    Some(()) => {
+  match Selection::from(offered.iter().any(|choice| choice.command.is_none())) {
+    Selection::Available => {
       let label = match display.mirror {
         Some(_source) => "Mirrored",
         None => "Current position",
@@ -277,7 +274,7 @@ fn position(display: &Output, outputs: &[Output]) -> Result<Row, Never> {
         },
       );
     }
-    None => {}
+    Selection::Current => {}
   }
 
   picker(Word::Arrangement, offered)
@@ -309,11 +306,11 @@ fn mirrors(display: &Output, outputs: &[Output]) -> Result<Option<Row>, Never> {
     explicit_value
   }));
 
-  match bool::then_some(offered.len() == 1, ()) {
-    Some(()) => {
+  match offered.as_slice() {
+    [_] => {
       return Ok(None);
     }
-    None => {}
+    [] | [_, _, ..] => {}
   }
 
   let Ok(row) = picker(Word::MirrorDisplay, offered);
@@ -326,14 +323,14 @@ pub(crate) fn settings(display: &Output, outputs: &[Output]) -> Result<Vec<Row>,
   let Ok(refresh_rates) = refresh_rates(display);
   let mut rows = vec![resolutions, refresh_rates];
 
-  match bool::then_some(outputs.len() > 1, ()) {
-    Some(()) => {
+  match outputs {
+    [_, _, ..] => {
       let Ok(position) = position(display, outputs);
       let Ok(mirror) = mirrors(display, outputs);
       rows.push(position);
       rows.extend(mirror);
     }
-    None => {}
+    [] | [_] => {}
   }
 
   Ok(rows)

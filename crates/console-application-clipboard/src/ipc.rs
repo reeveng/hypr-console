@@ -189,7 +189,8 @@ fn create_pause_marker(flag: &Path, files: &mut impl FileSystem) -> io::Result<(
 }
 
 #[must_use]
-pub fn listen<Dependency: ClipboardServices>() -> impl Effect<UnixListener, io::Error, Dependency> {
+pub fn listen<Dependency: ClipboardServices>() -> impl Effect<UnixListener, io::Error, Dependency>
+{
   |services: &mut Dependency| {
     let socket = path(services.places())?;
     let parent = socket
@@ -273,7 +274,9 @@ fn finish_request(stream: &UnixStream, timed: Within<'_>) -> io::Result<Reply> {
 }
 
 #[must_use]
-pub fn ask<Dependency: ClipboardServices>(request: Request) -> impl Effect<Reply, io::Error, Dependency> {
+pub fn ask<Dependency: ClipboardServices>(
+  request: Request,
+) -> impl Effect<Reply, io::Error, Dependency> {
   move |services: &mut Dependency| {
     let socket = path(services.places())?;
     let stream = connect(&socket).run(services.sockets())?;

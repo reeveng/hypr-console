@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_places::LocalPlaces;
 use console_core_places::session::LocalSessions;
 use std::error::Error;
 use std::ffi::OsString;
@@ -17,8 +18,9 @@ use console_browser_renderer::{
   Effect, LocalRenderer, MAX_SIDE, RendererChannel, invalid, validate,
 };
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes};
-use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_geometry::{Point, Size};
+use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_never::Never;
 use console_core_state_machine::Machine;
 use console_core_state_machine::portable::run_shared;
@@ -34,6 +36,7 @@ use console_panel_user_interface::ui::surface::{
 };
 use console_waiting::clock::SystemMonotonicClock;
 
+use crate::clipboard::LocalClipboard;
 use crate::download_catalog::{self, FileAction, LocalCatalogWorkers, Scanner, WatchChange};
 use crate::download_refresh::{self, DownloadRefresh};
 use crate::download_view::{self, FileProgress};
@@ -150,9 +153,10 @@ struct DownloadNotice {
 
 impl DownloadNotice {
   fn interrupt(&mut self, tab: u32) -> Result<(), Never> {
-    match (self.tab == tab && self.state == DownloadState::Started).then_some(()) {
-      Some(()) => self.state = DownloadState::Failed,
-      None => {}
+    match (self.tab.cmp(&tab), self.state) {
+      (std::cmp::Ordering::Equal, DownloadState::Started) => self.state = DownloadState::Failed,
+      (std::cmp::Ordering::Equal, DownloadState::Saved | DownloadState::Failed)
+      | (std::cmp::Ordering::Less | std::cmp::Ordering::Greater, _) => {}
     }
 
     Ok(())
@@ -180,9 +184,27 @@ enum FindStatus {
   NoMatches,
 }
 
+impl From<bool> for FindStatus {
+  fn from(found: bool) -> Self {
+    match found {
+      true => Self::Found,
+      false => Self::NoMatches,
+    }
+  }
+}
+
 enum TabUpdate {
   Unchanged,
   Changed,
+}
+
+impl From<bool> for TabUpdate {
+  fn from(changed: bool) -> Self {
+    match changed {
+      true => Self::Changed,
+      false => Self::Unchanged,
+    }
+  }
 }
 
 enum Shortcut {
@@ -316,12 +338,12 @@ fn launch_arguments(mut args: Vec<OsString>) -> Result<Vec<String>, OsString> {
   };
 
   match operand {
-    Some(operand_2) => match Path::new(&*operand_2).is_absolute().then_some(()) {
-      Some(()) => {
+    Some(operand_2) => match LocalAddress::from(Path::new(&*operand_2).is_absolute()) {
+      LocalAddress::Absolute => {
         let Ok(url) = console_core_file_uniform_resource_locators::url(Path::new(&*operand_2));
         *operand_2 = OsString::from(url);
       }
-      None => {}
+      LocalAddress::Relative => {}
     },
     None => {}
   }
@@ -332,16 +354,18 @@ fn launch_arguments(mut args: Vec<OsString>) -> Result<Vec<String>, OsString> {
 fn resolve(typed: &str) -> Result<Option<String>, Never> {
   let path = Path::new(typed);
 
-  match path.is_absolute().then_some(()) {
-    Some(()) => return console_core_file_uniform_resource_locators::url(path).map(Some),
-    None => {}
+  match LocalAddress::from(path.is_absolute()) {
+    LocalAddress::Absolute => {
+      return console_core_file_uniform_resource_locators::url(path).map(Some);
+    }
+    LocalAddress::Relative => {}
   }
 
   let address = typed.trim();
 
-  match (address == BLANK || address.starts_with("data:")).then_some(()) {
-    Some(()) => return Ok(Some(address.to_owned())),
-    None => {}
+  match NavigationAddress::from(address == BLANK || address.starts_with("data:")) {
+    NavigationAddress::SelfContained => return Ok(Some(address.to_owned())),
+    NavigationAddress::Resolve => {}
   }
 
   let file = address
@@ -377,12 +401,11 @@ fn resolve(typed: &str) -> Result<Option<String>, Never> {
   }))
 }
 
-fn nearby_worker(executable: &Path, name: &str) -> Result<Option<PathBuf>, Never> {
-  available_worker(executable.with_file_name(name))
-}
-
-fn available_worker(worker: PathBuf) -> Result<Option<PathBuf>, Never> {
-  Ok(match std::fs::metadata(&worker) {
+fn available_worker(
+  worker: PathBuf,
+  files: &impl WorkerLocations,
+) -> Result<Option<PathBuf>, Never> {
+  Ok(match files.metadata(&worker) {
     Ok(metadata) => metadata.is_file().then_some(worker),
     Err(fault) => {
       console_core_logging::debug!(
@@ -509,23 +532,23 @@ impl Tab {
 
   #[must_use]
   fn label(&self) -> core::result::Result<TabLabel, console_core_never::Never> {
-    let title = match (self.title.is_empty() || self.title == TITLE).then_some(()) {
-      Some(()) => match self.address.as_str() {
+    let title = match self.title.as_str() {
+      "" | TITLE => match self.address.as_str() {
         BLANK => "New tab",
         address => address,
       },
-      None => &self.title,
+      named => named,
     };
     let title_2: String = title.chars().take(160).collect();
     let title_3 = match self.find_status {
       FindStatus::NoMatches => format!("No matches · {title}", title = title_2),
       FindStatus::Unreported | FindStatus::Found => title_2,
     };
-    let title_4 = match { ::core::primitive::bool::then_some(self.opener.is_some(), ()) } {
-      ::core::option::Option::Some(()) => {
+    let title_4 = match TabKind::from(self.opener.is_some()) {
+      TabKind::Popup => {
         format!("Popup · {title}", title = title_3)
       }
-      ::core::option::Option::None => title_3,
+      TabKind::Tab => title_3,
     };
 
     Ok(TabLabel {
@@ -546,12 +569,12 @@ impl Tab {
   fn read(&mut self, mode: Mode) -> io::Result<()> {
     let Ok(own_mode) = self.page.reader.mode();
 
-    match (own_mode == Some(mode)).then_some(()) {
-      Some(()) => {
+    match ReaderMode::from(own_mode == Some(mode)) {
+      ReaderMode::Unchanged => {
         let Ok(()) = self.hide_reader();
         return Ok(());
       }
-      None => {}
+      ReaderMode::Changed => {}
     }
 
     match &mut self.page.reader {
@@ -565,15 +588,15 @@ impl Tab {
           .ok_or_else(|| io::Error::other("reader request numbers exhausted"))?;
         self.reader_id = checked_value;
 
-        match self.worker {
-          Some(_) => {
+        match WorkerAvailability::from(self.worker.is_some()) {
+          WorkerAvailability::Ready => {
             LocalRenderer::run(self.request(Request::Read(self.reader_id)))?;
             self.page.reader = Reader::Pending {
               id: self.reader_id,
               mode,
             };
           }
-          None => {
+          WorkerAvailability::Missing => {
             let Ok(show_article) = self.show_article(mode, String::new());
 
             show_article
@@ -638,13 +661,10 @@ impl Tab {
       };
       let packet = match LocalRenderer::run(worker.receive()) {
         Ok(packet) => packet,
-        Err(error) => {
-          match error.kind().cmp(&io::ErrorKind::WouldBlock)
-          {
-            ::core::cmp::Ordering::Equal => break,
-            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(error),
-          }
-        }
+        Err(error) => match error.kind().cmp(&io::ErrorKind::WouldBlock) {
+          ::core::cmp::Ordering::Equal => break,
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(error),
+        },
       };
       let Ok(event) = decoded_event(&packet.line);
 
@@ -658,13 +678,13 @@ impl Tab {
           LocalRenderer::run(worker.release_frame())?;
         }
         (Some(Event::Address(address)), None) => {
-          match (address != self.address).then_some(()) {
-            Some(()) => {
+          match address.cmp(&self.address) {
+            std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
               let Ok(cancel_pending_reader) = self.cancel_pending_reader();
 
               cancel_pending_reader
             }
-            None => {}
+            std::cmp::Ordering::Equal => {}
           }
 
           let Ok(()) = self.clear_blank_page(&address);
@@ -705,11 +725,11 @@ impl Tab {
           changed = TabUpdate::Changed;
         }
         (Some(Event::Popup(open)), None) => {
-          match ::core::primitive::bool::then_some(open, ()) {
-            ::core::option::Option::Some(()) => {
+          match PopupGroup::from(open) {
+            PopupGroup::Open => {
               self.opener.get_or_insert_with(|| self.address.clone());
             }
-            ::core::option::Option::None => {
+            PopupGroup::Closed => {
               self.opener = None;
             }
           }
@@ -728,19 +748,16 @@ impl Tab {
           }
         }
         (Some(Event::FindResult(found)), None) => {
-          self.find_status = match found.then_some(()) {
-            Some(()) => FindStatus::Found,
-            None => FindStatus::NoMatches,
-          };
+          self.find_status = FindStatus::from(found);
           changed = TabUpdate::Changed;
         }
         (Some(Event::Reader(id, text)), None) => match self.page.reader {
-          Reader::Pending { id: pending, mode } => match (pending == id).then_some(()) {
-            Some(()) => {
+          Reader::Pending { id: pending, mode } => match pending.cmp(&id) {
+            std::cmp::Ordering::Equal => {
               let Ok(()) = self.show_article(mode, text);
               changed = TabUpdate::Changed;
             }
-            None => {}
+            std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
           },
           Reader::Hidden | Reader::Open { .. } => {}
         },
@@ -817,10 +834,13 @@ impl Browser {
       .chain(&self.background)
       .filter_map(|tab| tab.worker.as_ref());
     let Ok(()) = self.programs.private.retain(workers);
-    let navigation = match self.active.worker {
-      Some(_) => ButtonAvailability::Enabled,
-      None => ButtonAvailability::Disabled,
-    };
+    let navigation = self
+      .active
+      .worker
+      .as_ref()
+      .map_or(ButtonAvailability::Disabled, |_| {
+        ButtonAvailability::Enabled
+      });
     let Ok(status) = self.toolbar.status(Status {
       loading: self.active.loading,
       back: navigation,
@@ -892,19 +912,17 @@ impl Browser {
   fn handle_worker_result(&mut self, result: io::Result<()>) -> io::Result<()> {
     match result {
       Ok(()) => Ok(()),
-      Err(fault) => match matches!(
+      Err(fault) => match RendererFailure::from(matches!(
         fault.kind(),
         io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset | io::ErrorKind::UnexpectedEof
-      )
-      .then_some(())
-      {
-        Some(()) => {
+      )) {
+        RendererFailure::Disconnected => {
           let Ok(()) = self.active.stopped(fault);
           let Ok(()) = interrupt_download(&mut self.download_notice, self.active.id);
           let Ok(()) = self.controls();
           Ok(())
         }
-        None => Err(fault),
+        RendererFailure::Other => Err(fault),
       },
     }
   }
@@ -932,8 +950,8 @@ impl Browser {
         ::core::option::Option::None => {}
       }
 
-      match { ::core::primitive::bool::then_some(previous != self.active.address, ()) } {
-        ::core::option::Option::Some(()) => {
+      match previous.cmp(&self.active.address) {
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
           self.file_picker = None;
 
           match self.prompt {
@@ -945,7 +963,7 @@ impl Browser {
             Some(Prompt::Find) | None => {}
           }
         }
-        ::core::option::Option::None => {}
+        std::cmp::Ordering::Equal => {}
       }
 
       match self.active.upload.take() {
@@ -1046,13 +1064,13 @@ impl Browser {
         None => return Ok(()),
       };
 
-      let ready = match { ::core::primitive::bool::then_some(tab.worker.is_some(), ()) } {
-        ::core::option::Option::Some(()) => {
+      let ready = match WorkerAvailability::from(tab.worker.is_some()) {
+        WorkerAvailability::Ready => {
           let Ok(content) = content_viewport(self.viewport);
           LocalRenderer::run(tab.request(Request::Resize(content)))
             .and_then(|()| LocalRenderer::run(tab.request(Request::Visible(true))))
         }
-        ::core::option::Option::None => {
+        WorkerAvailability::Missing => {
           LocalRenderer::run(tab.switch(tab.renderer, &mut self.programs, self.viewport))
         }
       };
@@ -1111,16 +1129,8 @@ impl Browser {
   }
 
   fn action(&mut self, action: Action) -> io::Result<Closed> {
-    match {
-      ::core::primitive::bool::then_some(
-        matches!(
-          self.download_view.visibility(),
-          Ok(download_view::Visibility::Visible)
-        ),
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => match action {
+    match self.download_view.visibility() {
+      Ok(download_view::Visibility::Visible) => match action {
         Action::Back | Action::Downloads => {
           return self.download_action(download_view::Action::Dismiss);
         }
@@ -1147,19 +1157,19 @@ impl Browser {
         | Action::Copy(_)
         | Action::Paste => {}
       },
-      ::core::option::Option::None => {}
+      Ok(download_view::Visibility::Hidden) => {}
     }
 
     match action {
       Action::Pass => return Ok(Closed::No),
       Action::Close => return Ok(Closed::Yes),
       Action::CloseTab => {
-        match { ::core::primitive::bool::then_some(self.active.opener.is_some(), ()) } {
-          ::core::option::Option::Some(()) => {
+        match TabKind::from(self.active.opener.is_some()) {
+          TabKind::Popup => {
             LocalRenderer::run(self.request(Request::ClosePopup))?;
             return Ok(Closed::No);
           }
-          ::core::option::Option::None => {}
+          TabKind::Tab => {}
         }
 
         let Ok(()) = interrupt_download(&mut self.download_notice, self.active.id);
@@ -1204,7 +1214,7 @@ impl Browser {
       Action::Reader(mode) => {
         match mode {
           Mode::Desktop => {
-            let Ok(font) = crate::reader::desktop_font();
+            let Ok(font) = crate::reader::desktop_font().run(&mut (LocalPlaces, LocalFiles));
             self.desktop_font = font;
             let Ok(()) = self.toolbar.refresh_palette();
           }
@@ -1233,12 +1243,11 @@ impl Browser {
       Action::Back | Action::Forward | Action::Reload => self.navigate(action)?,
       Action::Stop => LocalRenderer::run(self.request(Request::Stop))?,
       Action::Switch(renderer) => {
-        match (self.active.renderer == renderer)
-          .then_some(self.active.worker.as_ref())
-          .flatten()
-        {
-          Some(_) => {}
-          None => match self.switch(renderer) {
+        match WorkerAvailability::from(
+          self.active.renderer == renderer && self.active.worker.is_some(),
+        ) {
+          WorkerAvailability::Ready => {}
+          WorkerAvailability::Missing => match self.switch(renderer) {
             Ok(()) => {}
             Err(fault) => {
               let Ok(()) = self.report_action(fault);
@@ -1253,7 +1262,7 @@ impl Browser {
         copy
       }
       Action::Paste => {
-        let text = match crate::clipboard::paste() {
+        let text = match crate::clipboard::paste().run(&mut LocalClipboard) {
           Ok(Some(text)) => text,
           Ok(None) => String::new(),
           Err(fault) => {
@@ -1390,19 +1399,18 @@ impl Browser {
         })
       );
 
-      match ::core::primitive::bool::then_some(
+      match CatalogRefresh::from(
         trashed
           || (changed == WatchChange::Pending
             && matches!(
               self.download_view.visibility(),
               Ok(download_view::Visibility::Visible)
             )),
-        (),
       ) {
-        Some(()) => {
+        CatalogRefresh::Needed => {
           let Ok(()) = self.refresh_downloads();
         }
-        None => {}
+        CatalogRefresh::Current => {}
       }
 
       match update {
@@ -1426,16 +1434,11 @@ impl Browser {
     action: FileAction,
   ) -> core::result::Result<(), console_core_never::Never> {
     {
-      match {
-        ::core::primitive::bool::then_some(
-          matches!(self.download_view.file_busy(), Ok(FileProgress::Working)),
-          (),
-        )
-      } {
-        ::core::option::Option::Some(()) => {
+      match self.download_view.file_busy() {
+        Ok(FileProgress::Working) => {
           return Ok(());
         }
-        ::core::option::Option::None => {}
+        Ok(FileProgress::Idle) => {}
       }
 
       let result = self
@@ -1449,9 +1452,9 @@ impl Browser {
           let Ok(()) = self.download_view.file_started(action);
         }
         Err(fault) => {
-          let message = match (fault.kind() == io::ErrorKind::WouldBlock).then_some(()) {
-            Some(()) => "Downloads are busy. Try again.",
-            None => {
+          let message = match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+            std::cmp::Ordering::Equal => "Downloads are busy. Try again.",
+            std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
               console_core_logging::warn!("starting download file action: {fault}");
               "Couldn’t start this file action"
             }
@@ -1504,10 +1507,7 @@ impl Browser {
           Err(fault) => {
             let Ok(id_text) = id.as_str();
             console_core_logging::warn!("opening download {id_text}: {fault}");
-            let message = match fault.kind().cmp(&io::ErrorKind::NotFound) {
-              ::core::cmp::Ordering::Equal => "The file or its default app is unavailable",
-              ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => "Couldn’t open this download",
-            };
+            let Ok(message) = download_open_error(fault.kind());
             let Ok(()) = self.download_view.report(message);
           }
         }
@@ -1527,9 +1527,11 @@ impl Browser {
         self.active.address = address_2;
         let Ok(()) = self.toolbar.blur(&self.active.address);
 
-        match self.active.worker {
-          Some(_) => LocalRenderer::run(self.request(Request::Open(self.active.address.clone()))),
-          None => self.navigate(Action::Reload),
+        match WorkerAvailability::from(self.active.worker.is_some()) {
+          WorkerAvailability::Ready => {
+            LocalRenderer::run(self.request(Request::Open(self.active.address.clone())))
+          }
+          WorkerAvailability::Missing => self.navigate(Action::Reload),
         }
       }
       None => {
@@ -1557,9 +1559,9 @@ impl Browser {
   }
 
   fn submit_upload(&mut self, tab: u32, chooser: u64, text: &str) -> io::Result<()> {
-    match (self.active.id == tab).then_some(()) {
-      Some(()) => {}
-      None => return Ok(()),
+    match self.active.id.cmp(&tab) {
+      std::cmp::Ordering::Equal => {}
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Ok(()),
     }
 
     let Ok(url) = resolve(text);
@@ -1620,9 +1622,9 @@ impl Browser {
 
         let Ok(request) = picker.request();
 
-        match bool::then_some(request.tab == self.active.id, ()) {
-          Some(()) => {}
-          None => return Ok(Closed::No),
+        match request.tab.cmp(&self.active.id) {
+          std::cmp::Ordering::Equal => {}
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Ok(Closed::No),
         }
 
         match choice_2 {
@@ -1645,14 +1647,14 @@ impl Browser {
   }
 
   fn find(&mut self, direction: Direction) -> io::Result<()> {
-    match { ::core::primitive::bool::then_some(!self.active.find.is_empty(), ()) } {
-      ::core::option::Option::Some(()) => {
+    match self.active.find.as_str() {
+      "" => {}
+      query => {
         LocalRenderer::run(self.request(Request::Find {
-          text: self.active.find.clone(),
+          text: query.to_owned(),
           backward: matches!(direction, Direction::Previous),
         }))?;
       }
-      ::core::option::Option::None => {}
     }
 
     Ok(())
@@ -1660,7 +1662,7 @@ impl Browser {
 
   fn copy(&mut self, text: String) -> core::result::Result<(), console_core_never::Never> {
     {
-      match crate::clipboard::copy(&text) {
+      match crate::clipboard::copy(&text).run(&mut LocalClipboard) {
         Err(fault) => {
           console_core_logging::debug!("writing the system clipboard: {}", fault.kind());
         }
@@ -1691,34 +1693,24 @@ impl Browser {
 
     match &mut self.file_picker {
       Some(picker) => {
-        let choice = match {
-          ::core::primitive::bool::then_some(
-            (mods, press.key) == (crate::toolbar::CONTROL, Keysym::l),
-            (),
-          )
-        } {
-          ::core::option::Option::Some(()) => Ok(file_picker::Choice::PathEntry),
-          ::core::option::Option::None => {
-            LocalFiles::run(picker.key(press.key, self.viewport.height))
-          }
+        let choice = match (mods, press.key) {
+          (crate::toolbar::CONTROL, Keysym::l) => Ok(file_picker::Choice::PathEntry),
+          _ => LocalFiles::run(picker.key(press.key, self.viewport.height)),
         };
         return self.choose(choice);
       }
       ::core::option::Option::None => {}
     }
 
-    match {
-      ::core::primitive::bool::then_some(
-        (mods, press.key) == (crate::toolbar::CONTROL, Keysym::l)
-          && matches!(self.toolbar.entry_mode(), Ok(EntryMode::Prompt)),
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => {
+    match PromptShortcut::from(
+      (mods, press.key) == (crate::toolbar::CONTROL, Keysym::l)
+        && matches!(self.toolbar.entry_mode(), Ok(EntryMode::Prompt)),
+    ) {
+      PromptShortcut::FocusAddress => {
         let Ok(()) = self.toolbar.blur(&self.active.address);
         self.prompt = None;
       }
-      ::core::option::Option::None => {}
+      PromptShortcut::Other => {}
     }
 
     let shortcut = self.page_shortcut(press.key, mods)?;
@@ -1728,16 +1720,8 @@ impl Browser {
       Shortcut::Unclaimed => {}
     }
 
-    match {
-      ::core::primitive::bool::then_some(
-        matches!(
-          self.download_view.visibility(),
-          Ok(download_view::Visibility::Visible)
-        ),
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => {
+    match self.download_view.visibility() {
+      Ok(download_view::Visibility::Visible) => {
         const CONTROL_SHIFT: u32 = crate::toolbar::CONTROL | crate::toolbar::SHIFT;
 
         match (mods, press.key, press.kind) {
@@ -1758,7 +1742,7 @@ impl Browser {
           }
         }
       }
-      ::core::option::Option::None => {}
+      Ok(download_view::Visibility::Hidden) => {}
     }
 
     let Ok(action) = self.toolbar.key(press.key, mods, &self.active.address);
@@ -1808,9 +1792,9 @@ impl Browser {
       Ok(settings::Visibility::Visible)
     ) || matches!(self.toolbar.entry_mode(), Ok(EntryMode::Prompt));
 
-    match blocked.then_some(()) {
-      Some(()) => return Ok(Shortcut::Unclaimed),
-      None => {}
+    match PageShortcut::from(blocked) {
+      PageShortcut::Blocked => return Ok(Shortcut::Unclaimed),
+      PageShortcut::Available => {}
     }
 
     match (mods, key) {
@@ -1876,7 +1860,7 @@ impl Browser {
   ) -> io::Result<()> {
     match (mods, key, self.active.renderer) {
       (crate::toolbar::CONTROL, Keysym::v, _) => {
-        match crate::clipboard::paste() {
+        match crate::clipboard::paste().run(&mut LocalClipboard) {
           Ok(Some(text)) => LocalRenderer::run(self.request(Request::Paste(text)))?,
           Ok(None) => {}
           Err(fault) => {
@@ -1921,8 +1905,8 @@ impl Browser {
 
     match (self.download_view.visibility(), pointer) {
       (Ok(download_view::Visibility::Visible), PointerEvent::Down { at: (x, y) }) => {
-        match (y >= toolbar_height).then_some(()) {
-          Some(()) => {
+        match y.partial_cmp(&toolbar_height) {
+          Some(std::cmp::Ordering::Greater) | Some(std::cmp::Ordering::Equal) => {
             let Ok(at) = toolbar_point(Point {
               x,
               y: y - toolbar_height,
@@ -1930,7 +1914,7 @@ impl Browser {
             let Ok(action) = self.download_view.click(at);
             return self.download_action(action);
           }
-          None => {}
+          Some(std::cmp::Ordering::Less) | None => {}
         }
       }
       (Ok(download_view::Visibility::Visible), PointerEvent::Scrolled { by }) => {
@@ -1949,26 +1933,21 @@ impl Browser {
 
     match pointer {
       PointerEvent::Down { at: (x, y) } => {
-        match (y < toolbar_height
-          || matches!(
-            self.toolbar.settings_visibility(),
-            Ok(settings::Visibility::Visible)
-          ))
-        .then_some(())
-        {
-          Some(()) => self.press_toolbar(Point { x, y }),
-          None => self.press_page(Point { x, y }),
+        match ClickRegion::from(
+          y < toolbar_height
+            || matches!(
+              self.toolbar.settings_visibility(),
+              Ok(settings::Visibility::Visible)
+            ),
+        ) {
+          ClickRegion::Toolbar => self.press_toolbar(Point { x, y }),
+          ClickRegion::Page => self.press_page(Point { x, y }),
         }
       }
       PointerEvent::Scrolled { by } => {
-        match matches!(
-          self.toolbar.settings_visibility(),
-          Ok(settings::Visibility::Visible)
-        )
-        .then_some(())
-        {
-          Some(()) => return Ok(Closed::No),
-          None => {}
+        match self.toolbar.settings_visibility() {
+          Ok(settings::Visibility::Visible) => return Ok(Closed::No),
+          Ok(settings::Visibility::Hidden) => {}
         }
 
         match &mut self.active.page.reader {
@@ -2010,14 +1989,14 @@ impl Browser {
     };
     let within = x >= 0.0 && x < size.width && y >= 0.0 && y < size.height;
 
-    match within.then_some(()) {
-      Some(()) => {
+    match ContentClick::from(within) {
+      ContentClick::Inside => {
         LocalRenderer::run(self.request(Request::Click(Point {
           x: x * f64::from(content.width) / size.width,
           y: y * f64::from(content.height) / size.height,
         })))?;
       }
-      None => {}
+      ContentClick::Outside => {}
     }
 
     Ok(Closed::No)
@@ -2106,19 +2085,19 @@ impl Browser {
       height: logical_3.height.saturating_sub(bar_height).max(1),
     };
 
-    match (viewport == self.viewport).then_some(()) {
-      Some(()) => {}
-      None => {
+    match TabUpdate::from(viewport == self.viewport) {
+      TabUpdate::Unchanged => {}
+      TabUpdate::Changed => {
         let Ok(previous) = content_viewport(self.viewport);
         let Ok(content) = content_viewport(viewport);
         self.viewport = viewport;
         self.active.page.redraw = Redraw::Requested;
 
-        match { ::core::primitive::bool::then_some(previous != content, ()) } {
-          ::core::option::Option::Some(()) => {
+        match TabUpdate::from(previous != content) {
+          TabUpdate::Changed => {
             LocalRenderer::run(self.request(Request::Resize(content)))?;
           }
-          ::core::option::Option::None => {}
+          TabUpdate::Unchanged => {}
         }
 
         let Ok(()) = self.dirty_toolbar();
@@ -2154,17 +2133,17 @@ impl Browser {
       Ok(download_view::Visibility::Hidden) => self.active.page.redraw == Redraw::Requested,
     } || geometry == Redraw::Requested;
 
-    match bar_changed.then_some(()) {
-      Some(()) => {
+    match Redraw::from(bar_changed) {
+      Redraw::Requested => {
         self.bar.paint(&mut self.toolbar, frame, layout)?;
         let Ok(()) = self.toolbar_text_input();
       }
-      None => {}
+      Redraw::Current => {}
     }
 
-    match (bar_changed || page_changed).then_some(()) {
-      Some(()) => {}
-      None => {
+    match Redraw::from(bar_changed || page_changed) {
+      Redraw::Requested => {}
+      Redraw::Current => {
         let Ok(cursor) = self.toolbar.pointer_cursor();
         let Ok(()) = self.surface.set_pointer_cursor(cursor);
 
@@ -2202,14 +2181,8 @@ impl Browser {
           presentation::Layers::Combined
         }
       },
-      toolbar: match bar_changed.then_some(()) {
-        Some(()) => Redraw::Requested,
-        None => Redraw::Current,
-      },
-      page: match page_changed.then_some(()) {
-        Some(()) => Redraw::Requested,
-        None => Redraw::Current,
-      },
+      toolbar: Redraw::from(bar_changed),
+      page: Redraw::from(page_changed),
     };
     let backdrop = Presentation::paint(&repaint, self, |browser, effect| {
       browser.present(effect, page_layout, desktop_colors)
@@ -2315,13 +2288,13 @@ fn picker_pointer(
   let origin = f64::from(toolbar::HEIGHT);
 
   match pointer {
-    PointerEvent::Down { at: (_, y) } => match (y >= origin).then_some(()) {
-      Some(()) => {
+    PointerEvent::Down { at: (_, y) } => match y.partial_cmp(&origin) {
+      Some(std::cmp::Ordering::Greater) | Some(std::cmp::Ordering::Equal) => {
         let Ok(row) = console_core_number_conversion::toward_zero_u32(y - origin);
         LocalFiles::run(picker.click(VerticalOffset(row), viewport_height))
           .map(PickerPointer::Interacted)
       }
-      None => Ok(PickerPointer::Ignored),
+      Some(std::cmp::Ordering::Less) | None => Ok(PickerPointer::Ignored),
     },
     PointerEvent::Scrolled { by } => match by.classify() {
       core::num::FpCategory::Zero => Ok(PickerPointer::Ignored),
@@ -2329,9 +2302,9 @@ fn picker_pointer(
       | core::num::FpCategory::Infinite
       | core::num::FpCategory::Subnormal
       | core::num::FpCategory::Normal => {
-        let key = match (by > 0.0).then_some(()) {
-          Some(()) => Keysym::Down,
-          None => Keysym::Up,
+        let key = match by.partial_cmp(&0.0) {
+          Some(std::cmp::Ordering::Greater) => Keysym::Down,
+          Some(std::cmp::Ordering::Less) | Some(std::cmp::Ordering::Equal) | None => Keysym::Up,
         };
         LocalFiles::run(picker.key(key, viewport_height)).map(PickerPointer::Interacted)
       }
@@ -2384,10 +2357,9 @@ impl PageFrame {
   }
 
   fn receive(&mut self, size: Size<u32>, descriptor: std::os::fd::OwnedFd) -> io::Result<()> {
-    match (size.width <= MAX_SIDE && size.height <= MAX_SIDE).then_some(()) {
-      Some(()) => {}
-      None => return Err(invalid("oversized viewport frame")),
-    }
+    let () = (size.width <= MAX_SIDE && size.height <= MAX_SIDE)
+      .then_some(())
+      .ok_or_else(|| invalid("oversized viewport frame"))?;
 
     let layout =
       FrameLayout::rgba(size).map_err(|_invalid_layout| invalid("invalid viewport frame"))?;
@@ -2414,10 +2386,7 @@ impl PageFrame {
 impl ToolbarFrame {
   fn geometry(&self, requested: Frame) -> Result<Redraw, Never> {
     Ok(match self.visible.as_ref() {
-      Some(previous) => match (requested == previous.frame).then_some(()) {
-        Some(()) => Redraw::Current,
-        None => Redraw::Requested,
-      },
+      Some(previous) => Redraw::from(requested != previous.frame),
       None => Redraw::Requested,
     })
   }
@@ -2469,10 +2438,9 @@ impl ToolbarFrame {
   )
 )]
 fn resize_pixels(pixels: &mut Vec<u8>, layout: FrameLayout) -> io::Result<()> {
-  match (layout.bytes <= MAX_RGBA_BYTES).then_some(()) {
-    Some(()) => {}
-    None => return Err(invalid("oversized framebuffer")),
-  }
+  let () = (layout.bytes <= MAX_RGBA_BYTES)
+    .then_some(())
+    .ok_or_else(|| invalid("oversized framebuffer"))?;
 
   let length =
     console_core_number_conversion::checked_index(layout.bytes).map_err(io::Error::other)?;
@@ -2622,8 +2590,8 @@ fn paint_page(
   let Ok(content) = picture.size();
   let Ok(visible) = fitted_page(frame.points, content);
 
-  match { ::core::primitive::bool::then_some(visible.size != frame.points, ()) } {
-    ::core::option::Option::Some(()) => {
+  match TabUpdate::from(visible.size != frame.points) {
+    TabUpdate::Changed => {
       let Ok(backdrop) = crate::reader::background(frame.points, background);
 
       {
@@ -2635,7 +2603,7 @@ fn paint_page(
         };
       }
     }
-    ::core::option::Option::None => {}
+    TabUpdate::Unchanged => {}
   }
 
   let Ok(image) = Picture::rectangular(visible.at, visible.size, picture);
@@ -2751,33 +2719,26 @@ fn checked_downloads(browser: &mut Browser) -> io::Result<CheckedDownloads> {
   let first = open_download(view)?;
   let second = open_download(view)?;
 
-  match (first == second).then_some(()) {
-    Some(()) => {
-      return Err(invalid(
-        "download catalog did not resolve separate files by ID",
-      ));
-    }
-    None => {}
-  }
+  let () = (first != second)
+    .then_some(())
+    .ok_or_else(|| invalid("download catalog did not resolve separate files by ID"))?;
 
   let first_path = view.file(&first)?;
   let second_path = view.file(&second)?;
   let expected = first_path.file_name() == Some(std::ffi::OsStr::new("report.txt"))
     && second_path.file_name() == first_path.file_name();
 
-  match expected.then_some(()) {
-    Some(()) => {}
-    None => return Err(invalid("catalog did not open the expected fixture paths")),
-  }
+  let () = (expected)
+    .then_some(())
+    .ok_or_else(|| invalid("catalog did not open the expected fixture paths"))?;
 
   let Ok(_menu) = view.key(Keysym::Right, 0);
   let Ok(reveal) = view.key(Keysym::Return, 0);
   let correct = matches!(reveal, download_view::Action::File { id, action: FileAction::Reveal } if id == second);
 
-  match correct.then_some(()) {
-    Some(()) => {}
-    None => return Err(invalid("Reveal in Folder did not select the focused ID")),
-  }
+  let () = (correct)
+    .then_some(())
+    .ok_or_else(|| invalid("Reveal in Folder did not select the focused ID"))?;
 
   println!("The native download catalog found and resolved both IDs.");
   Ok(CheckedDownloads {
@@ -2808,17 +2769,11 @@ impl DownloadCheck {
       Self::Trashing { removed, kept } => {
         let view = &browser.download_view;
 
-        match {
-          ::core::primitive::bool::then_some(
-            matches!(view.file_busy(), Ok(FileProgress::Working))
-              || !matches!(view.availability(), Ok(download_view::Availability::Ready)),
-            (),
-          )
-        } {
-          ::core::option::Option::Some(()) => {
+        match (view.file_busy(), view.availability()) {
+          (Ok(FileProgress::Idle), Ok(download_view::Availability::Ready)) => {}
+          (Ok(FileProgress::Working), _) | (_, Ok(download_view::Availability::Pending)) => {
             return Ok(CheckProgress::Pending);
           }
-          ::core::option::Option::None => {}
         }
 
         let Ok(count) = view.count();
@@ -2829,14 +2784,9 @@ impl DownloadCheck {
           _wrong_count => false,
         };
 
-        match bool::then_some(!consistent, ()) {
-          ::core::option::Option::Some(()) => {
-            return Err(invalid(
-              "moving one fixture download to Trash affected the wrong IDs",
-            ));
-          }
-          ::core::option::Option::None => {}
-        }
+        let () = consistent.then_some(()).ok_or_else(|| {
+          invalid("moving one fixture download to Trash affected the wrong IDs")
+        })?;
 
         return Self::verify_icon(browser);
       }
@@ -2878,15 +2828,17 @@ impl DownloadCheck {
         *self = Self::Address(std::mem::take(page));
       }
       Self::Address(page) => {
-        let ready = page == &browser.active.address && browser.active.loading == PageLoad::Ready;
-
-        match ready.then_some(()) {
-          Some(()) => {
+        match (
+          page.as_str().cmp(browser.active.address.as_str()),
+          browser.active.loading,
+        ) {
+          (std::cmp::Ordering::Equal, PageLoad::Ready) => {
             let Ok(press) = KeyPress::with_modifiers(Keysym::j, KeyPress::CONTROL);
             browser.keyboard(press)?;
             *self = Self::Catalog;
           }
-          None => {}
+          (std::cmp::Ordering::Equal, PageLoad::Loading)
+          | (std::cmp::Ordering::Less | std::cmp::Ordering::Greater, _) => {}
         }
       }
       Self::Render | Self::Catalog | Self::Trashing { .. } => {}
@@ -2900,34 +2852,18 @@ impl DownloadCheck {
     browser: &mut Browser,
     trash_root: Option<&Path>,
   ) -> io::Result<CheckProgress> {
-    match {
-      ::core::primitive::bool::then_some(
-        !matches!(
-          browser.download_view.visibility(),
-          Ok(download_view::Visibility::Visible)
-        ),
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => {
-        return Err(invalid("Ctrl+J did not open the download catalog"));
-      }
-      ::core::option::Option::None => {}
-    }
+    let () = matches!(
+      browser.download_view.visibility(),
+      Ok(download_view::Visibility::Visible)
+    )
+    .then_some(())
+    .ok_or_else(|| invalid("Ctrl+J did not open the download catalog"))?;
 
-    match {
-      ::core::primitive::bool::then_some(
-        !matches!(
-          browser.download_view.availability(),
-          Ok(download_view::Availability::Ready)
-        ),
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => {
+    match browser.download_view.availability() {
+      Ok(download_view::Availability::Pending) => {
         return Ok(CheckProgress::Pending);
       }
-      ::core::option::Option::None => {}
+      Ok(download_view::Availability::Ready) => {}
     }
 
     let CheckedDownloads {
@@ -2942,14 +2878,9 @@ impl DownloadCheck {
     };
 
     for path in paths {
-      match {
-        ::core::primitive::bool::then_some(path.parent().and_then(Path::parent) != Some(root), ())
-      } {
-        ::core::option::Option::Some(()) => {
-          return Err(invalid("trash check needs paths in its private fixture"));
-        }
-        ::core::option::Option::None => {}
-      }
+      let () = (path.parent().and_then(Path::parent) == Some(root))
+        .then_some(())
+        .ok_or_else(|| invalid("trash check needs paths in its private fixture"))?;
     }
 
     let view = &mut browser.download_view;
@@ -2957,31 +2888,13 @@ impl DownloadCheck {
     let Ok(_select) = view.key(Keysym::Down, 0);
     let Ok(trash) = view.key(Keysym::Return, 0);
 
-    match {
-      ::core::primitive::bool::then_some(
-        !matches!(&trash, download_view::Action::File { id, action: FileAction::Trash } if id == &second),
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => {
-        return Err(invalid("Move to Trash did not select the focused ID"));
-      }
-      ::core::option::Option::None => {}
-    }
+    let () = matches!(&trash, download_view::Action::File { id, action: FileAction::Trash } if id == &second).then_some(()).ok_or_else(|| invalid("Move to Trash did not select the focused ID"))?;
 
     browser.download_action(trash)?;
 
-    match {
-      ::core::primitive::bool::then_some(
-        !matches!(browser.download_view.file_busy(), Ok(FileProgress::Working)),
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => {
-        return Err(invalid("the catalog did not queue Move to Trash"));
-      }
-      ::core::option::Option::None => {}
-    }
+    let () = matches!(browser.download_view.file_busy(), Ok(FileProgress::Working))
+      .then_some(())
+      .ok_or_else(|| invalid("the catalog did not queue Move to Trash"))?;
 
     *self = Self::Trashing {
       removed: second,
@@ -2994,37 +2907,21 @@ impl DownloadCheck {
     let icon = (f64::from(browser.viewport.width.saturating_sub(27)), 64.0);
     browser.pointer(PointerEvent::Down { at: icon })?;
 
-    match {
-      ::core::primitive::bool::then_some(
-        matches!(
-          browser.download_view.visibility(),
-          Ok(download_view::Visibility::Visible)
-        ),
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => {
-        return Err(invalid("the download icon did not close the catalog"));
-      }
-      ::core::option::Option::None => {}
-    }
+    let () = matches!(
+      browser.download_view.visibility(),
+      Ok(download_view::Visibility::Hidden)
+    )
+    .then_some(())
+    .ok_or_else(|| invalid("the download icon did not close the catalog"))?;
 
     browser.pointer(PointerEvent::Down { at: icon })?;
 
-    match {
-      ::core::primitive::bool::then_some(
-        !matches!(
-          browser.download_view.visibility(),
-          Ok(download_view::Visibility::Visible)
-        ),
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => {
-        return Err(invalid("the download icon did not open the catalog"));
-      }
-      ::core::option::Option::None => {}
-    }
+    let () = matches!(
+      browser.download_view.visibility(),
+      Ok(download_view::Visibility::Visible)
+    )
+    .then_some(())
+    .ok_or_else(|| invalid("the download icon did not open the catalog"))?;
 
     Ok(CheckProgress::Complete)
   }
@@ -3110,10 +3007,11 @@ impl SmokeCheck {
   }
 
   fn advance(&mut self, browser: &mut Browser) -> io::Result<CheckProgress> {
-    match browser.active.worker {
-      Some(_) => {}
-      None => return Err(io::Error::other(browser.active.title.clone())),
-    }
+    let _worker = browser
+      .active
+      .worker
+      .as_ref()
+      .ok_or_else(|| io::Error::other(browser.active.title.clone()))?;
 
     match self.downloads {
       DownloadCheck::Render => {}
@@ -3131,9 +3029,9 @@ impl SmokeCheck {
       (PageLoad::Ready, Some([12, 34, 56, 255]))
     );
 
-    match rendered.then_some(()) {
-      Some(()) => {}
-      None => return Ok(CheckProgress::Pending),
+    match CheckFrame::from(rendered) {
+      CheckFrame::Rendered => {}
+      CheckFrame::Pending => return Ok(CheckProgress::Pending),
     }
 
     let progress = match (self.engine, browser.active.renderer) {
@@ -3260,9 +3158,9 @@ impl Browser {
         self.toolbar.settings_visibility(),
         Ok(settings::Visibility::Visible)
       );
-    let Ok(state) = match obstructed.then_some(()) {
-      Some(()) => Ok(None),
-      None => self.toolbar.text_input_state(),
+    let Ok(state) = match AddressInput::from(obstructed) {
+      AddressInput::Obstructed => Ok(None),
+      AddressInput::Available => self.toolbar.text_input_state(),
     };
     self.surface.set_text_input(state)
   }
@@ -3330,12 +3228,12 @@ impl WindowRun<'_> {
     let Ok(()) = self.browser.receive();
     let Ok(()) = self.browser.receive_downloads();
 
-    match self.check.as_ref() {
-      Some(_) => {
+    match BrowserRun::from(self.check.is_some()) {
+      BrowserRun::SmokeTest => {
         let Ok(_) = self.browser.surface.key_presses();
         let Ok(_) = self.browser.surface.pointer_events();
       }
-      None => {
+      BrowserRun::Interactive => {
         let input = self.browser.read_input()?;
 
         match input {
@@ -3345,11 +3243,11 @@ impl WindowRun<'_> {
       }
     }
 
-    match { ::core::primitive::bool::then_some(self.check.is_none(), ()) } {
-      ::core::option::Option::Some(()) => {
+    match BrowserRun::from(self.check.is_none()) {
+      BrowserRun::Interactive => {
         let Ok(()) = self.remember();
       }
-      ::core::option::Option::None => {}
+      BrowserRun::SmokeTest => {}
     }
 
     self.browser.refresh()?;
@@ -3406,11 +3304,11 @@ impl WindowRun<'_> {
         }
       };
 
-      match { ::core::primitive::bool::then_some(self.remembered.as_ref() == Some(&text), ()) } {
-        ::core::option::Option::Some(()) => {
+      match self.remembered.as_ref().cmp(&Some(&text)) {
+        std::cmp::Ordering::Equal => {
           return Ok(());
         }
-        ::core::option::Option::None => {}
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
       }
 
       let mut arguments = vec![RESUME.spelling, &text];
@@ -3516,9 +3414,9 @@ fn show(
     },
   )?;
 
-  match (launched != initial).then_some(()) {
-    Some(()) => browser.default_engine = launched,
-    None => {}
+  match RendererChoice::from(launched != initial) {
+    RendererChoice::Changed => browser.default_engine = launched,
+    RendererChoice::Unchanged => {}
   }
 
   let check = match test {
@@ -3550,21 +3448,47 @@ struct RendererOverrides<'a> {
   webkit: Option<&'a str>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  expect(
-    explicit026_env_read_once,
-    reason = "the Browser reads this deployment override once when it discovers its renderer executables"
-  )
-)]
-fn staged_servo_worker() -> Result<Option<PathBuf>, Never> {
-  Ok(std::env::var_os("CONSOLE_BROWSER_SERVO_WORKER").map(PathBuf::from))
+trait WorkerLocations: Sync {
+  fn current_executable(&self) -> io::Result<PathBuf>;
+
+  fn staged_servo_worker(&self) -> Result<Option<PathBuf>, Never>;
+
+  fn metadata(&self, at: &Path) -> io::Result<std::fs::Metadata>;
+}
+
+struct LocalWorkerLocations;
+
+impl WorkerLocations for LocalWorkerLocations {
+  fn current_executable(&self) -> io::Result<PathBuf> {
+    LocalInternalPrograms.current_executable()
+  }
+
+  fn staged_servo_worker(&self) -> Result<Option<PathBuf>, Never> {
+    use console_core_places::Locations;
+
+    let Ok(path) = LocalPlaces.variable("CONSOLE_BROWSER_SERVO_WORKER");
+    Ok(path.map(PathBuf::from))
+  }
+
+  fn metadata(&self, at: &Path) -> io::Result<std::fs::Metadata> {
+    LocalFiles::run(filesystem::metadata(at))
+  }
 }
 
 impl RendererPrograms {
-  fn discover(overrides: RendererOverrides<'_>) -> io::Result<Self> {
-    let executable = std::env::current_exe()?;
-    let Ok(staged_servo) = staged_servo_worker();
+  #[must_use = "run the effect to discover renderer programs"]
+  fn discover<Dependency: WorkerLocations>(
+    overrides: RendererOverrides<'_>,
+  ) -> impl Effect<Self, io::Error, Dependency> {
+    move |locations: &mut Dependency| Self::discover_with(overrides, locations)
+  }
+
+  fn discover_with(
+    overrides: RendererOverrides<'_>,
+    locations: &impl WorkerLocations,
+  ) -> io::Result<Self> {
+    let executable = locations.current_executable()?;
+    let Ok(staged_servo) = locations.staged_servo_worker();
     let candidates = [
       (
         overrides.chromium,
@@ -3584,11 +3508,11 @@ impl RendererPrograms {
           Some(path) => Some(PathBuf::from(path)),
           None => staged
             .and_then(|path| {
-              let Ok(found) = available_worker(path.to_owned());
+              let Ok(found) = available_worker(path.to_owned(), locations);
               found
             })
             .or_else(|| {
-              let Ok(nearby) = nearby_worker(&executable, name);
+              let Ok(nearby) = available_worker(executable.with_file_name(name), locations);
               nearby
             }),
         }
@@ -3643,15 +3567,12 @@ impl OpenTabs {
 
     for (position, (tab, id)) in (0u64..).zip(window.tabs.into_iter().zip(1..)) {
       let Ok(program) = programs.path(tab.renderer);
-      let renderer = match program {
-        Some(_) => tab.renderer,
-        None => default_engine,
-      };
+      let renderer = program.map_or(default_engine, |_| tab.renderer);
       let Ok(restored) = Tab::new(id, renderer, tab.address);
 
-      match (position == window.active).then_some(()) {
-        Some(()) => selected = Some(restored),
-        None => background.push(restored),
+      match position.cmp(&window.active) {
+        std::cmp::Ordering::Equal => selected = Some(restored),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => background.push(restored),
       }
     }
 
@@ -3682,7 +3603,7 @@ fn start_browser(
     workers,
   }: BrowserLaunch<'_>,
 ) -> Result<(), Box<dyn Error>> {
-  let programs = RendererPrograms::discover(workers)?;
+  let programs = RendererPrograms::discover(workers).run(&mut LocalWorkerLocations)?;
   let chosen = programs.initial_engine(engine)?;
   let Ok(available) = programs.available();
   let saved_engine = restored
@@ -3737,7 +3658,7 @@ fn open_window(
     WINDOW,
   ))?;
   let Ok(download_refresh) = DownloadRefresh::initial_transition(&(), None);
-  let Ok(desktop_font) = crate::reader::desktop_font();
+  let Ok(desktop_font) = crate::reader::desktop_font().run(&mut (LocalPlaces, LocalFiles));
   Ok(Browser {
     surface,
     toolbar,
@@ -3843,6 +3764,237 @@ pub fn run(arguments: Vec<OsString>) -> Result<ExitCode, Never> {
       ExitCode::FAILURE
     }
   })
+}
+
+fn download_open_error(kind: io::ErrorKind) -> Result<&'static str, Never> {
+  Ok(match kind.cmp(&io::ErrorKind::NotFound) {
+    std::cmp::Ordering::Equal => "The file or its default app is unavailable",
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => "Couldn’t open this download",
+  })
+}
+
+enum LocalAddress {
+  Absolute,
+  Relative,
+}
+
+impl From<bool> for LocalAddress {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Absolute,
+      false => Self::Relative,
+    }
+  }
+}
+
+enum NavigationAddress {
+  SelfContained,
+  Resolve,
+}
+
+impl From<bool> for NavigationAddress {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::SelfContained,
+      false => Self::Resolve,
+    }
+  }
+}
+
+enum TabKind {
+  Popup,
+  Tab,
+}
+
+impl From<bool> for TabKind {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Popup,
+      false => Self::Tab,
+    }
+  }
+}
+
+enum ReaderMode {
+  Unchanged,
+  Changed,
+}
+
+impl From<bool> for ReaderMode {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Unchanged,
+      false => Self::Changed,
+    }
+  }
+}
+
+enum WorkerAvailability {
+  Ready,
+  Missing,
+}
+
+impl From<bool> for WorkerAvailability {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Ready,
+      false => Self::Missing,
+    }
+  }
+}
+
+enum PopupGroup {
+  Open,
+  Closed,
+}
+
+impl From<bool> for PopupGroup {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Open,
+      false => Self::Closed,
+    }
+  }
+}
+
+enum RendererFailure {
+  Disconnected,
+  Other,
+}
+
+impl From<bool> for RendererFailure {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Disconnected,
+      false => Self::Other,
+    }
+  }
+}
+
+enum CatalogRefresh {
+  Needed,
+  Current,
+}
+
+impl From<bool> for CatalogRefresh {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Needed,
+      false => Self::Current,
+    }
+  }
+}
+
+enum PromptShortcut {
+  FocusAddress,
+  Other,
+}
+
+impl From<bool> for PromptShortcut {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::FocusAddress,
+      false => Self::Other,
+    }
+  }
+}
+
+enum PageShortcut {
+  Blocked,
+  Available,
+}
+
+impl From<bool> for PageShortcut {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Blocked,
+      false => Self::Available,
+    }
+  }
+}
+
+enum ClickRegion {
+  Toolbar,
+  Page,
+}
+
+impl From<bool> for ClickRegion {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Toolbar,
+      false => Self::Page,
+    }
+  }
+}
+
+enum ContentClick {
+  Inside,
+  Outside,
+}
+
+impl From<bool> for ContentClick {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Inside,
+      false => Self::Outside,
+    }
+  }
+}
+
+enum CheckFrame {
+  Rendered,
+  Pending,
+}
+
+impl From<bool> for CheckFrame {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Rendered,
+      false => Self::Pending,
+    }
+  }
+}
+
+enum AddressInput {
+  Obstructed,
+  Available,
+}
+
+impl From<bool> for AddressInput {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Obstructed,
+      false => Self::Available,
+    }
+  }
+}
+
+enum BrowserRun {
+  SmokeTest,
+  Interactive,
+}
+
+impl From<bool> for BrowserRun {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::SmokeTest,
+      false => Self::Interactive,
+    }
+  }
+}
+
+enum RendererChoice {
+  Changed,
+  Unchanged,
+}
+
+impl From<bool> for RendererChoice {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Changed,
+      false => Self::Unchanged,
+    }
+  }
 }
 
 #[cfg(test)]

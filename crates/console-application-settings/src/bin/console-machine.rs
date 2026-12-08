@@ -162,7 +162,11 @@ fn run_output<Dependency: Programs>(
   move |programs: &mut Dependency| output_with(program, arguments, programs)
 }
 
-fn output_with(program: Program, arguments: &[&str], programs: &mut impl Programs) -> Result<String, Unset> {
+fn output_with(
+  program: Program,
+  arguments: &[&str],
+  programs: &mut impl Programs,
+) -> Result<String, Unset> {
   let Ok(name) = program.name();
   let mut command = match program.command() {
     Ok(command) => command,
@@ -173,9 +177,9 @@ fn output_with(program: Program, arguments: &[&str], programs: &mut impl Program
     .capture(command.args(arguments))
     .map_err(|fault| Unset::WouldNotRun(name, fault))?;
 
-  match ::core::primitive::bool::then_some(out.status.success(), ()) {
-    Some(()) => String::from_utf8(out.stdout).map_err(|fault| Unset::InvalidText(name, fault)),
-    None => {
+  match out.status.code() {
+    Some(0) => String::from_utf8(out.stdout).map_err(|fault| Unset::InvalidText(name, fault)),
+    Some(_) | None => {
       let details = match std::str::from_utf8(&out.stderr) {
         Ok(message) => message.trim().to_string(),
         Err(fault) => format!("stderr was not UTF-8: {fault}"),
@@ -217,19 +221,18 @@ fn language(locale: Locale<'_>) -> Result<(), Unset> {
     said == line
   });
 
-  match ::core::primitive::bool::then_some(known, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(Unset::NotSupported(line)),
-  }
+  let () = known
+    .then_some(())
+    .ok_or_else(|| Unset::NotSupported(line.clone()))?;
 
   let recipes = Path::new(LOCALE_GEN);
   let was = read_file(recipes)?;
 
   let Ok(written) = languages::generating(&was, languages::Line(&line));
 
-  match ::core::primitive::bool::then_some(written == was, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match written.cmp(&was) {
+    std::cmp::Ordering::Equal => {}
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
       LocalFiles::run(console_core_atomic_writes::whole(
         recipes,
         written.as_bytes(),
@@ -267,12 +270,10 @@ fn hour(zone: &str) -> Result<(), Unset> {
 
   let Ok(zones) = console_application_settings::hours::zones(&listed);
 
-  let known = zones.iter().any(|known| known == zone);
-
-  match ::core::primitive::bool::then_some(known, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(Unset::NoSuchZone(zone.to_string())),
-  }
+  let _known = zones
+    .iter()
+    .find(|known| known.as_str() == zone)
+    .ok_or_else(|| Unset::NoSuchZone(zone.to_string()))?;
 
   LocalPrograms::run(run_output(Program::Timedatectl, &["set-timezone", zone]))?;
 

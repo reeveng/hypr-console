@@ -20,11 +20,12 @@
 //! answers the empty square that asks for one. All three are held to what this
 //! says.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::Stored;
+use console_compositor::socket::Connection;
+use console_core_atomic_writes::{Effect, Reader, Stored, Writer};
 use console_core_geometry::Point;
 
 use console_core_geometry::Vector2;
@@ -51,18 +52,24 @@ pub fn file(home: &Path, standing: console_screen::Shape) -> Result<PathBuf, Nev
   })
 }
 
-pub fn kept(home: &Path, standing: console_screen::Shape) -> Result<Stored, Never> {
-  let Ok(at) = file(home, standing);
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at));
+#[must_use = "run this effect to read the saved home screen"]
+pub fn kept<Files: Reader>(
+  home: &Path,
+  standing: console_screen::Shape,
+) -> impl Effect<Stored, Never, Files> {
+  move |files: &mut Files| {
+    let Ok(at) = file(home, standing);
+    let Ok(held) = console_core_atomic_writes::read(&at).run(files);
 
-  match held {
-    Stored::Absent => {
-      let Ok(other) = standing.other();
-      let Ok(there) = file(home, other);
+    match held {
+      Stored::Absent => {
+        let Ok(other) = standing.other();
+        let Ok(there) = file(home, other);
 
-      LocalFiles::run(console_core_atomic_writes::read(&there))
+        console_core_atomic_writes::read(&there).run(files)
+      }
+      Stored::Text(_) | Stored::Failed(_) => Ok(held),
     }
-    Stored::Text(_) | Stored::Failed(_) => Ok(held),
   }
 }
 
@@ -83,18 +90,28 @@ impl std::fmt::Display for Unkept {
 
 impl std::error::Error for Unkept {}
 
-pub fn keep(
+#[must_use = "run this effect to save the home screen layout"]
+pub fn keep<'layout, Files: Reader + Writer>(
+  home: &'layout Path,
+  standing: console_screen::Shape,
+  layout: &'layout HomeScreen,
+) -> impl Effect<(), Unkept, Files> + 'layout {
+  move |files: &mut Files| save_layout(home, standing, layout, files)
+}
+
+fn save_layout(
   home: &Path,
   standing: console_screen::Shape,
   layout: &HomeScreen,
+  files: &mut (impl Reader + Writer),
 ) -> Result<(), Unkept> {
   let Ok(at) = file(home, standing);
 
-  written(&at, layout)?;
+  written(&at, layout, files)?;
 
   let Ok(other) = standing.other();
   let Ok(there) = file(home, other);
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&there));
+  let Ok(held) = console_core_atomic_writes::read(&there).run(files);
 
   let theirs = match held {
     Stored::Text(said) => {
@@ -109,12 +126,12 @@ pub fn keep(
   let mut current = theirs.clone();
   let Ok(()) =
     current.update_application_names(|name| layout.where_(name).is_ok_and(|spot| spot.is_some()));
-  let grid = grid(home, other)?;
+  let grid = grid(home, other).run(files)?;
   let Ok(followed) = current.followed(layout, grid);
 
   match LayoutChange::from(followed == theirs) {
     LayoutChange::Unchanged => Ok(()),
-    LayoutChange::Different => written(&there, &followed),
+    LayoutChange::Different => written(&there, &followed, files),
   }
 }
 
@@ -132,9 +149,13 @@ impl From<bool> for LayoutChange {
   }
 }
 
-fn written(at: &Path, layout: &HomeScreen) -> Result<(), Unkept> {
+fn written(
+  at: &Path,
+  layout: &HomeScreen,
+  files: &mut (impl Reader + Writer),
+) -> Result<(), Unkept> {
   let Ok(said) = layout.serialize();
-  let Ok(before) = LocalFiles::run(console_core_atomic_writes::read(at));
+  let Ok(before) = console_core_atomic_writes::read(at).run(files);
 
   match before {
     Stored::Text(text) => match LayoutChange::from(text == said) {
@@ -144,16 +165,26 @@ fn written(at: &Path, layout: &HomeScreen) -> Result<(), Unkept> {
     Stored::Absent | Stored::Failed(_) => {}
   }
 
-  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
-    at,
-    said.as_bytes(),
-  ))
-  .map_err(|fault| Unkept::Unwritten(at.to_path_buf(), fault))
+  console_core_atomic_writes::whole_with_folders(at, said.as_bytes())
+    .run(files)
+    .map_err(|fault| Unkept::Unwritten(at.to_path_buf(), fault))
 }
 
-pub fn grid(home: &Path, standing: console_screen::Shape) -> Result<Shape, Unkept> {
+#[must_use = "run this effect to read the saved home screen grid"]
+pub fn grid<Files: Reader>(
+  home: &Path,
+  standing: console_screen::Shape,
+) -> impl Effect<Shape, Unkept, Files> {
+  move |files: &mut Files| read_grid(home, standing, files)
+}
+
+fn read_grid(
+  home: &Path,
+  standing: console_screen::Shape,
+  files: &mut impl Reader,
+) -> Result<Shape, Unkept> {
   let Ok(at) = shape::at(home, standing);
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at));
+  let Ok(held) = console_core_atomic_writes::read(&at).run(files);
 
   match held {
     Stored::Text(said) => {
@@ -170,17 +201,37 @@ pub fn grid(home: &Path, standing: console_screen::Shape) -> Result<Shape, Unkep
   }
 }
 
-pub fn standing() -> Result<console_screen::Shape, console_compositor::HyprctlError> {
-  let found = console_screen::LocalCompositor::run(console_screen::here())?;
+#[must_use = "run this effect to save the home screen grid"]
+pub fn set_grid<Files: Writer>(
+  home: &Path,
+  standing: console_screen::Shape,
+  grid: Shape,
+) -> impl Effect<(), Unkept, Files> {
+  move |files: &mut Files| {
+    let Ok(at) = shape::at(home, standing);
+    let Ok(written) = grid.serialize();
 
-  Ok(match found {
-    Some(screen) => {
-      let Ok(shape) = screen.shape();
+    console_core_atomic_writes::whole_with_folders(&at, written.as_bytes())
+      .run(files)
+      .map_err(|fault| Unkept::Unwritten(at, fault))
+  }
+}
 
-      shape
+#[must_use = "run this effect to read the screen orientation"]
+pub fn standing<Compositor: Connection>()
+-> impl Effect<console_screen::Shape, console_compositor::HyprctlError, Compositor> {
+  |compositor: &mut Compositor| {
+    let found = console_screen::here().run(compositor)?;
+
+    match found {
+      Some(screen) => {
+        let Ok(shape) = screen.shape();
+
+        Ok(shape)
+      }
+      None => Ok(console_screen::Shape::Wider),
     }
-    None => console_screen::Shape::Wider,
-  })
+  }
 }
 
 pub const APPLICATION: [&str; 5] = [
@@ -206,15 +257,9 @@ impl Spot {
   };
 
   pub fn on_the_grid(self, shape: Shape) -> Result<On, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self.row < shape.rows && self.column < shape.columns,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => On::TheGrid,
-        ::core::option::Option::None => On::None,
-      },
-    )
+    Ok(On::from(
+      self.row < shape.rows && self.column < shape.columns,
+    ))
   }
 
   pub fn serialize(self) -> Result<String, Never> {
@@ -255,7 +300,16 @@ impl Spot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum On {
   TheGrid,
-  None,
+  OutsideGrid,
+}
+
+impl From<bool> for On {
+  fn from(on_grid: bool) -> Self {
+    match on_grid {
+      true => Self::TheGrid,
+      false => Self::OutsideGrid,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -333,9 +387,9 @@ pub enum Touch {
 pub fn classify_touch(from: (f64, f64), to: (f64, f64)) -> Result<Touch, Never> {
   let Ok(shift) = Vector2::<f64>::between([Point::from(from), Point::from(to)]);
   let Ok(distance) = shift.length();
-  Ok(match (distance <= DRIFT).then_some(()) {
-    ::core::option::Option::Some(()) => Touch::Pressed,
-    ::core::option::Option::None => Touch::Travelled,
+  Ok(match distance.partial_cmp(&DRIFT) {
+    Some(Ordering::Less | Ordering::Equal) => Touch::Pressed,
+    Some(Ordering::Greater) | None => Touch::Travelled,
   })
 }
 
@@ -377,12 +431,13 @@ pub fn flicked(from: (f64, f64), to: (f64, f64)) -> Result<Flick, Never> {
     (true, false, false) | (false, _, _) => {}
   }
 
-  Ok(
-    match ::core::primitive::bool::then_some(down < -FLICK && down.abs() > across.abs(), ()) {
-      ::core::option::Option::Some(()) => Flick::Upward,
-      ::core::option::Option::None => Flick::Nowhere,
-    },
-  )
+  let vertical = down.abs().partial_cmp(&across.abs());
+
+  Ok(match (down.partial_cmp(&-FLICK), vertical) {
+    (Some(Ordering::Less), Some(Ordering::Greater)) => Flick::Upward,
+    (Some(Ordering::Equal | Ordering::Greater) | None, _)
+    | (Some(Ordering::Less), Some(Ordering::Less | Ordering::Equal) | None) => Flick::Nowhere,
+  })
 }
 
 pub const HELD: std::time::Duration = std::time::Duration::from_millis(500);
@@ -417,9 +472,9 @@ pub enum Moved {
 pub fn nudged(from: (f64, f64), to: (f64, f64)) -> Result<Moved, Never> {
   let Ok(shift) = Vector2::<f64>::between([Point::from(from), Point::from(to)]);
   let Ok(distance) = shift.length();
-  Ok(match (distance < A_HAIR).then_some(()) {
-    ::core::option::Option::Some(()) => Moved::NotAtAll,
-    ::core::option::Option::None => Moved::Somewhere,
+  Ok(match distance.partial_cmp(&A_HAIR) {
+    Some(Ordering::Less) => Moved::NotAtAll,
+    Some(Ordering::Equal | Ordering::Greater) | None => Moved::Somewhere,
   })
 }
 
@@ -525,7 +580,7 @@ impl HomeScreen {
 
       match on {
         On::TheGrid => kept.push((*spot, name.clone())),
-        On::None => adrift.push(name.clone()),
+        On::OutsideGrid => adrift.push(name.clone()),
       }
     }
 
@@ -632,11 +687,9 @@ impl HomeScreen {
         for column in 0..columns {
           let spot = Spot { pane, row, column };
 
-          let held = self.at(spot)?;
-
-          match held {
-            Some(_) => {}
-            None => return Ok(spot),
+          match Holding::from(self.placed.contains_key(&spot)) {
+            Holding::Occupied => {}
+            Holding::Empty => return Ok(spot),
           }
         }
       }
@@ -691,24 +744,77 @@ impl HomeScreen {
   }
 
   pub fn occupancy(&self) -> Result<Holding, Never> {
-    Ok(
-      match self.placed.len() {
-        0 => Holding::None,
-        1.. => Holding::Some,
-      },
-    )
+    Ok(Holding::from(!self.placed.is_empty()))
   }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Holding {
-  Some,
-  None,
+  Occupied,
+  Empty,
+}
+
+impl From<bool> for Holding {
+  fn from(occupied: bool) -> Self {
+    match occupied {
+      true => Self::Occupied,
+      false => Self::Empty,
+    }
+  }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::io;
+
+  #[derive(Default)]
+  struct LayoutFiles {
+    entries: BTreeMap<PathBuf, io::Result<Vec<u8>>>,
+    reads: Vec<PathBuf>,
+  }
+
+  impl Reader for LayoutFiles {
+    fn bytes_up_to(&mut self, at: &Path, _limit: u64) -> io::Result<Vec<u8>> {
+      self.reads.push(at.to_path_buf());
+
+      match self.entries.get(at) {
+        Some(Ok(bytes)) => Ok(bytes.clone()),
+        Some(Err(fault)) => Err(io::Error::from(fault.kind())),
+        None => Err(io::Error::from(io::ErrorKind::NotFound)),
+      }
+    }
+  }
+
+  #[test]
+  fn an_absent_layout_uses_the_other_orientation_but_a_failed_read_does_not() {
+    let home = Path::new("/home/someone");
+    let Ok(wide) = file(home, console_screen::Shape::Wider);
+    let Ok(tall) = file(home, console_screen::Shape::Taller);
+    let saved = "0\t0\t0\tFiles\n";
+    let mut files = LayoutFiles::default();
+    let _ = files
+      .entries
+      .insert(tall.clone(), Ok(saved.as_bytes().to_vec()));
+
+    assert_eq!(
+      kept(home, console_screen::Shape::Wider).run(&mut files),
+      Ok(Stored::Text(saved.to_owned())),
+    );
+    assert_eq!(files.reads.as_slice(), &[wide.clone(), tall]);
+    files.reads.clear();
+
+    let denied = io::ErrorKind::PermissionDenied;
+    let _ = files
+      .entries
+      .insert(wide.clone(), Err(io::Error::from(denied)));
+
+    assert_eq!(
+      kept(home, console_screen::Shape::Wider).run(&mut files),
+      Ok(Stored::Failed(io::Error::from(denied).to_string())),
+    );
+    assert_eq!(files.reads.as_slice(), &[wide]);
+  }
 
   fn count(home: &HomeScreen) -> Result<u32, std::num::TryFromIntError> {
     let Ok(every) = home.every();
@@ -719,13 +825,9 @@ mod tests {
   fn all_on(home: &HomeScreen, shape: Shape) -> Result<On, Never> {
     let Ok(mut every) = home.every();
 
-    match ::core::primitive::bool::then_some(
+    Ok(On::from(
       every.all(|(spot, _)| spot.on_the_grid(shape) == Ok(On::TheGrid)),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Ok(On::TheGrid),
-      ::core::option::Option::None => Ok(On::None),
-    }
+    ))
   }
 
   const GRID: Shape = Shape::USUAL;
@@ -1051,7 +1153,7 @@ mod tests {
 
     assert_eq!(
       home.occupancy(),
-      Ok(Holding::Some),
+      Ok(Holding::Occupied),
       "nothing is thrown away by reading"
     );
 
@@ -1355,7 +1457,7 @@ mod tests {
 
     let Ok(()) = home.forget("Steam");
     assert_eq!(home.where_("Steam"), Ok(None));
-    assert_eq!(home.occupancy(), Ok(Holding::None));
+    assert_eq!(home.occupancy(), Ok(Holding::Empty));
   }
 
   #[test]
@@ -1363,7 +1465,7 @@ mod tests {
     let Ok(mut home) = HomeScreen::first(&["Files".to_string()], GRID);
     let Ok(()) = home.remove(Spot::FIRST);
 
-    assert_eq!(home.occupancy(), Ok(Holding::None));
+    assert_eq!(home.occupancy(), Ok(Holding::Empty));
     assert_eq!(home.serialize(), Ok("".to_string()));
   }
 }

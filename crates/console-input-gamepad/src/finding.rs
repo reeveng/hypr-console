@@ -33,42 +33,24 @@ pub struct DeviceInfo {
 
 impl DeviceInfo {
   fn has_key(&self, key: KeyCode) -> Result<Has, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.keys.contains(&key.0), ()) {
-        ::core::option::Option::Some(()) => Has::Yes,
-        ::core::option::Option::None => Has::No,
-      },
-    )
+    Ok(Has::from(self.keys.contains(&key.0)))
   }
 
   fn has_axis(&self, axis: AbsoluteAxisCode) -> Result<Has, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.axes.contains(&axis.0), ()) {
-        ::core::option::Option::Some(()) => Has::Yes,
-        ::core::option::Option::None => Has::No,
-      },
-    )
+    Ok(Has::from(self.axes.contains(&axis.0)))
   }
 
   fn origin(&self) -> Result<Made, Never> {
-    Ok(
-      match self.phys.len() {
-        0 => Made::Virtual,
-        1.. => Made::Plugged,
-      },
-    )
+    Ok(match self.phys.len() {
+      0 => Made::Virtual,
+      1.. => Made::Plugged,
+    })
   }
 
   fn matches(&self, identity: Identity) -> Result<Has, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self.vendor == identity.vendor && self.product == identity.product,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Has::Yes,
-        ::core::option::Option::None => Has::No,
-      },
-    )
+    Ok(Has::from(
+      self.vendor == identity.vendor && self.product == identity.product,
+    ))
   }
 }
 
@@ -118,12 +100,9 @@ pub fn gamepad(among: &[DeviceInfo]) -> Result<Option<&DeviceInfo>, Never> {
     let made = says.origin()?;
     let wearing = says.matches(identity)?;
 
-    match ::core::primitive::bool::then_some(
-      sticks && made == Made::Virtual && wearing == Has::Yes,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => return Ok(Some(says)),
-      ::core::option::Option::None => {}
+    match Has::from(sticks && made == Made::Virtual && wearing == Has::Yes) {
+      Has::Yes => return Ok(Some(says)),
+      Has::No => {}
     }
   }
 
@@ -141,12 +120,9 @@ pub fn keyboard(among: &[DeviceInfo]) -> Result<Option<&DeviceInfo>, Never> {
     let made = says.origin()?;
     let wearing = says.matches(identity)?;
 
-    match ::core::primitive::bool::then_some(
-      keys && made == Made::Virtual && wearing == Has::Yes,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => return Ok(Some(says)),
-      ::core::option::Option::None => {}
+    match Has::from(keys && made == Made::Virtual && wearing == Has::Yes) {
+      Has::Yes => return Ok(Some(says)),
+      Has::No => {}
     }
   }
 
@@ -164,9 +140,9 @@ pub fn keyboards(among: &[DeviceInfo]) -> Result<Vec<&DeviceInfo>, Never> {
 
     let made = says.origin()?;
 
-    match ::core::primitive::bool::then_some(letters && made == Made::Plugged, ()) {
-      ::core::option::Option::Some(()) => found.push(says),
-      ::core::option::Option::None => {}
+    match Has::from(letters && made == Made::Plugged) {
+      Has::Yes => found.push(says),
+      Has::No => {}
     }
   }
 
@@ -179,12 +155,9 @@ pub fn touchpad(among: &[DeviceInfo]) -> Result<Option<&DeviceInfo>, Never> {
     let across = says.has_axis(AbsoluteAxisCode::ABS_X)?;
     let touch = touched == Has::Yes && across == Has::Yes;
 
-    match ::core::primitive::bool::then_some(
-      touch && says.name.to_lowercase().contains("touchpad"),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => return Ok(Some(says)),
-      ::core::option::Option::None => {}
+    match Has::from(touch && says.name.to_lowercase().contains("touchpad")) {
+      Has::Yes => return Ok(Some(says)),
+      Has::No => {}
     }
   }
 

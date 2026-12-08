@@ -100,7 +100,9 @@ pub(super) fn walk_directory(at: &Path, traversing: OFlags) -> Result<OwnedFd, E
 fn starting_directory(at: &Path) -> Result<&Path, Never> {
   match at.components().next() {
     Some(Component::RootDir) => Ok(Path::new("/")),
-    Some(Component::CurDir | Component::ParentDir | Component::Normal(_) | Component::Prefix(_))
+    Some(
+      Component::CurDir | Component::ParentDir | Component::Normal(_) | Component::Prefix(_),
+    )
     | None => Ok(Path::new(".")),
   }
 }

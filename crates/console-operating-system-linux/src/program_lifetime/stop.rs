@@ -2,9 +2,9 @@
 
 #![forbid(unsafe_code)]
 
+use super::unix::{Exit, poll_exit};
 use crate::Effect;
 use crate::unix_stream::LocalSocket;
-use super::unix::{Exit, poll_exit};
 use std::ffi::OsString;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};

@@ -2,6 +2,7 @@
 
 mod readiness;
 
+use std::cmp::Ordering;
 use std::fs::File;
 use std::future::{Future, poll_fn, ready};
 use std::io::{self, BufReader, Read};
@@ -132,14 +133,16 @@ pub(crate) async fn write(
     )
   )]
   loop {
-    match bytes.is_empty().then_some(()) {
-      Some(()) => return Ok(()),
-      None => {}
+    match bytes {
+      [] => return Ok(()),
+      [_, ..] => {}
     }
 
-    match (clock.elapsed() >= deadline).then_some(()) {
-      Some(()) => return Err(io::Error::from(io::ErrorKind::TimedOut)),
-      None => {}
+    match clock.elapsed().cmp(&deadline) {
+      Ordering::Equal | Ordering::Greater => {
+        return Err(io::Error::from(io::ErrorKind::TimedOut));
+      }
+      Ordering::Less => {}
     }
 
     match rustix::io::write(socket, bytes) {
@@ -212,12 +215,12 @@ impl<'a> Frames<'a> {
       )
     )]
     loop {
-      match deadline.filter(|end| clock.elapsed() >= *end) {
-        Some(_) => {
+      match deadline.map(|end| clock.elapsed().cmp(&end)) {
+        Some(Ordering::Equal | Ordering::Greater) => {
           let timeout = io::Error::from(io::ErrorKind::TimedOut);
           return Err(FrameError::Reading(ReadError::Io(timeout)));
         }
-        None => {}
+        Some(Ordering::Less) | None => {}
       }
 
       match console_core_bounded_reads::Effect::run(self.frame.read_part(), &mut self.input) {
@@ -242,9 +245,9 @@ impl<'a> Frames<'a> {
               )
               .await
               .map_err(|waiting| {
-                match (waiting.kind() == io::ErrorKind::TimedOut).then_some(()) {
-                  Some(()) => FrameError::Reading(ReadError::Io(waiting)),
-                  None => FrameError::Waiting(waiting),
+                match waiting.kind().cmp(&io::ErrorKind::TimedOut) {
+                  Ordering::Equal => FrameError::Reading(ReadError::Io(waiting)),
+                  Ordering::Less | Ordering::Greater => FrameError::Waiting(waiting),
                 }
               })?;
             }

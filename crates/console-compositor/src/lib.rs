@@ -236,12 +236,10 @@ pub enum WorkspaceKind {
 
 impl WorkspaceKind {
   pub fn of(name: &str) -> Result<Self, Never> {
-    Ok(
-      match bool::then_some(name == "special" || name.starts_with("special:"), ()) {
-        Some(()) => Self::Special,
-        None => Self::Regular,
-      },
-    )
+    Ok(match name.split(':').next() {
+      Some("special") => Self::Special,
+      Some(_) | None => Self::Regular,
+    })
   }
 }
 
@@ -867,34 +865,30 @@ const COMPLAINED: &str = "error";
 fn result_of(output: &std::process::Output) -> Result<DispatchResult, Never> {
   let Ok(printed) = decode(&output.stdout);
 
-  Ok(
-    match output.status.code() {
-      Some(0) => {
-        let Ok(result) = parse_dispatch_result(&printed.text);
+  Ok(match output.status.code() {
+    Some(0) => {
+      let Ok(result) = parse_dispatch_result(&printed.text);
 
-        result
-      }
-      Some(_) | None => {
-        let Ok(complaint) = decode(&output.stderr);
+      result
+    }
+    Some(_) | None => {
+      let Ok(complaint) = decode(&output.stderr);
 
-        DispatchResult::Failure(format!("{}{}", printed.text.trim(), complaint.text.trim()))
-      }
-    },
-  )
+      DispatchResult::Failure(format!("{}{}", printed.text.trim(), complaint.text.trim()))
+    }
+  })
 }
 
 fn parse_dispatch_result(printed: &str) -> Result<DispatchResult, Never> {
   let read = printed.to_lowercase();
 
-  Ok(
-    match ::core::primitive::bool::then_some(
-      !read.contains(COMPLAINED) && !read.contains(BY_THE_PARSER),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => DispatchResult::Success,
-      ::core::option::Option::None => DispatchResult::Failure(printed.trim().to_string()),
-    },
-  )
+  let failure = (read.contains(COMPLAINED) || read.contains(BY_THE_PARSER))
+    .then(|| DispatchResult::Failure(printed.trim().to_string()));
+
+  Ok(match failure {
+    Some(rejected) => rejected,
+    None => DispatchResult::Success,
+  })
 }
 
 fn dispatch(
@@ -1046,6 +1040,34 @@ impl WindowAction {
     };
 
     Ok(format!("hl.dsp.{method}({{ window = {target} }})"))
+  }
+}
+
+#[must_use]
+pub fn reveal_window<CompositorConnection: socket::Connection>(
+  address: &str,
+) -> impl Effect<DispatchResult, Never, CompositorConnection> {
+  move |connection: &mut CompositorConnection| {
+    let Ok(selector) = lua::window(address);
+    let script = format!(
+      r#"
+local window = hl.get_window({selector})
+if not window or not window.workspace then return end
+
+local workspace, monitor = window.workspace, window.monitor
+if monitor and not window.pinned then
+    local visible = monitor.active_special_workspace
+    if workspace.special and visible ~= workspace then
+        monitor:set_special_workspace({{ workspace = workspace.name }})
+    elseif not workspace.special and visible then
+        monitor:set_special_workspace({{}})
+    end
+end
+hl.dispatch(hl.dsp.focus({{ window = window }}))
+"#
+    );
+
+    request(Request::Script, &script).run(connection)
   }
 }
 
@@ -1327,11 +1349,8 @@ pub enum Visible {
 impl Layer {
   pub fn visibility(&self) -> Result<Visible, Never> {
     Ok(match self.height {
-      Some(tall) => match ::core::primitive::bool::then_some(tall > 0, ()) {
-        ::core::option::Option::Some(()) => Visible::Yes,
-        ::core::option::Option::None => Visible::No,
-      },
-      None => Visible::Yes,
+      Some(..=0) => Visible::No,
+      Some(1..) | None => Visible::Yes,
     })
   }
 

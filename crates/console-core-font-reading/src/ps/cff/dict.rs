@@ -202,19 +202,22 @@ pub fn tokens(dict_data: &[u8]) -> impl Iterator<Item = Result<Token, Error>> + 
 fn parse_token(cursor: &mut Cursor) -> Result<Token, Error> {
   const ESCAPE: u8 = 12;
   let b0 = cursor.read::<u8>()?;
-  Ok(match ::core::cmp::Ord::cmp(&::core::convert::identity(b0), &::core::convert::identity(ESCAPE)) {
-    ::core::cmp::Ordering::Equal => {
-      let b1 = cursor.read::<u8>()?;
-      let operator = ({
-        let Ok(explicit_value) = Operator::from_extended_opcode(b1);
-        explicit_value
-      })
-      .ok_or(Error::InvalidDictOperator(b1))?;
+  Ok(
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(b0),
+      &::core::convert::identity(ESCAPE),
+    ) {
+      ::core::cmp::Ordering::Equal => {
+        let b1 = cursor.read::<u8>()?;
+        let operator = ({
+          let Ok(explicit_value) = Operator::from_extended_opcode(b1);
+          explicit_value
+        })
+        .ok_or(Error::InvalidDictOperator(b1))?;
 
-      Token::Operator(operator)
-    }
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-      match b0 {
+        Token::Operator(operator)
+      }
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => match b0 {
         28 | 29 | 32..=254 => {
           let int = num::parse_int(cursor, b0)?;
 
@@ -241,9 +244,9 @@ fn parse_token(cursor: &mut Cursor) -> Result<Token, Error> {
 
           Token::Operator(operator)
         }
-      }
-    }
-  })
+      },
+    },
+  )
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

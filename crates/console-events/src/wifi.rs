@@ -58,12 +58,7 @@ fn scanned(message: &Message) -> Result<Worth, Never> {
     name_2 == Some(LAST_SCAN)
   });
 
-  Ok(
-    match ::core::primitive::bool::then_some(changed.is_some() || needs_read, ()) {
-      Some(()) => Worth::Querying,
-      None => Worth::Ignoring,
-    },
-  )
+  Ok(Worth::from(changed.is_some() || needs_read))
 }
 
 #[must_use]

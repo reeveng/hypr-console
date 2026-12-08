@@ -101,9 +101,7 @@ pub fn sound_server<Dependency: Programs>(
     let said = programs.capture(asking.env("LC_ALL", "C").args(arguments))?;
 
     match said.status.code() {
-      Some(0) => {
-        String::from_utf8(said.stdout).map_err(io::Error::other)
-      }
+      Some(0) => String::from_utf8(said.stdout).map_err(io::Error::other),
       Some(_) | None => {
         let diagnostic = String::from_utf8(said.stderr).map_err(io::Error::other)?;
 

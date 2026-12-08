@@ -61,6 +61,7 @@ use console_program_contract::Command;
 
 use std::{collections::BTreeSet, path::PathBuf};
 
+use crate::activation::{DesktopId, Origin};
 use crate::reading::{DoNotDisturb, Inbox, Notification, Urgency};
 use crate::saying::{Effect, Expiry, NotificationServices};
 
@@ -77,6 +78,7 @@ const PEER: &str = "org.freedesktop.DBus.Peer";
 const LOOKING: &str = "org.freedesktop.DBus.Introspectable";
 
 const CLOSE_NOTIFICATION: &str = "CloseNotification";
+const OPEN_NOTIFICATION: &str = "OpenNotification";
 const CLEAR_ALL: &str = "ClearAll";
 const QUIETEN: &str = "Quieten";
 const HOLD_QUIET: &str = "HoldQuiet";
@@ -102,6 +104,8 @@ const URGENCY: &str = "urgency";
 
 const VALUE: &str = "value";
 const TRANSIENT: &str = "transient";
+const DESKTOP_ENTRY: &str = "desktop-entry";
+const DEFAULT_ACTION: &str = "default";
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Why {
@@ -155,6 +159,7 @@ pub struct Request {
   pub history: History,
   pub value: Option<i64>,
   pub actions: Vec<Action>,
+  pub origin: Origin,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,6 +176,16 @@ pub struct ActiveNotification {
   pub value: Option<i64>,
   pub raised: u64,
   pub actions: Vec<Action>,
+  origin: Origin,
+}
+
+impl ActiveNotification {
+  fn inbox_entry(&self) -> Result<Notification, Never> {
+    Ok(Notification {
+      raised: Some(self.raised),
+      ..self.notification.clone()
+    })
+  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,7 +197,7 @@ pub struct Target {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
-  Dismiss,
+  Open,
   Invoke(u32),
 }
 
@@ -196,24 +211,28 @@ pub struct Armed {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Holding {
   pub waiting: Vec<ActiveNotification>,
-  pub earlier: Vec<Notification>,
+  earlier: Vec<ArchivedNotification>,
   pub do_not_disturb: DoNotDisturb,
   quiet_holders: BTreeSet<String>,
   counted: u32,
   raises: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ArchivedNotification {
+  notification: Notification,
+  origin: Origin,
+}
+
 impl Holding {
   pub fn raised(&mut self, asked: &Request) -> Result<Armed, Never> {
-    let id = match ::core::primitive::bool::then_some(
-      self
-        .waiting
-        .iter()
-        .any(|held| held.notification.id == asked.replacing),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => asked.replacing,
-      ::core::option::Option::None => {
+    let replaced = self
+      .waiting
+      .iter_mut()
+      .find(|held| held.notification.id == asked.replacing);
+    let id = match replaced.as_deref() {
+      Some(held) => held.notification.id,
+      None => {
         let counted = self.counted.saturating_add(1);
 
         self.counted = counted;
@@ -229,6 +248,7 @@ impl Holding {
     let held = ActiveNotification {
       notification: Notification {
         id,
+        raised: None,
         application: asked.application.clone(),
         summary: asked.summary.clone(),
         body: asked.body.clone(),
@@ -239,13 +259,10 @@ impl Holding {
       value: asked.value,
       raised: raises,
       actions: asked.actions.clone(),
+      origin: asked.origin.clone(),
     };
 
-    match self
-      .waiting
-      .iter_mut()
-      .find(|held_2| held_2.notification.id == asked.replacing)
-    {
+    match replaced {
       Some(room) => *room = held,
       None => self.waiting.push(held),
     }
@@ -261,11 +278,11 @@ impl Holding {
     let standing = self
       .waiting
       .iter()
-      .any(|held| held.notification.id == armed.id && held.raised == armed.raised);
+      .find(|held| held.notification.id == armed.id && held.raised == armed.raised);
 
-    match ::core::primitive::bool::then_some(standing, ()) {
-      ::core::option::Option::Some(()) => self.closed(armed.id),
-      ::core::option::Option::None => Ok(Closed::No),
+    match standing {
+      Some(held) => self.closed(held.notification.id),
+      None => Ok(Closed::No),
     }
   }
 
@@ -278,19 +295,26 @@ impl Holding {
       Some(held) => held,
       None => return Ok(Turn::default()),
     };
-    let mut signals = match target.choice {
-      Choice::Dismiss => Vec::new(),
+    let selected = match target.choice {
+      Choice::Open => held
+        .actions
+        .iter()
+        .find(|action| action.key == DEFAULT_ACTION),
       Choice::Invoke(ordinal) => {
         let Ok(index) = console_core_number_conversion::index(ordinal);
 
         match held.actions.get(index) {
-          Some(action) => {
-            let Ok(signal) = action_signal(target.id, &action.key);
-            vec![signal]
-          }
+          Some(action) => Some(action),
           None => return Ok(Turn::default()),
         }
       }
+    };
+    let (mut signals, open) = match selected {
+      Some(action) => {
+        let Ok(signal) = action_signal(target.id, &action.key);
+        (vec![signal], None)
+      }
+      None => (Vec::new(), Some(held.origin.clone())),
     };
     let Ok(_closed) = self.closed(target.id);
     let Ok(closed) = closed_signals(&[target.id], Why::Dismissed);
@@ -298,9 +322,29 @@ impl Holding {
 
     Ok(Turn {
       signals,
+      open,
       changed: Modified::Yes,
       ..Turn::default()
     })
+  }
+
+  fn open_from_inbox(&mut self, target: Target) -> Result<Turn, Never> {
+    let Ok(mut turn) = self.activated(target);
+
+    match turn.changed {
+      Modified::Yes => {}
+      Modified::No => {
+        turn.open = self
+          .earlier
+          .iter()
+          .find(|held| {
+            held.notification.id == target.id && held.notification.raised == Some(target.raised)
+          })
+          .map(|held| held.origin.clone());
+      }
+    }
+
+    Ok(turn)
   }
 
   pub fn closed(&mut self, id: u32) -> Result<Closed, Never> {
@@ -315,7 +359,15 @@ impl Holding {
 
     match held.history {
       History::Keep => {
-        self.earlier.insert(0, held.notification);
+        let mut notification = held.notification;
+        notification.raised = Some(held.raised);
+        self.earlier.insert(
+          0,
+          ArchivedNotification {
+            notification,
+            origin: held.origin,
+          },
+        );
         let Ok(earlier) = console_core_number_conversion::index(EARLIER);
         self.earlier.truncate(earlier);
       }
@@ -359,10 +411,7 @@ impl Holding {
   }
 
   fn held_quiet(&self) -> Result<DoNotDisturb, Never> {
-    Ok(match bool::then_some(self.quiet_holders.is_empty(), ()) {
-      Some(()) => DoNotDisturb::Off,
-      None => DoNotDisturb::On,
-    })
+    Ok(DoNotDisturb::from(!self.quiet_holders.is_empty()))
   }
 }
 
@@ -372,6 +421,7 @@ pub struct Turn {
   pub signals: Vec<Message>,
   pub changed: Modified,
   pub arm: Option<Armed>,
+  pub open: Option<Origin>,
 }
 
 pub fn handle_message(holding: &mut Holding, message: &Message) -> Result<Turn, Never> {
@@ -384,6 +434,7 @@ pub fn handle_message(holding: &mut Holding, message: &Message) -> Result<Turn, 
   let asking = match (message.interface.as_deref(), message.member.as_deref()) {
     (Some(NOTIFICATIONS), Some(member)) => member,
     (Some(APPLICATION), Some(HOLD_QUIET)) => return hold_for_caller(holding, message),
+    (Some(APPLICATION), Some(OPEN_NOTIFICATION)) => return opening(holding, message),
     (Some(APPLICATION), Some(member)) => member,
     (Some(PEER), Some("Ping")) => {
       let Ok(answer) = message.answering();
@@ -459,7 +510,7 @@ pub fn handle_message(holding: &mut Holding, message: &Message) -> Result<Turn, 
         say: Some(answer),
         signals: closed,
         changed: Modified::Yes,
-        arm: None,
+        ..Turn::default()
       })
     }
     QUIETEN => {
@@ -530,9 +581,9 @@ fn quiet_owner_lost(holding: &mut Holding, message: &Message) -> Result<Turn, Ne
       Some(BUS),
       Some(NAME_OWNER_CHANGED),
       [Value::Word(name), Value::Word(old), Value::Word(new)],
-    ) => match bool::then_some(name == old && new.is_empty(), ()) {
-      Some(()) => Modified::from(holding.quiet_holders.remove(name)),
-      None => Modified::No,
+    ) => match (new.as_str(), name.cmp(old)) {
+      ("", std::cmp::Ordering::Equal) => Modified::from(holding.quiet_holders.remove(name)),
+      (_, _) => Modified::No,
     },
     _unrelated => Modified::No,
   };
@@ -546,7 +597,7 @@ fn quiet_owner_lost(holding: &mut Holding, message: &Message) -> Result<Turn, Ne
 fn notifying(holding: &mut Holding, message: &Message) -> Result<Turn, Never> {
   let Ok(reading) = parse_request(&message.values);
 
-  let asked = match reading {
+  let mut asked = match reading {
     Some(asked) => asked,
     None => {
       let Ok(complaint) = message.complaining(
@@ -561,16 +612,43 @@ fn notifying(holding: &mut Holding, message: &Message) -> Result<Turn, Never> {
     }
   };
 
+  let Ok(()) = asked.origin.record_sender(message.sender.as_deref());
+
   let Ok(armed) = holding.raised(&asked);
   let Ok(answer) = message.answering();
   let Ok(answer_2) = answer.carrying("u", vec![Value::Unsigned32(armed.id)]);
 
   Ok(Turn {
     say: Some(answer_2),
-    signals: Vec::new(),
     changed: Modified::Yes,
     arm: Some(armed),
+    ..Turn::default()
   })
+}
+
+fn opening(holding: &mut Holding, message: &Message) -> Result<Turn, Never> {
+  let (id, raised) = match message.values.as_slice() {
+    [Value::Unsigned32(id), Value::Unsigned64(raised)] => (*id, *raised),
+    _invalid => {
+      let Ok(complaint) = message.complaining(
+        ValidationError::InvalidArgs,
+        "opening a notification takes its id and raise number",
+      );
+      return Ok(Turn {
+        say: Some(complaint),
+        ..Turn::default()
+      });
+    }
+  };
+  let Ok(mut turn) = holding.open_from_inbox(Target {
+    id,
+    raised,
+    choice: Choice::Open,
+  });
+  let Ok(answer) = message.answering();
+  turn.say = Some(answer);
+
+  Ok(turn)
 }
 
 fn closing(holding: &mut Holding, message: &Message) -> Result<Turn, Never> {
@@ -606,7 +684,7 @@ fn closing(holding: &mut Holding, message: &Message) -> Result<Turn, Never> {
         say: Some(answer),
         signals: messages,
         changed: Modified::Yes,
-        arm: None,
+        ..Turn::default()
       }
     }
   })
@@ -685,6 +763,9 @@ pub fn parse_request(values: &[Value]) -> Result<Option<Request>, Never> {
   let Ok(saying) = find_hint(hints, URGENCY);
   let Ok(valued) = find_hint(hints, VALUE);
   let Ok(transient) = find_hint(hints, TRANSIENT);
+  let Ok(desktop_entry) = find_hint(hints, DESKTOP_ENTRY);
+  let Ok(desktop_id) = text_of(desktop_entry);
+  let Ok(origin) = Origin::from_notification(&application, DesktopId(&desktop_id));
   let Ok(numbered_hint) = numbered(transient);
   let history = match (transient, numbered_hint) {
     (Some(Value::Truth(Truth::Yes)), _) | (_, Some(1)) => History::Transient,
@@ -707,6 +788,7 @@ pub fn parse_request(values: &[Value]) -> Result<Option<Request>, Never> {
     history,
     value,
     actions,
+    origin,
   }))
 }
 
@@ -792,23 +874,19 @@ fn find_hint<'a>(hints: Option<&'a Value>, wanted: &str) -> Result<Option<&'a Va
     None => return Ok(None),
   };
 
-  for hint in held {
+  let value = held.iter().find_map(|hint| {
     let Ok(pair) = hint.pair();
 
     let (name, value) = match pair {
       Some((name, value)) => (name, value),
-      None => continue,
+      None => return None,
     };
 
-    let Ok(name_2) = name.text();
+    let Ok(text) = name.text();
+    (text == Some(wanted)).then_some(value)
+  });
 
-    match ::core::primitive::bool::then_some(name_2 == Some(wanted), ()) {
-      ::core::option::Option::Some(()) => return Ok(Some(value)),
-      ::core::option::Option::None => {}
-    }
-  }
-
-  Ok(None)
+  Ok(value)
 }
 
 fn looked_at() -> Result<String, Never> {
@@ -851,6 +929,10 @@ fn looked_at() -> Result<String, Never> {
   </interface>
   <interface name=\"{APPLICATION}\">
     <method name=\"ClearAll\"/>
+    <method name=\"{OPEN_NOTIFICATION}\">
+      <arg type=\"u\" name=\"id\" direction=\"in\"/>
+      <arg type=\"t\" name=\"raised\" direction=\"in\"/>
+    </method>
     <method name=\"{HOLD_QUIET}\"/>
     <method name=\"Quieten\">
       <arg type=\"s\" name=\"quiet\" direction=\"out\"/>
@@ -912,13 +994,21 @@ pub fn to_inbox(holding: &Holding) -> Result<Inbox, Never> {
     .waiting
     .iter()
     .filter(|held| held.history == History::Keep)
-    .map(|held| held.notification.clone())
+    .map(|held| {
+      let Ok(entry) = held.inbox_entry();
+
+      entry
+    })
     .collect();
 
   let Ok(stream_quiet) = holding.held_quiet();
   Ok(Inbox {
     waiting,
-    earlier: holding.earlier.clone(),
+    earlier: holding
+      .earlier
+      .iter()
+      .map(|held| held.notification.clone())
+      .collect(),
     do_not_disturb: holding.do_not_disturb,
     stream_quiet,
   })
@@ -934,6 +1024,20 @@ pub fn closing_one(id: u32) -> Result<Command, Never> {
     CLOSE_NOTIFICATION,
     "u",
     &id.to_string(),
+  ])
+}
+
+pub fn opening_one(id: u32, raised: u64) -> Result<Command, Never> {
+  cli::effect(&[
+    "--user",
+    "call",
+    NOTIFICATIONS,
+    AT,
+    APPLICATION,
+    OPEN_NOTIFICATION,
+    "ut",
+    &id.to_string(),
+    &raised.to_string(),
   ])
 }
 
@@ -970,6 +1074,77 @@ mod tests {
       on: NOTIFICATIONS,
       calling: member,
     })
+  }
+
+  #[test]
+  fn opening_a_live_notification_prefers_its_default_action() -> Result<(), NotFound> {
+    let mut holding = Holding::default();
+    let Ok(message) = notify("New message", 0, Vec::new(), -1);
+    let Ok(parsed) = parse_request(&message.values);
+    let mut asked = parsed.ok_or(NotFound::Waiting)?;
+    asked.actions.push(Action {
+      key: DEFAULT_ACTION.to_owned(),
+      label: String::new(),
+    });
+    let Ok(armed) = holding.raised(&asked);
+    let Ok(turn) = holding.activated(Target {
+      id: armed.id,
+      raised: armed.raised,
+      choice: Choice::Open,
+    });
+    let invoked = turn.signals.first().ok_or(NotFound::Answer)?;
+    let Ok(default) = Value::word(DEFAULT_ACTION);
+
+    assert_eq!(invoked.values, [Value::Unsigned32(armed.id), default]);
+    assert_eq!(turn.open, None);
+    assert_eq!(turn.changed, Modified::Yes);
+
+    Ok(())
+  }
+
+  #[test]
+  fn the_inbox_opens_the_current_or_archived_origin_for_the_matching_raise()
+  -> Result<(), NotFound> {
+    let mut holding = Holding::default();
+    let Ok(desktop) = hint((DESKTOP_ENTRY, "s"), Value::Word("chat.desktop".to_owned()));
+    let Ok(mut notice) = notify("New message", 0, vec![desktop], -1);
+    notice.sender = Some(":1.23".to_owned());
+    let Ok(raised) = handle_message(&mut holding, &notice);
+    let armed = raised.arm.ok_or(NotFound::Armed)?;
+    let Ok(call) = Message::call(&Whom {
+      to: NOTIFICATIONS,
+      at: AT,
+      on: APPLICATION,
+      calling: OPEN_NOTIFICATION,
+    });
+    let Ok(stale) = call.clone().carrying(
+      "ut",
+      vec![
+        Value::Unsigned32(armed.id),
+        Value::Unsigned64(armed.raised.saturating_add(1)),
+      ],
+    );
+    let Ok(opening) = call.carrying(
+      "ut",
+      vec![Value::Unsigned32(armed.id), Value::Unsigned64(armed.raised)],
+    );
+    let Ok(mut origin) = Origin::from_notification("Console", DesktopId("chat"));
+    let Ok(()) = origin.record_sender(Some(":1.23"));
+
+    let Ok(rejected) = handle_message(&mut holding, &stale);
+    assert_eq!(rejected.open, None);
+    assert_eq!(rejected.changed, Modified::No);
+
+    let Ok(opened) = handle_message(&mut holding, &opening);
+    assert_eq!(opened.open, Some(origin.clone()));
+    assert_eq!(opened.changed, Modified::Yes);
+
+    let Ok(archived) = handle_message(&mut holding, &opening);
+    assert_eq!(archived.open, Some(origin));
+    assert_eq!(archived.changed, Modified::No);
+    assert!(archived.signals.is_empty());
+
+    Ok(())
   }
 
   #[test]
@@ -1341,7 +1516,10 @@ mod tests {
     let Ok(_every) = holding.cleared();
 
     assert_eq!(
-      holding.earlier.first().map(|was| was.summary.as_str()),
+      holding
+        .earlier
+        .first()
+        .map(|was| was.notification.summary.as_str()),
       Some("two")
     );
 
@@ -1362,7 +1540,10 @@ mod tests {
 
     assert_eq!(kept, EARLIER);
     assert_eq!(
-      holding.earlier.first().map(|was| was.summary.clone()),
+      holding
+        .earlier
+        .first()
+        .map(|was| was.notification.summary.clone()),
       Some(format!("one of {last}"))
     );
 

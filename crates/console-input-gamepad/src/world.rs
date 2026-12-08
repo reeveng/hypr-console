@@ -137,10 +137,7 @@ impl Sink for World {
   }
 
   fn has(&self, role: &str) -> Has {
-    match ::core::primitive::bool::then_some(self.devices.contains_key(role), ()) {
-      ::core::option::Option::Some(()) => Has::Yes,
-      ::core::option::Option::None => Has::No,
-    }
+    Has::from(self.devices.contains_key(role))
   }
 
   fn write(&mut self, role: &str, kind: EventType, code: u16, value: i32) {

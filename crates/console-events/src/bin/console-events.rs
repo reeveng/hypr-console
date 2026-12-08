@@ -168,9 +168,9 @@ fn serve(
 }
 
 fn stop(pid: &str) -> io::Result<()> {
-  match pid.is_empty().then_some(()) {
-    Some(()) => return Ok(()),
-    None => {}
+  match pid {
+    "" => return Ok(()),
+    _ => {}
   }
 
   let number = pid.parse::<u32>().map_err(io::Error::other)?;

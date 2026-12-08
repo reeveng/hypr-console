@@ -4056,7 +4056,7 @@ mod row_guard_policy_tests {
             .args(["--exact", name, "--nocapture"])
             .env(CHILD_ENV, "1"),
         )
-          .map_err(FixtureError::Process)?;
+        .map_err(FixtureError::Process)?;
         let stdout = core::str::from_utf8(&out.stdout);
         let stderr = core::str::from_utf8(&out.stderr);
         assert!(

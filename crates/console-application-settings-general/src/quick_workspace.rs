@@ -1,13 +1,13 @@
-use std::path::Path;
-
 use console_compositor::DispatchResult;
 use console_compositor::quick_workspace::{
-  self, AppSelection, Applications, Assignment, Workspaces,
+  self, AppSelection, Applications, Assignment, WorkspaceServices, Workspaces,
 };
+use console_core_atomic_writes::{Effect, Writer, filesystem::FileSystem};
 use console_core_controls::Switch;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_default_applications::editors;
+use console_notifications::{Application, notify, saying::Delivery};
 use console_panel_user_interface::page::{Aside, Handler, Row};
 
 use console_application_settings_controls::rows::Chosen;
@@ -98,28 +98,25 @@ pub fn app_rows(
   for app in applications {
     let Ok(classes) = app.window_classes();
 
-    match (classes.is_empty()
-      || matches!(
-        app.id.as_str(),
+    match (classes, app.id.as_str()) {
+      ([], _)
+      | (
+        [_, ..],
         "console-buttons.desktop"
-          | "console-clipboard.desktop"
-          | "console-forecast.desktop"
-          | "console-input-dictation.desktop"
-          | "console-notifications.desktop"
-          | "console-syncthing.desktop"
-          | "console-task-manager.desktop"
-          | "console-update.desktop"
-      ))
-    .then_some(())
-    {
-      Some(()) => continue,
-      None => {}
+        | "console-clipboard.desktop"
+        | "console-forecast.desktop"
+        | "console-input-dictation.desktop"
+        | "console-notifications.desktop"
+        | "console-syncthing.desktop"
+        | "console-task-manager.desktop"
+        | "console-update.desktop",
+      ) => continue,
+      ([_, ..], _) => {}
     }
 
-    let selection = match unlisted.remove(&app.id) {
-      Some(_) => AppSelection::Remove,
-      None => AppSelection::Include,
-    };
+    let selection = unlisted
+      .remove(&app.id)
+      .map_or(AppSelection::Include, |_| AppSelection::Remove);
     let elsewhere = workspaces.iter().find_map(|(name, apps)| {
       (name != workspace && apps.contains_key(&app.id)).then_some(name.as_str())
     });
@@ -191,39 +188,20 @@ fn read_error(fault: &std::io::Error) -> Result<Row, Never> {
   )
 }
 
-pub fn save(assignment: &Assignment) -> Result<(), Never> {
-  let Ok(at) = quick_workspace::LocalPlaces::run(quick_workspace::path());
-  let changed = at
-    .as_deref()
-    .ok_or_else(|| std::io::Error::other("No configuration directory"))
-    .and_then(|file: &Path| {
-      quick_workspace::LocalFiles::run(quick_workspace::save_assignment(file, assignment))
-    });
+#[must_use]
+pub fn save<Workspace: WorkspaceServices<Files: Writer + FileSystem>, Notifications: Delivery>(
+  assignment: &Assignment,
+) -> impl Effect<(), Never, (Workspace, Notifications)> {
+  move |(workspace, notifications): &mut (Workspace, Notifications)| {
+    let (summary, body) = match quick_workspace::save_and_reload(assignment).run(workspace) {
+      Ok(DispatchResult::Success) => return Ok(()),
+      Ok(DispatchResult::Failure(fault)) => (
+        "Quick Workspace settings saved",
+        format!("Reload failed. {fault}"),
+      ),
+      Err(fault) => ("Could not save Quick Workspace settings", fault.to_string()),
+    };
 
-  match changed {
-    Ok(()) => {
-      let Ok(outcome) = console_compositor::LocalCompositor::run(quick_workspace::reload());
-
-      match outcome {
-        DispatchResult::Success => {}
-        DispatchResult::Failure(fault) => {
-          let Ok(()) =
-            console_notifications::LocalNotifications::run(console_notifications::notify(
-              console_notifications::Application("Settings"),
-              "Quick Workspace settings saved",
-              Some(&format!("Reload failed. {fault}")),
-            ));
-        }
-      }
-    }
-    Err(fault) => {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Settings"),
-        "Could not save Quick Workspace settings",
-        Some(&fault.to_string()),
-      ));
-    }
+    notify(Application("Settings"), summary, Some(&body)).run(notifications)
   }
-
-  Ok(())
 }

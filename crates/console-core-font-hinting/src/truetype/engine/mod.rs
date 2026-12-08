@@ -67,8 +67,7 @@ pub struct EngineInputs<'a, 'f, 'p> {
 
 impl<'a> Engine<'a> {
   pub fn new(inputs: EngineInputs<'a, '_, '_>) -> Result<Self, Never> {
-    let point_count = match inputs.glyph.points.len()
-    {
+    let point_count = match inputs.glyph.points.len() {
       0 => None,
       1.. => {
         let Ok(count) =

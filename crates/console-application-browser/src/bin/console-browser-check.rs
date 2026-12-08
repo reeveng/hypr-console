@@ -3,7 +3,6 @@
 #![forbid(unsafe_code)]
 
 use console_core_places::LocalPlaces;
-use std::fs;
 use std::io::{self, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::OwnedFd;
@@ -13,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use console_applications::service::{self, Availability};
 use console_browser_downloads::Id;
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_time::MonotonicClock;
@@ -110,7 +110,7 @@ struct Cache(PathBuf);
 
 impl Drop for Cache {
   fn drop(&mut self) {
-    match fs::remove_dir_all(&self.0) {
+    match LocalFiles::run(filesystem::remove_folder_tree(&self.0)) {
       Ok(()) => {}
       Err(fault) => eprintln!(
         "removing browser fixture data {}: {fault}",
@@ -146,6 +146,11 @@ enum Visit {
   Page,
 }
 
+enum HeaderEnd {
+  Pending,
+  Reached,
+}
+
 fn response(mut connection: TcpStream) -> io::Result<Option<Visit>> {
   use console_core_bounded_reads::{Effect, Line, LineEnding};
 
@@ -171,7 +176,7 @@ fn response(mut connection: TcpStream) -> io::Result<Option<Visit>> {
     (Some("GET"), Some(path), Some(_version)) => path,
     _ => return Ok(None),
   };
-  let mut ended = None;
+  let mut header_end = HeaderEnd::Pending;
   let mut language = None;
   let Ok(mut header) = Line::new(REQUEST_LIMIT, LineEnding::OptionalAtEof);
 
@@ -188,7 +193,7 @@ fn response(mut connection: TcpStream) -> io::Result<Option<Visit>> {
 
     match header_text {
       "" | "\r" => {
-        ended = Some(());
+        header_end = HeaderEnd::Reached;
         break;
       }
       _ => {
@@ -206,9 +211,9 @@ fn response(mut connection: TcpStream) -> io::Result<Option<Visit>> {
     let Ok(()) = header.clear();
   }
 
-  match ended {
-    Some(()) => {}
-    None => return Ok(None),
+  match header_end {
+    HeaderEnd::Reached => {}
+    HeaderEnd::Pending => return Ok(None),
   }
 
   match path {
@@ -227,15 +232,15 @@ fn response(mut connection: TcpStream) -> io::Result<Option<Visit>> {
         ::core::option::Option::None => "",
       };
 
-      match { ::core::primitive::bool::then_some(!primary.eq_ignore_ascii_case("en-US"), ()) } {
-        ::core::option::Option::Some(()) => {
-          return Err(io::Error::other(format!(
+      let () = primary
+        .eq_ignore_ascii_case("en-US")
+        .then_some(())
+        .ok_or_else(|| {
+          io::Error::other(format!(
             "unexpected Accept-Language {language:?}",
             language = language_2
-          )));
-        }
-        ::core::option::Option::None => {}
-      }
+          ))
+        })?;
 
       write!(
         connection,
@@ -280,26 +285,24 @@ fn process_descriptor(child: &BoundToParent) -> io::Result<OwnedFd> {
 fn record(listener: &TcpListener, visits: &mut Vec<Visit>) -> io::Result<()> {
   let connection = match listener.accept() {
     Ok((connection, _)) => connection,
-    Err(fault) => match (fault.kind() == io::ErrorKind::WouldBlock).then_some(()) {
-      Some(()) => return Ok(()),
-      None => return Err(fault),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+      std::cmp::Ordering::Equal => return Ok(()),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(fault),
     },
   };
 
   match response(connection) {
     Ok(Some(visit)) => visits.push(visit),
     Ok(None) => {}
-    Err(fault) => match matches!(
+    Err(fault) => match FixtureRead::from(matches!(
       fault.kind(),
       io::ErrorKind::WouldBlock
         | io::ErrorKind::TimedOut
         | io::ErrorKind::ConnectionReset
         | io::ErrorKind::BrokenPipe
-    )
-    .then_some(())
-    {
-      Some(()) => {}
-      None => return Err(fault),
+    )) {
+      FixtureRead::PeerFinished => {}
+      FixtureRead::Failed => return Err(fault),
     },
   }
 
@@ -321,7 +324,7 @@ fn check(check: Check<'_>, clock: &impl MonotonicClock<Instant = Instant>) -> io
   let cache = Cache(directory);
   let home = cache.0.join("home");
   let data = home.join(".local/share");
-  fs::create_dir_all(&data)?;
+  LocalFiles::run(filesystem::create_folders(&data))?;
   let listener = TcpListener::bind("127.0.0.1:0")?;
   listener.set_nonblocking(true)?;
   let local = listener.local_addr()?;
@@ -366,14 +369,11 @@ fn check(check: Check<'_>, clock: &impl MonotonicClock<Instant = Instant>) -> io
   let mut visits = Vec::new();
   let status = wait_for_browser(&mut child, &process, &listener, &mut visits, until, clock)?;
 
-  match status.success().then_some(()) {
-    Some(()) => {}
-    None => {
-      return Err(io::Error::other(format!(
-        "Console browser exited with {status} after {visits:?}"
-      )));
-    }
-  }
+  let () = (status.success()).then_some(()).ok_or_else(|| {
+    io::Error::other(format!(
+      "Console browser exited with {status} after {visits:?}"
+    ))
+  })?;
 
   let reached = match visits.as_slice() {
     [Visit::Start, pages @ ..] => {
@@ -384,15 +384,12 @@ fn check(check: Check<'_>, clock: &impl MonotonicClock<Instant = Instant>) -> io
     _ => false,
   };
 
-  match reached.then_some(()) {
-    Some(()) => {}
-    None => {
-      return Err(io::Error::other(format!(
-        "expected /start followed by {} /page visits, got {visits:?}",
-        check.pages
-      )));
-    }
-  }
+  let () = (reached).then_some(()).ok_or_else(|| {
+    io::Error::other(format!(
+      "expected /start followed by {} /page visits, got {visits:?}",
+      check.pages
+    ))
+  })?;
 
   println!("The redirected URL reopened with fresh first-party storage in a new worker and tab.");
   verify_downloads(&home, &data, trash)?;
@@ -425,7 +422,7 @@ fn download_id(name: &std::ffi::OsStr) -> io::Result<Id> {
 fn verify_downloads(home: &Path, data: &Path, trash: TrashCheck) -> io::Result<()> {
   let root = home.join("Downloads/Console Browser");
   let mut contents = Vec::new();
-  let dir = fs::read_dir(&root)?;
+  let dir = LocalFiles::run(filesystem::read_directory(&root))?;
 
   for entry in dir {
     let found = entry?;
@@ -433,16 +430,13 @@ fn verify_downloads(home: &Path, data: &Path, trash: TrashCheck) -> io::Result<(
 
     match name.to_str() {
       Some(".partial") => {
-        let mut staging = fs::read_dir(found.path())?;
+        let mut staging = LocalFiles::run(filesystem::read_directory(found.path()))?;
 
-        match staging.next() {
-          Some(_) => {
-            return Err(io::Error::other(
-              "a closed tab left download staging behind",
-            ));
-          }
-          None => {}
-        }
+        staging.next().map_or(Ok(()), |_| {
+          Err(io::Error::other(
+            "a closed tab left download staging behind",
+          ))
+        })?;
       }
       Some(_) | None => {
         let _id = download_id(&name)?;
@@ -474,13 +468,9 @@ fn verify_downloads(home: &Path, data: &Path, trash: TrashCheck) -> io::Result<(
   contents.sort_unstable();
 
   match contents.as_slice() {
-    [first, second] => match (first == FIRST_DOWNLOAD && second == SECOND_DOWNLOAD).then_some(())
-    {
-      Some(()) => Ok(()),
-      None => Err(io::Error::other(
-        "expected two separate downloads named report.txt",
-      )),
-    },
+    [first, second] => (first == FIRST_DOWNLOAD && second == SECOND_DOWNLOAD)
+      .then_some(())
+      .ok_or_else(|| io::Error::other("expected two separate downloads named report.txt")),
     [] | [_] | [_, _, _, ..] => Err(io::Error::other(
       "expected two separate downloads named report.txt",
     )),
@@ -489,7 +479,7 @@ fn verify_downloads(home: &Path, data: &Path, trash: TrashCheck) -> io::Result<(
 
 fn trashed_report(data: &Path, root: &Path) -> io::Result<Vec<u8>> {
   let trash = data.join("Trash");
-  let dir = fs::read_dir(trash.join("files"))?;
+  let dir = LocalFiles::run(filesystem::read_directory(trash.join("files")))?;
   let entries = dir.collect::<io::Result<Vec<_>>>()?;
   let entry = match entries.as_slice() {
     [single] => single,
@@ -503,7 +493,7 @@ fn trashed_report(data: &Path, root: &Path) -> io::Result<Vec<u8>> {
   let id = download_id(&entry.file_name())?;
   let Ok(id_text) = id.as_str();
   let record = entry.path();
-  let details = fs::metadata(record.join(".download.json"))?;
+  let details = LocalFiles::run(filesystem::metadata(record.join(".download.json")))?;
   let original = root.join(&id);
   let info_name = format!("{id_text}.trashinfo");
   let information = RelativePath::new(Path::new(&info_name)).map_err(io::Error::other)?;
@@ -512,21 +502,21 @@ fn trashed_report(data: &Path, root: &Path) -> io::Result<Vec<u8>> {
   )?;
   let Ok(path) = console_core_file_uniform_resource_locators::escaped(&original);
   let location = format!("Path={path}");
-  let original_removed = match fs::metadata(&original) {
+  let original_removed = match LocalFiles::run(filesystem::metadata(&original)) {
     Ok(_) => false,
-    Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => true,
-      None => return Err(fault),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      std::cmp::Ordering::Equal => true,
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(fault),
     },
   };
 
-  match (details.is_file() && original_removed && info.lines().any(|line| line == location))
-    .then_some(())
-  {
-    Some(()) => console_core_atomic_writes::LocalFiles::run(
+  match TrashRecord::from(
+    details.is_file() && original_removed && info.lines().any(|line| line == location),
+  ) {
+    TrashRecord::Complete => console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read(record.join("report.txt")),
     ),
-    None => Err(io::Error::other(
+    TrashRecord::Incomplete => Err(io::Error::other(
       "Trash did not preserve the complete download and its restore location",
     )),
   }
@@ -564,31 +554,26 @@ fn wait_for_browser(
 
     let [process_event, listener_event] = watched;
 
-    match process_event
-      .revents()
-      .intersects(PollFlags::IN | PollFlags::HUP | PollFlags::ERR)
-      .then_some(())
-    {
-      Some(()) => continue,
-      None => {}
+    match BrowserChild::from(
+      process_event
+        .revents()
+        .intersects(PollFlags::IN | PollFlags::HUP | PollFlags::ERR),
+    ) {
+      BrowserChild::Exited => continue,
+      BrowserChild::Running => {}
     }
 
-    match listener_event
-      .revents()
-      .contains(PollFlags::IN)
-      .then_some(())
-    {
-      Some(()) => record(listener, visits)?,
-      None => {}
+    match FixtureListener::from(listener_event.revents().contains(PollFlags::IN)) {
+      FixtureListener::Ready => record(listener, visits)?,
+      FixtureListener::Idle => {}
     }
 
     const MAX_VISITS: u32 = 32;
     let Ok(count) = fitted::<_, u32>(visits.len());
 
-    match (count > MAX_VISITS).then_some(()) {
-      Some(()) => return Err(io::Error::other("browser fixture exceeded its visit limit")),
-      None => {}
-    }
+    let () = (count <= MAX_VISITS)
+      .then_some(())
+      .ok_or_else(|| io::Error::other("browser fixture exceeded its visit limit"))?;
   }
 
   Err(io::Error::other(
@@ -607,9 +592,9 @@ fn guest_display() -> io::Result<PathBuf> {
   let name = display.ok_or_else(|| io::Error::other("WAYLAND_DISPLAY is required"))?;
   let socket = PathBuf::from(name);
 
-  match socket.is_absolute().then_some(()) {
-    Some(()) => return Ok(socket),
-    None => {}
+  match DisplayPath::from(socket.is_absolute()) {
+    DisplayPath::Absolute => return Ok(socket),
+    DisplayPath::Relative => {}
   }
 
   let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
@@ -655,8 +640,8 @@ fn wait_for_display(
 }
 
 fn guest(browser: &Path, renderer: GuestRenderer<'_>) -> io::Result<()> {
-  let _ =
-    fs::read_to_string("/etc/console-test-vm").map_err(|_| io::Error::other(VM_COMMANDS))?;
+  let _ = LocalFiles::run(filesystem::read_text("/etc/console-test-vm"))
+    .map_err(|_| io::Error::other(VM_COMMANDS))?;
   let display = guest_display()?;
   let clock = SystemMonotonicClock;
   let Ok(mut waiter) = LiveClock::started();
@@ -714,6 +699,76 @@ fn main() -> ExitCode {
     Err(error) => {
       eprintln!("console-browser-check: {error}");
       ExitCode::FAILURE
+    }
+  }
+}
+
+enum FixtureRead {
+  PeerFinished,
+  Failed,
+}
+
+impl From<bool> for FixtureRead {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::PeerFinished,
+      false => Self::Failed,
+    }
+  }
+}
+
+enum TrashRecord {
+  Complete,
+  Incomplete,
+}
+
+impl From<bool> for TrashRecord {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Complete,
+      false => Self::Incomplete,
+    }
+  }
+}
+
+enum BrowserChild {
+  Exited,
+  Running,
+}
+
+impl From<bool> for BrowserChild {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Exited,
+      false => Self::Running,
+    }
+  }
+}
+
+enum FixtureListener {
+  Ready,
+  Idle,
+}
+
+impl From<bool> for FixtureListener {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Ready,
+      false => Self::Idle,
+    }
+  }
+}
+
+enum DisplayPath {
+  Absolute,
+  Relative,
+}
+
+impl From<bool> for DisplayPath {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Absolute,
+      false => Self::Relative,
     }
   }
 }

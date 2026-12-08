@@ -9,7 +9,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use console_battery::{CHARGING, FULL, Levels, Mains, PowerSource, Step, UnreadLevel};
-use console_core_atomic_writes::Effect;
+use console_core_atomic_writes::{
+  Effect,
+  filesystem::{self, FileSystem},
+};
 use console_core_never::Never;
 
 pub mod charge_limit;
@@ -64,29 +67,29 @@ impl Service for LocalBattery {
   }
 
   fn mains(&mut self) -> Result<Mains, Never> {
-    mains_at(Path::new(SUPPLIES))
+    mains_at(Path::new(SUPPLIES), &mut LocalFiles)
   }
 
   fn charge(&mut self) -> Result<String, Never> {
-    charge_at(Path::new(SUPPLIES))
+    charge_at(Path::new(SUPPLIES), &mut LocalFiles)
   }
 
   fn power_source(&mut self) -> Result<PowerSource, Never> {
-    power::source_at(Path::new(SUPPLIES))
+    LocalFiles::run(power::source_at(Path::new(SUPPLIES)))
   }
 
   fn first_system_battery(&mut self) -> Result<Option<PathBuf>, Never> {
-    let Ok(batteries) = power::system_batteries_at(Path::new(SUPPLIES));
+    let Ok(batteries) = power::system_batteries_at(Path::new(SUPPLIES), &mut LocalFiles);
 
     Ok(batteries.into_iter().next())
   }
 
   fn adjustable_limits(&mut self) -> Result<Vec<charge_limit::Limit>, Never> {
-    charge_limit::available_at(Path::new(SUPPLIES))
+    LocalFiles::run(charge_limit::available_at(Path::new(SUPPLIES)))
   }
 
   fn set_limit(&mut self, battery: &str, value: u8) -> io::Result<()> {
-    charge_limit::set_at(Path::new(SUPPLIES), battery, value)
+    LocalFiles::run(charge_limit::set_at(Path::new(SUPPLIES), battery, value))
   }
 }
 
@@ -151,10 +154,8 @@ pub fn first_system_battery<ServiceProvider: Service>()
   ServiceProvider::first_system_battery
 }
 
-fn mains_at(root: &Path) -> Result<Mains, Never> {
-  let supplies = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(root),
-  ) {
+fn mains_at(root: &Path, files: &mut impl FileSystem) -> Result<Mains, Never> {
+  let supplies = match filesystem::read_directory(root).run(files) {
     Ok(supplies) => supplies,
     Err(_this_machine_says_nothing_about_its_supplies) => return Ok(Mains::NothingToAsk),
   };
@@ -163,21 +164,17 @@ fn mains_at(root: &Path) -> Result<Mains, Never> {
   for supply in supplies.flatten() {
     let at = supply.path();
 
-    let kind = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(at.join("type")),
-    ) {
+    let kind = match filesystem::read_text(at.join("type")).run(files) {
       Ok(kind) => kind,
       Err(_not_a_supply_that_says_what_it_is) => continue,
     };
 
-    match ::core::primitive::bool::then_some(kind.trim() == MAINS, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => continue,
+    match kind.trim() {
+      MAINS => {}
+      _ => continue,
     }
 
-    let online = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(at.join("online")),
-    ) {
+    let online = match filesystem::read_text(at.join("online")).run(files) {
       Ok(online) => online,
       Err(_a_mains_supply_that_will_not_say) => continue,
     };
@@ -196,22 +193,18 @@ pub fn charge<ServiceProvider: Service>() -> impl Effect<String, Never, ServiceP
   ServiceProvider::charge
 }
 
-fn charge_at(root: &Path) -> Result<String, Never> {
-  let Ok(mains) = mains_at(root);
+fn charge_at(root: &Path, files: &mut impl FileSystem) -> Result<String, Never> {
+  let Ok(mains) = mains_at(root, files);
   let Ok(cable) = mains.word();
-  let Ok(batteries) = power::system_batteries_at(root);
+  let Ok(batteries) = power::system_batteries_at(root, files);
 
-  let found = batteries.into_iter().find_map(|at| {
+  for at in batteries {
     let (capacity, status) = match (
-      console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::read_text(at.join("capacity")),
-      ),
-      console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::read_text(at.join("status")),
-      ),
+      filesystem::read_text(at.join("capacity")).run(files),
+      filesystem::read_text(at.join("status")).run(files),
     ) {
       (Ok(capacity), Ok(status)) => (capacity, status),
-      (Err(_unreadable), _) | (_, Err(_unreadable)) => return None,
+      (Err(_unreadable), _) | (_, Err(_unreadable)) => continue,
     };
 
     let percentage = capacity.trim();
@@ -223,11 +216,8 @@ fn charge_at(root: &Path) -> Result<String, Never> {
       }
     }
 
-    Some(format!("{percentage} {cable} {}", status.trim()))
-  });
+    return Ok(format!("{percentage} {cable} {}", status.trim()));
+  }
 
-  Ok(match found {
-    Some(said) => said,
-    None => String::new(),
-  })
+  Ok(String::new())
 }

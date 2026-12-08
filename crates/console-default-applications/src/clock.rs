@@ -43,12 +43,10 @@ impl Clock {
 }
 
 pub fn read(said: &str) -> Result<Clock, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(said.trim() == TWELVE, ()) {
-      ::core::option::Option::Some(()) => Clock::Twelve,
-      ::core::option::Option::None => Clock::TwentyFour,
-    },
-  )
+  Ok(match said.trim() {
+    TWELVE => Clock::Twelve,
+    _ => Clock::TwentyFour,
+  })
 }
 
 #[must_use]
@@ -57,8 +55,8 @@ pub fn clock<SettingsStore: Store>() -> impl Effect<Clock, Never, SettingsStore>
     let told = console_defaults::setting(SETTING).run(settings)?;
 
     read(match told.as_deref() {
-        ::core::option::Option::Some(present) => present,
-        ::core::option::Option::None => "",
+      ::core::option::Option::Some(present) => present,
+      ::core::option::Option::None => "",
     })
   }
 }

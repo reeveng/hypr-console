@@ -127,7 +127,9 @@ fn list_notes(
     Err(fault) => {
       return match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
         ::core::cmp::Ordering::Equal => Ok(Vec::new()),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Unkept::Unlisted(folder.to_path_buf(), fault)),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          Err(Unkept::Unlisted(folder.to_path_buf(), fault))
+        }
       };
     }
   };
@@ -227,12 +229,10 @@ pub fn text(file: &str, at: &Path) -> Result<String, Never> {
 
   let body = under.trim_end();
 
-  Ok(
-    match body.len() {
-      0 => title.trim().to_string(),
-      1.. => format!("{}\n{body}", title.trim()),
-    },
-  )
+  Ok(match body.len() {
+    0 => title.trim().to_string(),
+    1.. => format!("{}\n{body}", title.trim()),
+  })
 }
 
 pub fn file(text: &str) -> Result<String, Never> {
@@ -394,7 +394,9 @@ fn finish_note(
         Ok(()) => Ok(Leave::Remove),
         Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
           ::core::cmp::Ordering::Equal => Ok(Leave::Remove),
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Unkept::Unnamed(at.to_path_buf(), fault)),
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+            Err(Unkept::Unnamed(at.to_path_buf(), fault))
+          }
         },
       };
     }
@@ -411,7 +413,9 @@ fn finish_note(
         Ok(()) => Ok(Leave::Rename(named)),
         Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::AlreadyExists) {
           ::core::cmp::Ordering::Equal => Ok(Leave::Retain),
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Unkept::Unnamed(at.to_path_buf(), fault)),
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+            Err(Unkept::Unnamed(at.to_path_buf(), fault))
+          }
         },
       }
     }

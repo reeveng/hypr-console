@@ -1,20 +1,20 @@
 //! Executable Wayland wallpapers registered in a user's Console configuration.
 
-use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::Effect;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_never::Never;
-use console_core_places::Base;
-use console_core_places::LocalPlaces;
+use console_core_places::{Base, Locations};
 
 use crate::choose::Wanted;
-use crate::place::{FileStatus, Name};
+use crate::place::{FileStatus, Name, WallpaperFiles};
 
 pub(crate) const DIRECTORY: &str = "wallpaper-scenes";
 
-fn directory() -> Result<Option<PathBuf>, Never> {
-  let Ok(config) = LocalPlaces::run(Base::Configuration.ours());
+fn directory(places: &mut impl Locations) -> Result<Option<PathBuf>, Never> {
+  let Ok(config) = Base::Configuration.ours().run(places);
 
   Ok(config.map(|at| at.join(DIRECTORY)))
 }
@@ -24,10 +24,13 @@ enum Execution {
   Unavailable,
 }
 
-fn executable(path: &Path) -> Result<Execution, Never> {
-  Ok(match path.metadata() {
+fn executable(path: &Path, files: &mut impl FileSystem) -> Result<Execution, Never> {
+  Ok(match filesystem::metadata(path).run(files) {
     Ok(metadata) => {
-      match (FileStatus::from(metadata.is_file()), metadata.permissions().mode() & 0o111) {
+      match (
+        FileStatus::from(metadata.is_file()),
+        metadata.permissions().mode() & 0o111,
+      ) {
         (FileStatus::File, 1..) => Execution::Executable,
         (FileStatus::File, 0) | (FileStatus::Other, _) => Execution::Unavailable,
       }
@@ -36,9 +39,19 @@ fn executable(path: &Path) -> Result<Execution, Never> {
   })
 }
 
-pub fn selected(wanted: &Wanted) -> Result<Option<PathBuf>, Never> {
+#[must_use = "run this effect to resolve the selected scene"]
+pub fn selected<Dependency: WallpaperFiles>(
+  wanted: &Wanted,
+) -> impl Effect<Option<PathBuf>, Never, Dependency> {
+  move |wallpapers: &mut Dependency| selected_scene(wanted, wallpapers)
+}
+
+fn selected_scene(
+  wanted: &Wanted,
+  wallpapers: &mut impl WallpaperFiles,
+) -> Result<Option<PathBuf>, Never> {
   let Ok(selection) = wanted.scene();
-  let Ok(folder) = directory();
+  let Ok(folder) = directory(wallpapers.places());
 
   let (name, at) = match (selection, folder) {
     (Some(name), Some(at)) => (name, at),
@@ -49,7 +62,7 @@ pub fn selected(wanted: &Wanted) -> Result<Option<PathBuf>, Never> {
     Err(_invalid_name) => return Ok(None),
   };
   let path = at.join(checked);
-  let Ok(execution) = executable(&path);
+  let Ok(execution) = executable(&path, wallpapers.files());
 
   Ok(match execution {
     Execution::Executable => Some(path),
@@ -57,15 +70,19 @@ pub fn selected(wanted: &Wanted) -> Result<Option<PathBuf>, Never> {
   })
 }
 
-pub fn every() -> Result<Vec<String>, Never> {
-  let Ok(folder) = directory();
+#[must_use = "run this effect to list the installed scenes"]
+pub fn every<Dependency: WallpaperFiles>() -> impl Effect<Vec<String>, Never, Dependency> {
+  |wallpapers: &mut Dependency| list(wallpapers)
+}
+
+fn list(wallpapers: &mut impl WallpaperFiles) -> Result<Vec<String>, Never> {
+  let Ok(folder) = directory(wallpapers.places());
   let at = match folder {
     Some(at) => at,
     None => return Ok(Vec::new()),
   };
-  let entries = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(&at),
-  ) {
+  let files = wallpapers.files();
+  let entries = match filesystem::read_directory(&at).run(files) {
     Ok(entries) => entries,
     Err(fault) => {
       match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
@@ -79,32 +96,33 @@ pub fn every() -> Result<Vec<String>, Never> {
     }
   };
 
-  let mut names: Vec<_> = entries
-    .filter_map(|received| match received {
-      Ok(entry) => {
-        let path = entry.path();
-        let Ok(execution) = executable(&path);
+  let mut names = Vec::new();
 
-        match execution {
-          Execution::Executable => {
-            path
-              .file_name()
-              .and_then(OsStr::to_str)
-              .and_then(|name| match Name::new(name) {
-                Ok(_checked) => Some(name.to_owned()),
-                Err(_invalid_name) => None,
-              })
-          }
-          Execution::Unavailable => None,
-        }
-      }
+  for received in entries {
+    let entry = match received {
+      Ok(entry) => entry,
       Err(fault) => {
         console_core_logging::warn!("{}: {fault}", at.display());
 
-        None
+        continue;
       }
-    })
-    .collect();
+    };
+    let name = match entry.file_name().into_string() {
+      Ok(name) => name,
+      Err(_not_utf8) => continue,
+    };
+    let _checked = match Name::new(&name) {
+      Ok(checked) => checked,
+      Err(_invalid_name) => continue,
+    };
+    let Ok(execution) = executable(&entry.path(), files);
+
+    match execution {
+      Execution::Executable => names.push(name),
+      Execution::Unavailable => {}
+    }
+  }
+
   names.sort();
 
   Ok(names)

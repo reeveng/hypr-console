@@ -71,13 +71,10 @@ pub fn check() -> Result<Already, Never> {
       console_core_atomic_writes::filesystem::metadata(&at),
     ) {
       Ok(_mark) => Already::Restore,
-      Err(fault) => {
-        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
-        {
-          ::core::cmp::Ordering::Equal => Already::NotYet,
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Already::CannotTell,
-        }
-      }
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => Already::NotYet,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Already::CannotTell,
+      },
     },
   )
 }

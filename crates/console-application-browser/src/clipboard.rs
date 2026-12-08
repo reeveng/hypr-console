@@ -53,43 +53,78 @@ fn decode_reply(bytes: &[u8]) -> io::Result<ClipboardReply> {
   }
 }
 
-fn exchange(request: Value) -> io::Result<ClipboardReply> {
+pub(crate) trait ClipboardService {
+  fn exchange(&mut self, encoded: &[u8]) -> io::Result<Vec<u8>>;
+
+  fn read_command(&mut self) -> io::Result<Option<String>>;
+}
+
+pub(crate) struct LocalClipboard;
+
+impl ClipboardService for LocalClipboard {
+  fn exchange(&mut self, encoded: &[u8]) -> io::Result<Vec<u8>> {
+    exchange_on_socket(encoded)
+  }
+
+  fn read_command(&mut self) -> io::Result<Option<String>> {
+    read_command()
+  }
+}
+
+fn exchange_on_socket(encoded: &[u8]) -> io::Result<Vec<u8>> {
   let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
   let directory = runtime.ok_or_else(|| io::Error::other("no clipboard runtime directory"))?;
   let path = directory.join("console-clipboard/history.sock");
-  let encoded = serde_json::to_vec(&request)?;
   let connection = connect(&path).run(&mut LocalSocket)?;
   let mut timed = console_operating_system_linux::unix_stream::SystemMonotonicClock::run(
     Within::new(&connection, DEADLINE),
   )?;
-  timed.write_all(&encoded)?;
+  timed.write_all(encoded)?;
   connection.shutdown(Shutdown::Write)?;
-  let reply =
-    console_core_bounded_reads::run(timed, console_core_bounded_reads::bytes(MAX_REPLY_BYTES))?;
+  console_core_bounded_reads::run(timed, console_core_bounded_reads::bytes(MAX_REPLY_BYTES))
+    .map_err(io::Error::from)
+}
+
+fn exchange(service: &mut impl ClipboardService, request: Value) -> io::Result<ClipboardReply> {
+  let encoded = serde_json::to_vec(&request)?;
+  let reply = service.exchange(&encoded)?;
   decode_reply(&reply)
 }
 
-pub(crate) fn copy(text: &str) -> io::Result<()> {
-  let reply = exchange(json!({ "CopyText": text }))?;
+#[must_use = "run the effect to copy the text"]
+pub(crate) fn copy<Dependency: ClipboardService>(
+  text: &str,
+) -> impl Effect<(), io::Error, Dependency> {
+  move |service: &mut Dependency| {
+    let reply = exchange(service, json!({ "CopyText": text }))?;
 
-  match reply {
-    ClipboardReply::Copied => Ok(()),
-    ClipboardReply::Unavailable | ClipboardReply::Text(_) => {
-      Err(io::Error::other("the clipboard refused the copy"))
+    match reply {
+      ClipboardReply::Copied => Ok(()),
+      ClipboardReply::Unavailable | ClipboardReply::Text(_) => {
+        Err(io::Error::other("the clipboard refused the copy"))
+      }
     }
   }
 }
 
-pub(crate) fn paste() -> io::Result<Option<String>> {
-  match exchange(json!("ReadText")) {
-    Ok(ClipboardReply::Text(text)) => return Ok(Some(text)),
-    Ok(ClipboardReply::Copied | ClipboardReply::Unavailable) => return Ok(None),
-    Err(fault) => console_core_logging::debug!(
-      "Clipboard socket unavailable. Reading through the command: {}",
-      fault.kind()
-    ),
-  }
+#[must_use = "run the effect to read the clipboard"]
+pub(crate) fn paste<Dependency: ClipboardService>()
+-> impl Effect<Option<String>, io::Error, Dependency> {
+  |service: &mut Dependency| match exchange(service, json!("ReadText")) {
+    Ok(ClipboardReply::Text(text)) => Ok(Some(text)),
+    Ok(ClipboardReply::Copied | ClipboardReply::Unavailable) => Ok(None),
+    Err(fault) => {
+      console_core_logging::debug!(
+        "Clipboard socket unavailable. Reading through the command: {}",
+        fault.kind()
+      );
 
+      service.read_command()
+    }
+  }
+}
+
+fn read_command() -> io::Result<Option<String>> {
   let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Clipboard.command());
   command.arg("--read-text").stdin(Stdio::null());
   let output = capture_stdout(CaptureBudget {
@@ -99,14 +134,56 @@ pub(crate) fn paste() -> io::Result<Option<String>> {
   })
   .run(&mut command)?;
 
-  match { ::core::primitive::bool::then_some(output.status.success(), ()) } {
-    ::core::option::Option::Some(()) => {
-      return String::from_utf8(output.stdout)
-        .map(Some)
-        .map_err(io::Error::other);
-    }
-    ::core::option::Option::None => {}
+  output
+    .status
+    .success()
+    .then(|| String::from_utf8(output.stdout).map_err(io::Error::other))
+    .transpose()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  struct ClipboardFixture {
+    reply: Result<&'static [u8], io::ErrorKind>,
+    fallback_calls: u32,
   }
 
-  Ok(None)
+  impl ClipboardService for ClipboardFixture {
+    fn exchange(&mut self, _encoded: &[u8]) -> io::Result<Vec<u8>> {
+      self.reply.map(<[u8]>::to_vec).map_err(io::Error::from)
+    }
+
+    fn read_command(&mut self) -> io::Result<Option<String>> {
+      self.fallback_calls = self.fallback_calls.saturating_add(1);
+      Ok(Some("command text".to_owned()))
+    }
+  }
+
+  #[test]
+  fn an_unreachable_socket_uses_the_clipboard_command() {
+    let mut clipboard = ClipboardFixture {
+      reply: Err(io::ErrorKind::ConnectionRefused),
+      fallback_calls: 0,
+    };
+
+    let pasted = paste().run(&mut clipboard);
+
+    assert!(matches!(pasted, Ok(Some(text)) if text == "command text"));
+    assert_eq!(clipboard.fallback_calls, 1);
+  }
+
+  #[test]
+  fn an_empty_clipboard_reply_finishes_without_the_command() {
+    let mut clipboard = ClipboardFixture {
+      reply: Ok(br#""Unavailable""#),
+      fallback_calls: 0,
+    };
+
+    let pasted = paste().run(&mut clipboard);
+
+    assert!(matches!(pasted, Ok(None)));
+    assert_eq!(clipboard.fallback_calls, 0);
+  }
 }

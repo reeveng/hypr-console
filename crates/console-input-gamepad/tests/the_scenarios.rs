@@ -28,12 +28,9 @@ fn scenarios() -> Result<Vec<PathBuf>, Box<dyn Error>> {
     let entry_2 = entry?;
     let path = entry_2.path();
 
-    match ::core::primitive::bool::then_some(
-      path.extension().is_some_and(|kind| kind == "txt"),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => found.push(path),
-      ::core::option::Option::None => {}
+    match path.extension().and_then(std::ffi::OsStr::to_str) {
+      Some("txt") => found.push(path),
+      Some(_) | None => {}
     }
   }
 

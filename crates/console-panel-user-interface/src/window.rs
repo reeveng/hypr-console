@@ -160,7 +160,10 @@ pub fn report_session(
   reported: &mut Option<Vec<String>>,
   arguments: Vec<String>,
 ) -> Result<(), Unwritten> {
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(reported.as_ref()), &::core::convert::identity(Some(&arguments))) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(reported.as_ref()),
+    &::core::convert::identity(Some(&arguments)),
+  ) {
     ::core::cmp::Ordering::Equal => return Ok(()),
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
   }

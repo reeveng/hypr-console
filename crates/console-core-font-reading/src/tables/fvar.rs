@@ -162,7 +162,10 @@ impl<'a> Fvar<'a> {
 
     let Ok(version) = avar_3.version();
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(version), &::core::convert::identity(MajorMinor::VERSION_1_0)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(version),
+      &::core::convert::identity(MajorMinor::VERSION_1_0),
+    ) {
       ::core::cmp::Ordering::Equal => {
         let Ok(()) = to_normalized_coords(fixed_coords, normalized);
         return;

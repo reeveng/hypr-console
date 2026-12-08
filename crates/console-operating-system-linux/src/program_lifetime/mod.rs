@@ -18,11 +18,11 @@ mod pipe;
 mod stop;
 mod unix;
 
-pub(crate) use forks::ForkCancellation;
-pub use forks::{Forked, ProcessIdentity, forked};
 pub use console_core_processes::pipe::{
   LocalPipes, PipeReady, PipeService, TimedPipe, TimedReadPipe, TimedReader,
 };
+pub(crate) use forks::ForkCancellation;
+pub use forks::{Forked, ProcessIdentity, forked};
 pub use pipe::read_line_until;
 pub use stop::{LocalStopControls, StopControls, StopSocket, stop_and_wait};
 pub use unix::{LocalSignals, ProcessSignals, interrupt_and_wait, signal};
@@ -36,8 +36,8 @@ use std::os::fd::AsFd;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus};
 use std::time::Duration;
 
-pub use console_waiting::clock::{LiveClock, SystemMonotonicClock};
 use console_waiting::clock::Clock;
+pub use console_waiting::clock::{LiveClock, SystemMonotonicClock};
 
 pub(crate) use console_core_processes::commands::{COMMAND_TIMEOUT, kill_and_reap};
 pub(crate) use console_program_lifetime::wait::wait_for_exit;

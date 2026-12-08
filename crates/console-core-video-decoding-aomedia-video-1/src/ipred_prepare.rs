@@ -324,7 +324,10 @@ fn prepare_left<BD: BitDepth>(
     }
   }
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(required & BOTTOM_LEFT_EDGE), &::core::convert::identity(0)) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(required & BOTTOM_LEFT_EDGE),
+    &::core::convert::identity(0),
+  ) {
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
       let repeat = edge_sample(left)?;
       let start = left_start.checked_sub(length).ok_or(Rav1dError::EINVAL)?;
@@ -399,7 +402,10 @@ fn prepare_top<BD: BitDepth>(
     }
   }
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(required & TOP_RIGHT_EDGE), &::core::convert::identity(0)) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(required & TOP_RIGHT_EDGE),
+    &::core::convert::identity(0),
+  ) {
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
       let repeat = top.last().copied().ok_or(Rav1dError::EINVAL)?;
       let top_right = edge_range(output.samples, end..end.wrapping_add(geometry.output))?;
@@ -548,7 +554,10 @@ pub(crate) fn rav1d_prepare_intra_edges<BD: BitDepth>(
     midpoint: 1i32.wrapping_shl(bits).wrapping_shr(1),
   };
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(required & LEFT_EDGE), &::core::convert::identity(0)) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(required & LEFT_EDGE),
+    &::core::convert::identity(0),
+  ) {
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => prepare_left::<BD>(
       &mut output,
       source,
@@ -563,7 +572,10 @@ pub(crate) fn rav1d_prepare_intra_edges<BD: BitDepth>(
     ::core::cmp::Ordering::Equal => {}
   }
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(required & TOP_EDGE), &::core::convert::identity(0)) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(required & TOP_EDGE),
+    &::core::convert::identity(0),
+  ) {
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => prepare_top::<BD>(
       &mut output,
       source,
@@ -578,8 +590,13 @@ pub(crate) fn rav1d_prepare_intra_edges<BD: BitDepth>(
     ::core::cmp::Ordering::Equal => {}
   }
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(required & CORNER_EDGE), &::core::convert::identity(0)) {
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => prepare_corner::<BD>(&mut output, source, &input, &config, refined_mode)?,
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(required & CORNER_EDGE),
+    &::core::convert::identity(0),
+  ) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+      prepare_corner::<BD>(&mut output, source, &input, &config, refined_mode)?
+    }
     ::core::cmp::Ordering::Equal => {}
   }
 

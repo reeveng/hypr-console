@@ -32,8 +32,8 @@ pub use console_core_state_machine::portable::Effect;
 use console_core_words::Words;
 use console_operating_system_linux::notification;
 use console_operating_system_linux::program_runtime::commands::reap_in_background;
-use console_program_lifetime::let_go;
 use console_operating_system_linux::program_runtime::commands::{CaptureBudget, capture_stdout};
+use console_program_lifetime::let_go;
 
 const NEVER_SAID_BEFORE: u32 = 0;
 
@@ -353,12 +353,10 @@ pub fn visibility(count: u32) -> Result<Visibility, Never> {
 pub fn last_of_them(body: &str) -> Result<String, Never> {
   let said = "Not shown again this session.";
 
-  Ok(
-    match body.len() {
-      0 => said.to_string(),
-      1.. => format!("{body} {said}"),
-    },
-  )
+  Ok(match body.len() {
+    0 => said.to_string(),
+    1.. => format!("{body} {said}"),
+  })
 }
 
 pub fn fault(said: Content<'_>, count: u32) -> Result<Option<Notification>, Never> {
@@ -406,12 +404,10 @@ pub fn once(said: Content<'_>, count: u32) -> Result<Option<Notification>, Never
 pub fn for_the_journal(kind: &str, said: Content<'_>) -> Result<String, Never> {
   let Content { summary, body } = said;
 
-  Ok(
-    match body.len() {
-      0 => format!("{kind}: {summary}"),
-      1.. => format!("{kind}: {summary} - {body}"),
-    },
-  )
+  Ok(match body.len() {
+    0 => format!("{kind}: {summary}"),
+    1.. => format!("{kind}: {summary} - {body}"),
+  })
 }
 
 #[must_use]
@@ -457,21 +453,18 @@ impl StatePath {
   }
 
   fn below(parent: &Path, name: &str) -> Result<Self, Never> {
-    let file = Path::new(name);
+    let file = Path::new(name)
+      .file_name()
+      .filter(|file| *file == std::ffi::OsStr::new(name) && !name.contains('\0'));
 
-    Ok(
-      match ::core::primitive::bool::then_some(
-        file.file_name() == Some(std::ffi::OsStr::new(name)) && !name.contains('\0'),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Self(Some(parent.join(StateName(file)))),
-        ::core::option::Option::None => {
-          console_core_logging::warn!("console: notification state needs a single file name");
+    Ok(match file {
+      Some(checked) => Self(Some(parent.join(StateName(Path::new(checked))))),
+      None => {
+        console_core_logging::warn!("console: notification state needs a single file name");
 
-          Self(None)
-        }
-      },
-    )
+        Self(None)
+      }
+    })
   }
 
   #[must_use]
@@ -588,15 +581,14 @@ fn said_within(arguments: &[String], waiting: Duration) -> Result<Option<String>
     }
   };
 
-  match said.status.success().then_some(()) {
-    Some(()) => match String::from_utf8(said.stdout) {
+  match said.status.code() {
+    Some(0) => match String::from_utf8(said.stdout) {
       Ok(text) => Ok(Some(text)),
       Err(_not_an_identifier) => Ok(None),
     },
-    None => Ok(None),
+    Some(_) | None => Ok(None),
   }
 }
-
 
 #[must_use]
 pub fn raise_kept<Services: NotificationServices>(

@@ -140,7 +140,8 @@ fn display_power(power: DisplayPower) -> io::Result<()> {
 
 fn run(mut command: Command) -> io::Result<()> {
   command.stdin(Stdio::null());
-  let output = console_operating_system_linux::Effect::run(capture_command(ACTION_BUDGET), &mut command)?;
+  let output =
+    console_operating_system_linux::Effect::run(capture_command(ACTION_BUDGET), &mut command)?;
   let status = output.status;
 
   match status.success().then_some(()) {

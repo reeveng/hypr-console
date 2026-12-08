@@ -44,7 +44,9 @@ pub struct LocalMappings {
 }
 
 impl LocalMappings {
-  pub fn run<Value, Failure>(effect: impl Effect<Value, Failure, Self>) -> Result<Value, Failure> {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
     effect.run(&mut Self {
       files: LocalFiles,
       places: LocalPlaces,
@@ -114,12 +116,14 @@ pub fn special_workspaces<Dependency: MappingServices>()
     let Ok(mappings) = table().run(services);
     let Ok(every) = mappings.every();
 
-    Ok(every
-      .filter_map(|(job, _)| match &job.action {
-        MappedAction::SpecialWorkspace(name) => Some(name.clone()),
-        MappedAction::Builtin(_) => None,
-      })
-      .collect())
+    Ok(
+      every
+        .filter_map(|(job, _)| match &job.action {
+          MappedAction::SpecialWorkspace(name) => Some(name.clone()),
+          MappedAction::Builtin(_) => None,
+        })
+        .collect(),
+    )
   }
 }
 
@@ -319,8 +323,9 @@ fn devices(files: &mut impl filesystem::FileSystem) -> Result<String, Never> {
 }
 
 #[must_use]
-pub fn run_output<Dependency: Programs>(arguments: &[&str])
--> impl Effect<String, Never, Dependency> {
+pub fn run_output<Dependency: Programs>(
+  arguments: &[&str],
+) -> impl Effect<String, Never, Dependency> {
   move |programs: &mut Dependency| output_with(arguments, programs)
 }
 

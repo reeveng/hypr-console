@@ -198,7 +198,8 @@ mod tests {
   fn decode_ivf_to_hash(ivf_path: &str) -> FixtureResult<(String, u64)> {
     let ivf_data = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read(ivf_path),
-    ).map_err(FixtureError::Read)?;
+    )
+    .map_err(FixtureError::Read)?;
     let packets = parse_ivf(&ivf_data)?;
     assert!(!packets.is_empty(), "No frames found in IVF file");
 

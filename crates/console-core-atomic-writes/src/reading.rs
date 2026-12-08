@@ -25,7 +25,9 @@ pub fn read<FileReader: Reader>(at: &Path) -> impl Effect<Stored, Never, FileRea
       Ok(text) => Stored::Text(text),
       Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
         std::cmp::Ordering::Equal => Stored::Absent,
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Stored::Failed(fault.to_string()),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+          Stored::Failed(fault.to_string())
+        }
       },
     })
   }

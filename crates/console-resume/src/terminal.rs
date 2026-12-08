@@ -690,12 +690,10 @@ fn argv_of(pid: i32) -> Result<Option<Vec<String>>, Never> {
     .map(str::to_string)
     .collect();
 
-  Ok(
-    match words.len() {
-      0 => None,
-      1.. => Some(words),
-    },
-  )
+  Ok(match words.len() {
+    0 => None,
+    1.. => Some(words),
+  })
 }
 
 fn directory(pid: i32) -> Result<Option<String>, Never> {

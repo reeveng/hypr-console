@@ -41,7 +41,9 @@ pub(crate) fn parse<'a>(stream: &'a [u8], settings: &DecodeSettings) -> Result<I
 
   let cs = match header.component_infos.len().cmp(&3) {
     ::core::cmp::Ordering::Less => ColorSpace::Enumerated(EnumeratedColorspace::Greyscale),
-    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => ColorSpace::Enumerated(EnumeratedColorspace::Srgb),
+    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
+      ColorSpace::Enumerated(EnumeratedColorspace::Srgb)
+    }
   };
 
   boxes.color_specification = Some(ColorSpecificationBox { color_space: cs });

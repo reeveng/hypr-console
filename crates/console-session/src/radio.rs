@@ -246,12 +246,12 @@ fn remove_saved(runtime: &Path, files: &mut impl FileSystem) -> Result<(), Unkep
 
   match filesystem::remove_file(&at).run(files) {
     Ok(()) => Ok(()),
-    Err(fault) => {
-      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => Ok(()),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Unkept::Read(fault.to_string())),
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => Ok(()),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        Err(Unkept::Read(fault.to_string()))
       }
-    }
+    },
   }
 }
 

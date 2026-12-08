@@ -341,23 +341,22 @@ type Effects = Queue<Effect<DeployingEffect>>;
 fn initial(
   deployment: &Deployment,
 ) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
-  let Ok(opening) =
-    match deployment.host.trim().as_bytes() {
-      [] => Transition::without_effects(Deploying::Nowhere),
-      [_, ..] => Transition::without_effects(Deploying::At(
-        Step::Rooting,
-        Going {
-          host: deployment.host.clone(),
-          how: deployment.how,
-          lock: PathBuf::new(),
-          tree: PathBuf::new(),
-          was: String::new(),
-          whom: String::new(),
-          toolchain: String::new(),
-          tests: deployment.tests,
-        },
-      )),
-    };
+  let Ok(opening) = match deployment.host.trim().as_bytes() {
+    [] => Transition::without_effects(Deploying::Nowhere),
+    [_, ..] => Transition::without_effects(Deploying::At(
+      Step::Rooting,
+      Going {
+        host: deployment.host.clone(),
+        how: deployment.how,
+        lock: PathBuf::new(),
+        tree: PathBuf::new(),
+        was: String::new(),
+        whom: String::new(),
+        toolchain: String::new(),
+        tests: deployment.tests,
+      },
+    )),
+  };
 
   Ok(opening)
 }
@@ -443,14 +442,13 @@ fn at(
     (Step::Still, Event::Replied(answer)) => {
       let Ok(marking) = Command::external(Program::Git, &["rev-parse", "HEAD"]);
 
-      let mut effects =
-        match answer.output.trim().as_bytes() {
-          [] => Vec::new(),
-          [_, ..] => vec![Effect::Print(format!(
-            "not committed here, so not sent -- what is sent is the history:\n{}",
-            answer.output.trim_end()
-          ))],
-        };
+      let mut effects = match answer.output.trim().as_bytes() {
+        [] => Vec::new(),
+        [_, ..] => vec![Effect::Print(format!(
+          "not committed here, so not sent -- what is sent is the history:\n{}",
+          answer.output.trim_end()
+        ))],
+      };
 
       effects.push(Effect::Run(marking));
 
@@ -626,29 +624,27 @@ fn at(
       }
     },
 
-    (Step::Behind, Event::Replied(answer)) => {
-      match answer.output.trim().as_bytes() {
-        [] => {
-          let Ok(runs) = git_log(&going.tree, "FETCH_HEAD..HEAD");
+    (Step::Behind, Event::Replied(answer)) => match answer.output.trim().as_bytes() {
+      [] => {
+        let Ok(runs) = git_log(&going.tree, "FETCH_HEAD..HEAD");
 
-          Transition::new(
-            Deploying::At(Step::Ahead, going.clone()),
-            vec![
-              Effect::Print("  nothing".to_string()),
-              Effect::Print("\n== what this has that the device does not".to_string()),
-              Effect::Run(runs),
-            ],
-          )
-        }
-        [_, ..] => Transition::new(
-          Deploying::At(step, going.clone()),
+        Transition::new(
+          Deploying::At(Step::Ahead, going.clone()),
           vec![
-            Effect::Print(answer.output.trim_end().to_string()),
-            Effect::Stop(Exit::Failure("pull those first: just pull".to_string())),
+            Effect::Print("  nothing".to_string()),
+            Effect::Print("\n== what this has that the device does not".to_string()),
+            Effect::Run(runs),
           ],
-        ),
+        )
       }
-    }
+      [_, ..] => Transition::new(
+        Deploying::At(step, going.clone()),
+        vec![
+          Effect::Print(answer.output.trim_end().to_string()),
+          Effect::Stop(Exit::Failure("pull those first: just pull".to_string())),
+        ],
+      ),
+    },
 
     (Step::Ahead, Event::Replied(answer)) => {
       let Ok(spread) = within(
@@ -753,32 +749,30 @@ fn at(
 
     (Step::Wondering(which), Event::Chosen(chose)) => on_choice(which, *chose, going),
 
-    (Step::Settling, Event::Replied(answer)) => {
-      match answer.output.trim().as_bytes() {
-        [] => {
-          let Ok(moved) = within(&going.tree, Program::Git, &["rev-parse", "HEAD"]);
+    (Step::Settling, Event::Replied(answer)) => match answer.output.trim().as_bytes() {
+      [] => {
+        let Ok(moved) = within(&going.tree, Program::Git, &["rev-parse", "HEAD"]);
 
-          Transition::new(
-            Deploying::At(Step::Moved, going.clone()),
-            vec![Effect::Run(moved)],
-          )
-        }
-        [_, ..] => Transition::new(
-          Deploying::At(step, going.clone()),
-          vec![
-            Effect::Print(format!(
-              "\nthe tree `just ready` was asked of was written to while it ran:\n{}",
-              answer.output.trim_end()
-            )),
-            Effect::Stop(Exit::Failure(
-              "nothing sent. What passed is not what is committed: commit what the gate \
-                         wrote, or find out why it writes"
-                .to_string(),
-            )),
-          ],
-        ),
+        Transition::new(
+          Deploying::At(Step::Moved, going.clone()),
+          vec![Effect::Run(moved)],
+        )
       }
-    }
+      [_, ..] => Transition::new(
+        Deploying::At(step, going.clone()),
+        vec![
+          Effect::Print(format!(
+            "\nthe tree `just ready` was asked of was written to while it ran:\n{}",
+            answer.output.trim_end()
+          )),
+          Effect::Stop(Exit::Failure(
+            "nothing sent. What passed is not what is committed: commit what the gate \
+                         wrote, or find out why it writes"
+              .to_string(),
+          )),
+        ],
+      ),
+    },
 
     (Step::Moved, Event::Replied(answer)) => {
       match ::core::primitive::bool::then_some(answer.output.trim() == going.was, ()) {

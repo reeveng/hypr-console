@@ -2944,7 +2944,10 @@ fn prepare_loop_filter<'a>(
   let Ok(offset) = console_core_number_conversion::fixed_index(lvl.offset);
   let Ok(available) = console_core_number_conversion::fixed_index(lvl.data.len());
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(offset), &::core::convert::identity(available)) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(offset),
+    &::core::convert::identity(available),
+  ) {
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
     ::core::cmp::Ordering::Greater => return Err(Rav1dError::EINVAL),
   }

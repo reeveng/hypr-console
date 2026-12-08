@@ -56,9 +56,9 @@ impl Record {
     for chunk in filename.as_encoded_bytes().utf8_chunks() {
       label.push_str(chunk.valid());
 
-      match chunk.invalid().first() {
-        Some(_) => label.push('�'),
-        None => {}
+      match chunk.invalid() {
+        [_, ..] => label.push('�'),
+        [] => {}
       }
     }
 
@@ -229,11 +229,11 @@ impl Catalog {
     let Ok(mut found) = self.with_prefix(first);
 
     for term in terms {
-      match { ::core::primitive::bool::then_some(found.is_empty(), ()) } {
-        ::core::option::Option::Some(()) => {
+      match found.len() {
+        0 => {
           break;
         }
-        ::core::option::Option::None => {}
+        _ => {}
       }
 
       let Ok(other) = self.with_prefix(term);
@@ -337,26 +337,22 @@ impl Catalog {
     let directory = self.root.join(key);
     let folder = filesystem::link_metadata(&directory).run(files)?;
 
-    match bool::then_some(folder.is_dir(), ()) {
-      Some(()) => {}
-      None => {
-        return Err(io::Error::new(
-          io::ErrorKind::NotFound,
-          "Download has moved or been removed",
-        ));
-      }
-    }
+    let () = (folder.is_dir()).then_some(()).ok_or_else(|| {
+      io::Error::new(
+        io::ErrorKind::NotFound,
+        "Download has moved or been removed",
+      )
+    })?;
 
     let path = directory.join(name);
     let file = filesystem::link_metadata(&path).run(files)?;
 
-    match bool::then_some(file.is_file(), ()) {
-      Some(()) => Ok(path),
-      None => Err(io::Error::new(
+    file.is_file().then_some(path).ok_or_else(|| {
+      io::Error::new(
         io::ErrorKind::NotFound,
         "Download has moved or been removed",
-      )),
-    }
+      )
+    })
   }
 }
 
@@ -525,13 +521,12 @@ impl Scanner {
           Ok(update) => Some(update),
           Err(TryRecvError::Empty | TryRecvError::Disconnected) => None,
         },
-        Err(fault) => {
-          match fault.kind().cmp(&io::ErrorKind::WouldBlock)
-          {
-            ::core::cmp::Ordering::Equal => None,
-            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Some(Update::Catalog(Err(fault))),
+        Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+          ::core::cmp::Ordering::Equal => None,
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+            Some(Update::Catalog(Err(fault)))
           }
-        }
+        },
       },
     )
   }

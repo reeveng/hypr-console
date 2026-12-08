@@ -131,6 +131,29 @@ fn open(held: &ActorAddress, id: u32) -> Result<Handler, Never> {
   })
 }
 
+fn open_source(
+  held: &ActorAddress,
+  notification: &Notification,
+) -> Result<Option<Handler>, Never> {
+  let raised = match notification.raised {
+    Some(raised) => raised,
+    None => return Ok(None),
+  };
+  let id = notification.id;
+  let destination = held.clone();
+  let Ok(handler) = Handler::call(move |showing| {
+    let Ok(()) = press(
+      &destination,
+      NotificationsEvent::Open { id, raised },
+      showing,
+    );
+
+    ActionOutcome::Close
+  });
+
+  Ok(Some(handler))
+}
+
 fn dismiss(held: &ActorAddress, id: u32) -> Result<Handler, Never> {
   let held_2 = held.clone();
 
@@ -169,8 +192,9 @@ fn waiting_tab(looking: &ActorAddress) -> Result<Vec<Row>, Never> {
       Some(notification) => {
         let Ok(back) = back_up(looking);
         let Ok(dismisses) = dismiss(looking, id);
+        let Ok(opens) = open_source(looking, notification);
 
-        one_rows(notification, &back, dismisses)
+        one_rows(notification, &back, dismisses, opens)
       }
       None => {
         let Ok(back) = back_up(looking);
@@ -181,10 +205,14 @@ fn waiting_tab(looking: &ActorAddress) -> Result<Vec<Row>, Never> {
   }
 }
 
-fn earlier_tab() -> Result<Vec<Row>, Never> {
+fn earlier_tab(looking: &ActorAddress) -> Result<Vec<Row>, Never> {
   let Ok(held) = earlier();
 
-  earlier_rows(&held)
+  earlier_rows(&held, |notification| {
+    let Ok(handler) = open_source(looking, notification);
+
+    handler
+  })
 }
 
 fn pages(looking: &ActorAddress) -> Result<Vec<Page>, Never> {
@@ -212,8 +240,9 @@ fn pages(looking: &ActorAddress) -> Result<Vec<Page>, Never> {
       Closes::No => ActionOutcome::Stay,
     }
   });
-  let Ok(read) = Rows::computed(|| {
-    let Ok(rows) = earlier_tab();
+  let history = looking.clone();
+  let Ok(read) = Rows::computed(move || {
+    let Ok(rows) = earlier_tab(&history);
 
     rows
   });

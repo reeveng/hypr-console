@@ -567,49 +567,51 @@ impl Rav1dInvTxfmDSPContext {
     let Ok(ordinal) = size.ordinal();
     let Ok(tx_size) = console_core_number_conversion::index(ordinal);
 
-    let simd_handled =
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(available), &::core::convert::identity(full_coefficients)) {
-        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
-          #[cfg(not(target_arch = "x86_64"))]
-          let ::core::result::Result::Ok(tx_type) =
-            ::console_core_number_conversion::index::<::core::primitive::u8>(kind);
+    let simd_handled = match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(available),
+      &::core::convert::identity(full_coefficients),
+    ) {
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
+        #[cfg(not(target_arch = "x86_64"))]
+        let ::core::result::Result::Ok(tx_type) =
+          ::console_core_number_conversion::index::<::core::primitive::u8>(kind);
 
-          #[cfg(target_arch = "x86_64")]
-          {
-            use crate::src::safe_simd::itx::{TransformDispatch, itxfm_add_dispatch};
+        #[cfg(target_arch = "x86_64")]
+        {
+          use crate::src::safe_simd::itx::{TransformDispatch, itxfm_add_dispatch};
 
-            let Ok(dispatch) = itxfm_add_dispatch::<BD>(size, kind, dst, coeff, eob, bd);
+          let Ok(dispatch) = itxfm_add_dispatch::<BD>(size, kind, dst, coeff, eob, bd);
 
-            match dispatch {
-              TransformDispatch::Applied => true,
-              TransformDispatch::Fallback => false,
-            }
-          }
-
-          #[cfg(target_arch = "aarch64")]
-          {
-            crate::src::safe_simd::itx_arm::itxfm_add_dispatch::<BD>(
-              tx_size, tx_type, dst, coeff, eob, bd,
-            )
-          }
-          #[cfg(target_arch = "wasm32")]
-          {
-            crate::src::safe_simd::itx_wasm::itxfm_add_dispatch::<BD>(
-              tx_size, tx_type, dst, coeff, eob, bd,
-            )
-          }
-          #[cfg(not(any(
-            target_arch = "x86_64",
-            target_arch = "aarch64",
-            target_arch = "wasm32"
-          )))]
-          {
-            let _ = (tx_size, tx_type);
-            false
+          match dispatch {
+            TransformDispatch::Applied => true,
+            TransformDispatch::Fallback => false,
           }
         }
-        ::core::cmp::Ordering::Less => false,
-      };
+
+        #[cfg(target_arch = "aarch64")]
+        {
+          crate::src::safe_simd::itx_arm::itxfm_add_dispatch::<BD>(
+            tx_size, tx_type, dst, coeff, eob, bd,
+          )
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+          crate::src::safe_simd::itx_wasm::itxfm_add_dispatch::<BD>(
+            tx_size, tx_type, dst, coeff, eob, bd,
+          )
+        }
+        #[cfg(not(any(
+          target_arch = "x86_64",
+          target_arch = "aarch64",
+          target_arch = "wasm32"
+        )))]
+        {
+          let _ = (tx_size, tx_type);
+          false
+        }
+      }
+      ::core::cmp::Ordering::Less => false,
+    };
     let Ok(()) = crate::src::ablate::note_itx_shape(tx_size, BD::BITDEPTH, simd_handled);
 
     match ::core::primitive::bool::then_some(simd_handled, ()) {

@@ -65,6 +65,7 @@ impl Urgency {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Notification {
   pub id: u32,
+  pub raised: Option<u64>,
   pub application: String,
   pub summary: String,
   pub body: String,
@@ -80,12 +81,10 @@ pub enum Error {
 
 impl Notification {
   pub fn wrong(&self) -> Result<Error, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.urgency == Urgency::Critical, ()) {
-        ::core::option::Option::Some(()) => Error::Yes,
-        ::core::option::Option::None => Error::No,
-      },
-    )
+    Ok(match self.urgency {
+      Urgency::Critical => Error::Yes,
+      Urgency::Low | Urgency::Normal => Error::No,
+    })
   }
 
   pub fn says(&self) -> Result<String, Never> {
@@ -104,6 +103,8 @@ impl Notification {
 #[serde(deny_unknown_fields)]
 struct StoredNotification {
   id: u32,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  raised: Option<u64>,
   #[serde(rename = "app_name")]
   application_name: Option<String>,
   summary: Option<String>,
@@ -178,10 +179,7 @@ pub fn whole(said: &str) -> Result<Inbox, Never> {
     waiting,
     earlier,
     do_not_disturb: kept.do_not_disturb.0,
-    stream_quiet: match bool::then_some(kept.stream_quiet, ()) {
-      Some(()) => DoNotDisturb::On,
-      None => DoNotDisturb::Off,
-    },
+    stream_quiet: DoNotDisturb::from(kept.stream_quiet),
   })
 }
 
@@ -210,6 +208,7 @@ fn to_stored(held: &[Notification]) -> Result<Vec<StoredNotification>, Never> {
 
     every.push(StoredNotification {
       id: notification.id,
+      raised: notification.raised,
       application_name: Some(notification.application.clone()),
       summary: Some(notification.summary.clone()),
       body: Some(notification.body.clone()),
@@ -237,12 +236,9 @@ pub fn read(said: &str) -> Result<Vec<Notification>, Never> {
 fn read_stored<T: DeserializeOwned>(said: &str) -> Result<Option<T>, Never> {
   let Ok(bytes) = console_core_number_conversion::fitted::<_, u64>(said.len());
 
-  match ::core::primitive::bool::then_some(
-    bytes <= u64::from(console_core_atomic_writes::MAX_TEXT_BYTES),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(None),
+  match bytes.cmp(&u64::from(console_core_atomic_writes::MAX_TEXT_BYTES)) {
+    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {}
+    std::cmp::Ordering::Greater => return Ok(None),
   }
 
   Ok(match serde_json::from_str(said) {
@@ -262,6 +258,7 @@ fn every(held: Vec<StoredNotification>) -> Result<Vec<Notification>, Never> {
 
     every.push(Notification {
       id: said.id,
+      raised: said.raised,
       application,
       summary,
       body,
@@ -286,6 +283,15 @@ pub enum DoNotDisturb {
   #[default]
   #[words(said = "coming")]
   Off,
+}
+
+impl From<bool> for DoNotDisturb {
+  fn from(quiet: bool) -> Self {
+    match quiet {
+      true => Self::On,
+      false => Self::Off,
+    }
+  }
 }
 
 impl DoNotDisturb {

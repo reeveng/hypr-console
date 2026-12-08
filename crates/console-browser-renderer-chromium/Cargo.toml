@@ -22,6 +22,7 @@ console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-portable-network-graphics-files.workspace = true
 console-core-state-machine.workspace = true
+console-core-time.workspace = true
 console-core-uniform-resource-locators = { path = "../console-core-uniform-resource-locators" }
 console-core-web-engine.workspace = true
 console-operating-system-linux.workspace = true

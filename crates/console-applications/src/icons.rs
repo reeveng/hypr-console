@@ -9,7 +9,7 @@
 //! about a second, which is a second too long to spend every time the menu
 //! opens, and installing something is the only thing that changes the answer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -61,15 +61,15 @@ pub fn rank(icon: Icon<'_>) -> Result<Option<Score>, Never> {
 
   let said = digits(size)?;
 
-  let pixels = match (size == "scalable", said) {
-    (true, _) => WANTED,
-    (false, Some(pixels)) => pixels,
-    (false, None) => return Ok(None),
+  let pixels = match (size, said) {
+    ("scalable", _) => WANTED,
+    (_, Some(pixels)) => pixels,
+    (_, None) => return Ok(None),
   };
 
-  match ::core::primitive::bool::then_some(pixels < SMALLEST, ()) {
-    ::core::option::Option::Some(()) => return Ok(None),
-    ::core::option::Option::None => {}
+  match pixels.cmp(&SMALLEST) {
+    std::cmp::Ordering::Less => return Ok(None),
+    std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {}
   }
 
   let drawn = u8::from(suffix != "svg");
@@ -199,16 +199,16 @@ fn build_with(
     });
 
     for (stem, (score, at)) in found {
-      let nearer = match best.get(&stem) {
-        Some((already, _)) => score < *already,
-        None => true,
-      };
-
-      match ::core::primitive::bool::then_some(nearer, ()) {
-        ::core::option::Option::Some(()) => {
-          best.insert(stem, (score, at));
+      match best.entry(stem) {
+        Entry::Vacant(slot) => {
+          slot.insert((score, at));
         }
-        ::core::option::Option::None => {}
+        Entry::Occupied(mut slot) => match score.cmp(&slot.get().0) {
+          std::cmp::Ordering::Less => {
+            slot.insert((score, at));
+          }
+          std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {}
+        },
       }
     }
   }
@@ -230,10 +230,7 @@ fn under(root: &Path, desktop_files: &mut impl DesktopFiles) -> Result<Vec<PathB
 
   for path in listing.filter_map(Result::ok) {
     match filesystem::metadata(&path).run(files) {
-      Ok(metadata) => match metadata.is_file().then_some(()) {
-        Some(()) => found.push(path),
-        None => {}
-      },
+      Ok(metadata) => found.extend(metadata.is_file().then_some(path)),
       Err(_file_no_longer_available) => continue,
     }
   }

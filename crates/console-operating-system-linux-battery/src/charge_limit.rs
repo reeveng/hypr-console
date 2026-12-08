@@ -3,6 +3,10 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::{
+  LocalFiles,
+  filesystem::{self, FileSystem},
+};
 use console_core_never::Never;
 
 use crate::power::{Supply, supply_at};
@@ -17,59 +21,61 @@ pub fn available<ServiceProvider: Service>() -> impl Effect<Vec<Limit>, Never, S
   ServiceProvider::adjustable_limits
 }
 
-pub(super) fn available_at(root: &Path) -> Result<Vec<Limit>, Never> {
-  let entries = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(root),
-  ) {
+#[must_use]
+pub(super) fn available_at<Files: FileSystem>(
+  root: &Path,
+) -> impl Effect<Vec<Limit>, Never, Files> {
+  move |files: &mut Files| read_limits(root, files)
+}
+
+fn read_limits(root: &Path, files: &mut impl FileSystem) -> Result<Vec<Limit>, Never> {
+  let entries = match filesystem::read_directory(root).run(files) {
     Ok(entries) => entries,
     Err(_supply_directory_unavailable) => return Ok(Vec::new()),
   };
 
-  let mut limits: Vec<Limit> = entries
-    .flatten()
-    .filter_map(|supply| {
-      let at = supply.path();
-      let name = supply.file_name().into_string();
-      let battery = match name {
-        Ok(battery) => battery,
-        Err(_not_a_text_name) => return None,
-      };
-      let Ok(candidate) = threshold(&at);
-      let attribute = candidate?;
-      let reported = console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::read_text(&attribute.0),
-      );
-      let value = match reported {
-        Ok(value) => value,
-        Err(_attribute_unavailable) => return None,
-      };
-      let Ok(parsed) = percent(&value);
-      let percent = parsed?;
-      Some(Limit { battery, percent })
-    })
-    .collect();
+  let mut limits = Vec::new();
+
+  for supply in entries.flatten() {
+    let battery = match supply.file_name().into_string() {
+      Ok(battery) => battery,
+      Err(_not_a_text_name) => continue,
+    };
+    let Ok(candidate) = threshold(&supply.path(), files);
+    let attribute = match candidate {
+      Some(attribute) => attribute,
+      None => continue,
+    };
+    let value = match filesystem::read_text(&attribute.0).run(files) {
+      Ok(value) => value,
+      Err(_attribute_unavailable) => continue,
+    };
+    let Ok(parsed) = percent(&value);
+
+    limits.extend(parsed.map(|percent| Limit { battery, percent }));
+  }
+
   limits.sort_by(|left, right| left.battery.cmp(&right.battery));
+
   Ok(limits)
 }
 
 struct Threshold(PathBuf);
 
-fn threshold(battery: &Path) -> Result<Option<Threshold>, Never> {
+fn threshold(battery: &Path, files: &mut impl FileSystem) -> Result<Option<Threshold>, Never> {
   let path = battery.join(END);
-  let supported = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::metadata(&path),
-  )
-  .is_ok_and(|file| file.is_file() && !file.permissions().readonly());
-
-  match bool::then_some(supported, ()) {
-    Some(()) => {}
+  let candidate = match filesystem::metadata(&path).run(files) {
+    Ok(file) => (file.is_file() && !file.permissions().readonly()).then_some(Threshold(path)),
+    Err(_attribute_unavailable) => None,
+  };
+  let attribute = match candidate {
+    Some(attribute) => attribute,
     None => return Ok(None),
-  }
-
-  let Ok(supply) = supply_at(battery);
+  };
+  let Ok(supply) = supply_at(battery, files);
 
   Ok(match supply {
-    Supply::SystemBattery => Some(Threshold(path)),
+    Supply::SystemBattery => Some(attribute),
     Supply::ExternalPower | Supply::Other => None,
   })
 }
@@ -82,46 +88,68 @@ pub fn set<ServiceProvider: Service>(
   move |service: &mut ServiceProvider| service.set_limit(battery, value)
 }
 
-pub(super) fn set_at(root: &Path, battery: &str, value: u8) -> io::Result<()> {
-  match { ::core::primitive::bool::then_some(!(1..=100).contains(&value), ()) } {
-    ::core::option::Option::Some(()) => {
+#[must_use]
+pub(super) fn set_at<'a, Files: ThresholdFiles>(
+  root: &'a Path,
+  battery: &'a str,
+  value: u8,
+) -> impl Effect<(), io::Error, Files> {
+  move |files: &mut Files| write_limit(root, battery, value, files)
+}
+
+fn write_limit(
+  root: &Path,
+  battery: &str,
+  value: u8,
+  files: &mut impl ThresholdFiles,
+) -> io::Result<()> {
+  match value {
+    0 | 101..=u8::MAX => {
       return Err(io::Error::new(
         io::ErrorKind::InvalidInput,
         "Charge limit must be from 1 to 100 percent",
       ));
     }
-    ::core::option::Option::None => {}
+    1..=100 => {}
   }
 
-  let supplies = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(root),
-  )?;
-  let attribute = supplies
+  let supplies = filesystem::read_directory(root).run(files)?;
+  let candidate = match supplies
     .flatten()
     .find(|supply| supply.file_name() == battery)
-    .and_then(|supply| {
-      let Ok(candidate) = threshold(&supply.path());
-      candidate
-    })
-    .ok_or_else(|| {
-      io::Error::new(
-        io::ErrorKind::NotFound,
-        "This battery has no adjustable charge limit",
-      )
-    })?;
+  {
+    Some(supply) => {
+      let Ok(attribute) = threshold(&supply.path(), files);
 
-  write_threshold(attribute, value)
+      attribute
+    }
+    None => None,
+  };
+  let Threshold(path) = candidate.ok_or_else(|| {
+    io::Error::new(
+      io::ErrorKind::NotFound,
+      "This battery has no adjustable charge limit",
+    )
+  })?;
+
+  files.write_threshold(&path, value)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit040_no_torn_write",
-  expect(
-    explicit040_no_torn_write,
-    reason = "the sysfs charge-threshold inode delivers writes to the driver; renaming a file over it cannot set the attribute"
-  )
-)]
-fn write_threshold(Threshold(path): Threshold, value: u8) -> io::Result<()> {
-  std::fs::write(path, format!("{value}\n"))
+pub(super) trait ThresholdFiles: FileSystem {
+  fn write_threshold(&mut self, path: &Path, value: u8) -> io::Result<()>;
+}
+
+impl ThresholdFiles for LocalFiles {
+  #[cfg_attr(
+    dylint_lib = "explicit040_no_torn_write",
+    expect(
+      explicit040_no_torn_write,
+      reason = "the sysfs charge-threshold inode delivers writes to the driver; renaming a file over it cannot set the attribute"
+    )
+  )]
+  fn write_threshold(&mut self, path: &Path, value: u8) -> io::Result<()> {
+    std::fs::write(path, format!("{value}\n"))
+  }
 }
 
 #[cfg(test)]
@@ -143,7 +171,7 @@ mod tests {
       &battery.join("type"),
       b"Battery\n",
     ))?;
-    let Ok(limits) = available_at(&root);
+    let Ok(limits) = LocalFiles::run(available_at(&root));
     assert!(limits.is_empty());
 
     let attribute = battery.join(END);
@@ -153,23 +181,23 @@ mod tests {
     let before = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::metadata(&attribute),
     )?;
-    set_at(&root, "BAT1", 83)?;
+    LocalFiles::run(set_at(&root, "BAT1", 83))?;
     let after = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::metadata(&attribute),
     )?;
     assert_eq!(before.ino(), after.ino());
     assert_eq!(
-      available_at(&root),
+      LocalFiles::run(available_at(&root)),
       Ok(vec![Limit {
         battery: "BAT1".to_owned(),
         percent: 83
       }])
     );
     assert!(
-      matches!(set_at(&root, "../BAT1", 90), Err(fault) if fault.kind() == io::ErrorKind::NotFound)
+      matches!(LocalFiles::run(set_at(&root, "../BAT1", 90)), Err(fault) if fault.kind() == io::ErrorKind::NotFound)
     );
     assert!(
-      matches!(set_at(&root, "BAT1", 0), Err(fault) if fault.kind() == io::ErrorKind::InvalidInput)
+      matches!(LocalFiles::run(set_at(&root, "BAT1", 0)), Err(fault) if fault.kind() == io::ErrorKind::InvalidInput)
     );
     let to_string = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read_text(battery.join(END)),
@@ -180,10 +208,10 @@ mod tests {
       &battery.join("scope"),
       b"Device\n",
     ))?;
-    let Ok(peripheral_limits) = available_at(&root);
+    let Ok(peripheral_limits) = LocalFiles::run(available_at(&root));
     assert!(peripheral_limits.is_empty());
     assert!(
-      matches!(set_at(&root, "BAT1", 90), Err(fault) if fault.kind() == io::ErrorKind::NotFound)
+      matches!(LocalFiles::run(set_at(&root, "BAT1", 90)), Err(fault) if fault.kind() == io::ErrorKind::NotFound)
     );
     Ok(())
   }

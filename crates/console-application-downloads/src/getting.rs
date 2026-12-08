@@ -208,12 +208,10 @@ pub fn file_name(title: &str) -> Result<String, Never> {
     .trim_start_matches(|letter: char| letter == '.' || letter.is_whitespace())
     .trim_end();
 
-  Ok(
-    match plain_2.len() {
-      0 => "Book".to_string(),
-      1.. => plain_2.to_string(),
-    },
-  )
+  Ok(match plain_2.len() {
+    0 => "Book".to_string(),
+    1.. => plain_2.to_string(),
+  })
 }
 
 pub fn id_in(url: &str) -> Result<Option<String>, Never> {

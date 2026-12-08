@@ -107,12 +107,10 @@ impl Tasks {
   }
 
   pub fn rebound(&self) -> Result<Rebound, Never> {
-    Ok(
-      match self.moved.len() {
-        0 => Rebound::None,
-        1.. => Rebound::Some,
-      },
-    )
+    Ok(match self.moved.len() {
+      0 => Rebound::None,
+      1.. => Rebound::Some,
+    })
   }
 
   pub fn bound(&self, job: &str) -> Result<Option<&[Binding]>, Never> {
@@ -227,8 +225,8 @@ fn toml_key(key: &str) -> Result<String, Never> {
     .bytes()
     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
 
-  match bool::then_some(bare && !key.is_empty(), ()) {
-    Some(()) => return Ok(key.to_owned()),
+  match (bare && !key.is_empty()).then(|| key.to_owned()) {
+    Some(unquoted) => return Ok(unquoted),
     None => {}
   }
 
@@ -256,6 +254,15 @@ enum BindingMatch {
   Different,
 }
 
+impl From<bool> for BindingMatch {
+  fn from(same: bool) -> Self {
+    match same {
+      true => Self::Same,
+      false => Self::Different,
+    }
+  }
+}
+
 fn same_binding(left: &Binding, right: &Binding) -> Result<BindingMatch, Never> {
   let same = match (left.on, right.on) {
     (Input::Keyboard, Input::Keyboard) => {
@@ -269,10 +276,7 @@ fn same_binding(left: &Binding, right: &Binding) -> Result<BindingMatch, Never> 
     (Input::Pad, Input::Keyboard) | (Input::Keyboard, Input::Pad) => false,
   };
 
-  Ok(match same.then_some(()) {
-    Some(()) => BindingMatch::Same,
-    None => BindingMatch::Different,
-  })
+  Ok(BindingMatch::from(same))
 }
 
 fn without(bound: Option<&Vec<Binding>>, off: &Binding) -> Result<Vec<Binding>, Never> {

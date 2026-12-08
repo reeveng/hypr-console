@@ -85,9 +85,14 @@ fn fits(pixels: Size<u32>, room: Size<u32>) -> Result<f64, Never> {
 impl Zoom {
   pub fn zoomed(self) -> Result<Zoomed, Never> {
     Ok(
-      match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(self.by), &::core::convert::identity(1.0)) {
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &::core::convert::identity(self.by),
+        &::core::convert::identity(1.0),
+      ) {
         ::core::option::Option::Some(::core::cmp::Ordering::Greater) => Zoomed::ZoomedIn,
-        ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::None => Zoomed::Whole,
+        ::core::option::Option::Some(::core::cmp::Ordering::Less)
+        | ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+        | ::core::option::Option::None => Zoomed::Whole,
       },
     )
   }
@@ -102,10 +107,17 @@ impl Zoom {
   pub fn times(self, factor: f64) -> Result<Zoom, Never> {
     let by = (self.by * factor).clamp(1.0, MOST);
 
-    Ok(match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(by), &::core::convert::identity(1.0)) {
-      ::core::option::Option::Some(::core::cmp::Ordering::Greater) => Zoom { by, ..self },
-      ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::None => Zoom::default(),
-    })
+    Ok(
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &::core::convert::identity(by),
+        &::core::convert::identity(1.0),
+      ) {
+        ::core::option::Option::Some(::core::cmp::Ordering::Greater) => Zoom { by, ..self },
+        ::core::option::Option::Some(::core::cmp::Ordering::Less)
+        | ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+        | ::core::option::Option::None => Zoom::default(),
+      },
+    )
   }
 
   pub fn place(self, pixels: Size<u32>, room: Size<u32>) -> Result<Placed, Never> {

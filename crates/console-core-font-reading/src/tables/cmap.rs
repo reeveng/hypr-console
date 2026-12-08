@@ -410,7 +410,10 @@ impl<'a> Cmap4<'a> {
   pub fn map_codepoint(&self, codepoint: impl Into<u32>) -> Option<GlyphId> {
     let codepoint_2 = <_ as ::core::convert::Into<::core::primitive::u32>>::into(codepoint);
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(codepoint_2), &::core::convert::identity(0xFFFF)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(codepoint_2),
+      &::core::convert::identity(0xFFFF),
+    ) {
       ::core::cmp::Ordering::Greater => {
         return None;
       }
@@ -449,7 +452,10 @@ impl<'a> Cmap4<'a> {
       let start_code = value_48;
       let value_4 = start_code;
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(codepoint_3), &::core::convert::identity(value_4)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(codepoint_3),
+        &::core::convert::identity(value_4),
+      ) {
         ::core::cmp::Ordering::Less => {
           hi = i;
         }
@@ -459,7 +465,10 @@ impl<'a> Cmap4<'a> {
           let end_code = end_codes.get(value_34)?;
           let Ok(value_5) = end_code.get();
 
-          match ::core::cmp::Ord::cmp(&::core::convert::identity(codepoint_3), &::core::convert::identity(value_5)) {
+          match ::core::cmp::Ord::cmp(
+            &::core::convert::identity(codepoint_3),
+            &::core::convert::identity(value_5),
+          ) {
             ::core::cmp::Ordering::Greater => {
               lo = ::core::primitive::u64::wrapping_add(i, 1);
             }
@@ -968,12 +977,18 @@ fn cmap1213_map_codepoint<T: AnyMapGroup>(
       None => return Ok(None),
     };
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(codepoint_2), &::core::convert::identity(group.start_char_code())) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(codepoint_2),
+      &::core::convert::identity(group.start_char_code()),
+    ) {
       ::core::cmp::Ordering::Less => {
         hi = i;
       }
       ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
-        match ::core::cmp::Ord::cmp(&::core::convert::identity(codepoint_2), &::core::convert::identity(group.end_char_code())) {
+        match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(codepoint_2),
+          &::core::convert::identity(group.end_char_code()),
+        ) {
           ::core::cmp::Ordering::Greater => {
             lo = i.wrapping_add(1);
           }
@@ -1181,7 +1196,10 @@ where
             explicit_value
           })?;
 
-          match ::core::cmp::Ord::cmp(&::core::convert::identity(next_group.range.start), &::core::convert::identity(group.range.end)) {
+          match ::core::cmp::Ord::cmp(
+            &::core::convert::identity(next_group.range.start),
+            &::core::convert::identity(group.range.end),
+          ) {
             ::core::cmp::Ordering::Less => {
               next_group.range = group.range.end..next_group.range.end;
             }

@@ -30,10 +30,15 @@ impl EdgeFlags {
   pub const ALL_TR_AND_BL: Self = Self(Self::ALL_LEFT_HAS_BOTTOM.0 | Self::ALL_TOP_HAS_RIGHT.0);
 
   pub(crate) fn availability(self, required: Self) -> Result<EdgeAvailability, Never> {
-    Ok(match ::core::cmp::Ord::cmp(&::core::convert::identity(self.0 & required.0), &::core::convert::identity(required.0)) {
-      ::core::cmp::Ordering::Equal => EdgeAvailability::Present,
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => EdgeAvailability::Absent,
-    })
+    Ok(
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(self.0 & required.0),
+        &::core::convert::identity(required.0),
+      ) {
+        ::core::cmp::Ordering::Equal => EdgeAvailability::Present,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => EdgeAvailability::Absent,
+      },
+    )
   }
 
   pub const fn union_all<const N: usize>(

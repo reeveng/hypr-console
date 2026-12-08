@@ -133,19 +133,16 @@ impl Subscriber {
   fn path(&self, relative: &str) -> Result<PathBuf, Failure> {
     let path = Path::new(relative);
 
-    match ::core::primitive::bool::then_some(
-      !relative.is_empty()
-        && !relative.contains('\0')
-        && path
-          .components()
-          .all(|part| matches!(part, Component::Normal(_))),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Ok(self.here.join(FixturePath(path))),
-      ::core::option::Option::None => Err(Failure::from(format!(
-        "invalid relative fixture path {relative:?}"
-      ))),
-    }
+    let is_relative = !relative.is_empty()
+      && !relative.contains('\0')
+      && path
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)));
+    let checked = is_relative
+      .then_some(FixturePath(path))
+      .ok_or_else(|| Failure::from(format!("invalid relative fixture path {relative:?}")))?;
+
+    Ok(self.here.join(checked))
   }
 
   fn program(&self, name: &str) -> Result<PathBuf, Failure> {
@@ -232,10 +229,8 @@ fn an_orbit_crash_report_stays_queued_until_accepted() -> Result<(), Failure> {
   write_upload_receiver(&listening)?;
   let dsn = "https://feedface@orbit.invalid/errors/1";
   let mut crash = listening.command(REPORT_CRASH, &["example.service"], Some("core-dump"))?;
-  let without_reporting = console_program_lifetime::Effect::run(
-    console_program_lifetime::wait_for_exit(),
-    &mut crash,
-  )?;
+  let without_reporting =
+    console_program_lifetime::Effect::run(console_program_lifetime::wait_for_exit(), &mut crash)?;
   let runtime_reports = listening.here.join("run/console/error-reports");
   let state = listening.here.join("state");
 
@@ -312,12 +307,10 @@ fn assert_missing(at: &Path) -> Result<(), Failure> {
       "unexpected fixture {}",
       at.display()
     ))),
-    Err(fault) => {
-      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => Ok(()),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Failure::from(fault)),
-      }
-    }
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => Ok(()),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Failure::from(fault)),
+    },
   }
 }
 

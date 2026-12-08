@@ -54,13 +54,13 @@ fn message(words: &[String]) -> Result<Message, ValidationError> {
     }
   };
 
-  match ::core::primitive::bool::then_some(kind.is_empty() || summary.is_empty(), ()) {
-    ::core::option::Option::Some(()) => {
+  match (kind.as_str(), summary.as_str()) {
+    ("", _) | (_, "") => {
       let Ok(refusal) = line.refusal(Reason::MissingOperands(vec!["KIND", "SUMMARY"]));
 
       Err(refusal)
     }
-    ::core::option::Option::None => Ok(Message {
+    (_, _) => Ok(Message {
       kind: kind.clone(),
       summary: summary.clone(),
       body: body.to_string(),

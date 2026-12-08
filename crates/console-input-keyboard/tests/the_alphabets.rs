@@ -44,8 +44,7 @@ type Failure = Box<dyn Error>;
 fn layers() -> Result<BTreeSet<String>, Failure> {
   let listed = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new(env!("CARGO_BIN_EXE_console-keyboard"))
-      .arg("--list-layers"),
+    Command::new(env!("CARGO_BIN_EXE_console-keyboard")).arg("--list-layers"),
   )?;
 
   assert!(

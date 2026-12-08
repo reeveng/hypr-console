@@ -25,8 +25,7 @@ use reading::{Failure, Section, read, root, section};
 fn console(arguments: &[&str]) -> Result<Output, Failure> {
   let done = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new(env!("CARGO_BIN_EXE_console"))
-      .args(arguments),
+    Command::new(env!("CARGO_BIN_EXE_console")).args(arguments),
   )?;
 
   Ok(done)
@@ -81,13 +80,12 @@ fn walked(from: &Path) -> Result<Vec<PathBuf>, Failure> {
           (true, _) | (false, EntryKind::Directory | EntryKind::Missing) => {}
         }
       }
-      Err(unlisted) => {
-        match unlisted.fault.kind().cmp(&ErrorKind::NotFound)
-        {
-          ::core::cmp::Ordering::Equal => {}
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Failure::from(unlisted)),
+      Err(unlisted) => match unlisted.fault.kind().cmp(&ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          return Err(Failure::from(unlisted));
         }
-      }
+      },
     }
   }
 

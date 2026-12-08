@@ -46,8 +46,8 @@ impl FontBytes {
         Some(Self::Shared(Arc::clone(bytes)))
       }
       fontdb::Source::File(path) => match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(path),
-    ) {
+        console_core_atomic_writes::filesystem::read(path),
+      ) {
         Ok(bytes) => Some(Self::Owned(Bytes::from(bytes))),
         Err(fault) => {
           console_core_logging::warn!("Cannot read font '{}': {fault}", path.display());

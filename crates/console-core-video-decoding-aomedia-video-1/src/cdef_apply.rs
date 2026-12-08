@@ -387,26 +387,28 @@ fn cdef_line_sources<BD: BitDepth>(
     let Ok(samples) = fixed_offset(BD::pxstride(bytes));
     samples
   });
-  let (filter, filter_offsets, previous_row, following_row) =
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(coded_width), &::core::convert::identity(display_width)) {
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => (
-        &f.lf.cdef_line_buf,
-        f.lf.cdef_lpf_line,
-        superblock_row.wrapping_sub(1).wrapping_mul(4),
-        superblock_row.wrapping_mul(4).wrapping_add(2),
-      ),
-      ::core::cmp::Ordering::Equal => {
-        let Ok(sb_shift) = console_core_number_conversion::wrapped::<_, u32>(sequence.sb128);
-        let row = superblock_row.wrapping_mul(4_i32.wrapping_shl(sb_shift));
-        let following = row.wrapping_add(4_i32.wrapping_mul(i32::from(sequence.sb128)));
-        (
-          &f.lf.lr_line_buf,
-          f.lf.lr_lpf_line,
-          row.wrapping_sub(4),
-          following.wrapping_add(2),
-        )
-      }
-    };
+  let (filter, filter_offsets, previous_row, following_row) = match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(coded_width),
+    &::core::convert::identity(display_width),
+  ) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => (
+      &f.lf.cdef_line_buf,
+      f.lf.cdef_lpf_line,
+      superblock_row.wrapping_sub(1).wrapping_mul(4),
+      superblock_row.wrapping_mul(4).wrapping_add(2),
+    ),
+    ::core::cmp::Ordering::Equal => {
+      let Ok(sb_shift) = console_core_number_conversion::wrapped::<_, u32>(sequence.sb128);
+      let row = superblock_row.wrapping_mul(4_i32.wrapping_shl(sb_shift));
+      let following = row.wrapping_add(4_i32.wrapping_mul(i32::from(sequence.sb128)));
+      (
+        &f.lf.lr_line_buf,
+        f.lf.lr_lpf_line,
+        row.wrapping_sub(4),
+        following.wrapping_add(2),
+      )
+    }
+  };
 
   Ok(CdefLineSources {
     header: &frame.cdef,
@@ -709,7 +711,10 @@ fn filter_cdef_row<BD: BitDepth>(row: CdefFilterRow<'_, '_, BD>) -> Rav1dResult 
 
       let block_mask = 3_u32.wrapping_shl((bx & 30).cast_unsigned());
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(noskip_mask & block_mask), &::core::convert::identity(0)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(noskip_mask & block_mask),
+        &::core::convert::identity(0),
+      ) {
         ::core::cmp::Ordering::Equal => {
           last_skip = true;
           row.edges.insert(CdefEdgeFlags::HAVE_LEFT);

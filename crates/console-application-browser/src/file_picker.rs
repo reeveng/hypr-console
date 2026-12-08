@@ -89,12 +89,12 @@ fn list(folder: &Path, files: &mut impl FileSystem) -> io::Result<Vec<Entry>> {
       Ok(kind) => kind,
       Err(_unreadable_type) => continue,
     };
-    let target = match bool::then_some(kind.is_symlink(), ()) {
-      Some(()) => match filesystem::metadata(&path).run(files) {
+    let target = match LinkKind::from(kind.is_symlink()) {
+      LinkKind::Symbolic => match filesystem::metadata(&path).run(files) {
         Ok(metadata) => metadata.file_type(),
         Err(_unreadable_target) => continue,
       },
-      None => kind,
+      LinkKind::Direct => kind,
     };
     let Ok(entry_kind) = EntryKind::from_file_type(target);
     let file_kind = match entry_kind {
@@ -155,14 +155,12 @@ impl Picker {
     let download_folder = match downloads {
       Some(folder) => match list(&folder, services.files()) {
         Ok(entries) => Some((folder, entries)),
-        Err(fault) => match matches!(
+        Err(fault) => match FolderRead::from(matches!(
           fault.kind(),
           io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-        )
-        .then_some(())
-        {
-          Some(()) => None,
-          None => return Err(fault),
+        )) {
+          FolderRead::Absent => None,
+          FolderRead::Failed => return Err(fault),
         },
       },
       None => None,
@@ -248,9 +246,9 @@ impl Picker {
     height: u32,
     files: &mut impl FileSystem,
   ) -> io::Result<Choice> {
-    match (y < HEADER).then_some(()) {
-      Some(()) => return Ok(Choice::PathEntry),
-      None => {}
+    match y.cmp(&HEADER) {
+      std::cmp::Ordering::Less => return Ok(Choice::PathEntry),
+      std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {}
     }
 
     let row = self
@@ -338,12 +336,12 @@ impl Picker {
       let Ok(y) = console_core_number_conversion::fitted::<_, i32>(row);
       let bounds = area(y, 32);
 
-      match { ::core::primitive::bool::then_some(index == self.selected, ()) } {
-        ::core::option::Option::Some(()) => {
+      match index.cmp(&self.selected) {
+        std::cmp::Ordering::Equal => {
           let Ok(selected) = panel(bounds, 0, palette.ground, Edge::None);
           shapes.push(selected);
         }
-        ::core::option::Option::None => {}
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
       }
 
       let Ok(()) = label_at(
@@ -357,6 +355,34 @@ impl Picker {
     }
 
     painting::onto(pixels, frame, &shapes)
+  }
+}
+
+enum LinkKind {
+  Symbolic,
+  Direct,
+}
+
+impl From<bool> for LinkKind {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Symbolic,
+      false => Self::Direct,
+    }
+  }
+}
+
+enum FolderRead {
+  Absent,
+  Failed,
+}
+
+impl From<bool> for FolderRead {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Absent,
+      false => Self::Failed,
+    }
   }
 }
 

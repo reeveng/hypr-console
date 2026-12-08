@@ -43,12 +43,10 @@ pub struct Standing {
 
 impl Standing {
   pub fn up_to_date(&self) -> Result<UpToDate, Never> {
-    Ok(
-      match self.missing.len() {
-        0 => UpToDate::Yes,
-        1.. => UpToDate::No,
-      },
-    )
+    Ok(match self.missing.len() {
+      0 => UpToDate::Yes,
+      1.. => UpToDate::No,
+    })
   }
 
   pub fn summary(&self) -> Result<String, Never> {

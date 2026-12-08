@@ -252,12 +252,10 @@ fn meanwhile(handle: &mut File) -> Result<Meanwhile, Never> {
       let Ok(said) = read(handle_2);
       let Ok((_pid, drawn)) = holder(&said);
 
-      Ok(
-        match drawn.len() {
-          1.. => Some(Meanwhile::Rendered),
-          0 => None,
-        },
-      )
+      Ok(match drawn.len() {
+        1.. => Some(Meanwhile::Rendered),
+        0 => None,
+      })
     }));
 
   Ok(match answer {

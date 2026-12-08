@@ -2074,9 +2074,9 @@ impl<'a> SliceDecoder<'a> {
       BlockPrediction::Intra => {
         return Ok(
           match {
-              let Ok(explicit_value) = self.dd(PART_MODE);
-              explicit_value
-            } {
+            let Ok(explicit_value) = self.dd(PART_MODE);
+            explicit_value
+          } {
             1 => PartMode::P2Nx2N,
             _ => PartMode::PNxN,
           },
@@ -2086,9 +2086,9 @@ impl<'a> SliceDecoder<'a> {
     }
 
     match {
-        let Ok(explicit_value) = self.dd(PART_MODE);
-        explicit_value
-      } {
+      let Ok(explicit_value) = self.dd(PART_MODE);
+      explicit_value
+    } {
       1 => {
         return Ok(PartMode::P2Nx2N);
       }
@@ -2100,9 +2100,9 @@ impl<'a> SliceDecoder<'a> {
     match ::core::primitive::bool::then_some(min, ()) {
       ::core::option::Option::Some(()) => {
         match {
-            let Ok(explicit_value) = self.dd(PART_MODE.wrapping_add(1));
-            explicit_value
-          } {
+          let Ok(explicit_value) = self.dd(PART_MODE.wrapping_add(1));
+          explicit_value
+        } {
           1 => {
             return Ok(PartMode::P2NxN);
           }
@@ -2118,9 +2118,9 @@ impl<'a> SliceDecoder<'a> {
 
         return Ok(
           match {
-              let Ok(explicit_value) = self.dd(PART_MODE.wrapping_add(2));
-              explicit_value
-            } {
+            let Ok(explicit_value) = self.dd(PART_MODE.wrapping_add(2));
+            explicit_value
+          } {
             1 => PartMode::PNx2N,
             _ => PartMode::PNxN,
           },

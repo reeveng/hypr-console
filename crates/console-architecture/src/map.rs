@@ -52,9 +52,10 @@ pub struct Architecture {
 }
 
 fn text(at: &Path) -> Result<String, Unread> {
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(at),
-  ).map_err(|fault| Unread::Read(at.to_path_buf(), fault))
+  console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read_text(
+    at,
+  ))
+  .map_err(|fault| Unread::Read(at.to_path_buf(), fault))
 }
 
 fn unit_files(at: &Path) -> Result<Vec<Unit>, Unread> {
@@ -69,13 +70,12 @@ fn unit_files(at: &Path) -> Result<Vec<Unit>, Unread> {
     let path = entry.path();
     let metadata = match path.metadata() {
       Ok(metadata) => metadata,
-      Err(fault) => {
-        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
-        {
-          ::core::cmp::Ordering::Equal => continue,
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Unread::Read(path, fault)),
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => continue,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          return Err(Unread::Read(path, fault));
         }
-      }
+      },
     };
 
     match ::core::primitive::bool::then_some(metadata.is_file(), ()) {

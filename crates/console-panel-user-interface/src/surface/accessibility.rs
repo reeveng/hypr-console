@@ -116,10 +116,15 @@ impl Publication {
       delivered = delivered.saturating_add(1);
     }
 
-    Ok(match ::core::cmp::Ord::cmp(&::core::convert::identity(delivered), &::core::convert::identity(REQUEST_LIMIT)) {
-      ::core::cmp::Ordering::Equal => Self::Initial,
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => next,
-    })
+    Ok(
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(delivered),
+        &::core::convert::identity(REQUEST_LIMIT),
+      ) {
+        ::core::cmp::Ordering::Equal => Self::Initial,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => next,
+      },
+    )
   }
 }
 
@@ -499,13 +504,21 @@ impl Snapshot {
       let Ok(which) = console_core_number_conversion::fitted::<_, u32>(index);
       let Ok(mut choice) = named(Role::RadioButton, value);
       choice.set_toggled(
-        match ::core::cmp::Ord::cmp(&::core::convert::identity(which), &::core::convert::identity(choices.chosen)) {
+        match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(which),
+          &::core::convert::identity(choices.chosen),
+        ) {
           ::core::cmp::Ordering::Equal => Toggled::True,
           ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Toggled::False,
         },
       );
 
-      match { ::core::cmp::Ord::cmp(&::core::convert::identity(which), &::core::convert::identity(choices.chosen)) } {
+      match {
+        ::core::cmp::Ord::cmp(
+          &::core::convert::identity(which),
+          &::core::convert::identity(choices.chosen),
+        )
+      } {
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           choice.add_action(Action::Click);
         }
@@ -698,10 +711,15 @@ fn hit_node(state: &State, lands: Lands, row: Option<&Row>) -> Result<Option<Nod
         Secret::No => return Ok(None),
       }
     }
-    Lands::More(step) => button(match ::core::cmp::Ord::cmp(&::core::convert::identity(step), &::core::convert::identity(0)) {
-      ::core::cmp::Ordering::Less => "Previous tabs",
-      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => "Next tabs",
-    }),
+    Lands::More(step) => button(
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(step),
+        &::core::convert::identity(0),
+      ) {
+        ::core::cmp::Ordering::Less => "Previous tabs",
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => "Next tabs",
+      },
+    ),
     Lands::Seek { .. } => return Ok(None),
     Lands::Row(_)
     | Lands::Else(_)
@@ -747,10 +765,15 @@ fn hit_row_node(state: &State, lands: Lands, row: &Row) -> Result<Option<Node>, 
     }
     Lands::Nudge { step, .. } => {
       let Ok((less, more)) = crate::page::ends_of(row);
-      button(match ::core::cmp::Ord::cmp(&::core::convert::identity(step), &::core::convert::identity(0)) {
-        ::core::cmp::Ordering::Less => less,
-        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => more,
-      })
+      button(
+        match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(step),
+          &::core::convert::identity(0),
+        ) {
+          ::core::cmp::Ordering::Less => less,
+          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => more,
+        },
+      )
     }
     Lands::Slider { .. } => {
       let slider = match row.control {
@@ -950,7 +973,12 @@ pub(super) fn perform(
         ..
       })),
     ) => {
-      let step = match { ::core::cmp::Ord::cmp(&::core::convert::identity(action), &::core::convert::identity(Action::Increment)) } {
+      let step = match {
+        ::core::cmp::Ord::cmp(
+          &::core::convert::identity(action),
+          &::core::convert::identity(Action::Increment),
+        )
+      } {
         ::core::cmp::Ordering::Equal => 1,
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => -1,
       };
@@ -973,7 +1001,12 @@ pub(super) fn perform(
     }
     (Action::ScrollUp | Action::ScrollDown, None) => {
       let page = room.max(crate::fitting::ROW);
-      let offset = match { ::core::cmp::Ord::cmp(&::core::convert::identity(action), &::core::convert::identity(Action::ScrollUp)) } {
+      let offset = match {
+        ::core::cmp::Ord::cmp(
+          &::core::convert::identity(action),
+          &::core::convert::identity(Action::ScrollUp),
+        )
+      } {
         ::core::cmp::Ordering::Equal => page.saturating_neg(),
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => page,
       };
@@ -1009,14 +1042,21 @@ fn set_level(rows: &[Row], row: u32, data: Option<ActionData>) -> Result<(), Nev
   };
 
   match { (value).classify() } {
-    ::core::num::FpCategory::Normal | ::core::num::FpCategory::Subnormal | ::core::num::FpCategory::Zero => {
+    ::core::num::FpCategory::Normal
+    | ::core::num::FpCategory::Subnormal
+    | ::core::num::FpCategory::Zero => {
       let Ok(requested) = console_core_number_conversion::whole_u32(value);
       let Ok(most) = slider.most();
       let Ok(at) = slider.at();
       let Ok(from) = console_core_number_conversion::fitted::<u32, i32>(at);
       let Ok(to) = console_core_number_conversion::fitted::<u32, i32>(requested.min(most.get()));
 
-      match { ::core::cmp::Ord::cmp(&::core::convert::identity(from), &::core::convert::identity(to)) } {
+      match {
+        ::core::cmp::Ord::cmp(
+          &::core::convert::identity(from),
+          &::core::convert::identity(to),
+        )
+      } {
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           level(to.saturating_sub(from));
         }

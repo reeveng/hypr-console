@@ -1382,7 +1382,7 @@ mod tests {
     asked_by.set_read_timeout(Some(CLOSE_PATIENCE))?;
     let mut reader = BufReader::new(asked_by);
     let limit = u32::try_from(REQUEST_BYTES)?;
-  let Ok(mut frame) = Line::new(limit, LineEnding::Required);
+    let Ok(mut frame) = Line::new(limit, LineEnding::Required);
     let opening = frame.read().run(&mut reader)?;
     assert_eq!(opening, Some(b"open launcher".as_slice()));
 

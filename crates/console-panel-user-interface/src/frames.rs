@@ -138,8 +138,10 @@ impl Resident {
     let worker = match &mut self.worker {
       Some(worker) => worker,
       empty @ None => {
-        let started =
-          HostWorkers::run(LatestValue::start(String::from("panel frame decoder"), decode))?;
+        let started = HostWorkers::run(LatestValue::start(
+          String::from("panel frame decoder"),
+          decode,
+        ))?;
 
         empty.insert(started)
       }
@@ -600,7 +602,10 @@ pub(crate) fn set_device_target(path: Option<&Path>) -> Result<DeviceRetired, Ne
     None => return Ok(DeviceRetired::No),
   };
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(path), &::core::convert::identity(Some(looked.of.as_path()))) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(path),
+    &::core::convert::identity(Some(looked.of.as_path())),
+  ) {
     ::core::cmp::Ordering::Equal => {
       match looked.device {
         DeviceTarget::Inactive => looked.device = DeviceTarget::Waiting,
@@ -609,10 +614,12 @@ pub(crate) fn set_device_target(path: Option<&Path>) -> Result<DeviceRetired, Ne
 
       Ok(DeviceRetired::No)
     }
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => match std::mem::replace(&mut looked.device, DeviceTarget::Inactive) {
-      DeviceTarget::Frame(_) => Ok(DeviceRetired::Yes),
-      DeviceTarget::Inactive | DeviceTarget::Waiting => Ok(DeviceRetired::No),
-    },
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+      match std::mem::replace(&mut looked.device, DeviceTarget::Inactive) {
+        DeviceTarget::Frame(_) => Ok(DeviceRetired::Yes),
+        DeviceTarget::Inactive | DeviceTarget::Waiting => Ok(DeviceRetired::No),
+      }
+    }
   }
 }
 

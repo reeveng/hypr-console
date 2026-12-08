@@ -2183,9 +2183,7 @@ fn diagram_shapes(
     }
     Err(fault) => {
       let said = match preview.sources.len() {
-        0 => {
-          "Add a fenced Mermaid block to the note to preview it here.".to_string()
-        }
+        0 => "Add a fenced Mermaid block to the note to preview it here.".to_string(),
         1.. => fault.to_string(),
       };
       let Ok(message) = words(

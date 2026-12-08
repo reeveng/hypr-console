@@ -378,8 +378,11 @@ mod tests {
     let me = std::env::current_exe()?;
     let child = console_program_lifetime::Effect::run(
       console_program_lifetime::capture_output(),
-      std::process::Command::new(me)
-        .args(["--exact", "tests::request_stop_in_child", "--ignored"]),
+      std::process::Command::new(me).args([
+        "--exact",
+        "tests::request_stop_in_child",
+        "--ignored",
+      ]),
     )?;
 
     assert_eq!(

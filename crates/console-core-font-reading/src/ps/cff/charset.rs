@@ -66,7 +66,10 @@ impl<'a> Charset<'a> {
   pub fn string_id(&self, glyph_id: GlyphId) -> Result<Sid, ReadError> {
     let Ok(gid) = glyph_id.to_u32();
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(gid), &::core::convert::identity(self.num_glyphs)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(gid),
+      &::core::convert::identity(self.num_glyphs),
+    ) {
       ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
         return Err(ReadError::OutOfBounds);
       }
@@ -74,7 +77,10 @@ impl<'a> Charset<'a> {
     }
 
     match &self.kind {
-      CharsetKind::IsoAdobe => match ::core::cmp::Ord::cmp(&::core::convert::identity(gid), &::core::convert::identity(228)) {
+      CharsetKind::IsoAdobe => match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(gid),
+        &::core::convert::identity(228),
+      ) {
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ok(Sid::new({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(gid);
           migrated_value
@@ -119,7 +125,10 @@ impl<'a> Charset<'a> {
     let sid = value_13;
 
     match &self.kind {
-      CharsetKind::IsoAdobe => match ::core::cmp::Ord::cmp(&::core::convert::identity(sid), &::core::convert::identity(228)) {
+      CharsetKind::IsoAdobe => match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(sid),
+        &::core::convert::identity(228),
+      ) {
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ok(GlyphId::from(sid)),
         ::core::cmp::Ordering::Greater => Err(ReadError::OutOfBounds),
       },
@@ -307,7 +316,10 @@ fn string_id_from_ranges<T: CharsetRange>(
       .checked_add(::core::primitive::u32::wrapping_add(range.n_left(), 1))
       .ok_or(ReadError::OutOfBounds)?;
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(gid), &::core::convert::identity(next_end)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(gid),
+      &::core::convert::identity(next_end),
+    ) {
       ::core::cmp::Ordering::Less => {
         return ::core::primitive::u32::wrapping_sub(gid, end)
           .checked_add(range.first())
@@ -511,7 +523,10 @@ where
   }
 
   fn next(&mut self) -> core::result::Result<Option<(GlyphId, Sid)>, console_core_never::Never> {
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(self.gid), &::core::convert::identity(self.num_glyphs)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(self.gid),
+      &::core::convert::identity(self.num_glyphs),
+    ) {
       ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
         return Ok(None);
       }

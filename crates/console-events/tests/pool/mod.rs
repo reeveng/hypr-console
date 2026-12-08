@@ -51,15 +51,12 @@ pub fn up(at: &Path) -> Result<(), Failure> {
   let Ok(patience) = Schedule::asking_every(BEFORE_LONG, EVERY_SO_OFTEN);
   let Ok(came_up) =
     console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
-      Ok(match std::fs::symlink_metadata(at) {
-        Ok(details) => {
-          match ::core::primitive::bool::then_some(details.file_type().is_socket(), ()) {
-            ::core::option::Option::Some(()) => Ready::Yes,
-            ::core::option::Option::None => Ready::NotYet,
-          }
-        }
-        Err(_not_ready) => Ready::NotYet,
-      })
+      let found = match std::fs::symlink_metadata(at) {
+        Ok(details) => Some(details).filter(|file| file.file_type().is_socket()),
+        Err(_not_ready) => None,
+      };
+
+      Ok(found.map_or(Ready::NotYet, |_| Ready::Yes))
     }));
 
   match came_up {
@@ -94,9 +91,9 @@ pub fn heard_before<T>(
   let waited = iterate((), |()| {
     let left = patience.saturating_sub(began.elapsed());
 
-    match ::core::primitive::bool::then_some(left.is_zero(), ()) {
-      ::core::option::Option::Some(()) => return Ok(Step::Halt(None)),
-      ::core::option::Option::None => {}
+    match left {
+      Duration::ZERO => return Ok(Step::Halt(None)),
+      _ => {}
     }
 
     Ok(match heard.recv_timeout(left) {

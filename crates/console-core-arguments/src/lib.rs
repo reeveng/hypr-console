@@ -327,12 +327,10 @@ impl<S: Subcommand> Reading<'_, S> {
   fn operand(&self, read: Progress<S>, word: &str) -> Result<Progress<S>, Reason> {
     match self.command.operands {
       Operands::None => Err(Reason::ExtraArgument(word.to_string())),
-      Operands::Optional(_name) => {
-        match read.line.operands.len() {
-          0 => self.keep(read, word),
-          1.. => Err(Reason::ExtraArgument(word.to_string())),
-        }
-      }
+      Operands::Optional(_name) => match read.line.operands.len() {
+        0 => self.keep(read, word),
+        1.. => Err(Reason::ExtraArgument(word.to_string())),
+      },
       Operands::Named(names) => {
         match ::core::primitive::bool::then_some(read.line.operands.len() < names.len(), ()) {
           ::core::option::Option::Some(()) => self.keep(read, word),
@@ -698,12 +696,10 @@ fn section(heading: &str, rows: &[(String, &'static str)], widest: u32) -> Resul
     .map(|(left, about)| format!("  {left:<width$}  {about}"))
     .collect();
 
-  Ok(
-    match lines.len() {
-      0 => String::new(),
-      1.. => format!("{heading}:\n{}", lines.join("\n")),
-    },
-  )
+  Ok(match lines.len() {
+    0 => String::new(),
+    1.. => format!("{heading}:\n{}", lines.join("\n")),
+  })
 }
 
 #[cfg(test)]

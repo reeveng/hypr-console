@@ -123,6 +123,20 @@ struct Group<'a> {
   active: Vec<&'a crate::serving::ActiveNotification>,
 }
 
+enum Expansion {
+  Expanded,
+  Collapsed,
+}
+
+impl From<bool> for Expansion {
+  fn from(expanded: bool) -> Self {
+    match expanded {
+      true => Self::Expanded,
+      false => Self::Collapsed,
+    }
+  }
+}
+
 pub fn application(active: &crate::serving::ActiveNotification) -> Result<Option<&str>, Never> {
   let name = active.notification.application.trim();
 
@@ -180,15 +194,15 @@ pub fn banners<'a>(
   for group in groups.iter().take(maximum) {
     let Ok(placed) = fitted::<_, u32>(banners.len());
 
-    match (placed >= room).then_some(()) {
-      Some(()) => break,
-      None => {}
+    match placed.cmp(&room) {
+      std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => break,
+      std::cmp::Ordering::Less => {}
     }
 
     let Ok(count) = fitted::<_, u32>(group.active.len());
 
-    match (expanded.is_some() && group.application == expanded).then_some(()) {
-      Some(()) => {
+    match Expansion::from(expanded.is_some() && group.application == expanded) {
+      Expansion::Expanded => {
         room = room.max(placed.saturating_add(count.min(MOST)));
         let Ok(first) = index(offset.min(count.saturating_sub(MOST)));
         banners.extend(
@@ -203,7 +217,7 @@ pub fn banners<'a>(
             }),
         );
       }
-      None => {
+      Expansion::Collapsed => {
         banners.extend(group.active.first().map(|notice| Banner {
           active: notice,
           behind: count.saturating_sub(1),
@@ -220,7 +234,6 @@ pub struct Card {
   pub shapes: Vec<Shape>,
   pub height: u32,
   buttons: Vec<HitRegion>,
-  body_choice: Choice,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -250,17 +263,19 @@ pub fn height(measured: &Measured, value: Option<i64>) -> Result<u32, Never> {
     None => {}
   }
 
-  match value {
-    Some(_) => {
-      let Ok(gap) = gap();
-      let Ok(deep) = deep();
+  let bar_height = value.map_or(0, |_| {
+    let Ok(gap) = gap();
+    let Ok(deep) = deep();
 
-      down = down.saturating_add(gap).saturating_add(deep);
-    }
-    None => {}
-  }
+    gap.saturating_add(deep)
+  });
 
-  Ok(down.saturating_add(edges).saturating_add(padding))
+  Ok(
+    down
+      .saturating_add(bar_height)
+      .saturating_add(edges)
+      .saturating_add(padding),
+  )
 }
 
 pub fn card(
@@ -367,7 +382,6 @@ pub fn card(
     shapes,
     height: tall,
     buttons: controls.regions,
-    body_choice: controls.body_choice,
   })
 }
 
@@ -375,7 +389,6 @@ struct Buttons {
   height: u32,
   regions: Vec<HitRegion>,
   shapes: Vec<Shape>,
-  body_choice: Choice,
 }
 
 impl Buttons {
@@ -416,7 +429,6 @@ fn buttons(
     height: base_height,
     regions: Vec::new(),
     shapes: Vec::new(),
-    body_choice: Choice::Dismiss,
   };
 
   for (ordinal, action) in (0_u32..).zip(saying.actions) {
@@ -424,7 +436,6 @@ fn buttons(
 
     match action.key.as_str() {
       "default" => {
-        controls.body_choice = choice;
         continue;
       }
       _ => {}
@@ -552,7 +563,7 @@ pub fn cards(said: &[(CardContent<'_>, Measured)], wearing: &Wearing) -> Result<
       target: Target {
         id: saying.id,
         raised: saying.raised,
-        choice: card.body_choice,
+        choice: Choice::Open,
       },
       panel: Panel {
         at: Point { x: 0, y: at },
@@ -854,7 +865,7 @@ mod tests {
     let first_target = Target {
       id: 7,
       raised: 1,
-      choice: Choice::Dismiss,
+      choice: Choice::Open,
     };
     assert_eq!(
       found,
@@ -986,6 +997,7 @@ mod the_stack {
         replacing: 0,
         value: None,
         actions: Vec::new(),
+        origin: crate::activation::Origin::default(),
       });
     }
 

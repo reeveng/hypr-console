@@ -19,7 +19,7 @@ use std::io::{self, BufRead, BufReader};
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use console_browser_renderer::{Effect, MAX_SIDE, invalid};
 use console_core_atomic_writes::LocalFiles;
@@ -29,6 +29,7 @@ use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_state_machine::SingleEffectMachine;
+use console_core_time::{UnixTime, WallClock, wall_time};
 use console_core_web_engine::{
   DownloadState, Event, FrameLayout, READER_SCRIPT, Request, decoded_request, encoded_event,
 };
@@ -93,9 +94,7 @@ trait DebuggingProcess: DebuggingTransport {
 struct LocalDebuggingTransport;
 
 impl LocalDebuggingTransport {
-  fn run<Value, Failure>(
-    effect: impl Effect<Value, Failure, Self>,
-  ) -> Result<Value, Failure> {
+  fn run<Value, Failure>(effect: impl Effect<Value, Failure, Self>) -> Result<Value, Failure> {
     effect.run(&mut Self)
   }
 }
@@ -173,9 +172,9 @@ fn write_preferences(profile: &Path) -> io::Result<()> {
       let previous: &RawValue = serde_json::from_slice(&bytes)?;
       preference_object(previous)?
     }
-    Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => Preferences::new(),
-      None => return Err(fault),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      std::cmp::Ordering::Equal => Preferences::new(),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(fault),
     },
   };
   set_private_preferences(&mut preferences)?;
@@ -387,14 +386,9 @@ impl Pipe {
     let mut wire = serde_json::to_vec(&message)?;
     let Ok(length) = fitted::<_, u64>(wire.len());
 
-    match (length >= MESSAGE_LIMIT).then_some(()) {
-      Some(()) => {
-        return Err(invalid(
-          "the Chromium request is larger than the pipe message limit",
-        ));
-      }
-      None => {}
-    }
+    let () = (length < MESSAGE_LIMIT)
+      .then_some(())
+      .ok_or_else(|| invalid("the Chromium request is larger than the pipe message limit"))?;
 
     wire.push(0);
     let Ok(now) = transport.now();
@@ -407,8 +401,8 @@ impl Pipe {
         [_, ..] => {}
       }
 
-      let Ok(now_2) = transport.now();
-      let wait = remaining_time(until, now_2)?;
+      let Ok(current) = transport.now();
+      let wait = remaining_time(until, current)?;
       let written = transport.write(&self.outgoing, remaining, wait)?;
 
       match written {
@@ -506,9 +500,9 @@ impl Pipe {
     for _ in 0..4096 {
       let message = self.read(until).run(transport)?;
       let reply = match message {
-        Message::Reply(reply) => match (reply.id == id).then_some(()) {
-          Some(()) => reply,
-          None => {
+        Message::Reply(reply) => match reply.id.cmp(&id) {
+          std::cmp::Ordering::Equal => reply,
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
             self.pending.push_back(Message::Reply(reply));
             continue;
           }
@@ -532,9 +526,7 @@ impl Pipe {
   }
 
   #[must_use]
-  fn close<Dependency: DebuggingProcess>(
-    &mut self,
-  ) -> impl Effect<(), io::Error, Dependency> {
+  fn close<Dependency: DebuggingProcess>(&mut self) -> impl Effect<(), io::Error, Dependency> {
     move |transport: &mut Dependency| {
       let Ok(process_id) = self._process.id();
       let process_number = i32::try_from(process_id).map_err(io::Error::other)?;
@@ -553,6 +545,15 @@ impl Pipe {
 pub(crate) enum Diagnostics {
   Disabled,
   Show,
+}
+
+impl From<bool> for Diagnostics {
+  fn from(show: bool) -> Self {
+    match show {
+      true => Self::Show,
+      false => Self::Disabled,
+    }
+  }
 }
 
 fn deadline(now: Instant) -> io::Result<Instant> {
@@ -854,16 +855,11 @@ fn decode_frame(mut fields: Map<String, Value>) -> io::Result<Message> {
 }
 
 fn target_event(method: &str, mut fields: Map<String, Value>) -> Result<Message, Never> {
-  match {
-    ::core::primitive::bool::then_some(
-      fields.get("type").and_then(Value::as_str) != Some("page"),
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => {
+  match DevtoolsTargetKind::from(fields.get("type").and_then(Value::as_str) != Some("page")) {
+    DevtoolsTargetKind::Other => {
       return Ok(Message::Ignored);
     }
-    ::core::option::Option::None => {}
+    DevtoolsTargetKind::Page => {}
   }
 
   let Ok(target) = take_string(&mut fields, "targetId");
@@ -918,6 +914,15 @@ enum PageRoute {
   Unknown,
 }
 
+impl From<bool> for PageRoute {
+  fn from(known: bool) -> Self {
+    match known {
+      true => Self::Known,
+      false => Self::Unknown,
+    }
+  }
+}
+
 enum PageIdentifier<'a> {
   Session(&'a str),
   Target(&'a str),
@@ -932,8 +937,7 @@ struct PageTarget {
 fn open_target_in_context(pipe: &mut Pipe, context: &str) -> io::Result<(String, String)> {
   let new_page = json!({ "url": "about:blank", "browserContextId": context });
   let devtools = &mut *pipe;
-  let page =
-    LocalDebuggingTransport::run(devtools.call(None, "Target.createTarget", new_page))?;
+  let page = LocalDebuggingTransport::run(devtools.call(None, "Target.createTarget", new_page))?;
   let target_name = page
     .get("targetId")
     .and_then(Value::as_str)
@@ -946,21 +950,13 @@ fn open_target_in_context(pipe: &mut Pipe, context: &str) -> io::Result<(String,
     json!({ "targetId": target }),
   ))?;
 
-  match {
-    ::core::primitive::bool::then_some(
-      info
-        .get("targetInfo")
-        .and_then(|info_2| info_2.get("browserContextId"))
-        .and_then(Value::as_str)
-        != Some(context),
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => {
-      return Err(invalid("Chromium placed a tab outside its private context"));
-    }
-    ::core::option::Option::None => {}
-  }
+  let () = (!(info
+    .get("targetInfo")
+    .and_then(|info_2| info_2.get("browserContextId"))
+    .and_then(Value::as_str)
+    != Some(context)))
+  .then_some(())
+  .ok_or_else(|| invalid("Chromium placed a tab outside its private context"))?;
 
   Ok((target, session))
 }
@@ -987,6 +983,20 @@ fn attach(pipe: &mut Pipe, target: &str) -> io::Result<String> {
     json!({ "features": [{ "name": "prefers-color-scheme", "value": "dark" }] }),
   ))?;
   Ok(session.to_owned())
+}
+
+#[must_use = "run the effect to sample the completion time"]
+fn completion_time<'clock, Clock: WallClock>() -> impl Effect<SystemTime, io::Error, &'clock Clock>
+{
+  |clock: &mut &'clock Clock| {
+    let Ok(time) = wall_time().run(clock);
+    let observed = match time {
+      UnixTime::SinceEpoch(duration) => UNIX_EPOCH.checked_add(duration),
+      UnixTime::BeforeEpoch(duration) => UNIX_EPOCH.checked_sub(duration),
+    };
+
+    observed.ok_or_else(|| invalid("the download time is outside the system clock's range"))
+  }
 }
 
 struct Chromium {
@@ -1144,9 +1154,9 @@ impl Chromium {
       height: size.height.clamp(1, MAX_SIDE),
     };
 
-    match ::core::primitive::bool::then_some(viewport == self.viewport, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match ViewportChange::from(viewport == self.viewport) {
+      ViewportChange::Current => {}
+      ViewportChange::Resize => {
         self.viewport = viewport;
         self.command(pipe, "Emulation.setDeviceMetricsOverride", json!({
         "width": viewport.width, "height": viewport.height, "deviceScaleFactor": 1, "mobile": false
@@ -1174,9 +1184,9 @@ impl Chromium {
           && self.address == address
           && self.navigation_request.is_none();
 
-        match unchanged.then_some(()) {
-          Some(()) => self.event(&Event::Finished, None)?,
-          None => {
+        match NavigationChange::from(unchanged) {
+          NavigationChange::Current => self.event(&Event::Finished, None)?,
+          NavigationChange::Navigate => {
             self.file_chooser = None;
             let Ok(()) = self.clear_snapshot();
             self.event(&Event::Started, None)?;
@@ -1256,18 +1266,16 @@ impl Chromium {
         let Ok(()) = self.apply_zoom(pipe);
       }
       Request::Upload { chooser, location } => self.upload(pipe, chooser, &location)?,
-      Request::ClosePopup => {
-        match { ::core::primitive::bool::then_some(!self.openers.is_empty(), ()) } {
-          ::core::option::Option::Some(()) => {
-            LocalDebuggingTransport::run(pipe.send(
-              None,
-              "Target.closeTarget",
-              json!({ "targetId": self.target }),
-            ))?;
-          }
-          ::core::option::Option::None => {}
+      Request::ClosePopup => match self.openers.as_slice() {
+        [_, ..] => {
+          LocalDebuggingTransport::run(pipe.send(
+            None,
+            "Target.closeTarget",
+            json!({ "targetId": self.target }),
+          ))?;
         }
-      }
+        [] => {}
+      },
       Request::Visible(true) => self.show(pipe)?,
       Request::Visible(false) => self.hide(pipe)?,
     }
@@ -1358,11 +1366,11 @@ impl Chromium {
   }
 
   fn upload(&mut self, pipe: &mut Pipe, chooser: u64, location: &str) -> io::Result<()> {
-    match { ::core::primitive::bool::then_some(self.file_chooser != Some(chooser), ()) } {
-      ::core::option::Option::Some(()) => {
+    match self.file_chooser.cmp(&Some(chooser)) {
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      std::cmp::Ordering::Equal => {}
     }
 
     let Ok(decoded) = console_core_file_uniform_resource_locators::path(location);
@@ -1437,8 +1445,8 @@ impl Chromium {
       Appearance::Background => None,
     };
 
-    match (snapshot == Some(reply.id)).then_some(()) {
-      ::core::option::Option::Some(()) => {
+    match snapshot.cmp(&Some(reply.id)) {
+      std::cmp::Ordering::Equal => {
         let Ok(()) = self.clear_snapshot();
 
         match reply
@@ -1454,11 +1462,11 @@ impl Chromium {
 
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
     }
 
-    match ::core::primitive::bool::then_some(self.navigation_request == Some(reply.id), ()) {
-      ::core::option::Option::Some(()) => {
+    match self.navigation_request.cmp(&Some(reply.id)) {
+      std::cmp::Ordering::Equal => {
         self.navigation_request = None;
         let download = reply
           .result
@@ -1473,13 +1481,13 @@ impl Chromium {
           Some(false) | None => {}
         }
       }
-      ::core::option::Option::None => {}
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
     }
 
     let Ok(awaiting) = self.reader.awaiting();
 
-    match (awaiting == Some(reply.id)).then_some(()) {
-      ::core::option::Option::Some(()) => {
+    match awaiting.cmp(&Some(reply.id)) {
+      std::cmp::Ordering::Equal => {
         return self.advance_reader(
           pipe,
           reading::Request::Reply {
@@ -1488,12 +1496,12 @@ impl Chromium {
           },
         );
       }
-      ::core::option::Option::None => {}
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
     }
 
     match self.title_request {
-      Some(asked) => match (asked == reply.id).then_some(()) {
-        Some(()) => {
+      Some(asked) => match asked.cmp(&reply.id) {
+        std::cmp::Ordering::Equal => {
           self.title_request = None;
           let title = reply
             .result
@@ -1507,7 +1515,7 @@ impl Chromium {
             None => {}
           }
         }
-        None => {}
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
       },
       None => {}
     }
@@ -1598,13 +1606,18 @@ impl Chromium {
     Ok(())
   }
 
-  fn devtools_event(&mut self, pipe: &mut Pipe, event: DevtoolsEvent) -> io::Result<()> {
+  fn devtools_event(
+    &mut self,
+    pipe: &mut Pipe,
+    event: DevtoolsEvent,
+    clock: &impl WallClock,
+  ) -> io::Result<()> {
     match event {
       DevtoolsEvent::Screencast(frame) => self.frame(pipe, frame),
       DevtoolsEvent::Finished => self.load_completed(pipe),
-      DevtoolsEvent::Crashed(target) => match (target == self.target).then_some(()) {
-        Some(()) => Err(io::Error::other("the Chromium page process exited")),
-        None => Ok(()),
+      DevtoolsEvent::Crashed(target) => match target.cmp(&self.target) {
+        std::cmp::Ordering::Equal => Err(io::Error::other("the Chromium page process exited")),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Ok(()),
       },
       DevtoolsEvent::TargetChanged(info) => self.target_info(info),
       DevtoolsEvent::TargetCreated(info) => self.open_popup(pipe, info),
@@ -1614,13 +1627,11 @@ impl Chromium {
         self.event(&Event::FileChooser(id), None)
       }
       DevtoolsEvent::DownloadStarted(id, mut download) => {
-        match { ::core::primitive::bool::then_some(download.site.is_none(), ()) } {
-          ::core::option::Option::Some(()) => {
-            let Ok(site) = console_browser_downloads::source_site(&self.address);
-            download.site = site.map(str::to_owned);
-          }
-          ::core::option::Option::None => {}
-        }
+        download.site = download.site.or_else(|| {
+          let Ok(site) = console_browser_downloads::source_site(&self.address);
+
+          site.map(str::to_owned)
+        });
 
         let Ok(filename) = download.name.as_str();
         self.event(
@@ -1630,7 +1641,7 @@ impl Chromium {
         self.downloads.insert(id, download);
         Ok(())
       }
-      DevtoolsEvent::DownloadEnded(id, state) => self.download_ended(id, state),
+      DevtoolsEvent::DownloadEnded(id, state) => self.download_ended(id, state, clock),
     }
   }
 
@@ -1661,13 +1672,15 @@ impl Chromium {
         target == self.target || self.openers.iter().any(|page| page.id == target)
       }
     };
-    Ok(match known.then_some(()) {
-      Some(()) => PageRoute::Known,
-      None => PageRoute::Unknown,
-    })
+    Ok(PageRoute::from(known))
   }
 
-  fn download_ended(&mut self, id: Id, state: DownloadEnd) -> io::Result<()> {
+  fn download_ended(
+    &mut self,
+    id: Id,
+    state: DownloadEnd,
+    mut clock: &impl WallClock,
+  ) -> io::Result<()> {
     let PendingDownload { name, site } = match self.downloads.remove(&id) {
       Some(download) => download,
       None => return Ok(()),
@@ -1675,7 +1688,7 @@ impl Chromium {
     let Ok(filename) = name.as_str();
     let outcome = match (state, self.staging.as_ref()) {
       (DownloadEnd::Completed, Some(staging)) => {
-        let completed_at = SystemTime::now();
+        let completed_at = completion_time().run(&mut clock)?;
 
         match console_browser_downloads::LocalDownloads::run(console_browser_downloads::publish(
           staging,
@@ -1697,9 +1710,9 @@ impl Chromium {
   }
 
   fn target_info(&mut self, info: TargetInfo) -> io::Result<()> {
-    match (info.id == self.target).then_some(()) {
-      Some(()) => {}
-      None => return Ok(()),
+    match info.id.cmp(&self.target) {
+      std::cmp::Ordering::Equal => {}
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Ok(()),
     }
 
     match info
@@ -1723,17 +1736,15 @@ impl Chromium {
   }
 
   fn open_popup(&mut self, pipe: &mut Pipe, info: TargetInfo) -> io::Result<()> {
-    match {
-      ::core::primitive::bool::then_some(info.opener.as_deref() != Some(self.target.as_str()), ())
-    } {
-      ::core::option::Option::Some(()) => {
+    match info.opener.as_deref().cmp(&Some(self.target.as_str())) {
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      std::cmp::Ordering::Equal => {}
     }
 
-    match { ::core::primitive::bool::then_some(self.openers.len() >= 5, ()) } {
-      ::core::option::Option::Some(()) => {
+    match self.openers.len().cmp(&5) {
+      std::cmp::Ordering::Greater | std::cmp::Ordering::Equal => {
         LocalDebuggingTransport::run(pipe.send(
           None,
           "Target.closeTarget",
@@ -1741,7 +1752,7 @@ impl Chromium {
         ))?;
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      std::cmp::Ordering::Less => {}
     }
 
     let attached = attach(pipe, &info.id);
@@ -1769,12 +1780,12 @@ impl Chromium {
   }
 
   fn target_closed(&mut self, pipe: &mut Pipe, id: &str) -> io::Result<()> {
-    match { ::core::primitive::bool::then_some(id != self.target, ()) } {
-      ::core::option::Option::Some(()) => {
+    match id.cmp(self.target.as_str()) {
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
         self.openers.retain(|page| page.id != id);
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      std::cmp::Ordering::Equal => {}
     }
 
     let previous = self
@@ -1866,10 +1877,11 @@ impl Chromium {
     let size =
       console_core_portable_network_graphics_files::measured(&png).map_err(io::Error::other)?;
 
-    match (size.width > MAX_SIDE || size.height > MAX_SIDE || size != self.viewport).then_some(())
-    {
-      Some(()) => return Ok(()),
-      None => {}
+    match FrameSize::from(
+      size.width > MAX_SIDE || size.height > MAX_SIDE || size != self.viewport,
+    ) {
+      FrameSize::Stale => return Ok(()),
+      FrameSize::Current => {}
     }
 
     let picture =
@@ -1893,10 +1905,11 @@ impl Chromium {
       console_browser_renderer::receive(self.channel.as_fd()),
     )?;
 
-    match packet.frame {
-      Some(_) => return Err(invalid("an engine request carried memory")),
-      None => {}
-    }
+    let () = packet
+      .frame
+      .is_none()
+      .then_some(())
+      .ok_or_else(|| invalid("an engine request carried memory"))?;
 
     match packet.line.as_str() {
       console_browser_renderer::RELEASED => {
@@ -1933,4 +1946,60 @@ pub(crate) fn pool_main(
       }
     },
   )
+}
+
+enum DevtoolsTargetKind {
+  Other,
+  Page,
+}
+
+impl From<bool> for DevtoolsTargetKind {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Other,
+      false => Self::Page,
+    }
+  }
+}
+
+enum ViewportChange {
+  Current,
+  Resize,
+}
+
+impl From<bool> for ViewportChange {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Current,
+      false => Self::Resize,
+    }
+  }
+}
+
+enum NavigationChange {
+  Current,
+  Navigate,
+}
+
+impl From<bool> for NavigationChange {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Current,
+      false => Self::Navigate,
+    }
+  }
+}
+
+enum FrameSize {
+  Stale,
+  Current,
+}
+
+impl From<bool> for FrameSize {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Stale,
+      false => Self::Current,
+    }
+  }
 }

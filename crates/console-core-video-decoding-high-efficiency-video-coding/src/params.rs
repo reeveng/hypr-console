@@ -1049,8 +1049,7 @@ fn read_sps_format(r: &mut BitReader) -> Result<SpsFormat> {
   ensure(id < 16, || "sps_seq_parameter_set_id out of range")?;
   let chroma_format_idc = r.read_ue()?;
   ensure(chroma_format_idc <= 3, || "chroma_format_idc out of range")?;
-  let separate_colour_plane = match chroma_format_idc
-  {
+  let separate_colour_plane = match chroma_format_idc {
     3 => matches!(
       {
         let checked_value_18 = r.read_flag()?;
@@ -1476,12 +1475,10 @@ impl Sps {
   }
 
   pub fn sub_height_c(&self) -> core::result::Result<u32, console_core_never::Never> {
-    Ok(
-      match self.chroma_format_idc {
-        1 => 2,
-        _ => 1,
-      },
-    )
+    Ok(match self.chroma_format_idc {
+      1 => 2,
+      _ => 1,
+    })
   }
 
   pub fn ctb_size(&self) -> core::result::Result<u32, console_core_never::Never> {

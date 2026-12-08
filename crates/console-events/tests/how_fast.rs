@@ -130,12 +130,10 @@ fn until_counted(
   let Ok(schedule) = Schedule::asking_every(patience, EVERY_SO_OFTEN);
 
   console_waiting::clock::LiveClock::run(console_waiting::until(schedule, || {
-    Ok(
-      match ::core::primitive::bool::then_some(count.load(Ordering::SeqCst) >= wanted, ()) {
-        ::core::option::Option::Some(()) => Ready::Yes,
-        ::core::option::Option::None => Ready::NotYet,
-      },
-    )
+    Ok(match count.load(Ordering::SeqCst).cmp(&wanted) {
+      std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => Ready::Yes,
+      std::cmp::Ordering::Less => Ready::NotYet,
+    })
   }))
 }
 

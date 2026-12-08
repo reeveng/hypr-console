@@ -43,6 +43,15 @@ pub enum Support {
   No,
 }
 
+impl From<bool> for Support {
+  fn from(supported: bool) -> Self {
+    match supported {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 impl Kind {
   pub fn of(mime: &str) -> Result<Option<Self>, Never> {
     Ok(match mime {
@@ -136,8 +145,22 @@ pub struct Application {
   pub path: PathBuf,
   opens: Vec<String>,
   categories: String,
-  launchable: bool,
+  launchable: Installed,
   window_classes: Vec<String>,
+}
+
+enum WindowClassSource {
+  DesktopEntry,
+  None,
+}
+
+impl From<bool> for WindowClassSource {
+  fn from(use_entry: bool) -> Self {
+    match use_entry {
+      true => Self::DesktopEntry,
+      false => Self::None,
+    }
+  }
 }
 
 impl Application {
@@ -172,29 +195,24 @@ impl Application {
       None => return Ok(None),
     };
     let opens = entry.opens()?;
-    let launchable = match entry.command.filter(|command| !command.is_empty()) {
-      None => Installed::No,
-      Some(_) => match entry.try_exec {
-        Some(program) => {
-          let Ok(available) = console_core_external_programs::installed(program).run(programs);
+    let launchable = match (entry.command, entry.try_exec) {
+      (None | Some(""), _) => Installed::No,
+      (Some(_), Some(program)) => {
+        let Ok(available) = console_core_external_programs::installed(program).run(programs);
 
-          available
-        }
-        None => Installed::Yes,
-      },
+        available
+      }
+      (Some(_), None) => Installed::Yes,
     };
     let mut window_classes = Vec::new();
 
-    match {
-      ::core::primitive::bool::then_some(
-        launchable == Installed::Yes
-          && !entry
-            .terminal
-            .is_some_and(|value| value.eq_ignore_ascii_case("true")),
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => {
+    let uses_entry = launchable == Installed::Yes
+      && !entry
+        .terminal
+        .is_some_and(|value| value.eq_ignore_ascii_case("true"));
+
+    match WindowClassSource::from(uses_entry) {
+      WindowClassSource::DesktopEntry => {
         match id.strip_suffix(".desktop") {
           Some(class) => {
             window_classes.push(class.to_owned());
@@ -214,7 +232,7 @@ impl Application {
           None => {}
         }
       }
-      ::core::option::Option::None => {}
+      WindowClassSource::None => {}
     }
 
     Ok(Some(Self {
@@ -226,7 +244,7 @@ impl Application {
         Some(categories) => categories.to_string(),
         None => String::new(),
       },
-      launchable: launchable == Installed::Yes,
+      launchable,
       window_classes,
     }))
   }
@@ -237,18 +255,13 @@ impl Application {
   }
 
   pub fn opens(&self, mime: &str) -> Result<Support, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.opens.iter().any(|claim| claim == mime), ()) {
-        ::core::option::Option::Some(()) => Support::Yes,
-        ::core::option::Option::None => Support::No,
-      },
-    )
+    Ok(Support::from(self.opens.iter().any(|claim| claim == mime)))
   }
 
   pub fn edits(&self, kind: Kind, mime: &str) -> Result<Support, Never> {
-    match ::core::primitive::bool::then_some(self.launchable, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(Support::No),
+    match self.launchable {
+      Installed::Yes => {}
+      Installed::No => return Ok(Support::No),
     }
 
     let Ok(opens) = self.opens(mime);
@@ -276,10 +289,7 @@ impl Application {
       }
     };
 
-    Ok(match ::core::primitive::bool::then_some(suitable, ()) {
-      ::core::option::Option::Some(()) => Support::Yes,
-      ::core::option::Option::None => Support::No,
-    })
+    Ok(Support::from(suitable))
   }
 }
 

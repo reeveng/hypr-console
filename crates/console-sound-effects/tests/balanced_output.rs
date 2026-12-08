@@ -262,9 +262,9 @@ impl Drop for Session {
     for child in self.children.iter_mut().rev() {
       drop(child.kill());
       drop(console_program_lifetime::Children::wait(
-      &mut console_program_lifetime::LocalChildren,
-      child,
-    ));
+        &mut console_program_lifetime::LocalChildren,
+        child,
+      ));
     }
 
     drop(fs::remove_dir_all(&self.path));
@@ -481,9 +481,9 @@ fn record(session: &mut Session, levels: &[f64], playback: Playback<'_>) -> io::
       Err(_recording_not_ready) => Ready::NotYet,
     })
   })?;
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(captured),
-  )
+  console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(
+    captured,
+  ))
 }
 
 fn monitored(test: &str, levels: &[f64], playback: Playback<'_>) -> io::Result<Vec<StereoFrame>> {

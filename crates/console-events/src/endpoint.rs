@@ -2,15 +2,16 @@
 
 use console_operating_system_linux::Effect;
 use console_operating_system_linux::unix_stream::{self, Connector, Listeners};
+use std::cmp::Ordering;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 
 use console_core_effect::{Exit, Layer};
-use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+use rustix::fs::{FileType, FlockOperation, Mode, OFlags, flock, open};
 
 use crate::Unserved;
 
@@ -95,17 +96,17 @@ impl Endpoint {
   fn close(self) -> Result<(), Unserved> {
     let metadata = match fs::symlink_metadata(&self.path) {
       Ok(metadata) => metadata,
-      Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
-        Some(()) => return Ok(()),
-        None => return Err(Unserved::Cleanup(self.path, fault)),
+      Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+        Ordering::Equal => return Ok(()),
+        Ordering::Less | Ordering::Greater => return Err(Unserved::Cleanup(self.path, fault)),
       },
     };
 
-    match ((metadata.dev(), metadata.ino()) == self.identity).then_some(()) {
-      Some(()) => {
+    match (metadata.dev(), metadata.ino()).cmp(&self.identity) {
+      Ordering::Equal => {
         fs::remove_file(&self.path).map_err(|fault| Unserved::Cleanup(self.path, fault))
       }
-      None => Ok(()),
+      Ordering::Less | Ordering::Greater => Ok(()),
     }
   }
 }
@@ -155,27 +156,33 @@ mod tests {
 fn bind(path: &Path, sockets: &mut (impl Connector + Listeners)) -> io::Result<UnixListener> {
   let occupied = match unix_stream::bind(path).run(sockets) {
     Ok(listener) => return Ok(listener),
-    Err(fault) => match (fault.kind() == ErrorKind::AddrInUse).then_some(()) {
-      Some(()) => fault,
-      None => return Err(fault),
+    Err(fault) => match fault.kind().cmp(&ErrorKind::AddrInUse) {
+      Ordering::Equal => fault,
+      Ordering::Less | Ordering::Greater => return Err(fault),
     },
   };
   let metadata = fs::symlink_metadata(path)?;
 
-  match metadata.file_type().is_socket().then_some(()) {
-    None => return Err(occupied),
-    Some(()) => {}
+  match FileType::from_raw_mode(metadata.mode()) {
+    FileType::Socket => {}
+    FileType::RegularFile
+    | FileType::Directory
+    | FileType::Symlink
+    | FileType::Fifo
+    | FileType::CharacterDevice
+    | FileType::BlockDevice
+    | FileType::Unknown => return Err(occupied),
   }
 
   match unix_stream::connect(path).run(sockets) {
     Ok(_listener) => Err(occupied),
-    Err(fault) => match (fault.kind() == ErrorKind::ConnectionRefused).then_some(()) {
-      Some(()) => {
+    Err(fault) => match fault.kind().cmp(&ErrorKind::ConnectionRefused) {
+      Ordering::Equal => {
         fs::remove_file(path)?;
 
         unix_stream::bind(path).run(sockets)
       }
-      None => Err(fault),
+      Ordering::Less | Ordering::Greater => Err(fault),
     },
   }
 }

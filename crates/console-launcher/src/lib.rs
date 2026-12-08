@@ -46,23 +46,26 @@
 //! built on top of it, and a surface that has to know about both belongs over
 //! the two of them.
 
-use console_core_places::LocalPlaces;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use console_actor::{Actor, SendError};
-use console_applications::found::LocalDiscovery;
+use console_applications::found::{DiscoveryServices, LocalDiscovery};
 use console_applications::{counts, entry, found, narrow};
+use console_compositor::socket::Connection;
 use console_core_arguments::{
   Command, CommandLine, Flag, NoSubcommand, Operands, Presence, Takes, read,
 };
+use console_core_atomic_writes::{Effect, LocalFiles, Reader, Stored};
 use console_core_internal_programs::LAUNCHER_KEEP;
 use console_core_never::Never;
+use console_core_places::{LocalPlaces, Locations};
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
 use console_default_applications::engines;
 use console_home_screen::shape::Shape;
-use console_home_screen::{HomeScreen, Spot};
+use console_home_screen::{Holding, HomeScreen, Spot, Unkept};
 use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::page::{
   ActionOutcome, Aside, Handler, LoadedRows, Page, Picture, Row, Rows,
@@ -149,12 +152,12 @@ enum Request {
 }
 
 #[derive(PartialEq, Eq)]
-enum Effect {
+enum MenuEffect {
   FocusFirst,
   RefreshRows,
 }
 
-impl EffectDependencies for Effect {
+impl EffectDependencies for MenuEffect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
       Self::FocusFirst | Self::RefreshRows => &[Service::Panels],
@@ -166,12 +169,12 @@ impl Machine for Menu {
   type Input = ();
   type State = View;
   type Request = Request;
-  type Effect = Effect;
+  type Effect = MenuEffect;
 
   fn initialize(
     _input: &(),
     _previous: Option<View>,
-    _effects: &mut Queue<Effect>,
+    _effects: &mut Queue<MenuEffect>,
   ) -> Result<View, Never> {
     Ok(View::default())
   }
@@ -179,20 +182,20 @@ impl Machine for Menu {
   fn handle(
     mut view: View,
     request: Request,
-    effects: &mut Queue<Effect>,
+    effects: &mut Queue<MenuEffect>,
   ) -> Result<View, Never> {
     match request {
-      Request::Typed(word) => match (view.word != word).then_some(()) {
-        Some(()) => {
+      Request::Typed(word) => match view.word.cmp(&word) {
+        Ordering::Less | Ordering::Greater => {
           view.word = word;
-          let Ok(()) = effects.offer(Effect::FocusFirst);
+          let Ok(()) = effects.offer(MenuEffect::FocusFirst);
         }
-        None => {}
+        Ordering::Equal => {}
       },
       Request::PreviewShown => match view.catalog {
         Catalog::Cached => {
           view.catalog = Catalog::Live;
-          let Ok(()) = effects.offer(Effect::RefreshRows);
+          let Ok(()) = effects.offer(MenuEffect::RefreshRows);
         }
         Catalog::Live => {}
       },
@@ -214,96 +217,125 @@ enum For {
   Placing(Spot),
 }
 
-fn standing() -> Result<console_screen::Shape, Never> {
-  Ok(match console_home_screen::standing() {
+fn standing(compositor: &mut impl Connection) -> Result<console_screen::Shape, Never> {
+  let observed = console_home_screen::standing().run(compositor);
+
+  Ok(match observed {
     Ok(standing) => standing,
     Err(fault) => {
-      eprintln!("launcher: which way up the screen stands: {fault}");
+      console_core_logging::warn!("launcher: which way up the screen stands: {fault}");
 
       console_screen::Shape::Wider
     }
   })
 }
 
-fn shape() -> Result<Shape, Never> {
-  let hers = LocalPlaces::run(console_core_places::home())?;
-  let Ok(standing) = standing();
-  let usual = Shape::usual(standing)?;
-
-  let hers_3 = match hers {
-    Some(hers_2) => hers_2,
-    None => return Ok(usual),
-  };
-
-  match console_home_screen::grid(&hers_3, standing) {
+fn shape(
+  home: &Path,
+  orientation: console_screen::Shape,
+  files: &mut impl Reader,
+) -> Result<Shape, Never> {
+  match console_home_screen::grid(home, orientation).run(files) {
     Ok(grid) => Ok(grid),
     Err(fault) => {
-      eprintln!("launcher: {fault}");
+      console_core_logging::warn!("launcher: {fault}");
 
-      Ok(usual)
+      Shape::usual(orientation)
     }
   }
 }
 
-fn home() -> Result<HomeScreen, Never> {
-  let Ok(known) = LocalDiscovery::run(found::load_cached());
+#[must_use]
+fn home_with<Places: Locations, Files: Reader, Compositor: Connection>(
+  applications: &BTreeMap<String, entry::Application>,
+) -> impl Effect<HomeScreen, Never, (Places, Files, Compositor)> {
+  move |(places, files, compositor): &mut (Places, Files, Compositor)| {
+    let Ok(home) = console_core_places::home().run(places);
+    let hers = match home {
+      Some(hers) => hers,
+      None => return Ok(HomeScreen::default()),
+    };
+    let Ok(orientation) = standing(compositor);
 
-  home_with(&known.applications)
-}
-
-fn home_with(applications: &BTreeMap<String, entry::Application>) -> Result<HomeScreen, Never> {
-  let Ok(found) = LocalPlaces::run(console_core_places::home());
-
-  let hers = match found {
-    Some(hers) => hers,
-    None => return Ok(HomeScreen::default()),
-  };
-
-  let Ok(standing) = standing();
-  let Ok(held) = console_home_screen::kept(&hers, standing);
-
-  match held {
-    console_core_atomic_writes::Stored::Text(said) => {
-      let Ok(mut home) = HomeScreen::read(&said);
-      let Ok(()) = home.update_application_names(|name| applications.contains_key(name));
-      Ok(home)
-    }
-    console_core_atomic_writes::Stored::Absent => Ok(HomeScreen::default()),
-    console_core_atomic_writes::Stored::Failed(fault) => {
-      eprintln!("launcher: the home screen: {fault}");
-
-      Ok(HomeScreen::default())
-    }
+    read_home(&hers, orientation, applications, files)
   }
 }
 
-fn keep(home: &HomeScreen) -> Result<(), Never> {
-  let Ok(found) = LocalPlaces::run(console_core_places::home());
+fn read_home(
+  home: &Path,
+  orientation: console_screen::Shape,
+  applications: &BTreeMap<String, entry::Application>,
+  files: &mut impl Reader,
+) -> Result<HomeScreen, Never> {
+  let Ok(held) = console_home_screen::kept(home, orientation).run(files);
 
-  let hers = match found {
-    Some(hers) => hers,
-    None => {
-      eprintln!("launcher: no home to keep the home screen in; leaving it as it is");
+  Ok(match held {
+    Stored::Text(said) => {
+      let Ok(mut layout) = HomeScreen::read(&said);
+      let Ok(()) = layout.update_application_names(|name| applications.contains_key(name));
 
-      return Ok(());
+      layout
     }
-  };
+    Stored::Absent => HomeScreen::default(),
+    Stored::Failed(fault) => {
+      console_core_logging::warn!("launcher: the home screen: {fault}");
 
-  let Ok(standing) = standing();
-
-  match console_home_screen::keep(&hers, standing, home) {
-    Ok(()) => {}
-    Err(fault) => eprintln!("launcher: {fault}"),
-  }
-
-  Ok(())
+      HomeScreen::default()
+    }
+  })
 }
 
-fn toggle_on_home(name: &str) -> Result<(), Never> {
-  let Ok(home) = home();
-  let Ok(shape) = shape();
-  let Ok(turned) = toggle_in(home, shape, name);
-  let Ok(()) = keep(&turned);
+enum HomeEdit<'a> {
+  Toggle(&'a str),
+  Place { spot: Spot, name: &'a str },
+}
+
+enum HomeEditOutcome {
+  Saved,
+  NoHome,
+}
+
+#[must_use]
+fn edit_home<Discovery: DiscoveryServices, Compositor: Connection>(
+  edit: HomeEdit<'_>,
+) -> impl Effect<HomeEditOutcome, Unkept, (Discovery, Compositor)> {
+  move |(discovery, compositor): &mut (Discovery, Compositor)| {
+    let Ok(known) = found::load_cached().run(discovery);
+    let Ok(home) = console_core_places::home().run(discovery.places());
+    let hers = match home {
+      Some(hers) => hers,
+      None => return Ok(HomeEditOutcome::NoHome),
+    };
+    let Ok(orientation) = standing(compositor);
+    let files = discovery.files();
+    let Ok(layout) = read_home(&hers, orientation, &known.applications, files);
+    let Ok(edited) = match edit {
+      HomeEdit::Toggle(name) => {
+        let Ok(grid) = shape(&hers, orientation, files);
+
+        toggle_in(layout, grid, name)
+      }
+      HomeEdit::Place { spot, name } => place_in(layout, spot, name),
+    };
+    console_home_screen::keep(&hers, orientation, &edited).run(files)?;
+
+    Ok(HomeEditOutcome::Saved)
+  }
+}
+
+fn update_home(edit: HomeEdit<'_>) -> Result<(), Never> {
+  let mut services = (
+    LocalDiscovery::default(),
+    console_screen::LocalCompositor::default(),
+  );
+
+  match edit_home(edit).run(&mut services) {
+    Ok(HomeEditOutcome::Saved) => {}
+    Ok(HomeEditOutcome::NoHome) => {
+      console_core_logging::warn!("launcher: no home to keep the home screen in");
+    }
+    Err(fault) => console_core_logging::warn!("launcher: {fault}"),
+  }
 
   Ok(())
 }
@@ -311,9 +343,9 @@ fn toggle_on_home(name: &str) -> Result<(), Never> {
 fn toggle_in(mut home: HomeScreen, shape: Shape, name: &str) -> Result<HomeScreen, Never> {
   let placed = home.where_(name)?;
 
-  match placed {
-    Some(_) => home.forget(name)?,
-    None => {
+  match Holding::from(placed.is_some()) {
+    Holding::Occupied => home.forget(name)?,
+    Holding::Empty => {
       let spot = home.first_free(shape)?;
 
       home.place(spot, name)?;
@@ -321,14 +353,6 @@ fn toggle_in(mut home: HomeScreen, shape: Shape, name: &str) -> Result<HomeScree
   }
 
   Ok(home)
-}
-
-fn place_on_home(spot: Spot, name: &str) -> Result<(), Never> {
-  let Ok(home) = home();
-  let Ok(placed) = place_in(home, spot, name);
-  let Ok(()) = keep(&placed);
-
-  Ok(())
 }
 
 fn place_in(mut home: HomeScreen, spot: Spot, name: &str) -> Result<HomeScreen, Never> {
@@ -374,7 +398,7 @@ fn application_row(
   match going {
     For::Placing(spot) => {
       let Ok(places) = Handler::call(move |_| {
-        let Ok(()) = place_on_home(spot, &named);
+        let Ok(()) = update_home(HomeEdit::Place { spot, name: &named });
         ActionOutcome::Close
       });
       let Ok(row) = Row::new(name, Aside(""), places);
@@ -385,9 +409,9 @@ fn application_row(
       let application = all.applications.get(name).cloned();
       let placed = on.where_(name)?;
 
-      let aside = match placed {
-        Some(_) => ON,
-        None => "",
+      let aside = match Holding::from(placed.is_some()) {
+        Holding::Occupied => ON,
+        Holding::Empty => "",
       };
       let switching = name.to_string();
 
@@ -399,7 +423,7 @@ fn application_row(
       let Ok(pictured) = row.picturing(picture);
 
       pictured.offering(move |showing| {
-        let Ok(()) = toggle_on_home(&switching);
+        let Ok(()) = update_home(HomeEdit::Toggle(&switching));
         showing.refresh();
 
         ActionOutcome::Stay
@@ -420,7 +444,11 @@ fn looking_up_row(said: &str) -> Result<Row, Never> {
 }
 
 fn rows(word: &str, all: &Everything, going: For) -> Result<Vec<Row>, Never> {
-  let Ok(on) = home_with(&all.applications);
+  let Ok(on) = home_with(&all.applications).run(&mut (
+    LocalPlaces,
+    LocalFiles,
+    console_screen::LocalCompositor::default(),
+  ));
   let standing = narrow::matching(&all.order, word)?;
   let mut rows: Vec<Row> = standing
     .iter()
@@ -432,13 +460,13 @@ fn rows(word: &str, all: &Everything, going: For) -> Result<Vec<Row>, Never> {
     .collect();
   let said = word.trim();
 
-  match ::core::primitive::bool::then_some(!said.is_empty() && going == For::Opening, ()) {
-    ::core::option::Option::Some(()) => {
-      let Ok(row) = looking_up_row(said);
+  match (going, said) {
+    (For::Opening, "") | (For::Placing(_), _) => {}
+    (For::Opening, query) => {
+      let Ok(row) = looking_up_row(query);
 
       rows.push(row);
     }
-    ::core::option::Option::None => {}
   }
 
   Ok(rows)
@@ -487,26 +515,34 @@ fn menu_rows(held: &MenuActor, catalogs: &Catalogs, going: For) -> Result<Loaded
     Catalog::Cached => catalogs.cached()?,
     Catalog::Live => None,
   };
-  let Ok(all) = match cache {
-    Some(cached) => Ok(cached),
-    None => catalogs.live(),
+  let (all, source) = match cache {
+    Some(cached) => (cached, Catalog::Cached),
+    None => {
+      let Ok(live) = catalogs.live();
+
+      (live, Catalog::Live)
+    }
   };
   let listed = rows(&view.word, all, going)?;
   let Ok(loaded) = LoadedRows::new(listed);
 
-  match cache {
-    Some(_) => {
+  match source {
+    Catalog::Cached => {
       let after = held.clone();
 
       loaded.then(move |_| match after.send(Request::PreviewShown) {
         Ok(effects) | Err(SendError::MachineDefect(effects)) => {
-          match effects.contains(&Effect::RefreshRows).then_some(()) {
-            Some(()) => {
-              let Ok(()) = console_panel_user_interface::frames::tell(
-                console_panel_user_interface::frames::Notice::Rows,
-              );
+          for effect in effects {
+            match effect {
+              MenuEffect::RefreshRows => {
+                let Ok(()) = console_panel_user_interface::frames::tell(
+                  console_panel_user_interface::frames::Notice::Rows,
+                );
+
+                break;
+              }
+              MenuEffect::FocusFirst => {}
             }
-            None => {}
           }
         }
         Err(SendError::Closed) => {
@@ -514,7 +550,7 @@ fn menu_rows(held: &MenuActor, catalogs: &Catalogs, going: For) -> Result<Loaded
         }
       })
     }
-    None => Ok(loaded),
+    Catalog::Live => Ok(loaded),
   }
 }
 
@@ -546,7 +582,7 @@ fn menu_page(typed: &MenuActor, going: For) -> Result<Page, Never> {
 
     match narrowed {
       Ok(effects) => match effects.as_slice() {
-        [Effect::FocusFirst] => showing.replace(0),
+        [MenuEffect::FocusFirst] => showing.replace(0),
         _ => {}
       },
       Err(SendError::Closed | SendError::MachineDefect(_)) => showing.replace(0),
@@ -628,12 +664,131 @@ fn looked_up(said: &str) -> Result<(), Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::ffi::OsString;
+
+  struct HomePaths(PathBuf);
+
+  impl Locations for HomePaths {
+    fn variable(&mut self, name: &str) -> Result<Option<OsString>, Never> {
+      Ok(match name {
+        console_core_places::HOME => Some(self.0.clone().into_os_string()),
+        console_compositor::session::SIGNATURE => Some(OsString::from("fixture")),
+        _ => None,
+      })
+    }
+
+    fn variable_text(&mut self, name: &str) -> Result<Option<String>, Never> {
+      Ok(match name {
+        "XDG_RUNTIME_DIR" => self.0.to_str().map(str::to_owned),
+        _ => None,
+      })
+    }
+
+    fn user_id(&mut self) -> Result<u32, Never> {
+      Ok(1000)
+    }
+
+    fn user_directories(&mut self, _: &Path) -> Result<Stored, Never> {
+      Ok(Stored::Absent)
+    }
+  }
+
+  struct HomeDiscovery {
+    places: HomePaths,
+    local: LocalDiscovery,
+  }
+
+  impl DiscoveryServices for HomeDiscovery {
+    type Places = HomePaths;
+    type Entries = <LocalDiscovery as DiscoveryServices>::Entries;
+    type Files = LocalFiles;
+    type Programs = <LocalDiscovery as DiscoveryServices>::Programs;
+
+    fn places(&mut self) -> &mut Self::Places {
+      &mut self.places
+    }
+
+    fn entries(&mut self) -> &mut Self::Entries {
+      self.local.entries()
+    }
+
+    fn files(&mut self) -> &mut Self::Files {
+      self.local.files()
+    }
+
+    fn programs(&mut self) -> &mut Self::Programs {
+      self.local.programs()
+    }
+  }
+
+  struct RotatingScreen {
+    places: HomePaths,
+    queries: u32,
+  }
+
+  impl Connection for RotatingScreen {
+    type Places = HomePaths;
+
+    fn locations(&mut self) -> &mut Self::Places {
+      &mut self.places
+    }
+
+    fn exchange(
+      &mut self,
+      _: &Path,
+      _: &str,
+    ) -> Result<Vec<u8>, console_compositor::socket::SocketError> {
+      self.queries = self.queries.saturating_add(1);
+      let transform = match self.queries {
+        1 => 1,
+        _ => 0,
+      };
+
+      Ok(format!(
+        r#"[{{"name":"eDP-1","width":2560,"height":1600,"scale":2.5,"refreshRate":144,"transform":{transform}}}]"#
+      ).into_bytes())
+    }
+  }
+
+  #[test]
+  fn an_edit_reads_and_saves_the_layout_in_one_observed_orientation()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("launcher-home-rotation"),
+    )?;
+    let mut services = (
+      HomeDiscovery {
+        places: HomePaths(home.clone()),
+        local: LocalDiscovery::default(),
+      },
+      RotatingScreen {
+        places: HomePaths(home.clone()),
+        queries: 0,
+      },
+    );
+
+    let outcome = edit_home(HomeEdit::Toggle("Files")).run(&mut services)?;
+    assert!(matches!(outcome, HomeEditOutcome::Saved));
+    assert_eq!(services.1.queries, 1);
+    let Ok(tall_path) = console_home_screen::file(&home, console_screen::Shape::Taller);
+    let Ok(wide_path) = console_home_screen::file(&home, console_screen::Shape::Wider);
+    let tall = LocalFiles::run(console_core_atomic_writes::read_text(&tall_path))?;
+    let Ok(layout) = HomeScreen::read(&tall);
+    assert!(matches!(layout.where_("Files"), Ok(Some(_))));
+    let Ok(wide) = LocalFiles::run(console_core_atomic_writes::read(&wide_path));
+    assert!(matches!(wide, Stored::Absent));
+
+    Ok(())
+  }
 
   #[test]
   fn presenting_the_cache_requests_the_live_catalog_once() {
     let Ok(initial) = Menu::initial_transition(&(), None);
     let Ok(first) = Menu::transition(initial.state, Request::PreviewShown);
-    assert!(matches!(first.effects.as_slice(), [Effect::RefreshRows]));
+    assert!(matches!(
+      first.effects.as_slice(),
+      [MenuEffect::RefreshRows]
+    ));
     let Ok(refresh) = Menu::transition(first.state, Request::PreviewShown);
     assert!(refresh.effects.is_empty());
   }

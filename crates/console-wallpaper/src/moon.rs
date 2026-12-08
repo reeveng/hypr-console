@@ -60,16 +60,18 @@ pub fn moon(unix: impl Into<UnixSeconds>) -> Result<Moon, Never> {
     (0.9375, Moon::Waning),
   ];
 
-  Ok(match phases.into_iter().find(|(until, _)| through < *until) {
-    Some((_threshold, phase)) => phase,
-    None => match through.classify() {
-      std::num::FpCategory::Nan => Moon::Waning,
-      std::num::FpCategory::Infinite
-      | std::num::FpCategory::Zero
-      | std::num::FpCategory::Subnormal
-      | std::num::FpCategory::Normal => Moon::New,
+  Ok(
+    match phases.into_iter().find(|(until, _)| through < *until) {
+      Some((_threshold, phase)) => phase,
+      None => match through.classify() {
+        std::num::FpCategory::Nan => Moon::Waning,
+        std::num::FpCategory::Infinite
+        | std::num::FpCategory::Zero
+        | std::num::FpCategory::Subnormal
+        | std::num::FpCategory::Normal => Moon::New,
+      },
     },
-  })
+  )
 }
 
 #[cfg(test)]

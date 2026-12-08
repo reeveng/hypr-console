@@ -129,7 +129,6 @@ fn main() -> ExitCode {
       let Ok(()) = posing(KEPT);
     }
     Pose::Coming => {
-
       println!("held");
       let Ok(()) = posing(DRAWING);
 
@@ -145,7 +144,6 @@ fn main() -> ExitCode {
       let Ok(()) = posing(GOING);
     }
     Pose::Stuck => {
-
       println!("held");
       let Ok(()) = posing(KEPT);
     }

@@ -107,12 +107,10 @@ fn decimal_triple(said: &str) -> Result<Triple, Never> {
     };
   }
 
-  Ok(
-    match left.len() {
-      0 => Triple::Decimal,
-      1.. => Triple::Other,
-    },
-  )
+  Ok(match left.len() {
+    0 => Triple::Decimal,
+    1.. => Triple::Other,
+  })
 }
 
 fn color_at<'a>(
@@ -229,12 +227,10 @@ enum Holding {
 fn holds_a_color(text: &str) -> Result<Holding, Never> {
   let Ok(colors) = colors_in(text);
 
-  Ok(
-    match colors.len() {
-      0 => Holding::Colorless,
-      1.. => Holding::Color,
-    },
-  )
+  Ok(match colors.len() {
+    0 => Holding::Colorless,
+    1.. => Holding::Color,
+  })
 }
 
 fn names_asked(code: &str) -> Result<Vec<String>, Never> {
@@ -276,15 +272,13 @@ fn property_held(line: &str) -> Result<Option<String>, Never> {
   };
   let Ok((run, rest)) = run_of(after, IS_NAME);
 
-  Ok(
-    match run.len() {
-      0 => None,
-      1.. => rest
-        .trim_start()
-        .strip_prefix(':')
-        .map(|_| format!("--{run}")),
-    },
-  )
+  Ok(match run.len() {
+    0 => None,
+    1.. => rest
+      .trim_start()
+      .strip_prefix(':')
+      .map(|_| format!("--{run}")),
+  })
 }
 
 fn properties_asked(code: &str) -> Result<Vec<(String, char)>, Never> {

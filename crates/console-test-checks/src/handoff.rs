@@ -197,12 +197,10 @@ fn holds_nothing(stage: &mut Device) -> CheckResult {
     |seen| {
       let Ok(up) = host(seen);
 
-      Ok(
-        match up.len() {
-          0 => Ready::NotYet,
-          1.. => Ready::Yes,
-        },
-      )
+      Ok(match up.len() {
+        0 => Ready::NotYet,
+        1.. => Ready::Yes,
+      })
     },
     PATIENCE,
   );
@@ -217,12 +215,10 @@ fn holds_nothing(stage: &mut Device) -> CheckResult {
     |seen| {
       let Ok(left) = host_children(seen);
 
-      Ok(
-        match left.len() {
-          0 => Ready::Yes,
-          1.. => Ready::NotYet,
-        },
-      )
+      Ok(match left.len() {
+        0 => Ready::Yes,
+        1.. => Ready::NotYet,
+      })
     },
     PATIENCE,
   );
@@ -265,12 +261,10 @@ fn left_nothing(stage: &mut Device) -> CheckResult {
     |seen| {
       let Ok(up) = seen.menus();
 
-      Ok(
-        match up.len() {
-          0 => Ready::Yes,
-          1.. => Ready::NotYet,
-        },
-      )
+      Ok(match up.len() {
+        0 => Ready::Yes,
+        1.. => Ready::NotYet,
+      })
     },
     PATIENCE,
   );
@@ -284,12 +278,10 @@ fn left_nothing(stage: &mut Device) -> CheckResult {
     |seen| {
       let Ok(left) = ended_under_the_bar(seen);
 
-      Ok(
-        match left.len() {
-          0 => Ready::Yes,
-          1.. => Ready::NotYet,
-        },
-      )
+      Ok(match left.len() {
+        0 => Ready::Yes,
+        1.. => Ready::NotYet,
+      })
     },
     PATIENCE,
   );

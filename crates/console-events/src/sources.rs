@@ -105,6 +105,7 @@ use console_bus::cli;
 use console_bus::connection::Effect;
 use console_bus::connection::{Bus, ConnectionError};
 use console_bus::messages::Message;
+use console_compositor::LocalCompositor;
 use console_core_bounded_reads::{Line, LineEnding, LinePart, ReadError};
 use console_core_effect::{Cause, Clock, Exit, LiveClock, Scope, acquire_release};
 use console_core_external_programs::Program;
@@ -254,9 +255,12 @@ pub(crate) fn hold_with(
   say: Publisher,
 ) -> io::Result<Subscribed> {
   match event_group {
-    EventGroup::Compositor => {
-      crate::compositor::start(clock, console_onscreen::events, say).map(Subscribed::Worker)
-    }
+    EventGroup::Compositor => crate::compositor::start(
+      clock,
+      || LocalCompositor::run(console_onscreen::events()),
+      say,
+    )
+    .map(Subscribed::Worker),
     EventGroup::Sound => command(
       clock,
       EventGroup::Sound,
@@ -315,9 +319,11 @@ pub(crate) fn hold_with(
       .map(Subscribed::Worker)
     }
     EventGroup::Units => Ok(Subscribed::No),
-    EventGroup::Path(folder) => match folder.is_absolute().then_some(()) {
-      Some(()) => latch::LocalWakeups::run(crate::watching::watch(clock, folder.clone(), say))
-        .map(Subscribed::Worker),
+    EventGroup::Path(folder) => match folder.is_absolute().then_some(folder) {
+      Some(absolute) => {
+        latch::LocalWakeups::run(crate::watching::watch(clock, absolute.clone(), say))
+          .map(Subscribed::Worker)
+      }
       None => Ok(Subscribed::No),
     },
   }
@@ -679,10 +685,9 @@ mod tests {
         let Ok(()) = frame.clear();
         let read = console_core_bounded_reads::Effect::run(frame.read(), input)?;
 
-        Ok(Transfer::Complete(match read {
-          Some(_) => LinePart::Complete,
-          None => LinePart::End,
-        }))
+        Ok(Transfer::Complete(
+          read.map_or(LinePart::End, |_| LinePart::Complete),
+        ))
       },
     )
   }

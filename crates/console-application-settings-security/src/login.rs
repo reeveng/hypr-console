@@ -164,16 +164,14 @@ fn pressed(
     ButtonPress::Down => moved(drawing, Direction::Down),
     ButtonPress::Left => moved(drawing, Direction::Left),
     ButtonPress::Right => moved(drawing, Direction::Right),
-    ButtonPress::Back => {
-      match drawing.greeting.pattern.path.len() {
-        0 => stopped(drawing, effects),
-        1.. => {
-          let Ok(undone) = drawing.greeting.pattern.undone();
+    ButtonPress::Back => match drawing.greeting.pattern.path.len() {
+      0 => stopped(drawing, effects),
+      1.. => {
+        let Ok(undone) = drawing.greeting.pattern.undone();
 
-          with_pattern(drawing, undone)
-        }
+        with_pattern(drawing, undone)
       }
-    }
+    },
     ButtonPress::Choose => {
       let Ok(clicked) = drawing.greeting.pattern.click();
 

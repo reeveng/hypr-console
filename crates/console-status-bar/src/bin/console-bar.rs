@@ -306,7 +306,9 @@ mod content_tests {
     files.read(content)
   }
 
-  fn install_obs_desktop_entry(applications: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
+  fn install_obs_desktop_entry(
+    applications: &Path,
+  ) -> Result<PathBuf, Box<dyn std::error::Error>> {
     console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::create_directory(applications),
     )?;
@@ -1221,7 +1223,7 @@ fn due(item: StatusItem, dwindling: &Watching, now: Duration) -> Result<Option<D
 
 fn heard_in() -> Result<Vec<PathBuf>, Never> {
   let Ok(progress) = console_core_places::LocalPlaces::run(updating::at());
-  let tab = match console_onscreen::note() {
+  let tab = match LocalPlaces::run(console_onscreen::note()) {
     Ok(note) => Some(note),
     Err(fault) => {
       eprintln!("console-bar: which tab is in front will not be heard: {fault}");

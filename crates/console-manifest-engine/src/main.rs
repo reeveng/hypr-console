@@ -1545,7 +1545,7 @@ fn switch_checkout(root: &Path, candidate: &Path, managed: &Path) -> Result<(), 
       .arg(candidate)
       .arg(root),
   )
-    .map_err(Unapplied::CheckoutSwitch)?;
+  .map_err(Unapplied::CheckoutSwitch)?;
 
   match ::core::primitive::bool::then_some(exchanged.success(), ()) {
     ::core::option::Option::Some(()) => Ok(()),
@@ -2092,12 +2092,10 @@ fn commit(root: &Path) -> Result<String, Never> {
 fn marked(root: &Path) -> Result<String, Never> {
   let Ok(said) = commit(root);
 
-  Ok(
-    match said.len() {
-      0 => console_boot_entries::APPLY.to_string(),
-      1.. => format!("{} {said}", console_boot_entries::APPLY),
-    },
-  )
+  Ok(match said.len() {
+    0 => console_boot_entries::APPLY.to_string(),
+    1.. => format!("{} {said}", console_boot_entries::APPLY),
+  })
 }
 
 fn told_what_there_is_to_come_back_to(was: &[snapshot::Snapshot]) -> Result<(), Never> {
@@ -2518,7 +2516,8 @@ fn cargo_with(
       .map_err(Unapplied::CargoProgress)?;
       let reading = services
         .start("cargo progress".to_owned(), move || {
-          let Ok(lines) = console_core_bounded_reads::text_lines(BufReader::new(output), 1_048_576);
+          let Ok(lines) =
+            console_core_bounded_reads::text_lines(BufReader::new(output), 1_048_576);
 
           for line in lines.map_while(Result::ok) {
             match say.send(line) {
@@ -2664,16 +2663,15 @@ fn save(root: &Path, manifest: &Manifest, asked: &[String]) -> Result<(), Unappl
       console_core_atomic_writes::read_bytes(Path::new(&on)),
     ) {
       Ok(held) => held,
-      Err(fault) => {
-        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
-        {
-          ::core::cmp::Ordering::Equal => {
-            println!("{RED}not on the machine{OFF} {path}");
-            continue;
-          }
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Unapplied::At(path.clone(), fault)),
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => {
+          println!("{RED}not on the machine{OFF} {path}");
+          continue;
         }
-      }
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          return Err(Unapplied::At(path.clone(), fault));
+        }
+      },
     };
     let Ok(content) = install::content_as_declared(&held, User(whoever));
 

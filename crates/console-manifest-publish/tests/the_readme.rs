@@ -36,13 +36,12 @@ fn every_place_the_readme_links_to_is_in_the_tree() -> Result<(), Box<dyn std::e
 
     match opened {
       Ok(_file) => {}
-      Err(fault) => {
-        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
-        {
-          ::core::cmp::Ordering::Equal => missing.push(target),
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Box::new(fault)),
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => missing.push(target),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          return Err(Box::new(fault));
         }
-      }
+      },
     }
   }
 

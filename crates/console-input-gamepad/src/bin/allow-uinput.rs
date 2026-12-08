@@ -9,7 +9,10 @@ use console_core_arguments::{
   Command, Flag, Operands, Presence, Takes, ValidationError, run_main,
 };
 use console_core_external_programs::Program;
-use console_input_gamepad::allowing::{DEVICE, InstallError, InstallUinputConfiguration};
+use console_input_gamepad::allowing::{
+  DEVICE, InstallError, InstallUinputConfiguration, LocalUinputInstaller,
+};
+use console_operating_system_linux::Effect;
 use rustix::fs::{Access, access};
 
 const INSTALL: Flag = Flag {
@@ -67,6 +70,7 @@ fn run(request: Request) -> Result<(), Error> {
     (Request::Install, _) | (Request::Configure, true) => {
       InstallUinputConfiguration
         .apply()
+        .run(&mut LocalUinputInstaller)
         .map_err(Error::Installer)?;
 
       println!("Configured {DEVICE}.");
@@ -84,12 +88,12 @@ fn run(request: Request) -> Result<(), Error> {
           .arg(INSTALL.spelling)
           .env_clear(),
       )
-        .map_err(Error::StartSudo)?;
+      .map_err(Error::StartSudo)?;
 
-      match status.success().then_some(()) {
-        Some(()) => {}
-        None => return Err(Error::SudoExited(status)),
-      }
+      let () = status
+        .success()
+        .then_some(())
+        .ok_or(Error::SudoExited(status))?;
 
       access(DEVICE, Access::READ_OK | Access::WRITE_OK)
         .map_err(|fault| Error::Access(io::Error::from(fault)))?;

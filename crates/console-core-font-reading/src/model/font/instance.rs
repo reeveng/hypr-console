@@ -516,7 +516,10 @@ impl CoordStorage {
     let Ok(inline_capacity) =
       console_core_number_conversion::fixed_index(INLINE_COORDINATES.len());
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(u64::from(axis_count)), &::core::convert::identity(inline_capacity)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(u64::from(axis_count)),
+      &::core::convert::identity(inline_capacity),
+    ) {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
         let Ok(length) = console_core_number_conversion::fitted::<_, u8>(axis_count);
 
@@ -643,7 +646,10 @@ impl FeatureVarsStorage {
   ) -> core::result::Result<FontFeatureVariations, console_core_never::Never> {
     let mut status = self.status.load(atomic::Ordering::Acquire);
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(status), &::core::convert::identity(Self::UNCHECKED)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(status),
+      &::core::convert::identity(Self::UNCHECKED),
+    ) {
       ::core::cmp::Ordering::Equal => {
         let tables = font.tables();
 
@@ -700,7 +706,10 @@ impl FeatureVarsStorage {
     }
 
     Ok(
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(status), &::core::convert::identity(Self::BOTH_ABSENT)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(status),
+        &::core::convert::identity(Self::BOTH_ABSENT),
+      ) {
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           let gsub_status = status & 0xFFFF;
           let gpos_status =

@@ -108,7 +108,15 @@ impl IndexedFace {
   }
 }
 
-pub(crate) fn load(
+#[must_use = "run the effect to load the font catalog"]
+pub(crate) fn load<'request, Sources: FontSources>(
+  directory: &'request Path,
+  files: &'request [PathBuf],
+) -> impl Effect<Option<Vec<Vec<FaceInfo>>>, io::Error, Sources> + 'request {
+  move |sources: &mut Sources| load_with(directory, files, sources)
+}
+
+fn load_with(
   directory: &Path,
   files: &[PathBuf],
   sources: &mut impl FontSources,
@@ -189,9 +197,9 @@ fn read(
     };
   let Ok(size) = console_core_number_conversion::fixed_index(bytes.len());
 
-  match (size <= u64::from(MAX_INDEX_BYTES)).then_some(()) {
-    Some(()) => {}
-    None => return Ok(None),
+  match size.cmp(&u64::from(MAX_INDEX_BYTES)) {
+    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {}
+    std::cmp::Ordering::Greater => return Ok(None),
   }
 
   let indexed: Vec<IndexedFile> = match serde_json::from_slice(&bytes) {
@@ -243,14 +251,16 @@ fn publish(record: &Path, indexed: &[IndexedFile], files: &mut impl Writer) -> R
   };
   let Ok(size) = console_core_number_conversion::fixed_index(bytes.len());
 
-  match (size <= u64::from(MAX_INDEX_BYTES)).then_some(()) {
-    Some(()) => match console_core_atomic_writes::whole_with_folders(record, &bytes).run(files) {
-      Ok(()) => {}
-      Err(fault) => {
-        console_core_logging::debug!("Publishing font index '{}': {fault}", record.display())
+  match size.cmp(&u64::from(MAX_INDEX_BYTES)) {
+    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {
+      match console_core_atomic_writes::whole_with_folders(record, &bytes).run(files) {
+        Ok(()) => {}
+        Err(fault) => {
+          console_core_logging::debug!("Publishing font index '{}': {fault}", record.display())
+        }
       }
-    },
-    None => {}
+    }
+    std::cmp::Ordering::Greater => {}
   }
 
   Ok(())

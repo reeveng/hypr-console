@@ -129,12 +129,10 @@ impl Deploy {
           let Ok(()) = self.abandon(lays);
           let Ok(put_back) = self.undo(lays);
 
-          return Err(
-            match put_back.len() {
-              0 => fault,
-              1.. => Unapplied::WentBack(Box::new(fault)),
-            },
-          );
+          return Err(match put_back.len() {
+            0 => fault,
+            1.. => Unapplied::WentBack(Box::new(fault)),
+          });
         }
       }
     }

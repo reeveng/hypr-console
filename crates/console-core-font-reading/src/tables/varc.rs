@@ -71,7 +71,10 @@ impl SparseVariationRegion<'_> {
     for axis in region_axes {
       let Ok(peak) = axis.peak();
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(peak), &::core::convert::identity(F2Dot14::ZERO)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(peak),
+        &::core::convert::identity(F2Dot14::ZERO),
+      ) {
         ::core::cmp::Ordering::Equal => {
           continue;
         }
@@ -91,14 +94,20 @@ impl SparseVariationRegion<'_> {
         ::core::option::Option::None => F2Dot14::ZERO,
       };
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(coord), &::core::convert::identity(peak)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(coord),
+        &::core::convert::identity(peak),
+      ) {
         ::core::cmp::Ordering::Equal => {
           continue;
         }
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
       }
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(coord), &::core::convert::identity(F2Dot14::ZERO)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(coord),
+        &::core::convert::identity(F2Dot14::ZERO),
+      ) {
         ::core::cmp::Ordering::Equal => {
           return 0.0;
         }
@@ -445,7 +454,7 @@ impl<'a> VarcComponent<'a> {
     let reserved = raw_flags & VarcFlags::RESERVED_MASK.bits;
 
     match reserved {
-      0 => {},
+      0 => {}
       _ => {
         let num_reserved = reserved.count_ones();
 

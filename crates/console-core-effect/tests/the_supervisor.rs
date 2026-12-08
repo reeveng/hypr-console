@@ -306,7 +306,10 @@ fn shutdown_deadline_aborts_a_process_with_an_uncooperative_worker() -> std::io:
           Some(exited) => assert_eq!(exited.signal(), Some(SIGABRT), "{mode}"),
           None => {
             child.kill()?;
-            let _reaped = console_core_processes::commands::wait_child(&mut child, std::time::Duration::from_secs(10))?;
+            let _reaped = console_core_processes::commands::wait_child(
+              &mut child,
+              std::time::Duration::from_secs(10),
+            )?;
 
             return Err(std::io::Error::other(
               "the hung worker outlived the shutdown deadline",

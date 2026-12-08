@@ -107,9 +107,14 @@ where
   }
 
   pub fn get(&self, index: u64) -> Result<T, ReadError> {
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(index), &::core::convert::identity(self.len)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(index),
+      &::core::convert::identity(self.len),
+    ) {
       ::core::cmp::Ordering::Less => {}
-      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => return Err(ReadError::OutOfBounds),
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
+        return Err(ReadError::OutOfBounds);
+      }
     }
 
     let start = index

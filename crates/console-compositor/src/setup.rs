@@ -4,6 +4,7 @@
 use console_core_never::Never;
 use rustix::fs::{OFlags, open};
 use serde_json::Value;
+use std::cmp::Ordering;
 use std::fmt;
 use std::fs::{File, TryLockError};
 use std::path::Path;
@@ -155,22 +156,25 @@ impl Mode {
     let tall = height.parse::<i64>().map_err(|_| InvalidMode)?;
     let refresh = frequency.parse::<f64>().map_err(|_| InvalidMode)?;
 
-    match (wide > 0 && tall > 0 && refresh.is_finite() && refresh > 0.0).then_some(()) {
-      Some(()) => Ok(Self {
+    (wide > 0 && tall > 0 && refresh.is_finite() && refresh > 0.0)
+      .then_some(Self {
         size: (wide, tall),
         refresh: RefreshHertz(refresh),
-      }),
-      None => Err(InvalidMode),
-    }
+      })
+      .ok_or(InvalidMode)
   }
 
   #[must_use]
   pub fn matches(self, other: Self) -> Result<ModeMatch, Never> {
-    let equivalent = self.size == other.size && (self.refresh.0 - other.refresh.0).abs() < 0.0051;
-    Ok(match equivalent.then_some(()) {
-      Some(()) => ModeMatch::Same,
-      None => ModeMatch::Different,
-    })
+    let difference = (self.refresh.0 - other.refresh.0).abs();
+
+    Ok(
+      match (self.size.cmp(&other.size), difference.partial_cmp(&0.0051)) {
+        (Ordering::Equal, Some(Ordering::Less)) => ModeMatch::Same,
+        (Ordering::Less | Ordering::Greater, _)
+        | (_, Some(Ordering::Equal | Ordering::Greater) | None) => ModeMatch::Different,
+      },
+    )
   }
 }
 
@@ -332,9 +336,9 @@ fn output(value: &Value) -> Result<Output, HyprctlError> {
       ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None,
     }),
     active: active.filter(|workspace| !workspace.named.is_empty()),
-    focused: match (value.get("focused").and_then(Value::as_bool) == Some(true)).then_some(()) {
-      Some(()) => OutputFocus::Focused,
-      None => OutputFocus::Unfocused,
+    focused: match value.get("focused").and_then(Value::as_bool) {
+      Some(true) => OutputFocus::Focused,
+      Some(false) | None => OutputFocus::Unfocused,
     },
   })
 }
@@ -386,14 +390,15 @@ pub fn workspace_selector(id: i64, name: &str) -> Result<String, Never> {
 
   Ok(match kind {
     crate::WorkspaceKind::Special => name.to_owned(),
-    crate::WorkspaceKind::Regular => match {
-      ::core::primitive::bool::then_some(id < 0 && !name.is_empty() && name != id.to_string(), ())
-    } {
-      ::core::option::Option::Some(()) => {
-        format!("name:{name}")
+    crate::WorkspaceKind::Regular => {
+      let number = id.to_string();
+      let named = (id < 0 && !name.is_empty() && name != number).then(|| format!("name:{name}"));
+
+      match named {
+        Some(selector) => selector,
+        None => number,
       }
-      ::core::option::Option::None => id.to_string(),
-    },
+    }
   })
 }
 

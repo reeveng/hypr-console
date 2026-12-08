@@ -21,11 +21,17 @@ pub(crate) struct ProcessJobs {
 
 #[cfg_attr(
   dylint_lib = "explicit044_no_ambient_value",
-  expect(explicit044_no_ambient_value, reason = "the process owns these fixed queues and providers submit work without selecting or replacing their configuration")
+  expect(
+    explicit044_no_ambient_value,
+    reason = "the process owns these fixed queues and providers submit work without selecting or replacing their configuration"
+  )
 )]
 #[cfg_attr(
   dylint_lib = "explicit068_no_global_mutable_state",
-  expect(explicit068_no_global_mutable_state, reason = "submitted work can finish after any one panel closes or reopens, so the queues belong to this process rather than to a panel surface")
+  expect(
+    explicit068_no_global_mutable_state,
+    reason = "submitted work can finish after any one panel closes or reopens, so the queues belong to this process rather than to a panel surface"
+  )
 )]
 pub(crate) static PROCESS_JOBS: ProcessJobs = ProcessJobs {
   background: Jobs {
@@ -65,22 +71,22 @@ impl Jobs {
       empty @ None => {
         let name = self.name;
         let width = match NonZeroU32::new(4) {
-            ::core::option::Option::Some(present) => present,
-            ::core::option::Option::None => NonZeroU32::MIN,
+          ::core::option::Option::Some(present) => present,
+          ::core::option::Option::None => NonZeroU32::MIN,
         };
         let capacity = match NonZeroU32::new(16) {
-            ::core::option::Option::Some(present) => present,
-            ::core::option::Option::None => NonZeroU32::MIN,
+          ::core::option::Option::Some(present) => present,
+          ::core::option::Option::None => NonZeroU32::MIN,
         };
-        let started = HostWorkers::run(WorkQueue::start(
-          name,
-          width,
-          capacity,
-          move |job: Work| match catch_unwind(AssertUnwindSafe(job)) {
-            Ok(()) => {}
-            Err(panic) => console_core_logging::error!("{name}: background work {}", Defect::Panic(panic)),
-          },
-        ))?;
+        let started =
+          HostWorkers::run(WorkQueue::start(name, width, capacity, move |job: Work| {
+            match catch_unwind(AssertUnwindSafe(job)) {
+              Ok(()) => {}
+              Err(panic) => {
+                console_core_logging::error!("{name}: background work {}", Defect::Panic(panic))
+              }
+            }
+          }))?;
         empty.insert(started)
       }
     };

@@ -83,8 +83,9 @@ pub fn serialize(every: &BTreeMap<String, String>) -> Result<String, Never> {
 }
 
 #[must_use]
-pub fn every<Dependency: Reader>(home: &Path)
--> impl Effect<BTreeMap<String, String>, Never, Dependency> {
+pub fn every<Dependency: Reader>(
+  home: &Path,
+) -> impl Effect<BTreeMap<String, String>, Never, Dependency> {
   move |files: &mut Dependency| {
     let Ok(at) = path_in(home);
     let Ok(held) = console_core_atomic_writes::read(&at).run(files);
@@ -98,8 +99,9 @@ pub fn every<Dependency: Reader>(home: &Path)
 }
 
 #[must_use]
-pub fn physical_layout<Dependency: Reader>(home: &Path)
--> impl Effect<Option<String>, Never, Dependency> {
+pub fn physical_layout<Dependency: Reader>(
+  home: &Path,
+) -> impl Effect<Option<String>, Never, Dependency> {
   move |files: &mut Dependency| {
     let Ok(mut layouts) = every(home).run(files);
 

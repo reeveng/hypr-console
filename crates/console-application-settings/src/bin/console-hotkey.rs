@@ -94,9 +94,9 @@ fn output_with(
   let Ok(mut command) = program.command();
   let output = programs.capture(command.env("LC_ALL", "C").args(arguments))?;
 
-  match output.status.success().then_some(()) {
-    Some(()) => String::from_utf8(output.stdout).map_err(io::Error::other),
-    None => {
+  match output.status.code() {
+    Some(0) => String::from_utf8(output.stdout).map_err(io::Error::other),
+    Some(_) | None => {
       let Ok(name) = program.name();
       let message = String::from_utf8(output.stderr).map_err(io::Error::other)?;
 

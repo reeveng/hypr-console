@@ -187,21 +187,19 @@ fn decide(
       ),
     },
 
-    MusicEvent::Back => {
-      match state.typed.trim().as_bytes() {
-        [] => Transition::without_effects(state.clone()),
-        [_, ..] => Transition::new(
-          Standing {
-            typed: String::new(),
-            ..state.clone()
-          },
-          vec![
-            Effect::Custom(MusicEffect::ForgetTyping),
-            Effect::Custom(MusicEffect::Replace(LINE)),
-          ],
-        ),
-      }
-    }
+    MusicEvent::Back => match state.typed.trim().as_bytes() {
+      [] => Transition::without_effects(state.clone()),
+      [_, ..] => Transition::new(
+        Standing {
+          typed: String::new(),
+          ..state.clone()
+        },
+        vec![
+          Effect::Custom(MusicEffect::ForgetTyping),
+          Effect::Custom(MusicEffect::Replace(LINE)),
+        ],
+      ),
+    },
 
     MusicEvent::Arrived { unread } => match (state.read, unread) {
       (Read::Requested, _) | (Read::NotYet, 0) => Transition::without_effects(state.clone()),
@@ -299,12 +297,10 @@ fn decide(
 }
 
 pub fn closes(state: &Standing) -> Result<Closes, Never> {
-  Ok(
-    match state.typed.trim().as_bytes() {
-      [] => Closes::Yes,
-      [_, ..] => Closes::No,
-    },
-  )
+  Ok(match state.typed.trim().as_bytes() {
+    [] => Closes::Yes,
+    [_, ..] => Closes::No,
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

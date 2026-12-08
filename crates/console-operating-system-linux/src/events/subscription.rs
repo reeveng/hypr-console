@@ -157,12 +157,10 @@ impl Subscriptions {
   pub fn desired(&self) -> Result<Desired, Never> {
     let Ok(wanted) = lock(&self.desired);
 
-    Ok(
-      match wanted.event_groups.len() {
-        0 => Desired::None,
-        1.. => Desired::Some,
-      },
-    )
+    Ok(match wanted.event_groups.len() {
+      0 => Desired::None,
+      1.. => Desired::Some,
+    })
   }
 
   pub fn subscribe(&self, event_group: &EventGroup) -> Result<(), Never> {
@@ -186,7 +184,10 @@ impl Subscriptions {
 
     #[cfg_attr(
       dylint_lib = "explicit081_no_shared_ownership",
-      expect(explicit081_no_shared_ownership, reason = "the reconnect worker holds a weak observation of the sole Subscriptions owner")
+      expect(
+        explicit081_no_shared_ownership,
+        reason = "the reconnect worker holds a weak observation of the sole Subscriptions owner"
+      )
     )]
     let owner = Arc::downgrade(&self.desired);
     let at_2 = at.clone();
@@ -200,7 +201,9 @@ impl Subscriptions {
     match LocalThreads::run(Fiber::start(stop, move || {
       let output = match start_work.recv_timeout(REPLY_DEADLINE) {
         Ok(delivery) => delivery,
-        Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return Exit::Success(()),
+        Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
+          return Exit::Success(());
+        }
       };
       let Ok(clock) = LiveClock::started();
       let Ok(()) = retry(
@@ -224,7 +227,9 @@ impl Subscriptions {
         }
         Err(TrySendError::Full(recovered) | TrySendError::Disconnected(recovered)) => {
           wanted.destination = Some(recovered);
-          console_core_logging::warn!("console-events: reconnect worker could not take its destination");
+          console_core_logging::warn!(
+            "console-events: reconnect worker could not take its destination"
+          );
         }
       },
       Err(fault) => {

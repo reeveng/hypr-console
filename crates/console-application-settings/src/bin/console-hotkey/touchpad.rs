@@ -82,9 +82,11 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Field<T> {
 fn read_devices(reply: &str) -> io::Result<Devices> {
   let length = u32::try_from(reply.len()).map_err(io::Error::other)?;
 
-  match (length <= DEVICE_REPLY_BYTES).then_some(()) {
-    Some(()) => serde_json::from_str(reply).map_err(io::Error::other),
-    None => Err(io::Error::new(
+  match length.cmp(&DEVICE_REPLY_BYTES) {
+    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {
+      serde_json::from_str(reply).map_err(io::Error::other)
+    }
+    std::cmp::Ordering::Greater => Err(io::Error::new(
       io::ErrorKind::InvalidData,
       "Hyprland device reply exceeds 1 MiB",
     )),

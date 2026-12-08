@@ -65,10 +65,16 @@ pub(super) fn poll_exit(process: BorrowedFd<'_>, timeout: &Timespec) -> rustix::
   let _ready = poll(&mut watched, Some(timeout))?;
   let [event] = watched;
 
-  Ok(match event.revents().intersects(PollFlags::IN | PollFlags::HUP).then_some(()) {
-    Some(()) => Exit::Exited,
-    None => Exit::Pending,
-  })
+  Ok(
+    match event
+      .revents()
+      .intersects(PollFlags::IN | PollFlags::HUP)
+      .then_some(())
+    {
+      Some(()) => Exit::Exited,
+      None => Exit::Pending,
+    },
+  )
 }
 
 #[must_use]

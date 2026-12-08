@@ -170,11 +170,11 @@ impl Touchscreen {
 fn along(value: i32, span: Span) -> Result<f64, Never> {
   let wide = f64::from(span.most) - f64::from(span.least);
 
-  Ok(match ::core::primitive::bool::then_some(wide > 0.0, ()) {
-    ::core::option::Option::Some(()) => {
+  Ok(match wide.partial_cmp(&0.0) {
+    Some(core::cmp::Ordering::Greater) => {
       ((f64::from(value) - f64::from(span.least)) / wide).clamp(0.0, 1.0)
     }
-    ::core::option::Option::None => 0.0,
+    Some(core::cmp::Ordering::Less | core::cmp::Ordering::Equal) | None => 0.0,
   })
 }
 

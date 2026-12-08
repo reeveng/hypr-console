@@ -439,15 +439,13 @@ fn applied(home: &std::path::Path) -> Result<ExitCode, Never> {
       }
     };
 
-    match { ::core::primitive::bool::then_some(kept.size.is_none() && kept.turn.is_none(), ()) } {
-      ::core::option::Option::Some(()) => {
-        continue;
-      }
-      ::core::option::Option::None => {}
-    }
+    let (size, turn) = match (kept.size, kept.turn) {
+      (None, None) => continue,
+      adjustment => adjustment,
+    };
 
     let Ok(previous) = output.rule(&outputs);
-    let Ok(rule) = configuration(previous, &screen, kept.size, kept.turn);
+    let Ok(rule) = configuration(previous, &screen, size, turn);
 
     {
       match display::apply(rule, output.id) {

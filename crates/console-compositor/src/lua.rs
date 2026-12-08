@@ -19,10 +19,8 @@ pub fn quote(text: &str) -> Result<String, Never> {
       '\n' => quoted.push_str("\\n"),
       '\r' => quoted.push_str("\\r"),
       '\t' => quoted.push_str("\\t"),
-      plain => match (u32::from(plain) < 0x20).then_some(()) {
-        Some(()) => quoted.push_str(&format!("\\{:03}", u32::from(plain))),
-        None => quoted.push(plain),
-      },
+      control @ '\0'..='\u{1f}' => quoted.push_str(&format!("\\{:03}", u32::from(control))),
+      plain => quoted.push(plain),
     }
   }
 
@@ -44,11 +42,9 @@ impl LaunchRules {
   pub fn with_tag(mut self, tag: &str) -> Result<Self, Never> {
     let Ok(value) = quote(&format!("+{tag}"));
 
-    match { ::core::primitive::bool::then_some(!self.0.is_empty(), ()) } {
-      ::core::option::Option::Some(()) => {
-        self.0.push_str(", ");
-      }
-      ::core::option::Option::None => {}
+    match self.0.as_bytes() {
+      [] => {}
+      [_, ..] => self.0.push_str(", "),
     }
 
     self.0.push_str(&format!(r#"["tag"] = {value}"#));

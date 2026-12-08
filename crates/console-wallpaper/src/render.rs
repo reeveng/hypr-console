@@ -419,9 +419,7 @@ pub fn render(
 
       match wrote {
         FrameUpdate::Written => {}
-        FrameUpdate::Unchanged => {
-          rendering_2.carried = rendering_2.carried.saturating_add(each)
-        }
+        FrameUpdate::Unchanged => rendering_2.carried = rendering_2.carried.saturating_add(each),
       }
 
       rendering_2.before = Some(frame.to_vec());

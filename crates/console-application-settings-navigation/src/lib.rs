@@ -108,11 +108,11 @@ pub fn backed(page: Page, looking: &Navigation) -> Result<Page, Never> {
   page.on_back(move |showing| {
     let Ok(was) = looking_at(&backing);
 
-    match matches!(was, Destination::Wallpaper(_)).then_some(()) {
-      Some(()) => {
-        return ActionOutcome::Close;
-      }
-      None => {}
+    let Ok(section) = choosing::under(&was);
+
+    match section {
+      choosing::Under::Wallpaper => return ActionOutcome::Close,
+      choosing::Under::Language | choosing::Under::Configuration => {}
     }
 
     let Ok(()) = press(&backing, SettingsEvent::Back, showing);

@@ -8,6 +8,7 @@
 
 use console_core_atomic_writes::LocalFiles;
 use console_core_places::LocalPlaces;
+use std::cmp::Ordering;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::process::Command;
@@ -45,9 +46,9 @@ pub(super) fn prepare(command: &mut Command) -> io::Result<()> {
     .env_remove("CONSOLE_CURSOR_PLUGIN")
     .env_remove("CONSOLE_CURSOR_WORKER");
 
-  match PLUGIN.is_empty().then_some(()) {
-    Some(()) => Ok(()),
-    None => {
+  match PLUGIN {
+    [] => Ok(()),
+    [_, ..] => {
       let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
       let directory = runtime.ok_or(io::ErrorKind::NotFound)?;
       let plugin = directory.join("console-cursor").join("console-cursor.so");
@@ -120,22 +121,13 @@ impl Motion {
       }
     };
 
-    match (horizontal.is_finite()
-      && vertical.is_finite()
-      && distance.is_finite()
-      && distance > 0.0)
-      .then_some(())
-    {
-      Some(()) => Ok(Self {
+    (horizontal.is_finite() && vertical.is_finite() && distance.is_finite() && distance > 0.0)
+      .then_some(Self {
         horizontal: LogicalPixels(horizontal),
         vertical: LogicalPixels(vertical),
         distance: LogicalPixels(distance),
-      }),
-      None => Err(io::Error::new(
-        io::ErrorKind::InvalidData,
-        "invalid cursor motion",
-      )),
-    }
+      })
+      .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid cursor motion"))
   }
 }
 
@@ -166,12 +158,12 @@ impl Animation {
   }
 
   fn continued(self, now: Duration) -> Result<Self, Never> {
-    match (now <= self.quiet).then_some(()) {
-      Some(()) => Ok(Self {
+    match now.cmp(&self.quiet) {
+      Ordering::Less | Ordering::Equal => Ok(Self {
         quiet: now.saturating_add(HOLD),
         ..self
       }),
-      None => {
+      Ordering::Greater => {
         let Ok(current) = self.sample(now);
 
         Self::grow(current, now)
@@ -245,17 +237,18 @@ impl State {
       Phase::Still => Ok(None),
       Phase::Moving(animation) => {
         let Ok(sample) = animation.sample(now);
-        let at_rest = now >= animation.quiet
+        let settled = now >= animation.quiet
           && (sample.position.0 - NORMAL.0).abs() <= REST_POSITION.0
           && sample.velocity.0.abs() <= REST_VELOCITY.0;
+        let finished = settled.then_some(Effect::Draw {
+          scale: NORMAL,
+          next: None,
+        });
 
-        Ok(Some(match at_rest.then_some(()) {
-          Some(()) => {
+        Ok(Some(match finished {
+          Some(draw) => {
             self.phase = Phase::Still;
-            Effect::Draw {
-              scale: NORMAL,
-              next: None,
-            }
+            draw
           }
           None => {
             let Ok(scale) = Scale::at(sample.position);

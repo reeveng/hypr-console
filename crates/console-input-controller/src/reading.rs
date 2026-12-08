@@ -65,8 +65,9 @@ enum Meant {
 
 impl From {
   #[must_use]
-  pub fn path_from_environment<Dependency: Locations>(self)
-  -> impl portable::Effect<Option<String>, Never, Dependency> {
+  pub fn path_from_environment<Dependency: Locations>(
+    self,
+  ) -> impl portable::Effect<Option<String>, Never, Dependency> {
     move |locations: &mut Dependency| {
       let Ok(called) = self.called();
       let Ok(configured) = locations.variable(called);

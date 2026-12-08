@@ -84,22 +84,19 @@ impl Snapshot {
       Focus::Window { address } => address,
       Focus::Empty(Unfocused {}) => return Ok(None),
     };
-    let moving = match self.clients.iter().find(|tile| &tile.address == address) {
+    let focused = self.clients.iter().find(|tile| &tile.address == address);
+    let eligible = focused.filter(|tile| {
+      tile.fullscreen == 0
+        && tile.grouped.is_empty()
+        && self
+          .workspaces
+          .iter()
+          .any(|space| space.id == tile.workspace.id && space.layout == "dwindle")
+    });
+    let moving = match eligible {
       Some(tile) => tile,
       None => return Ok(None),
     };
-
-    let eligible = moving.fullscreen == 0
-      && moving.grouped.is_empty()
-      && self
-        .workspaces
-        .iter()
-        .any(|space| space.id == moving.workspace.id && space.layout == "dwindle");
-
-    match eligible.then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
-    }
 
     let candidates = self.clients.iter().filter(|tile| {
       tile.workspace.id == moving.workspace.id

@@ -254,9 +254,14 @@ impl Machine for Settings {
       }
 
       Event::Custom(SettingsEvent::HideNetwork) => {
-        match state.shared_network.take() {
-          Some(_) => {
-            let Ok(()) = effects.offer(Effect::Custom(SettingsEffect::NetworkHidden));
+        let hidden = state
+          .shared_network
+          .take()
+          .map(|_| SettingsEffect::NetworkHidden);
+
+        match hidden {
+          Some(effect) => {
+            let Ok(()) = effects.offer(Effect::Custom(effect));
           }
           None => {}
         }
@@ -377,9 +382,9 @@ pub fn under(onto: &Destination) -> Result<Under, Never> {
 }
 
 fn step_index(now: u32, step: i32) -> Result<u32, Never> {
-  match ::core::primitive::bool::then_some(step > 0, ()) {
-    ::core::option::Option::Some(()) => Ok(now.saturating_add(1)),
-    ::core::option::Option::None => Ok(now.saturating_sub(1)),
+  match step {
+    1.. => Ok(now.saturating_add(1)),
+    ..=0 => Ok(now.saturating_sub(1)),
   }
 }
 

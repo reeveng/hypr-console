@@ -3,6 +3,7 @@
 //! A commit resets omitted outputs to identity, so hotplug also resends the
 //! current transform to the outputs that were already present.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::io;
 use std::os::fd::AsFd;
@@ -10,12 +11,13 @@ use std::os::fd::AsFd;
 use console_compositor::color_transform::hyprland_ctm_control_manager_v1::{
   self, HyprlandCtmControlManagerV1,
 };
+use console_core_atomic_writes::Reader;
+use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_color::temperature::white_balance;
 use console_core_iteration::iterate;
 use console_core_never::Never;
-use console_core_number_conversion::Float;
-use console_location::sun::UnixSeconds;
-use console_location::timezone;
+use console_core_time::Effect;
+use console_defaults::Store;
 use console_night_light::{Step, Temperature, curve, schedule};
 use console_wayland::client::globals::{Global, GlobalListContents};
 use console_wayland::client::protocol::{wl_output, wl_registry};
@@ -25,7 +27,6 @@ use console_wayland::client::{
 use console_wayland::{registry, waiting};
 
 use super::clock::{MinuteTimer, Timers};
-use console_core_time::Effect;
 
 pub enum Look {
   Scheduled,
@@ -64,8 +65,10 @@ impl Outputs {
     hand: &QueueHandle<Self>,
     global: &Global,
   ) -> Result<(), Never> {
-    match (global.interface == wl_output::WlOutput::interface().name).then_some(()) {
-      Some(()) => match self.active.entry(global.name) {
+    let output_interface = wl_output::WlOutput::interface().name;
+
+    match global.interface.as_str().cmp(output_interface) {
+      Ordering::Equal => match self.active.entry(global.name) {
         Entry::Vacant(slot) => {
           let output = registry.bind(global.name, global.version.min(3), hand, ());
           let _bound = slot.insert(output);
@@ -73,7 +76,7 @@ impl Outputs {
         }
         Entry::Occupied(_) => {}
       },
-      None => {}
+      Ordering::Less | Ordering::Greater => {}
     }
 
     Ok(())
@@ -133,9 +136,9 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Outputs {
         Some(output) => {
           let Ok(()) = state.changed();
 
-          match (output.version() >= 3).then_some(()) {
-            Some(()) => output.release(),
-            None => {}
+          match output.version().cmp(&3) {
+            Ordering::Equal | Ordering::Greater => output.release(),
+            Ordering::Less => {}
           }
         }
         None => {}
@@ -146,6 +149,13 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Outputs {
 }
 
 impl Dispatch<HyprlandCtmControlManagerV1, ()> for Outputs {
+  #[cfg_attr(
+    dylint_lib = "explicit016_no_wildcard_arm",
+    expect(
+      explicit016_no_wildcard_arm,
+      reason = "the non-exhaustive Wayland event only changes control when the compositor reports Blocked"
+    )
+  )]
   fn event(
     state: &mut Self,
     _manager: &HyprlandCtmControlManagerV1,
@@ -154,9 +164,9 @@ impl Dispatch<HyprlandCtmControlManagerV1, ()> for Outputs {
     _connection: &Connection,
     _hand: &QueueHandle<Self>,
   ) {
-    match matches!(event, hyprland_ctm_control_manager_v1::Event::Blocked).then_some(()) {
-      Some(()) => state.control = Control::Blocked,
-      None => {}
+    match event {
+      hyprland_ctm_control_manager_v1::Event::Blocked => state.control = Control::Blocked,
+      _ => {}
     }
   }
 }
@@ -178,31 +188,21 @@ fn matrix(temperature: Temperature, gamma: &GammaPercent) -> Result<[f64; 3], Ne
   Ok(gains.map(|gain| gain * factor))
 }
 
-fn scheduled(fallback: &[Step], unix_seconds: i64) -> Result<Temperature, Never> {
-  let Ok(location) = timezone::LocalTimezone::run(timezone::known_location());
-
-  match location {
-    Some(place) => {
-      let Ok(seconds) = unix_seconds.float();
-
-      schedule::at_location(&place, UnixSeconds(seconds))
-    }
-    None => schedule::at_utc(fallback, unix_seconds),
-  }
-}
-
-#[must_use]
-pub fn run<Dependency: Timers>(
+#[must_use = "run this effect to apply Night Light and handle display events"]
+pub fn run<TimerService: Timers, Settings: Store, Files: FileSystem + Reader>(
   look: Look,
   gamma: GammaPercent,
-) -> impl Effect<(), Box<dyn std::error::Error>, Dependency> {
-  move |timers: &mut Dependency| run_with(look, gamma, timers)
+) -> impl Effect<(), Box<dyn std::error::Error>, (TimerService, (Settings, Files))> {
+  move |(timers, location): &mut (TimerService, (Settings, Files))| {
+    run_with(look, gamma, timers, location)
+  }
 }
 
 fn run_with(
   look: Look,
   gamma: GammaPercent,
   timers: &mut impl Timers,
+  location: &mut (impl Store, impl FileSystem + Reader),
 ) -> Result<(), Box<dyn std::error::Error>> {
   let connection = console_wayland::LocalWayland::run(console_wayland::connect())?;
   let (globals, mut queue) = registry::queue::<Outputs>(&connection)?;
@@ -221,7 +221,7 @@ fn run_with(
     Look::Scheduled => {
       let clock = MinuteTimer::new().run(timers)?;
       let now = clock.arm().run(timers)?;
-      let Ok(temperature) = scheduled(&fallback, now);
+      let Ok(temperature) = schedule::temperature(&fallback, now).run(location);
 
       (temperature, Some(clock))
     }
@@ -243,15 +243,18 @@ fn run_with(
     gamma,
     clock,
   };
-  display.refresh(timers)?;
+  display.refresh(timers, location)?;
   let _applied = display.queue.roundtrip(&mut display.outputs)?;
   console_readiness::LocalServiceManager::run(console_readiness::ready())?;
-  let finished: io::Result<()> = iterate((display, timers), |(mut current, timers_2)| {
-    Ok(match current.next(timers_2) {
-      Ok(()) => console_core_iteration::Step::Again((current, timers_2)),
-      Err(fault) => console_core_iteration::Step::Halt(Err(fault)),
-    })
-  })?;
+  let finished: io::Result<()> = iterate(
+    (display, timers, location),
+    |(mut current, active_timers, active_location)| {
+      Ok(match current.next(active_timers, active_location) {
+        Ok(()) => console_core_iteration::Step::Again((current, active_timers, active_location)),
+        Err(fault) => console_core_iteration::Step::Halt(Err(fault)),
+      })
+    },
+  )?;
   finished?;
 
   Ok(())
@@ -269,7 +272,11 @@ struct Display {
 }
 
 impl Display {
-  fn refresh(&mut self, timers: &mut impl Timers) -> io::Result<()> {
+  fn refresh(
+    &mut self,
+    timers: &mut impl Timers,
+    location: &mut (impl Store, impl FileSystem + Reader),
+  ) -> io::Result<()> {
     let tick = match self.clock.as_ref() {
       Some(timer) => {
         let tick = timer.tick().run(timers)?;
@@ -279,17 +286,20 @@ impl Display {
       None => None,
     };
 
-    match tick {
+    let read = match tick {
       Some(now) => {
-        let Ok(next) = scheduled(&self.fallback, now);
+        let Ok(next) = schedule::temperature(&self.fallback, now).run(location);
 
-        match (self.temperature != next).then_some(()) {
-          Some(()) => {
-            self.temperature = next;
-            let Ok(()) = self.outputs.changed();
-          }
-          None => {}
-        }
+        Some(next)
+      }
+      None => None,
+    };
+    let update = read.filter(|next| self.temperature != *next);
+
+    match update {
+      Some(next) => {
+        self.temperature = next;
+        let Ok(()) = self.outputs.changed();
       }
       None => {}
     }
@@ -310,8 +320,12 @@ impl Display {
     Ok(())
   }
 
-  fn next(&mut self, timers: &mut impl Timers) -> io::Result<()> {
-    self.refresh(timers)?;
+  fn next(
+    &mut self,
+    timers: &mut impl Timers,
+    location: &mut (impl Store, impl FileSystem + Reader),
+  ) -> io::Result<()> {
+    self.refresh(timers, location)?;
     let timer = self.clock.as_ref().map(AsFd::as_fd);
 
     console_wayland::Effect::run(

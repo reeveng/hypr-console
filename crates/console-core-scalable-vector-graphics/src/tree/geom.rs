@@ -95,15 +95,24 @@ impl ViewBox {
         ::core::option::Option::None => {
           let s = match ::core::primitive::bool::then_some(self.aspect.slice, ()) {
             ::core::option::Option::Some(()) => {
-              match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(sx), &::core::convert::identity(sy)) {
+              match ::core::cmp::PartialOrd::partial_cmp(
+                &::core::convert::identity(sx),
+                &::core::convert::identity(sy),
+              ) {
                 ::core::option::Option::Some(::core::cmp::Ordering::Less) => sy,
-                ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => sx,
+                ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+                | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+                | ::core::option::Option::None => sx,
               }
             }
-            ::core::option::Option::None => match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(sx), &::core::convert::identity(sy))
-            {
+            ::core::option::Option::None => match ::core::cmp::PartialOrd::partial_cmp(
+              &::core::convert::identity(sx),
+              &::core::convert::identity(sy),
+            ) {
               ::core::option::Option::Some(::core::cmp::Ordering::Greater) => sy,
-              ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::None => sx,
+              ::core::option::Option::Some(::core::cmp::Ordering::Less)
+              | ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+              | ::core::option::Option::None => sx,
             },
           };
 

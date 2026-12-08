@@ -70,18 +70,15 @@ mod tests {
 
   #[test]
   fn no_two_targets_arrive_wearing_the_same_identity() {
-    for one in ASKED {
-      for other in ASKED {
-        let Ok(mine) = one.identity();
-        let Ok(theirs) = other.identity();
+    for (position, one) in ASKED.iter().copied().enumerate() {
+      let Ok(mine) = one.identity();
 
-        match ::core::primitive::bool::then_some(one == other, ()) {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => assert_ne!(
-            mine, theirs,
-            "{one:?} and {other:?} cannot be told apart on the machine"
-          ),
-        }
+      for other in ASKED.iter().copied().skip(position.saturating_add(1)) {
+        let Ok(theirs) = other.identity();
+        assert_ne!(
+          mine, theirs,
+          "{one:?} and {other:?} cannot be told apart on the machine"
+        );
       }
     }
   }

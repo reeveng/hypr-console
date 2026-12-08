@@ -275,14 +275,14 @@ fn request_stop(action: Action, percent: i32, stop: Stop) -> Result<Protection, 
       console_program_lifetime::wait_for_exit(),
       &mut command,
     ) {
-      Ok(how) => match ::core::primitive::bool::then_some(how.success(), ()) {
-        ::core::option::Option::Some(()) => {
+      Ok(how) => match how.code() {
+        Some(0) => {
           let Ok(said) = for_the_journal(percent, doing);
           let Ok(()) = console_notifications::LocalNotifications::run(journal(&said));
 
           return Ok(Protection::Finished(ExitCode::SUCCESS));
         }
-        ::core::option::Option::None => eprintln!("{} said {how}", arguments.join(" ")),
+        Some(_) | None => eprintln!("{} said {how}", arguments.join(" ")),
       },
       Err(fault) => eprintln!("no {program} to run: {fault}"),
     }

@@ -1560,7 +1560,10 @@ fn ipred_z3_rust<BD: BitDepth>(
         let Ok(first) =
           console_core_number_conversion::wrapped::<_, u64>(position.wrapping_shr(6));
         let sample_idx = first.wrapping_add(row_delta);
-        let sample = match ::core::cmp::Ord::cmp(&::core::convert::identity(sample_idx), &::core::convert::identity(limit)) {
+        let sample = match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(sample_idx),
+          &::core::convert::identity(limit),
+        ) {
           ::core::cmp::Ordering::Less => {
             let pair = AdjacentEdgeSamples {
               first: origin.wrapping_sub(sample_idx),

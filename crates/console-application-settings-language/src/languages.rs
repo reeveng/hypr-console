@@ -368,12 +368,10 @@ impl Names {
     let Ok(language) = self.language(&locale.language);
     let Ok(where_) = self.where_(locale);
 
-    Ok(
-      match where_.len() {
-        0 => language,
-        1.. => format!("{language} ({where_})"),
-      },
-    )
+    Ok(match where_.len() {
+      0 => language,
+      1.. => format!("{language} ({where_})"),
+    })
   }
 }
 

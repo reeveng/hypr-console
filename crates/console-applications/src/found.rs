@@ -15,7 +15,8 @@
 //! a program rather than none, because a square with nothing in it reads as
 //! a hole in the home screen rather than as something to press.
 
-use std::collections::BTreeMap;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -25,7 +26,7 @@ use console_core_external_programs::{LocalPrograms, Programs, installed};
 use console_core_never::Never;
 use console_core_places::{Base, LocalPlaces, Locations};
 
-use crate::entry::Application;
+use crate::entry::{Application, LaunchMode};
 use crate::icons::{FALLBACKS, SteamAppId, UNPICTURED};
 use crate::{DesktopFiles, LocalDesktopFiles, cache, counts, entry, icons, words};
 
@@ -55,12 +56,18 @@ pub struct LocalDiscovery {
 
 impl LocalDiscovery {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self {
+    effect.run(&mut Self::default())
+  }
+}
+
+impl Default for LocalDiscovery {
+  fn default() -> Self {
+    Self {
       places: LocalPlaces,
       entries: LocalDesktopFiles::default(),
       files: LocalFiles,
       programs: LocalPrograms,
-    })
+    }
   }
 }
 
@@ -268,9 +275,9 @@ fn steam_icon(
         Err(_unmeasured) => continue 'over_pictures,
       };
 
-      match ::core::primitive::bool::then_some(size.width == size.height, ()) {
-        ::core::option::Option::Some(()) => return Ok(Some(written.to_owned())),
-        ::core::option::Option::None => {}
+      match size.width.cmp(&size.height) {
+        Ordering::Equal => return Ok(Some(written.to_owned())),
+        Ordering::Less | Ordering::Greater => {}
       }
 
       let name = match path.file_name().and_then(OsStr::to_str) {
@@ -302,19 +309,15 @@ fn icon_at(
   index: &BTreeMap<String, String>,
   services: &mut impl DiscoveryServices,
 ) -> Result<Option<String>, Never> {
-  match name.len() {
-    0 => return Ok(None),
-    1.. => {}
-  }
-
-  match ::core::primitive::bool::then_some(name.starts_with('/'), ()) {
-    ::core::option::Option::Some(()) => {
+  match name.as_bytes() {
+    [] => return Ok(None),
+    [b'/', ..] => {
       return Ok(match filesystem::metadata(name).run(services.files()) {
         Ok(about) => about.is_file().then(|| name.to_owned()),
         Err(_icon_unavailable) => None,
       });
     }
-    ::core::option::Option::None => {}
+    _ => {}
   }
 
   match index.get(name) {
@@ -374,10 +377,10 @@ fn discover_machine(services: &mut impl DiscoveryServices) -> Result<Found, Neve
       None => continue,
     };
 
-    match ::core::primitive::bool::then_some(applications.contains_key(&application_3.name), ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
-    }
+    let slot = match applications.entry(application_3.name.clone()) {
+      Entry::Vacant(slot) => slot,
+      Entry::Occupied(_) => continue,
+    };
 
     let Ok(found) = icon_at(&application_3.icon, &index, services);
     let found_2 = icon_or_default(found, &index)?;
@@ -389,7 +392,7 @@ fn discover_machine(services: &mut impl DiscoveryServices) -> Result<Found, Neve
       None => {}
     }
 
-    applications.insert(application_3.name.clone(), application_3);
+    slot.insert(application_3);
   }
 
   let Ok(()) = keep(&applications, &icon, services);
@@ -553,13 +556,13 @@ fn command_with(
     }
   };
 
-  let launched = match ::core::primitive::bool::then_some(application.terminal, ()) {
-    ::core::option::Option::Some(()) => {
+  let launched = match LaunchMode::from(application.terminal) {
+    LaunchMode::Terminal => {
       let Ok(terminal) = crate::launch::in_terminal(arguments);
 
       terminal
     }
-    ::core::option::Option::None => arguments,
+    LaunchMode::Direct => arguments,
   };
 
   console_core_logging::info!("chose {}: {}", application.name, launched.join(" "));

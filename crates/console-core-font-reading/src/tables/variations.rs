@@ -42,18 +42,14 @@ impl TupleIndex {
     flag: u64,
   ) -> core::result::Result<u64, console_core_never::Never> {
     Ok(match flag {
-      0 => {
-        ::core::primitive::u64::wrapping_mul(u64::from(self.embedded_peak_tuple()), {
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(axis_count);
-          migrated_value
-        })
-      }
-      _ => {
-        ::core::primitive::u64::wrapping_mul(u64::from(self.intermediate_region()), {
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(axis_count);
-          migrated_value
-        })
-      }
+      0 => ::core::primitive::u64::wrapping_mul(u64::from(self.embedded_peak_tuple()), {
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(axis_count);
+        migrated_value
+      }),
+      _ => ::core::primitive::u64::wrapping_mul(u64::from(self.intermediate_region()), {
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(axis_count);
+        migrated_value
+      }),
     })
   }
 
@@ -1037,7 +1033,10 @@ impl<'a> PackedDeltaFetcher<'a> {
 
         let Ok(value_90) = console_core_number_conversion::fitted::<_, u64>(value_56);
 
-        match ::core::cmp::Ord::cmp(&::core::convert::identity(remaining), &::core::convert::identity(value_90)) {
+        match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(remaining),
+          &::core::convert::identity(value_90),
+        ) {
           ::core::cmp::Ordering::Greater => {
             return Err(ReadError::OutOfBounds);
           }
@@ -1357,7 +1356,10 @@ impl<'a> DeltaRunIter<'a> {
     for _ in 0..=remaining_bytes {
       let Ok(width) = value_type.byte_width();
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(wanted), &::core::convert::identity(remaining)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(wanted),
+        &::core::convert::identity(remaining),
+      ) {
         ::core::cmp::Ordering::Greater => {
           let ::core::result::Result::Ok(()) = self
             .cursor
@@ -2501,7 +2503,10 @@ fn compute_scalar<'a>(
       None => F2Dot14::ZERO,
     };
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(coord), &::core::convert::identity(F2Dot14::ZERO)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(coord),
+      &::core::convert::identity(F2Dot14::ZERO),
+    ) {
       ::core::cmp::Ordering::Equal => {
         return Ok(None);
       }
@@ -2510,7 +2515,10 @@ fn compute_scalar<'a>(
 
     let Ok(peak_4) = peak_3.get();
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(peak_4), &::core::convert::identity(coord)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(peak_4),
+      &::core::convert::identity(coord),
+    ) {
       ::core::cmp::Ordering::Equal => {
         continue;
       }
@@ -2542,7 +2550,10 @@ fn compute_scalar<'a>(
         let Ok(coord_2) = coord.to_fixed();
         let Ok(peak_5) = peak_4.to_fixed();
 
-        match ::core::cmp::Ord::cmp(&::core::convert::identity(coord_2), &::core::convert::identity(peak_5)) {
+        match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(coord_2),
+          &::core::convert::identity(peak_5),
+        ) {
           ::core::cmp::Ordering::Less => {
             let Ok(start_2) = start.to_fixed();
             let Ok(value_22) = scalar.mul_div(coord_2 - start_2, peak_5 - start_2);
@@ -3226,7 +3237,10 @@ impl<'a> VariationRegion<'a> {
         .filter_map(|(i, axis_coords)| {
           let Ok(peak) = axis_coords.peak_coord();
 
-          match ::core::cmp::Ord::cmp(&::core::convert::identity(peak), &::core::convert::identity(F2Dot14::ZERO)) {
+          match ::core::cmp::Ord::cmp(
+            &::core::convert::identity(peak),
+            &::core::convert::identity(F2Dot14::ZERO),
+          ) {
             ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
               let Ok(axis_index) = console_core_number_conversion::fitted::<_, u64>(i);
               Some((axis_index, peak, axis_coords))
@@ -3553,12 +3567,10 @@ mod tests {
       let Ok(data) = FontData::new(bytes);
       let packed = PackedPointNumbers { data };
 
-      Ok(
-        match packed.count() {
-          0 => None,
-          _ => Some(packed.iter().collect()),
-        },
-      )
+      Ok(match packed.count() {
+        0 => None,
+        _ => Some(packed.iter().collect()),
+      })
     }
 
     let Ok(points) = decode_points(&[0]);

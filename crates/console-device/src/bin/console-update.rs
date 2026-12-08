@@ -1180,9 +1180,16 @@ fn bundle_members(listing: &str) -> Result<BTreeMap<BundleMember<'_>, u64>, Upda
     let count = u32::try_from(members.len())?;
     total = total.saturating_add(size);
 
-    match (count.cmp(&MAX_BUNDLE_MEMBERS), total.cmp(&MAX_EXPANDED_BUNDLE_BYTES)) {
+    match (
+      count.cmp(&MAX_BUNDLE_MEMBERS),
+      total.cmp(&MAX_EXPANDED_BUNDLE_BYTES),
+    ) {
       (std::cmp::Ordering::Less, std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => {}
-      (_, _) => return Err(UpdateError::from("the released bundle exceeds its extraction budget")),
+      (_, _) => {
+        return Err(UpdateError::from(
+          "the released bundle exceeds its extraction budget",
+        ));
+      }
     }
 
     match members.entry(member) {
@@ -1191,7 +1198,8 @@ fn bundle_members(listing: &str) -> Result<BTreeMap<BundleMember<'_>, u64>, Upda
       }
       Entry::Occupied(_) => {
         return Err(UpdateError::from(format!(
-          "duplicate released bundle member {:?}", member.0,
+          "duplicate released bundle member {:?}",
+          member.0,
         )));
       }
     }
@@ -1212,15 +1220,27 @@ fn bundle_entry(line: &str) -> Result<(BundleMember<'_>, u64), UpdateError> {
     fields.next(),
   ];
   let (path, size) = match header {
-    [Some(mode), Some(_owner), Some(size), Some(_date), Some(_time), Some(path), None] => {
+    [
+      Some(mode),
+      Some(_owner),
+      Some(size),
+      Some(_date),
+      Some(_time),
+      Some(path),
+      None,
+    ] => {
       match mode.as_bytes() {
         [b'-', ..] => {}
         _non_regular => {
-          return Err(UpdateError::from(format!("bundle member {path:?} is not a regular file")));
+          return Err(UpdateError::from(format!(
+            "bundle member {path:?} is not a regular file"
+          )));
         }
       }
 
-      let bytes = size.parse::<u64>().map_err(|fault| format!("invalid size for bundle member {path:?}: {fault}"))?;
+      let bytes = size
+        .parse::<u64>()
+        .map_err(|fault| format!("invalid size for bundle member {path:?}: {fault}"))?;
 
       (path, bytes)
     }
@@ -1235,13 +1255,18 @@ fn bundle_entry(line: &str) -> Result<(BundleMember<'_>, u64), UpdateError> {
 
   match length.cmp(&MAX_BUNDLE_NAME_BYTES) {
     std::cmp::Ordering::Less | std::cmp::Ordering::Equal => Ok((member, size)),
-    std::cmp::Ordering::Greater => Err(UpdateError::from("a bundle member name exceeds its length limit")),
+    std::cmp::Ordering::Greater => Err(UpdateError::from(
+      "a bundle member name exceeds its length limit",
+    )),
   }
 }
 
 #[cfg_attr(
   dylint_lib = "explicit107_no_unconfined_archive_extraction",
-  expect(explicit107_no_unconfined_archive_extraction, reason = "the archive is in a root-private release stage and only checked regular members within the entry and expanded-byte budgets are extracted into its new directory")
+  expect(
+    explicit107_no_unconfined_archive_extraction,
+    reason = "the archive is in a root-private release stage and only checked regular members within the entry and expanded-byte budgets are extracted into its new directory"
+  )
 )]
 fn extract_bundle_members(
   archive: &Path,
@@ -1252,7 +1277,12 @@ fn extract_bundle_members(
   LocalUpdates::run(checked(
     tar
       .env_remove("TAR_OPTIONS")
-      .args(["--no-same-owner", "--no-same-permissions", "--keep-old-files", "-xzf"])
+      .args([
+        "--no-same-owner",
+        "--no-same-permissions",
+        "--keep-old-files",
+        "-xzf",
+      ])
       .arg(archive)
       .arg("-C")
       .arg(unpacked)
@@ -1263,9 +1293,17 @@ fn extract_bundle_members(
   for (entry, expected) in members {
     let file = LocalFiles::run(filesystem::link_metadata(unpacked.join(entry)))?;
 
-    match (rustix::fs::FileType::from_raw_mode(file.mode()), file.len().cmp(expected)) {
+    match (
+      rustix::fs::FileType::from_raw_mode(file.mode()),
+      file.len().cmp(expected),
+    ) {
       (rustix::fs::FileType::RegularFile, std::cmp::Ordering::Equal) => {}
-      (_, _) => return Err(UpdateError::from(format!("bundle member {:?} differs from its listing", entry.0))),
+      (_, _) => {
+        return Err(UpdateError::from(format!(
+          "bundle member {:?} differs from its listing",
+          entry.0
+        )));
+      }
     }
   }
 

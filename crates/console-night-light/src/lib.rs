@@ -1,9 +1,10 @@
 //! Night Light preferences and the display temperature curve.
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::Stored;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, Reader, Stored, Unwritten, Writer};
 use console_core_never::Never;
 use console_core_number_conversion::whole_u32;
+use console_core_places::Locations;
 use console_core_words::Words;
 use std::path::{Path, PathBuf};
 
@@ -179,12 +180,10 @@ impl NightShift {
   }
 
   pub fn switched(self) -> Result<Switched, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self != NightShift::Off, ()) {
-        ::core::option::Option::Some(()) => Switched::On,
-        ::core::option::Option::None => Switched::Off,
-      },
-    )
+    Ok(match self {
+      NightShift::Scheduled | NightShift::On => Switched::On,
+      NightShift::Off => Switched::Off,
+    })
   }
 }
 
@@ -200,28 +199,99 @@ pub enum Standing {
   Invalid(String),
 }
 
-pub fn load(home: &Path) -> Result<Standing, Never> {
-  let Ok(at) = at(home);
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at));
+#[must_use]
+pub fn load<Files: Reader>(home: &Path) -> impl Effect<Standing, Never, Files> {
+  move |files: &mut Files| {
+    let Ok(at) = at(home);
+    let Ok(held) = console_core_atomic_writes::read(&at).run(files);
 
-  Ok(match held {
-    Stored::Text(said) => {
-      let Ok(warmth) = NightShift::read(&said);
+    Ok(match held {
+      Stored::Text(said) => {
+        let Ok(warmth) = NightShift::read(&said);
 
-      Standing::Loaded(warmth)
+        Standing::Loaded(warmth)
+      }
+      Stored::Absent => Standing::Loaded(NightShift::Scheduled),
+      Stored::Failed(fault) => Standing::Invalid(fault),
+    })
+  }
+}
+
+#[must_use]
+pub fn load_for_user<Places: Locations, Files: Reader>()
+-> impl Effect<Option<(PathBuf, Standing)>, Never, (Places, Files)> {
+  |(places, files): &mut (Places, Files)| {
+    let Ok(configured) = console_core_places::home().run(places);
+
+    match configured {
+      Some(home) => {
+        let Ok(standing) = load(&home).run(files);
+
+        Ok(Some((home, standing)))
+      }
+      None => Ok(None),
     }
-    Stored::Absent => Standing::Loaded(NightShift::Scheduled),
-    Stored::Failed(fault) => Standing::Invalid(fault),
-  })
+  }
+}
+
+#[must_use]
+pub fn save<Files: FileSystem + Writer>(
+  home: &Path,
+  warmth: NightShift,
+) -> impl Effect<(), Unwritten, Files> {
+  move |files: &mut Files| {
+    let Ok(path) = at(home);
+    let folder = match path.parent() {
+      Some(folder) => folder,
+      None => return Ok(()),
+    };
+
+    filesystem::create_folders(folder)
+      .run(files)
+      .map_err(|fault| Unwritten::Making(folder.to_path_buf(), fault))?;
+    let Ok(written) = warmth.written();
+
+    console_core_atomic_writes::whole(&path, written.as_bytes()).run(files)
+  }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_atomic_writes::LocalFiles;
 
   type Failure = Box<dyn std::error::Error>;
 
   const A_CURVE: &str = "a curve";
+
+  #[test]
+  fn loading_uses_the_supplied_reader_for_the_night_light_preference() {
+    struct Preference(Result<&'static [u8], std::io::ErrorKind>);
+
+    impl Reader for Preference {
+      fn bytes_up_to(&mut self, path: &Path, _limit: u64) -> std::io::Result<Vec<u8>> {
+        assert_eq!(path, Path::new("/fake-home/.config/console/warm"));
+
+        self.0.map(<[u8]>::to_vec).map_err(std::io::Error::from)
+      }
+    }
+
+    let home = Path::new("/fake-home");
+    let denied = std::io::ErrorKind::PermissionDenied;
+
+    assert_eq!(
+      load(home).run(&mut Preference(Ok(b"always\n"))),
+      Ok(Standing::Loaded(NightShift::On))
+    );
+    assert_eq!(
+      load(home).run(&mut Preference(Err(std::io::ErrorKind::NotFound))),
+      Ok(Standing::Loaded(NightShift::Scheduled))
+    );
+    assert_eq!(
+      load(home).run(&mut Preference(Err(denied))),
+      Ok(Standing::Invalid(std::io::Error::from(denied).to_string()))
+    );
+  }
 
   fn pairs(steps: &[Step]) -> Result<Vec<(&Step, &Step)>, Never> {
     Ok(steps.iter().zip(steps.iter().skip(1)).collect())
@@ -398,7 +468,7 @@ mod tests {
       console_core_temporary_directories::fresh("warm-never-asked"),
     )?;
 
-    let Ok(standing) = load(&home);
+    let Ok(standing) = LocalFiles::run(load(&home));
 
     assert_eq!(standing, Standing::Loaded(NightShift::Scheduled));
 
@@ -414,7 +484,7 @@ mod tests {
 
     LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(&at))?;
 
-    let Ok(standing) = load(&home);
+    let Ok(standing) = LocalFiles::run(load(&home));
 
     assert!(
       matches!(standing, Standing::Invalid(_)),
@@ -433,14 +503,10 @@ mod tests {
     let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh("warm-ordinary"),
     )?;
-    let Ok(at) = at(&home);
 
-    LocalFiles::run(console_core_atomic_writes::whole_with_folders(
-      &at,
-      b"ordinary\n",
-    ))?;
+    LocalFiles::run(save(&home, NightShift::Off))?;
 
-    let Ok(standing) = load(&home);
+    let Ok(standing) = LocalFiles::run(load(&home));
 
     assert_eq!(standing, Standing::Loaded(NightShift::Off));
 

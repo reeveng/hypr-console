@@ -128,16 +128,12 @@ fn git(root: &Path, arguments: &[&str]) -> Result<String, Unread> {
   let asked = arguments.join(" ");
   let said = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new(name)
-      .current_dir(root)
-      .args(arguments),
+    Command::new(name).current_dir(root).args(arguments),
   )
-    .map_err(|fault| Unread::Unstarted(asked.clone(), fault))?;
+  .map_err(|fault| Unread::Unstarted(asked.clone(), fault))?;
 
   match said.status.code() {
-    Some(0) => {
-      String::from_utf8(said.stdout).map_err(|fault| Unread::NotText(asked, fault))
-    }
+    Some(0) => String::from_utf8(said.stdout).map_err(|fault| Unread::NotText(asked, fault)),
     Some(_) | None => {
       let diagnostic = match String::from_utf8(said.stderr) {
         Ok(text) => text.trim().to_string(),

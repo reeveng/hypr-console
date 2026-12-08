@@ -369,22 +369,20 @@ impl Applet {
 
   fn indicator(&self, folder: Option<&Path>) -> Result<(String, Tone), Never> {
     let Ok(live) = self.live_text(folder);
-    Ok(
-      match self.states.len() {
-        0 => match live {
-          Some(text) => (text, Tone::Plain),
-          None => (self.text.clone(), Tone::Plain),
-        },
-        1.. => {
-          let tone = live
-            .as_deref()
-            .and_then(|state| self.states.get(state))
-            .copied()
-            .map_or(Tone::Secondary, Tone::from);
-          (self.text.clone(), tone)
-        }
+    Ok(match self.states.len() {
+      0 => match live {
+        Some(text) => (text, Tone::Plain),
+        None => (self.text.clone(), Tone::Plain),
       },
-    )
+      1.. => {
+        let tone = live
+          .as_deref()
+          .and_then(|state| self.states.get(state))
+          .copied()
+          .map_or(Tone::Secondary, Tone::from);
+        (self.text.clone(), tone)
+      }
+    })
   }
 
   fn live_text(&self, folder: Option<&Path>) -> Result<Option<String>, Never> {
@@ -548,7 +546,11 @@ mod tests {
     let config = root.join("status-bar.json");
     let [application_folder] = &applications;
     let [manifest_folder] = &manifests;
-    make_test_folders([application_folder.as_path(), manifest_folder.as_path(), live.as_path()])?;
+    make_test_folders([
+      application_folder.as_path(),
+      manifest_folder.as_path(),
+      live.as_path(),
+    ])?;
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &manifest_folder.join("obs.json"),
       include_bytes!("../../../files/usr/local/share/console/bar-applets/obs.json"),

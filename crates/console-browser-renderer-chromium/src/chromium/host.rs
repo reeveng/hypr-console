@@ -13,6 +13,7 @@ use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_state_machine::SingleEffectMachine;
+use console_operating_system_linux::calendar::LinuxClock;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{OFlags, fcntl_setfl};
 use rustix::net::{Shutdown, shutdown};
@@ -80,10 +81,9 @@ impl Host {
   fn remove(&mut self, position: u64) -> io::Result<()> {
     let Ok(slot_index) = index(position);
 
-    match bool::then_some(slot_index < self.tabs.len(), ()) {
-      Some(()) => {}
-      None => return Err(invalid("Chromium has no tab at that position")),
-    }
+    let () = (slot_index < self.tabs.len())
+      .then_some(())
+      .ok_or_else(|| invalid("Chromium has no tab at that position"))?;
 
     let last = self
       .tabs
@@ -108,19 +108,14 @@ impl Host {
   }
 
   fn tab_failed(&mut self, position: u64, fault: io::Error) -> io::Result<()> {
-    match {
-      ::core::primitive::bool::then_some(
-        !matches!(
-          fault.kind(),
-          io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
-        ),
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => {
+    match TabStop::from(!matches!(
+      fault.kind(),
+      io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+    )) {
+      TabStop::Report => {
         console_core_logging::debug!("Chromium tab stopped: {fault}");
       }
-      ::core::option::Option::None => {}
+      TabStop::Disconnected => {}
     }
 
     self.remove(position)
@@ -192,7 +187,7 @@ impl Host {
     let result = match message {
       Message::Reply(reply) => tab.reply(&mut self.pipe, reply),
       Message::Event(event) | Message::PageEvent(_, event) => {
-        tab.devtools_event(&mut self.pipe, event)
+        tab.devtools_event(&mut self.pipe, event, &LinuxClock)
       }
       Message::Ignored => Ok(()),
     };
@@ -226,9 +221,9 @@ impl Host {
       None => return Ok(HostTurn::Pending),
     };
 
-    match parent.intersects(CLOSED).then_some(()) {
-      Some(()) => return Ok(HostTurn::Closed),
-      None => {}
+    match ParentStatus::from(parent.intersects(CLOSED)) {
+      ParentStatus::Closed => return Ok(HostTurn::Closed),
+      ParentStatus::Open => {}
     }
 
     for (position, flags) in tabs.into_iter().enumerate().rev() {
@@ -236,9 +231,9 @@ impl Host {
       self.handle_tab(fixed, flags)?;
     }
 
-    match parent.contains(PollFlags::IN).then_some(()) {
-      Some(()) => self.receive_tab(control)?,
-      None => {}
+    match ParentInput::from(parent.contains(PollFlags::IN)) {
+      ParentInput::Ready => self.receive_tab(control)?,
+      ParentInput::Idle => {}
     }
 
     let next = self.receive_reply(replies)?;
@@ -261,13 +256,10 @@ impl Host {
         .iter()
         .map(|tab| PollFd::new(&tab.page.channel, INPUT)),
     );
-    let timeout = match self.pipe.pending.is_empty().then_some(()) {
-      Some(()) => match self.pipe.incoming.buffer().contains(&0).then_some(()) {
-        Some(()) => Timespec::default(),
-        None => INBOUND_IDLE,
-      },
-      None => Timespec::default(),
-    };
+    let immediate = Timespec::default();
+    let timeout = (self.pipe.pending.is_empty() && !self.pipe.incoming.buffer().contains(&0))
+      .then_some(INBOUND_IDLE)
+      .map_or(immediate, std::convert::identity);
 
     match poll(&mut watched, Some(&timeout)) {
       Ok(_ready) => {}
@@ -429,4 +421,46 @@ pub(super) fn shared(
 
   let () = result?;
   LocalDebuggingTransport::run(host.pipe.close())
+}
+
+enum TabStop {
+  Report,
+  Disconnected,
+}
+
+impl From<bool> for TabStop {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Report,
+      false => Self::Disconnected,
+    }
+  }
+}
+
+enum ParentStatus {
+  Closed,
+  Open,
+}
+
+impl From<bool> for ParentStatus {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Closed,
+      false => Self::Open,
+    }
+  }
+}
+
+enum ParentInput {
+  Ready,
+  Idle,
+}
+
+impl From<bool> for ParentInput {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Ready,
+      false => Self::Idle,
+    }
+  }
 }

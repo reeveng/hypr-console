@@ -921,27 +921,25 @@ impl Sps {
 
     let Ok(own_chroma_array_type) = self.chroma_array_type();
 
-    Ok(
-      match own_chroma_array_type {
-        0 => (
-          1,
+    Ok(match own_chroma_array_type {
+      0 => (
+        1,
+        u32::wrapping_sub(
+          2,
+          u32::from(matches!(self.frame_mbs_only, FrameCoding::FrameOnly)),
+        ),
+      ),
+      _ => (
+        sub_w,
+        u32::wrapping_mul(
+          sub_h,
           u32::wrapping_sub(
             2,
             u32::from(matches!(self.frame_mbs_only, FrameCoding::FrameOnly)),
           ),
         ),
-        _ => (
-          sub_w,
-          u32::wrapping_mul(
-            sub_h,
-            u32::wrapping_sub(
-              2,
-              u32::from(matches!(self.frame_mbs_only, FrameCoding::FrameOnly)),
-            ),
-          ),
-        ),
-      },
-    )
+      ),
+    })
   }
 
   pub fn crop_rect(

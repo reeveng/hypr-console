@@ -117,9 +117,9 @@ fn main() -> ExitCode {
       None => continue,
     };
 
-    match ::core::primitive::bool::then_some(found.contains_key(&at), ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+    match CaptureDevice::from(found.contains_key(&at)) {
+      CaptureDevice::Known => continue,
+      CaptureDevice::New => {}
     }
 
     let said = match describe(&device) {
@@ -155,4 +155,18 @@ fn main() -> ExitCode {
   }
 
   ExitCode::from(u8::from(!missing.is_empty()))
+}
+
+enum CaptureDevice {
+  Known,
+  New,
+}
+
+impl From<bool> for CaptureDevice {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Known,
+      false => Self::New,
+    }
+  }
 }

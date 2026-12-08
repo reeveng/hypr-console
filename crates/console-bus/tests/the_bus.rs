@@ -117,17 +117,16 @@ fn a_call_from_someone_else_is_read_and_the_answer_is_read_back() -> Result<(), 
 
   let called = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new(busctl)
-      .args([
-        "--user",
-        "call",
-        "console.Bus.Answering",
-        PATH,
-        "console.Bus",
-        "Asked",
-        "s",
-        "hello",
-      ]),
+    Command::new(busctl).args([
+      "--user",
+      "call",
+      "console.Bus.Answering",
+      PATH,
+      "console.Bus",
+      "Asked",
+      "s",
+      "hello",
+    ]),
   )?;
 
   let printed = String::from_utf8(called.stdout)?;
@@ -190,25 +189,24 @@ fn a_call_with_a_dictionary_in_it_arrives_whole() -> Result<(), Box<dyn Error>> 
 
   let called = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new(busctl)
-      .args([
-        "--user",
-        "call",
-        "console.Bus.Hinted",
-        PATH,
-        "console.Bus",
-        "Hinted",
-        "sa{sv}i",
-        "Console",
-        "2",
-        "urgency",
-        "y",
-        "2",
-        "value",
-        "i",
-        "40",
-        "7",
-      ]),
+    Command::new(busctl).args([
+      "--user",
+      "call",
+      "console.Bus.Hinted",
+      PATH,
+      "console.Bus",
+      "Hinted",
+      "sa{sv}i",
+      "Console",
+      "2",
+      "urgency",
+      "y",
+      "2",
+      "value",
+      "i",
+      "40",
+      "7",
+    ]),
   )?;
 
   let complained = String::from_utf8(called.stderr)?;

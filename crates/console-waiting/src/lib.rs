@@ -432,12 +432,10 @@ mod tests {
       until_some_handed(patience, &mut said, |written| {
         written.push('.');
 
-        Ok(
-          match written.len().cmp(&2) {
-            ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => Some(written.clone()),
-            ::core::cmp::Ordering::Less => None,
-          },
-        )
+        Ok(match written.len().cmp(&2) {
+          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => Some(written.clone()),
+          ::core::cmp::Ordering::Less => None,
+        })
       }),
       &mut clock,
     );

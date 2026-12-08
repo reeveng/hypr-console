@@ -67,10 +67,7 @@ pub fn here<Dependency: FileSystem>(
     for browser in &EVERY {
       let Ok(found) = find_desktop_file(browser.desktop, among).run(files);
 
-      match found {
-        Some(_) => browsers.push(browser),
-        None => {}
-      }
+      browsers.extend(found.map(|_entry| browser));
     }
 
     Ok(browsers)
@@ -85,6 +82,19 @@ pub fn current<Dependency: Programs>() -> impl Effect<String, Unprinted, Depende
     capture_output(&[settings, "get", DEFAULT_BROWSER])
       .run(programs)
       .map(|said| said.trim().to_owned())
+  }
+}
+
+#[must_use]
+pub fn current_entry<Services: DesktopPreferences>()
+-> impl Effect<Option<PathBuf>, Unprinted, Services> {
+  |services: &mut Services| {
+    let desktop = current().run(services.programs())?;
+    let Ok(roots) = console_core_places::applications().run(services.places());
+    let (files, _directories) = services.desktop_files().files_and_directories();
+    let Ok(found) = find_desktop_file(&desktop, &roots).run(files);
+
+    Ok(found)
   }
 }
 

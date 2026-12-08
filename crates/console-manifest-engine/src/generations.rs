@@ -230,12 +230,12 @@ pub fn read(at: &Path) -> Result<Vec<Generation>, Unapplied> {
     console_core_atomic_writes::filesystem::read_directory(at),
   ) {
     Ok(entries) => entries,
-    Err(fault) => {
-      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => return Ok(Vec::new()),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Unapplied::Read(at.to_path_buf(), fault)),
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => return Ok(Vec::new()),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        return Err(Unapplied::Read(at.to_path_buf(), fault));
       }
-    }
+    },
   };
 
   let mut kept: Vec<Generation> = Vec::new();

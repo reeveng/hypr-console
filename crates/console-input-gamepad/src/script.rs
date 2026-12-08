@@ -80,10 +80,9 @@ fn word(rest: &[&str], at: u32, what: &'static str) -> Result<String, GamepadErr
 
 fn thumbstick_named(said: &str) -> Result<String, Never> {
   Ok(
-    match ::core::primitive::bool::then_some(said.ends_with("-stick"), ()) {
-      ::core::option::Option::Some(()) => said.to_string(),
-      ::core::option::Option::None => format!("{said}-stick"),
-    },
+    said
+      .strip_suffix("-stick")
+      .map_or_else(|| format!("{said}-stick"), |_| said.to_owned()),
   )
 }
 
@@ -205,18 +204,16 @@ impl Step {
 
         Ok(())
       }
-      Step::Release(buttons) => {
-        match buttons.len() {
-          0 => go.release_all(),
-          1.. => {
-            for button in buttons {
-              go.release(button)?;
-            }
-
-            Ok(())
+      Step::Release(buttons) => match buttons.len() {
+        0 => go.release_all(),
+        1.. => {
+          for button in buttons {
+            go.release(button)?;
           }
+
+          Ok(())
         }
-      }
+      },
       Step::Thumbstick { which, to } => go.thumbstick(which, *to),
       Step::Center(which) => go.center(which),
       Step::Trigger { which, amount } => go.trigger(which, TriggerTravel(*amount)),

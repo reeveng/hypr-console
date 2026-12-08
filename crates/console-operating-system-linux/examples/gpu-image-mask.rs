@@ -404,7 +404,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         match (cpu == recovered).then_some(()) {
           Some(()) => {}
-          None => return Err(Box::from("a failed GPU attempt must publish the CPU result")),
+          None => {
+            return Err(Box::from(
+              "a failed GPU attempt must publish the CPU result",
+            ));
+          }
         }
       }
       _ => {}
@@ -426,7 +430,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ) {
       (Some(()), Exit::Success, std::cmp::Ordering::Equal) => {}
       _mismatched => {
-        return Err(Box::from(format!("the runtime returned an invalid mask for {width}×{height}")));
+        return Err(Box::from(format!(
+          "the runtime returned an invalid mask for {width}×{height}"
+        )));
       }
     }
 

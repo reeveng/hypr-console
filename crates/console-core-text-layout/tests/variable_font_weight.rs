@@ -12,12 +12,14 @@ fn variable_font_all_weights_match() -> Result<(), Box<dyn std::error::Error>> {
   let Ok(mut font_system) =
     console_core_text_layout::LocalFontEnvironment::run(FontSystem::new());
   let Ok(db_mut) = font_system.db_mut();
-  let Ok(()) = db_mut.load_font_data(match console_core_atomic_writes::LocalFiles::run(
+  let Ok(()) = db_mut.load_font_data(
+    match console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read(fonts_path.join("InterVariable.ttf")),
     ) {
-    Ok(value) => value,
-    Err(error) => return Err(Box::new(error)),
-  });
+      Ok(value) => value,
+      Err(error) => return Err(Box::new(error)),
+    },
+  );
 
   for w in [100, 200, 300, 400, 500, 600, 700, 800, 900] {
     let Ok(metrics) = Metrics::new(16.0, console_core_text_layout::LineHeight(20.0));

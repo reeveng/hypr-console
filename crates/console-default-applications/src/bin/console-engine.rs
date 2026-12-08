@@ -31,7 +31,7 @@ use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::{Installed, installed};
 use console_core_never::Never;
 use console_default_applications::engines::{self, Engine};
-use console_default_applications::policies::{self, CHROMIUM, FIREFOX, LIBREWOLF, Where};
+use console_default_applications::policies::{CHROMIUM, FIREFOX, LIBREWOLF, Where};
 
 const COMMAND: Command = Command {
   name: "console-engine",
@@ -84,10 +84,7 @@ fn main() -> std::process::ExitCode {
 
     let Ok(shipped) = read_shipped(place);
 
-    let Ok(said) = match ::core::primitive::bool::then_some(place.file == CHROMIUM.file, ()) {
-      ::core::option::Option::Some(()) => policies::chromium(engine),
-      ::core::option::Option::None => policies::mozilla(place, engine, &shipped),
-    };
+    let Ok(said) = place.policy(engine, &shipped);
 
     match LocalFiles::run(console_core_atomic_writes::whole_with_folders(
       Path::new(place.file),
@@ -102,24 +99,22 @@ fn main() -> std::process::ExitCode {
 }
 
 fn read_shipped(place: &Where) -> Result<String, Never> {
-  Ok(
-    match place.beneath.len() {
-      0 => String::new(),
-      1.. => {
-        let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(std::path::Path::new(
-          place.beneath,
-        )));
+  Ok(match place.beneath.len() {
+    0 => String::new(),
+    1.. => {
+      let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(std::path::Path::new(
+        place.beneath,
+      )));
 
-        match held {
-          Stored::Text(said) => said,
-          Stored::Absent => String::new(),
-          Stored::Failed(fault) => {
-            eprintln!("console-engine: {}: {fault}", place.beneath);
+      match held {
+        Stored::Text(said) => said,
+        Stored::Absent => String::new(),
+        Stored::Failed(fault) => {
+          eprintln!("console-engine: {}: {fault}", place.beneath);
 
-            String::new()
-          }
+          String::new()
         }
       }
-    },
-  )
+    }
+  })
 }

@@ -123,7 +123,7 @@ pub fn publish<SessionService: Sessions>(
 
 fn write_launch(application: &str, arguments: &[&str]) -> Result<(), Unwritten> {
   let Ok(canonical_application) = self::application(application);
-  let name = match canonical_application {
+  let canonical_name = match canonical_application {
     Some(known) => known,
     None => return Ok(()),
   };
@@ -136,13 +136,13 @@ fn write_launch(application: &str, arguments: &[&str]) -> Result<(), Unwritten> 
     .file_name()
     .and_then(|filename| filename.to_str());
 
-  match executable_name.and_then(|binary| {
+  let name = match executable_name.and_then(|binary| {
     let Ok(known) = self::application(binary);
-    known.filter(|candidate| *candidate == name)
+    known.filter(|candidate| *candidate == canonical_name)
   }) {
-    Some(_) => {}
+    Some(name) => name,
     None => return Ok(()),
-  }
+  };
 
   let Ok(active) = process_record(std::process::id());
   let (record, started) = match active {
@@ -150,9 +150,9 @@ fn write_launch(application: &str, arguments: &[&str]) -> Result<(), Unwritten> 
     None => return Ok(()),
   };
 
-  match arguments.iter().find(|argument| argument.contains('\0')) {
-    Some(_) => return Ok(()),
-    None => {}
+  match ArgumentEncoding::from(arguments.iter().any(|argument| argument.contains('\0'))) {
+    ArgumentEncoding::ContainsNul => return Ok(()),
+    ArgumentEncoding::Encodable => {}
   }
 
   let contents = std::iter::once(started.as_str())
@@ -164,6 +164,20 @@ fn write_launch(application: &str, arguments: &[&str]) -> Result<(), Unwritten> 
     &record,
     contents.as_bytes(),
   ))
+}
+
+enum ArgumentEncoding {
+  ContainsNul,
+  Encodable,
+}
+
+impl From<bool> for ArgumentEncoding {
+  fn from(contains_nul: bool) -> Self {
+    match contains_nul {
+      true => Self::ContainsNul,
+      false => Self::Encodable,
+    }
+  }
 }
 
 #[must_use]
@@ -191,10 +205,7 @@ fn read_launch(pid: u32, application: &str) -> Result<Option<Vec<String>>, Never
   let actual = (said.next(), said.next());
   let expected = (Some(started.as_str()), Some(application));
 
-  Ok(match (actual == expected).then_some(()) {
-    Some(()) => Some(said.map(str::to_owned).collect()),
-    None => None,
-  })
+  Ok((actual == expected).then(|| said.map(str::to_owned).collect()))
 }
 
 #[must_use]

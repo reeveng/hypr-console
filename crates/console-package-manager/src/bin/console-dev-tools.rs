@@ -44,10 +44,8 @@ fn request(arguments: &[OsString]) -> Result<Request<'_>, Never> {
 fn run(operation: Operation<'_>) -> Result<ExitCode, Box<dyn std::error::Error>> {
   let checkout = console_repository::LocalFiles::run(console_repository::root())?;
   let mut mise = LocalTools::run(command(&checkout, operation))?;
-  let status = console_program_lifetime::Effect::run(
-    console_program_lifetime::wait_for_exit(),
-    &mut mise,
-  )?;
+  let status =
+    console_program_lifetime::Effect::run(console_program_lifetime::wait_for_exit(), &mut mise)?;
 
   Ok(match status.success().then_some(()) {
     Some(()) => ExitCode::SUCCESS,

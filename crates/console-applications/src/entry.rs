@@ -20,12 +20,35 @@ pub struct Application {
   pub icon: String,
 }
 
+pub(crate) enum LaunchMode {
+  Terminal,
+  Direct,
+}
+
+impl From<bool> for LaunchMode {
+  fn from(terminal: bool) -> Self {
+    match terminal {
+      true => Self::Terminal,
+      false => Self::Direct,
+    }
+  }
+}
+
 pub use console_core_external_programs::Installed;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Worth {
   Drawing,
   Skipping,
+}
+
+impl From<bool> for Worth {
+  fn from(drawn: bool) -> Self {
+    match drawn {
+      true => Self::Drawing,
+      false => Self::Skipping,
+    }
+  }
 }
 
 const GROUP: &str = "Desktop Entry";
@@ -71,10 +94,7 @@ impl<'a> DesktopEntry<'a> {
       && said(self.no_display).as_deref() != Some("true")
       && said(self.hidden).as_deref() != Some("true");
 
-    Ok(match ::core::primitive::bool::then_some(drawn, ()) {
-      ::core::option::Option::Some(()) => Worth::Drawing,
-      ::core::option::Option::None => Worth::Skipping,
-    })
+    Ok(Worth::from(drawn))
   }
 
   pub fn says(&self) -> Result<Option<&'a str>, Never> {
@@ -151,20 +171,16 @@ pub fn serialize(application: &Application) -> Result<String, Never> {
   let one_line =
     |said: &str| -> String { said.chars().filter(|letter| !letter.is_control()).collect() };
 
-  let terminal = match ::core::primitive::bool::then_some(application.terminal, ()) {
-    ::core::option::Option::Some(()) => "true",
-    ::core::option::Option::None => "false",
-  };
-
   let icon = match application.icon.len() {
     0 => String::new(),
     1.. => format!("Icon={}\n", one_line(&application.icon)),
   };
 
   Ok(format!(
-    "[{GROUP}]\nType=Application\nName={}\nExec={}\n{icon}Terminal={terminal}\n",
+    "[{GROUP}]\nType=Application\nName={}\nExec={}\n{icon}Terminal={}\n",
     one_line(&application.name),
     one_line(&application.command),
+    application.terminal,
   ))
 }
 
@@ -205,17 +221,13 @@ fn list_under(root: &Path, desktop_files: &mut impl DesktopFiles) -> Result<Vec<
     console_core_directory_listing::recursive(root, |_| Descend::Into).run(&mut directories);
   let mut found = Vec::new();
 
-  for path in listing.filter_map(Result::ok) {
-    match (path.extension() == Some(std::ffi::OsStr::new("desktop"))).then_some(()) {
-      Some(()) => {}
-      None => continue,
-    }
+  let entries = listing
+    .filter_map(Result::ok)
+    .filter(|path| path.extension() == Some(std::ffi::OsStr::new("desktop")));
 
+  for path in entries {
     match filesystem::metadata(&path).run(files) {
-      Ok(metadata) => match metadata.is_file().then_some(()) {
-        Some(()) => found.push(path),
-        None => {}
-      },
+      Ok(metadata) => found.extend(metadata.is_file().then_some(path)),
       Err(_file_no_longer_available) => continue,
     }
   }

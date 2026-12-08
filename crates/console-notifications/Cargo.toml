@@ -30,6 +30,7 @@ name = "console-upload-errors"
 path = "src/bin/console-upload-errors.rs"
 
 [dependencies]
+console-compositor.workspace = true
 console-concurrency.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-fonts.workspace = true

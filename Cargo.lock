@@ -732,6 +732,7 @@ dependencies = [
  "console-core-logging",
  "console-core-number-conversion",
  "console-core-portable-network-graphics-files",
+ "console-core-time",
  "console-operating-system-linux",
  "console-panel-user-interface",
  "console-pictures",
@@ -1559,6 +1560,7 @@ dependencies = [
  "console-core-number-conversion",
  "console-core-portable-network-graphics-files",
  "console-core-state-machine",
+ "console-core-time",
  "console-core-uniform-resource-locators",
  "console-core-web-engine",
  "console-operating-system-linux",
@@ -4192,6 +4194,7 @@ dependencies = [
 name = "console-input-pointer"
 version = "0.1.0"
 dependencies = [
+ "console-compositor",
  "console-core-arguments",
  "console-core-geometry",
  "console-core-never",
@@ -4301,6 +4304,7 @@ version = "0.1.0"
 dependencies = [
  "console-actor",
  "console-applications",
+ "console-compositor",
  "console-core-arguments",
  "console-core-atomic-writes",
  "console-core-internal-programs",
@@ -4308,6 +4312,7 @@ dependencies = [
  "console-core-never",
  "console-core-places",
  "console-core-state-machine",
+ "console-core-temporary-directories",
  "console-default-applications",
  "console-home-screen",
  "console-panel-user-interface",
@@ -4578,6 +4583,7 @@ dependencies = [
  "console-core-temporary-directories",
  "console-core-time",
  "console-core-words",
+ "console-defaults",
  "console-location",
  "console-operating-system-linux",
  "console-program-lifetime",
@@ -4593,6 +4599,7 @@ version = "0.1.0"
 dependencies = [
  "console-actor",
  "console-bus",
+ "console-compositor",
  "console-concurrency",
  "console-core-arguments",
  "console-core-atomic-writes",
@@ -5671,6 +5678,7 @@ dependencies = [
  "console-core-logging",
  "console-core-never",
  "console-core-number-conversion",
+ "console-core-places",
  "console-core-temporary-directories",
  "console-core-words",
  "console-location",

@@ -1180,12 +1180,10 @@ fn virtual_modifier(
     None => NONE,
   };
 
-  Ok(
-    match values.0 {
-      0 => None,
-      _ => Some(values),
-    },
-  )
+  Ok(match values.0 {
+    0 => None,
+    _ => Some(values),
+  })
 }
 
 fn built_in_type(kind: BuiltInKeytype, present: &Present) -> Result<KeyType, Never> {

@@ -35,6 +35,7 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
+use console_compositor::LocalCompositor;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -197,7 +198,7 @@ fn to_screen_point(at: Point<u32>, measured: &Measured) -> Result<Point<u32>, Un
 fn in_the_surface(at: Point<u32>, namespace: &str) -> Result<Point<u32>, Unpointed> {
   let Ok(patience) = Schedule::of(APPEARING);
   let Ok(_up) = console_waiting::clock::LiveClock::run(until_some(patience, || {
-    Ok(match console_onscreen::screens() {
+    Ok(match LocalCompositor::run(console_onscreen::screens()) {
       Ok(screens) => {
         let Ok(drawn) = console_onscreen::layer_state(&screens, namespace);
 
@@ -207,7 +208,7 @@ fn in_the_surface(at: Point<u32>, namespace: &str) -> Result<Point<u32>, Unpoint
     })
   }));
 
-  let screens = console_onscreen::screens()?;
+  let screens = LocalCompositor::run(console_onscreen::screens())?;
   let Ok(drawn) = console_onscreen::layer_state(&screens, namespace);
 
   let standing = drawn.ok_or_else(|| Unpointed::NotUp(namespace.to_string()))?;

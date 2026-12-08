@@ -175,7 +175,10 @@ pub fn read<Dependency: PanelStorage>(
 
     match filesystem::read_text(&path).run(storage.files()) {
       Ok(text) => Ok(Some(text)),
-      Err(fault) => match ::core::cmp::Ord::cmp(&::core::convert::identity(fault.kind()), &::core::convert::identity(std::io::ErrorKind::NotFound)) {
+      Err(fault) => match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(fault.kind()),
+        &::core::convert::identity(std::io::ErrorKind::NotFound),
+      ) {
         ::core::cmp::Ordering::Equal => Ok(None),
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           console_core_logging::debug!("reading the panel note at {}: {fault}", path.display());

@@ -159,7 +159,8 @@ pub fn rav1d_msac_decode_uniform(s: &mut MsacContext, n: c_uint) -> Rav1dResult<
 
     {
       let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, i32>(
-        match ::core::cmp::Ord::cmp(&::core::convert::identity(v), &::core::convert::identity(m)) {
+        match ::core::cmp::Ord::cmp(&::core::convert::identity(v), &::core::convert::identity(m))
+        {
           ::core::cmp::Ordering::Less => v,
           ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => u32::wrapping_add(
             u32::wrapping_sub(u32::wrapping_shl(v, 1_u32), m),
@@ -430,7 +431,10 @@ fn ctx_norm(
   s.rng = range.wrapping_shl(shift);
   s.cnt = available.wrapping_sub(consumed_bits);
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(available.cast_unsigned()), &::core::convert::identity(shift)) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(available.cast_unsigned()),
+    &::core::convert::identity(shift),
+  ) {
     ::core::cmp::Ordering::Less => ctx_refill(s),
     ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => Ok(()),
   }

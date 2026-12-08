@@ -609,7 +609,10 @@ impl DatabaseExt for Database {
         })
         .contains(&glyph_id.0)
       })?;
-      let node = match ::core::cmp::Ord::cmp(&::core::convert::identity(doc_record.start_glyph_id), &::core::convert::identity(doc_record.end_glyph_id)) {
+      let node = match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(doc_record.start_glyph_id),
+        &::core::convert::identity(doc_record.end_glyph_id),
+      ) {
         ::core::cmp::Ordering::Equal => Node::Group(Box::new(tree.root)),
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           let Ok(node_by_id) = tree.node_by_id(&format!("glyph{}", glyph_id.0));

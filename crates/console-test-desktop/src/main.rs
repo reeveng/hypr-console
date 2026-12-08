@@ -467,10 +467,9 @@ fn press_file(asked: &Arguments) -> Result<u8, Unnested> {
   )]
   let pressed = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
-    asking
-      .args(["-c", command]),
+    asking.args(["-c", command]),
   )
-    .map_err(Unnested::Machine)?;
+  .map_err(Unnested::Machine)?;
 
   match ::core::primitive::bool::then_some(pressed.success(), ()) {
     ::core::option::Option::Some(()) => {}
@@ -548,7 +547,8 @@ fn verify() -> Result<u8, Unnested> {
   let done = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
     &mut asking,
-  ).map_err(Unnested::Machine)?;
+  )
+  .map_err(Unnested::Machine)?;
   let Ok(said) = process_text(&done.stdout, "Hyprland stdout");
   let Ok(complained) = process_text(&done.stderr, "Hyprland stderr");
   println!(
@@ -675,9 +675,10 @@ fn run(asked: &Arguments, shot: Option<PathBuf>, probe: Action) -> Result<u8, Un
   match ended {
     Ended::ByTheCompositor => {
       let done = console_program_lifetime::Children::wait(
-      &mut console_program_lifetime::LocalChildren,
-      &mut compositor,
-    ).map_err(Unnested::Machine);
+        &mut console_program_lifetime::LocalChildren,
+        &mut compositor,
+      )
+      .map_err(Unnested::Machine);
       let Ok(()) = session::left_behind(&signature);
       let Ok(()) = nothing_left(named.as_deref());
 
@@ -1014,11 +1015,9 @@ fn screenshot(
 
   let taken = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    asking
-      .args(["-o", looked_at])
-      .arg(file),
+    asking.args(["-o", looked_at]).arg(file),
   )
-    .map_err(Unnested::Machine)?;
+  .map_err(Unnested::Machine)?;
 
   match taken.status.code() {
     Some(0) => {
@@ -1093,12 +1092,10 @@ fn nothing_left_running(opened: Vec<(String, Child)>) -> Result<(), Never> {
     console_waiting::clock::LiveClock::run(until_handed(patience, &mut going, |going_2| {
       going_2.retain_mut(|(_, process)| !matches!(process.try_wait(), Ok(Some(_))));
 
-      Ok(
-        match going_2.len() {
-          0 => Ready::Yes,
-          1.. => Ready::NotYet,
-        },
-      )
+      Ok(match going_2.len() {
+        0 => Ready::Yes,
+        1.. => Ready::NotYet,
+      })
     }));
 
   match all_gone {

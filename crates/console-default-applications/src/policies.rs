@@ -19,7 +19,7 @@
 use console_core_never::Never;
 use serde_json::{Map, Value, json};
 
-use crate::engines::{Engine, Known};
+use crate::engines::{Engine, Known, Registration};
 
 pub struct Where {
   pub program: &'static str,
@@ -27,15 +27,18 @@ pub struct Where {
   pub beneath: &'static str,
 }
 
+const CHROMIUM_FILE: &str = "/etc/chromium/policies/managed/console-search.json";
+const FIREFOX_FILE: &str = "/etc/firefox/policies/policies.json";
+
 pub const CHROMIUM: Where = Where {
   program: "chromium",
-  file: "/etc/chromium/policies/managed/console-search.json",
+  file: CHROMIUM_FILE,
   beneath: "",
 };
 
 pub const FIREFOX: Where = Where {
   program: "firefox",
-  file: "/etc/firefox/policies/policies.json",
+  file: FIREFOX_FILE,
   beneath: "/usr/lib/firefox/distribution/policies.json",
 };
 
@@ -66,6 +69,15 @@ pub const ADDONS: [Addon; 2] = [
   },
 ];
 
+impl Where {
+  pub fn policy(&self, engine: &Engine, beneath: &str) -> Result<String, Never> {
+    match self.file {
+      CHROMIUM_FILE => chromium(engine),
+      _ => mozilla(self, engine, beneath),
+    }
+  }
+}
+
 pub fn chromium(engine: &Engine) -> Result<String, Never> {
   let asking = engine.search_url(WHERE_THE_QUESTION_GOES)?;
   let said = json!({
@@ -79,14 +91,14 @@ pub fn chromium(engine: &Engine) -> Result<String, Never> {
 }
 
 pub fn mozilla(place: &Where, engine: &Engine, beneath: &str) -> Result<String, Never> {
-  let known: &Known = match ::core::primitive::bool::then_some(place.file == FIREFOX.file, ()) {
-    ::core::option::Option::Some(()) => &engine.firefox,
-    ::core::option::Option::None => &engine.librewolf,
+  let known: &Known = match place.file {
+    FIREFOX_FILE => &engine.firefox,
+    _ => &engine.librewolf,
   };
   let mut searching = Map::new();
 
-  match ::core::primitive::bool::then_some(known.given, ()) {
-    ::core::option::Option::Some(()) => {
+  match known.registration {
+    Registration::AddViaPolicy => {
       let asking = engine.search_url(WHERE_THE_QUESTION_GOES)?;
 
       searching.insert(
@@ -98,7 +110,7 @@ pub fn mozilla(place: &Where, engine: &Engine, beneath: &str) -> Result<String, 
         }]),
       );
     }
-    ::core::option::Option::None => {}
+    Registration::BuiltIn => {}
   }
 
   searching.insert("Default".to_string(), json!(known.called));

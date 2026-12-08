@@ -1,6 +1,6 @@
 //! The privileged operation for configuring uinput on a development machine.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::Permissions;
 use std::io;
@@ -14,7 +14,7 @@ use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::{Unwritten, whole_with_permissions};
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_operating_system_linux::program_lifetime::alongside;
+use console_operating_system_linux::{Effect, program_lifetime::alongside};
 use console_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
 
 const MODULE: &str = "/etc/modules-load.d/uinput.conf";
@@ -82,8 +82,20 @@ impl std::error::Error for InstallError {}
 
 pub struct InstallUinputConfiguration;
 
-impl InstallUinputConfiguration {
-  pub fn apply(self) -> Result<(), InstallError> {
+pub trait UinputInstaller {
+  fn invoker(&mut self) -> Result<Option<OsString>, InstallError>;
+
+  fn check_acl_tool(&mut self) -> Result<(), InstallError>;
+
+  fn command(&mut self, program: Program, arguments: &[&str]) -> Result<(), InstallError>;
+
+  fn write(&mut self, path: &Path, text: &str) -> Result<(), InstallError>;
+}
+
+pub struct LocalUinputInstaller;
+
+impl UinputInstaller for LocalUinputInstaller {
+  fn invoker(&mut self) -> Result<Option<OsString>, InstallError> {
     match (
       rustix::process::getuid().is_root(),
       rustix::process::geteuid().is_root(),
@@ -99,10 +111,38 @@ impl InstallUinputConfiguration {
         reason = "the root installer owns the optional SUDO_UID used for its device ACL"
       )
     )]
-    let sudo_uid = std::env::var_os("SUDO_UID");
-    let caller = caller(sudo_uid.as_deref())?;
+    let uid = std::env::var_os("SUDO_UID");
+    Ok(uid)
+  }
 
-    configure(caller, &mut (), |(), step| perform(step))
+  fn check_acl_tool(&mut self) -> Result<(), InstallError> {
+    rustix::fs::access("/usr/bin/setfacl", rustix::fs::Access::EXEC_OK)
+      .map_err(|fault| InstallError::MissingAclTool(io::Error::from(fault)))
+  }
+
+  fn command(&mut self, program: Program, arguments: &[&str]) -> Result<(), InstallError> {
+    system_command(program, arguments)
+  }
+
+  fn write(&mut self, path: &Path, text: &str) -> Result<(), InstallError> {
+    LocalFiles::run(whole_with_permissions(
+      path,
+      text.as_bytes(),
+      Permissions::from_mode(0o644),
+    ))
+    .map_err(InstallError::Write)
+  }
+}
+
+impl InstallUinputConfiguration {
+  #[must_use = "run the effect to install the uinput configuration"]
+  pub fn apply<Installer: UinputInstaller>(self) -> impl Effect<(), InstallError, Installer> {
+    |installer: &mut Installer| {
+      let sudo_uid = installer.invoker()?;
+      let caller = caller(sudo_uid.as_deref())?;
+
+      configure(caller, installer, perform)
+    }
   }
 }
 
@@ -138,17 +178,20 @@ fn configure<Host, E>(
   host: &mut Host,
   mut perform: impl FnMut(&mut Host, Step) -> Result<(), E>,
 ) -> Result<(), E> {
-  match caller {
-    Some(_) => perform(host, Step::CheckAclTool)?,
-    None => {}
-  }
+  let caller_rule = match caller {
+    Some(uid) => {
+      perform(host, Step::CheckAclTool)?;
+      Some(Step::InstallCallerRule(uid))
+    }
+    None => None,
+  };
 
   perform(host, Step::LoadModule)?;
   perform(host, Step::PersistModule)?;
   perform(host, Step::InstallDeviceRule)?;
 
-  match caller {
-    Some(uid) => perform(host, Step::InstallCallerRule(uid))?,
+  match caller_rule {
+    Some(step) => perform(host, step)?,
     None => {}
   }
 
@@ -165,20 +208,19 @@ fn caller_rule(uid: NonZeroU32) -> Result<(PathBuf, String), Never> {
   Ok((path, rule))
 }
 
-fn perform(step: Step) -> Result<(), InstallError> {
+fn perform(installer: &mut impl UinputInstaller, step: Step) -> Result<(), InstallError> {
   match step {
-    Step::CheckAclTool => rustix::fs::access("/usr/bin/setfacl", rustix::fs::Access::EXEC_OK)
-      .map_err(|fault| InstallError::MissingAclTool(io::Error::from(fault))),
-    Step::LoadModule => system_command(Program::Modprobe, &["uinput"]),
-    Step::PersistModule => write(Path::new(MODULE), "uinput\n"),
-    Step::InstallDeviceRule => write(Path::new(RULE), RULED),
+    Step::CheckAclTool => installer.check_acl_tool(),
+    Step::LoadModule => installer.command(Program::Modprobe, &["uinput"]),
+    Step::PersistModule => installer.write(Path::new(MODULE), "uinput\n"),
+    Step::InstallDeviceRule => installer.write(Path::new(RULE), RULED),
     Step::InstallCallerRule(uid) => {
       let Ok((path, rule)) = caller_rule(uid);
 
-      write(&path, &rule)
+      installer.write(&path, &rule)
     }
-    Step::ReloadRules => system_command(Program::Udevadm, &["control", "--reload-rules"]),
-    Step::TriggerDevice => system_command(
+    Step::ReloadRules => installer.command(Program::Udevadm, &["control", "--reload-rules"]),
+    Step::TriggerDevice => installer.command(
       Program::Udevadm,
       &[
         "trigger",
@@ -188,15 +230,6 @@ fn perform(step: Step) -> Result<(), InstallError> {
       ],
     ),
   }
-}
-
-fn write(path: &Path, text: &str) -> Result<(), InstallError> {
-  LocalFiles::run(whole_with_permissions(
-    path,
-    text.as_bytes(),
-    Permissions::from_mode(0o644),
-  ))
-  .map_err(InstallError::Write)
 }
 
 fn system_command(program: Program, arguments: &[&str]) -> Result<(), InstallError> {
@@ -212,18 +245,18 @@ fn system_command(program: Program, arguments: &[&str]) -> Result<(), InstallErr
   let Ok(mut clock) = LiveClock::started();
   let Ok(schedule) = Schedule::asking_every(COMMAND_TIME, Duration::from_millis(25));
   let finished = console_waiting::Effect::run(
-    until_some_handed_result(schedule, &mut child, |child_2| {
-      console_operating_system_linux::program_lifetime::LocalChildren::run(child_2.try_wait())
+    until_some_handed_result(schedule, &mut child, |process| {
+      console_operating_system_linux::program_lifetime::LocalChildren::run(process.try_wait())
     }),
     &mut clock,
   )
   .map_err(|fault| InstallError::Wait(program, fault))?;
 
   match finished {
-    Some(status) => match status.success().then_some(()) {
-      Some(()) => Ok(()),
-      None => Err(InstallError::Command(program, status)),
-    },
+    Some(status) => status
+      .success()
+      .then_some(())
+      .ok_or(InstallError::Command(program, status)),
     None => match console_operating_system_linux::program_lifetime::LiveClock::run(
       child.terminate_within(REAP_TIME),
     ) {
@@ -284,10 +317,7 @@ mod tests {
       let outcome = configure(Some(uid), &mut carried, |carried_steps, step| {
         carried_steps.push(step);
 
-        match (step == failed).then_some(()) {
-          Some(()) => Err(step),
-          None => Ok(()),
-        }
+        (step != failed).then_some(()).ok_or(step)
       });
 
       assert_eq!(outcome, Err(failed));

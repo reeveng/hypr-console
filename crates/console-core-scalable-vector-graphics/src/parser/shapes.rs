@@ -133,18 +133,28 @@ fn convert_rect(
 
   let Ok((mut rx, mut ry)) = resolve_rx_ry(node, state);
 
-  match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(rx), &::core::convert::identity(width / 2.0)) {
+  match ::core::cmp::PartialOrd::partial_cmp(
+    &::core::convert::identity(rx),
+    &::core::convert::identity(width / 2.0),
+  ) {
     ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
       rx = width / 2.0;
     }
-    ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::None => {}
+    ::core::option::Option::Some(::core::cmp::Ordering::Less)
+    | ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+    | ::core::option::Option::None => {}
   }
 
-  match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(ry), &::core::convert::identity(height / 2.0)) {
+  match ::core::cmp::PartialOrd::partial_cmp(
+    &::core::convert::identity(ry),
+    &::core::convert::identity(height / 2.0),
+  ) {
     ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
       ry = height / 2.0;
     }
-    ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::None => {}
+    ::core::option::Option::Some(::core::cmp::Ordering::Less)
+    | ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+    | ::core::option::Option::None => {}
   }
 
   let path = match ::core::primitive::bool::then_some(rx.approx_eq_ulps(&0.0, 4), ()) {
@@ -352,9 +362,14 @@ fn points_to_path(node: SvgNode, shape: &str) -> Result<Option<PathBuilder>, Nev
     ::core::result::Result::Ok(length) => length,
   });
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity((match ::console_core_number_conversion::index(length) {
-      ::core::result::Result::Ok(native_position) => native_position,
-    })), &::core::convert::identity(2)) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(
+      (match ::console_core_number_conversion::index(length) {
+        ::core::result::Result::Ok(native_position) => native_position,
+      }),
+    ),
+    &::core::convert::identity(2),
+  ) {
     ::core::cmp::Ordering::Less => {
       console_core_logging::warn!("{shape} {id:?} has fewer than 2 points");
       Ok(None)

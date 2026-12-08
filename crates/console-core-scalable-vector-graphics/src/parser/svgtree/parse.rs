@@ -260,7 +260,10 @@ fn parse_xml_nodes<'a, 'input: 'a>(
     };
     let Ok(expansion) = parse_tag_name(node);
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(frame.depth), &::core::convert::identity(MAX_XML_DEPTH)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(frame.depth),
+      &::core::convert::identity(MAX_XML_DEPTH),
+    ) {
       ::core::cmp::Ordering::Greater => return Err(Error::NodesLimitReached),
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
     }

@@ -64,12 +64,12 @@ impl Readiness {
   ) -> io::Result<(Watch<'a>, Deferred<()>)> {
     let mut interest = self.interest.lock();
 
-    match interest.parked.as_ref() {
-      Some(_) => return Err(io::Error::from(io::ErrorKind::WouldBlock)),
-      None => {}
-    }
-
-    let ticket = interest.next.checked_add(1).ok_or(io::ErrorKind::Other)?;
+    let next = interest
+      .parked
+      .is_none()
+      .then_some(interest.next)
+      .ok_or(io::ErrorKind::WouldBlock)?;
+    let ticket = next.checked_add(1).ok_or(io::ErrorKind::Other)?;
     let (wake, ready) = deferred();
     epoll::add(
       &self.events,
@@ -162,15 +162,9 @@ impl Readiness {
 
   fn take(&self, ticket: u64) -> Result<Option<Completer<()>>, Never> {
     let mut interest = self.interest.lock();
-    let same = interest
-      .parked
-      .as_ref()
-      .filter(|(pending, _)| *pending == ticket);
+    let completed = interest.parked.take_if(|(pending, _)| *pending == ticket);
 
-    Ok(match same {
-      Some(_) => interest.parked.take().map(|(_, wake)| wake),
-      None => None,
-    })
+    Ok(completed.map(|(_, wake)| wake))
   }
 
   #[cfg(test)]

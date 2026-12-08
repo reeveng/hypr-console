@@ -10,7 +10,9 @@ use console_core_arguments::{Flag, Operands, Presence, Subcommand, Takes, read_w
 use console_core_color::temperature::{MAX_KELVIN, MIN_KELVIN};
 use console_core_external_programs::Program;
 use console_core_never::Never;
+use console_core_time::Effect;
 use console_core_words::Words;
+use console_defaults::LocalDefaults;
 use console_night_light::{NightShift, Standing, Switched, Temperature, at, configuration};
 
 mod clock;
@@ -128,10 +130,10 @@ fn main() -> ExitCode {
     | None => {}
   }
 
-  let Ok(said) = LocalPlaces::run(console_core_places::home());
+  let Ok(said) = console_night_light::load_for_user().run(&mut (LocalPlaces, LocalFiles));
 
-  let home = match said {
-    Some(home) => home,
+  let (home, held) = match said {
+    Some(preference) => preference,
     None => {
       eprintln!("console-warm: no HOME, so there is no one to remember for");
 
@@ -139,13 +141,11 @@ fn main() -> ExitCode {
     }
   };
 
-  let Ok(at) = at(&home);
-  let Ok(held) = console_night_light::load(&home);
-
   let standing = match held {
     Standing::Loaded(warmth) => warmth,
 
     Standing::Invalid(fault) => {
+      let Ok(at) = at(&home);
       console_core_logging::warn!("{}: {fault}", at.display());
 
       NightShift::Scheduled
@@ -191,37 +191,12 @@ fn main() -> ExitCode {
     }
   };
 
-  match at.parent() {
-    Some(holding) => {
-      match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-        holding,
-      )) {
-        Ok(()) => {}
-        Err(fault) => {
-          eprintln!(
-            "console-warm: {}: {fault}, so nothing was changed",
-            holding.display()
-          );
-
-          return ExitCode::FAILURE;
-        }
-      }
-
-      let Ok(written) = wanted.written();
-
-      match LocalFiles::run(console_core_atomic_writes::whole(&at, written.as_bytes())) {
-        Ok(()) => {}
-        Err(fault) => {
-          eprintln!(
-            "console-warm: {}: {fault}, so nothing was changed",
-            at.display()
-          );
-
-          return ExitCode::FAILURE;
-        }
-      }
+  match LocalFiles::run(console_night_light::save(&home, wanted)) {
+    Ok(()) => {}
+    Err(fault) => {
+      eprintln!("console-warm: {fault}");
+      return ExitCode::FAILURE;
     }
-    None => {}
   }
 
   let Ok(mut asking) = Program::Systemctl.command();
@@ -279,7 +254,8 @@ fn daemon(
     None => 100,
   };
 
-  clock::LocalTimers::run(display::run(look, GammaPercent(percent)))
+  display::run(look, GammaPercent(percent))
+    .run(&mut (clock::LocalTimers, (LocalDefaults, LocalFiles)))
 }
 
 #[derive(Debug)]

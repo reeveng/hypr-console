@@ -97,16 +97,14 @@ impl KeysymData {
   }
 
   fn definitive(&'static self) -> Result<Option<&'static KeysymData>, Never> {
-    Ok(
-      match self.flags & IS_SECONDARY_IDX {
-        0 => Some(self),
-        _ => {
-          let Ok(at) = index(self.keysym_or_definitive_idx);
+    Ok(match self.flags & IS_SECONDARY_IDX {
+      0 => Some(self),
+      _ => {
+        let Ok(at) = index(self.keysym_or_definitive_idx);
 
-          DATAS.get(at)
-        }
-      },
-    )
+        DATAS.get(at)
+      }
+    })
   }
 }
 
@@ -252,18 +250,16 @@ impl Keysym {
   fn function_char(self) -> Result<Option<char>, Never> {
     let low = self.0 & 0xff;
 
-    Ok(
-      match self.0.wrapping_shr(8) {
-        0xff => match low {
-          0x80 => Some(' '),
-          0x08..=0x0b | 0x0d | 0x1b | 0x89 | 0x8d | 0xaa..=0xb9 | 0xbd | 0xff => {
-            char::from_u32(low & 0x7f)
-          }
-          _ => None,
-        },
+    Ok(match self.0.wrapping_shr(8) {
+      0xff => match low {
+        0x80 => Some(' '),
+        0x08..=0x0b | 0x0d | 0x1b | 0x89 | 0x8d | 0xaa..=0xb9 | 0xbd | 0xff => {
+          char::from_u32(low & 0x7f)
+        }
         _ => None,
       },
-    )
+      _ => None,
+    })
   }
 
   #[allow(
@@ -339,12 +335,10 @@ impl Keysym {
   }
 
   fn encoding(self) -> Result<Encoding, Never> {
-    Ok(
-      match self.0.wrapping_shr(24) {
-        0x01 => Encoding::Unicode,
-        _ => Encoding::Legacy,
-      },
-    )
+    Ok(match self.0.wrapping_shr(24) {
+      0x01 => Encoding::Unicode,
+      _ => Encoding::Legacy,
+    })
   }
 
   pub fn lettercase(self) -> Result<Lettercase, Never> {

@@ -305,14 +305,12 @@ fn base_seconds(base: Option<TimeBase>, ts: u64) -> Result<f64, Never> {
 
 fn ended(fault: &Error) -> Result<Audio, Never> {
   match fault {
-    Error::IoError(fault_2) => {
-      match fault_2.kind().cmp(&ErrorKind::UnexpectedEof) {
-        ::core::cmp::Ordering::Equal => {}
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          console_core_logging::warn!("the song stops short: {fault}", fault = fault_2)
-        }
+    Error::IoError(fault_2) => match fault_2.kind().cmp(&ErrorKind::UnexpectedEof) {
+      ::core::cmp::Ordering::Equal => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        console_core_logging::warn!("the song stops short: {fault}", fault = fault_2)
       }
-    }
+    },
     Error::DecodeError(_)
     | Error::SeekError(_)
     | Error::Unsupported(_)

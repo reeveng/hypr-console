@@ -663,7 +663,10 @@ impl Tangent {
 
     match (angle).classify() {
       ::core::num::FpCategory::Nan => Ok(Radians(0.0)),
-      ::core::num::FpCategory::Normal | ::core::num::FpCategory::Subnormal | ::core::num::FpCategory::Zero | ::core::num::FpCategory::Infinite => Radians(angle).normalized(),
+      ::core::num::FpCategory::Normal
+      | ::core::num::FpCategory::Subnormal
+      | ::core::num::FpCategory::Zero
+      | ::core::num::FpCategory::Infinite => Radians(angle).normalized(),
     }
   }
 }
@@ -674,9 +677,14 @@ impl Radians {
     let angle = self.0 % turn;
 
     Ok(Self(
-      match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(angle), &::core::convert::identity(0.0)) {
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &::core::convert::identity(angle),
+        &::core::convert::identity(0.0),
+      ) {
         ::core::option::Option::Some(::core::cmp::Ordering::Less) => angle + turn,
-        ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => angle,
+        ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+        | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+        | ::core::option::Option::None => angle,
       },
     ))
   }
@@ -696,9 +704,14 @@ impl Tangents {
     let difference = (outgoing - incoming) * 0.5;
     let mut angle = incoming + difference;
 
-    match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(FRAC_PI_2), &::core::convert::identity(difference.abs())) {
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &::core::convert::identity(FRAC_PI_2),
+      &::core::convert::identity(difference.abs()),
+    ) {
       ::core::option::Option::Some(::core::cmp::Ordering::Less) => angle -= PI,
-      ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => {}
+      ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+      | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+      | ::core::option::Option::None => {}
     }
 
     let Ok(Radians(normalized)) = Radians(angle).normalized();

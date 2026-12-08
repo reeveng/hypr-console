@@ -19,6 +19,7 @@ camera = [
   "dep:console-core-iteration",
   "dep:console-core-logging",
   "dep:console-core-number-conversion",
+  "dep:console-core-time",
   "dep:console-operating-system-linux",
   "dep:console-pictures",
   "dep:console-panel-user-interface",
@@ -33,6 +34,7 @@ console-core-iteration = { workspace = true, optional = true }
 console-core-logging = { workspace = true, features = ["std"], optional = true }
 console-core-number-conversion = { workspace = true, optional = true }
 console-core-portable-network-graphics-files.workspace = true
+console-core-time = { workspace = true, optional = true }
 console-operating-system-linux = { workspace = true, features = ["camera"], optional = true }
 console-panel-user-interface = { workspace = true, optional = true }
 console-pictures = { workspace = true, optional = true }

@@ -111,7 +111,10 @@ impl ConversionDepth {
   pub(crate) fn enter() -> Result<Self, ConversionLimit> {
     let depth = CONVERSION_DEPTH.get();
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(depth), &::core::convert::identity(MAX_CONVERSION_DEPTH)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(depth),
+      &::core::convert::identity(MAX_CONVERSION_DEPTH),
+    ) {
       ::core::cmp::Ordering::Less => {
         CONVERSION_DEPTH.set(depth.saturating_add(1));
         Ok(Self)
@@ -133,12 +136,17 @@ impl DocumentDepth {
       .try_with(|depth| {
         let current = depth.get();
 
-        match ::core::cmp::Ord::cmp(&::core::convert::identity(current), &::core::convert::identity(MAX_NESTED_DOCUMENTS)) {
+        match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(current),
+          &::core::convert::identity(MAX_NESTED_DOCUMENTS),
+        ) {
           ::core::cmp::Ordering::Less => {
             depth.set(current.saturating_add(1));
             Ok(Self)
           }
-          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => Err(Error::ElementsLimitReached),
+          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
+            Err(Error::ElementsLimitReached)
+          }
         }
       })
       .map_err(|_closed_thread_context| Error::ElementsLimitReached)?

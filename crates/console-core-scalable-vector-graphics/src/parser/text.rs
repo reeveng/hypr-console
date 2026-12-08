@@ -685,9 +685,7 @@ fn resolve_font_families(
   };
 
   match families.len() {
-    0 => {
-      families.push(FontFamily::Named(state.opt.font_family.clone()))
-    }
+    0 => families.push(FontFamily::Named(state.opt.font_family.clone())),
     1.. => {}
   }
 

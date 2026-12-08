@@ -28,17 +28,19 @@
 //! arbitrary, and it is arbitrary in a way someone can see and reorder, which
 //! is more than picking at random would give them.
 
+use std::io;
 use std::path::PathBuf;
 
 use crate::moon::Moon;
+use crate::place::{self, FileStatus, WallpaperFiles};
 use crate::render::Stir;
 use crate::sun::{Season, Sky};
 use crate::units::UnixSeconds;
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::Stored;
+use console_core_atomic_writes::{Effect, Reader, Stored, Unwritten, filesystem};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_u64};
 use console_location::Coordinates;
+use console_repository::WorkingDirectory;
 use console_weather_client::conditions::Weather;
 
 pub const HOLD_SECONDS: f64 = 2.0 * 60.0 * 60.0;
@@ -248,16 +250,20 @@ impl Default for Wanted {
 }
 
 impl Set {
-  pub fn load() -> Result<Option<Self>, Never> {
-    let Ok(at) = crate::place::LocalFiles::run(crate::place::table());
-    let Ok(stored) = LocalFiles::run(console_core_atomic_writes::read(&at));
+  #[must_use]
+  pub fn load<Files: WorkingDirectory + Reader>() -> impl Effect<Option<Self>, Never, Files> {
+    |files: &mut Files| {
+      let Ok(at) = place::table().run(files);
+      let Ok(stored) = console_core_atomic_writes::read(&at).run(files);
 
-    match stored {
-      Stored::Text(held) => Self::read(&held),
-      Stored::Absent => Ok(None),
-      Stored::Failed(fault) => {
-        console_core_logging::warn!("{}: {fault}", at.display());
-        Ok(None)
+      match stored {
+        Stored::Text(held) => Self::read(&held),
+        Stored::Absent => Ok(None),
+        Stored::Failed(fault) => {
+          console_core_logging::warn!("{}: {fault}", at.display());
+
+          Ok(None)
+        }
       }
     }
   }
@@ -273,6 +279,29 @@ impl Set {
     })
   }
 }
+
+#[derive(Debug)]
+pub enum Unchosen {
+  NoConfigurationFolder,
+  CreateFolder(PathBuf, io::Error),
+  Write(Unwritten),
+}
+
+impl std::fmt::Display for Unchosen {
+  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Unchosen::NoConfigurationFolder => {
+        write!(to, "This machine will not say whose home to write it in.")
+      }
+      Unchosen::CreateFolder(at, fault) => {
+        write!(to, "{} could not be made: {fault}", at.display())
+      }
+      Unchosen::Write(fault) => write!(to, "{fault}"),
+    }
+  }
+}
+
+impl std::error::Error for Unchosen {}
 
 impl Wanted {
   pub fn scene(&self) -> Result<Option<&str>, Never> {
@@ -293,24 +322,51 @@ impl Wanted {
     })
   }
 
-  pub fn load() -> Result<Self, Never> {
-    let at = crate::place::LocalPlaces::run(crate::place::config_path())?;
+  #[must_use]
+  pub fn load<Dependency: WallpaperFiles>() -> impl Effect<Self, Never, Dependency> {
+    |wallpapers: &mut Dependency| {
+      let Ok(at) = place::config_path().run(wallpapers.places());
 
-    let at_3 = match at {
-      Some(at_2) => at_2,
-      None => return Ok(Wanted::default()),
-    };
+      let path = match at {
+        Some(path) => path,
+        None => return Ok(Wanted::default()),
+      };
 
-    let Ok(said) = LocalFiles::run(console_core_atomic_writes::read(&at_3));
+      let Ok(said) = console_core_atomic_writes::read(&path).run(wallpapers.files());
 
-    match said {
-      Stored::Text(held) => Wanted::read(&held),
-      Stored::Absent => Ok(Wanted::default()),
-      Stored::Failed(fault) => {
-        console_core_logging::warn!("{}: {fault}", at_3.display());
+      match said {
+        Stored::Text(held) => Wanted::read(&held),
+        Stored::Absent => Ok(Wanted::default()),
+        Stored::Failed(fault) => {
+          console_core_logging::warn!("{}: {fault}", path.display());
 
-        Ok(Wanted::default())
+          Ok(Wanted::default())
+        }
       }
+    }
+  }
+
+  #[must_use]
+  pub fn save<Dependency: WallpaperFiles>(&self) -> impl Effect<(), Unchosen, Dependency> {
+    move |wallpapers: &mut Dependency| {
+      let Ok(configured) = place::config_path().run(wallpapers.places());
+      let path = configured.ok_or(Unchosen::NoConfigurationFolder)?;
+      let files = wallpapers.files();
+
+      match path.parent() {
+        Some(folder) => {
+          filesystem::create_folders(folder)
+            .run(files)
+            .map_err(|fault| Unchosen::CreateFolder(folder.to_path_buf(), fault))?;
+        }
+        None => {}
+      }
+
+      let Ok(written) = self.serialize();
+
+      console_core_atomic_writes::whole(&path, written.as_bytes())
+        .run(files)
+        .map_err(Unchosen::Write)
     }
   }
 
@@ -335,26 +391,46 @@ pub fn pinned<'a>(pictures: &'a [Picture], asked: &Wanted) -> Result<Option<&'a 
   })
 }
 
-pub fn still(outside: &Outside, turn: Turn) -> Result<Option<PathBuf>, Never> {
-  let Ok(set) = Set::load();
+#[must_use]
+pub fn still<Dependency: WallpaperFiles>(
+  outside: &Outside,
+  turn: Turn,
+) -> impl Effect<Option<PathBuf>, Never, Dependency>
+where
+  Dependency::Files: WorkingDirectory,
+{
+  move |wallpapers: &mut Dependency| still_picture(outside, turn, wallpapers)
+}
+
+fn still_picture<Dependency: WallpaperFiles>(
+  outside: &Outside,
+  turn: Turn,
+  wallpapers: &mut Dependency,
+) -> Result<Option<PathBuf>, Never>
+where
+  Dependency::Files: WorkingDirectory,
+{
+  let Ok(set) = Set::load().run(wallpapers.files());
   let pictures: &[Picture] = match &set {
     Some(table) => &table.pictures,
     None => &[],
   };
-  let Ok(rules) = crate::place::LocalWallpaperFiles::run(crate::rules::installed());
+  let Ok(rules) = crate::rules::installed().run(wallpapers);
   let Ok(picked) = crate::rules::pick(&rules, pictures, outside, turn);
-  let found = match picked {
-    Some(name) => crate::place::LocalWallpaperFiles::run(crate::place::picture(name))?,
-    None => None,
+  let name = match picked {
+    Some(name) => name,
+    None => return Ok(None),
   };
+  let Ok(found) = place::picture(name).run(wallpapers);
+  let (moving, still) = match found {
+    Some(picture) => picture,
+    None => return Ok(None),
+  };
+  let Ok(status) = place::file_status(&still).run(wallpapers.files());
 
-  Ok(found.map(|(moving, still)| {
-    let Ok(status) = crate::place::LocalFiles::run(crate::place::file_status(&still));
-
-    match status {
-      crate::place::FileStatus::File => still,
-      crate::place::FileStatus::Other => moving,
-    }
+  Ok(Some(match status {
+    FileStatus::File => still,
+    FileStatus::Other => moving,
   }))
 }
 
@@ -380,6 +456,12 @@ pub fn pick<'a>(
 mod tests {
   use super::*;
   use std::error::Error;
+  use std::ffi::OsString;
+  use std::fs::Permissions;
+  use std::os::unix::fs::PermissionsExt;
+  use std::path::Path;
+
+  use console_core_places::{Base, Locations};
 
   struct Entry {
     name: &'static str,
@@ -733,24 +815,97 @@ mod tests {
   }
 
   #[test]
-  fn what_was_asked_for_is_written_and_read_back_the_same() {
+  fn wallpaper_selection_and_scenes_use_the_supplied_home() -> Result<(), Box<dyn Error>> {
+    struct Home {
+      path: PathBuf,
+      files: place::LocalFiles,
+    }
+
+    impl Locations for Home {
+      fn variable(&mut self, name: &str) -> Result<Option<OsString>, Never> {
+        Ok(match name {
+          console_core_places::HOME => Some(self.path.as_os_str().to_os_string()),
+          _ => None,
+        })
+      }
+
+      fn variable_text(&mut self, _name: &str) -> Result<Option<String>, Never> {
+        Ok(None)
+      }
+
+      fn user_id(&mut self) -> Result<u32, Never> {
+        Ok(1000)
+      }
+
+      fn user_directories(&mut self, _at: &Path) -> Result<Stored, Never> {
+        Ok(Stored::Absent)
+      }
+    }
+
+    impl WallpaperFiles for Home {
+      type Places = Self;
+      type Files = place::LocalFiles;
+
+      fn places(&mut self) -> &mut Self {
+        self
+      }
+
+      fn files(&mut self) -> &mut Self::Files {
+        &mut self.files
+      }
+    }
+
+    let path = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("wallpaper-selection"),
+    )?;
+    let mut home = Home {
+      path,
+      files: place::LocalFiles,
+    };
     let asked = Wanted {
-      selection: Selection::Still,
+      selection: Selection::Live("snow".to_string()),
       picture: "star-ride".to_string(),
     };
-    let Ok(written) = asked.serialize();
+    assert_eq!(Wanted::load().run(&mut home), Ok(Wanted::default()));
 
-    assert_eq!(Wanted::read(&written), Ok(asked));
+    asked.save().run(&mut home)?;
+
+    let Ok(saved) = Wanted::load().run(&mut home);
+    assert_eq!(saved, asked);
+    assert_eq!(crate::scene::selected(&saved).run(&mut home), Ok(None));
+
+    check_scenes(&saved, &mut home)?;
+
+    place::LocalFiles::run(filesystem::remove_folder_tree(&home.path))?;
+
+    Ok(())
+  }
+
+  fn check_scenes(saved: &Wanted, home: &mut impl WallpaperFiles) -> Result<(), Box<dyn Error>> {
+    let Ok(config) = Base::Configuration.ours().run(home.places());
+    let directory = config.ok_or("missing fixture configuration directory")?;
+    let folder = directory.join(crate::scene::DIRECTORY);
+    let snow = folder.join("snow");
+    let notes = folder.join("notes");
+    let files = home.files();
+    filesystem::create_folders(&folder).run(files)?;
+    console_core_atomic_writes::whole_with_permissions(&snow, b"", Permissions::from_mode(0o700))
+      .run(files)?;
+    console_core_atomic_writes::whole(&notes, b"").run(files)?;
+
+    assert_eq!(
+      crate::scene::every().run(home),
+      Ok(vec!["snow".to_string()])
+    );
+    assert_eq!(crate::scene::selected(saved).run(home), Ok(Some(snow)));
+
+    Ok(())
   }
 
   fn shipped() -> Result<Set, Box<dyn Error>> {
-    let Ok(at) = crate::place::LocalFiles::run(crate::place::table());
-    let held = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&at),
-    )?;
-    let Ok(set) = Set::read(&held);
+    let Ok(set) = place::LocalFiles::run(Set::load());
 
-    set.ok_or_else(|| Box::from(format!("{} is not a table this can read", at.display())))
+    set.ok_or_else(|| Box::from("could not load the shipped wallpaper table"))
   }
 
   #[test]

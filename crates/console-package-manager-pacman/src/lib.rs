@@ -67,10 +67,7 @@ impl PacmanService for LocalPacman {
   }
 
   fn status(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
-    console_program_lifetime::Effect::run(
-      console_program_lifetime::wait_for_exit(),
-      command,
-    )
+    console_program_lifetime::Effect::run(console_program_lifetime::wait_for_exit(), command)
   }
 }
 

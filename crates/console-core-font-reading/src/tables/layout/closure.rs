@@ -785,7 +785,10 @@ impl Intersect for ClassDefFormat1<'_> {
     for g in following_glyphs {
       let Ok(g_2) = g.to_u32();
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(g_2), &::core::convert::identity(end)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(g_2),
+        &::core::convert::identity(end),
+      ) {
         ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
           break;
         }
@@ -808,7 +811,7 @@ impl Intersect for ClassDefFormat1<'_> {
       let Ok(value_47) = class.get();
 
       match value_47 {
-        0 => {},
+        0 => {}
         _ => {
           return Ok(true);
         }
@@ -825,13 +828,16 @@ impl Intersect for ClassDefFormat2<'_> {
     let num_bits = ::core::primitive::u32::wrapping_sub(16, num_ranges.leading_zeros());
     let Ok(value_38) = glyph_set.len();
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity({
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(num_ranges);
         migrated_value
-      }), &::core::convert::identity(::core::primitive::u64::wrapping_mul(value_38, {
+      }),
+      &::core::convert::identity(::core::primitive::u64::wrapping_mul(value_38, {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(num_bits);
         migrated_value
-      }))) {
+      })),
+    ) {
       ::core::cmp::Ordering::Greater => {
         let Ok(value_95) = glyph_set.iter();
 
@@ -843,7 +849,10 @@ impl Intersect for ClassDefFormat2<'_> {
             migrated_value
           })
         }) {
-          match ::core::cmp::Ord::cmp(&::core::convert::identity(self.get(g)), &::core::convert::identity(0)) {
+          match ::core::cmp::Ord::cmp(
+            &::core::convert::identity(self.get(g)),
+            &::core::convert::identity(0),
+          ) {
             ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
               return Ok(true);
             }

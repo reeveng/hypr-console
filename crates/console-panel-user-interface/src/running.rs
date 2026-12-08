@@ -149,10 +149,12 @@ impl Threads for LocalThreads {
     &mut self,
     work: impl FnOnce(&mut Self::Commands) + Send + 'static,
   ) -> io::Result<()> {
-    crate::background_work::PROCESS_JOBS.commands.submit(move || {
-      let Ok(mut platform) = Linux::new(Timing::Background);
-      work(&mut platform);
-    })
+    crate::background_work::PROCESS_JOBS
+      .commands
+      .submit(move || {
+        let Ok(mut platform) = Linux::new(Timing::Background);
+        work(&mut platform);
+      })
   }
 }
 

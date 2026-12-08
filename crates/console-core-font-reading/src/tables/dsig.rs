@@ -19,7 +19,10 @@ impl SignatureRecord {
 
         let Ok(length) = self.length();
 
-        match ::core::cmp::Ord::cmp(&::core::convert::identity(length), &::core::convert::identity(actual_len)) {
+        match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(length),
+          &::core::convert::identity(actual_len),
+        ) {
           ::core::cmp::Ordering::Equal => Ok(signature),
           ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
             Err(ReadError::MalformedData("ambiguous DSIG signature length"))

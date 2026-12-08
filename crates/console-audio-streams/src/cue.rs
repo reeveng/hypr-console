@@ -309,7 +309,9 @@ fn perform(
     Operation::Write { mut child, samples } => {
       let Ok(input) = child.take_stdin();
       let result = match input {
-        Some(input_2) => audio.write_samples(input_2, samples).map_err(CueError::Write),
+        Some(input_2) => audio
+          .write_samples(input_2, samples)
+          .map_err(CueError::Write),
         None => Err(CueError::MissingInput),
       };
 

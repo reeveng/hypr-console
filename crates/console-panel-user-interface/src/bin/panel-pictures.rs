@@ -128,16 +128,14 @@ fn request(
   };
   let Ok(operands) = line.operands();
 
-  Ok(
-    match operands.len() {
-      0 => {
-        let Ok(refusal) = line.refusal(Reason::MissingOperands(vec!["FILE"]));
+  Ok(match operands.len() {
+    0 => {
+      let Ok(refusal) = line.refusal(Reason::MissingOperands(vec!["FILE"]));
 
-        Err(refusal)
-      }
-      1.. => Ok((side, operands.to_vec())),
-    },
-  )
+      Err(refusal)
+    }
+    1.. => Ok((side, operands.to_vec())),
+  })
 }
 
 fn hold_store() -> Result<Option<File>, Never> {

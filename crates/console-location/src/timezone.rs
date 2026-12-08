@@ -28,6 +28,7 @@
 //! one thing kept: a zone's name in the defaults, which is still not an
 //! address. With nothing chosen the clock's zone answers, as it always has.
 
+use std::cmp::Ordering;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -74,18 +75,16 @@ impl CachedLocation {
     now: Instant,
     services: &mut (impl Store, impl FileSystem + Reader),
   ) -> Result<Coordinates, Never> {
-    match self.0 {
-      Some((asked, at)) => match ::core::primitive::bool::then_some(
-        now.saturating_duration_since(asked) < KEEP_FOR,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => return Ok(at),
-        ::core::option::Option::None => {}
-      },
+    let fresh = self
+      .0
+      .filter(|(asked, _)| now.saturating_duration_since(*asked) < KEEP_FOR);
+
+    match fresh {
+      Some((_, at)) => return Ok(at),
       None => {}
     }
 
-    let at = locate().run(services)?;
+    let Ok(at) = locate().run(services);
 
     self.0 = Some((now, at));
 
@@ -121,6 +120,28 @@ pub fn choose<Dependency: Store>(zone: Option<Zone<'_>>) -> impl Effect<(), Neve
   };
 
   console_defaults::set(console_defaults::Setting { key: CHOSEN, value })
+}
+
+pub struct LocationChoices {
+  pub chosen: Option<String>,
+  pub clock: Option<String>,
+  pub zones: Vec<String>,
+}
+
+#[must_use]
+pub fn choices<Settings: Store, Files: FileSystem + Reader>()
+-> impl Effect<LocationChoices, Never, (Settings, Files)> {
+  |(settings, files): &mut (Settings, Files)| {
+    let Ok(chosen) = current().run(settings);
+    let Ok(zones) = every_zone().run(files);
+    let Ok(clock) = zone().run(files);
+
+    Ok(LocationChoices {
+      chosen,
+      clock,
+      zones,
+    })
+  }
 }
 
 #[must_use]
@@ -279,12 +300,7 @@ pub fn city(zone: Zone<'_>) -> Result<String, Never> {
 }
 
 pub fn at(zone: Zone<'_>, table: &str) -> Result<Option<Coordinates>, Never> {
-  for line in table.lines() {
-    match ::core::primitive::bool::then_some(line.starts_with('#'), ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
-    }
-
+  for line in table.lines().filter(|line| !line.starts_with('#')) {
     let mut columns = line.split('\t');
 
     let place = match columns.nth(1) {
@@ -297,9 +313,9 @@ pub fn at(zone: Zone<'_>, table: &str) -> Result<Option<Coordinates>, Never> {
       None => continue,
     };
 
-    match ::core::primitive::bool::then_some(said == zone.0, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => continue,
+    match said.cmp(zone.0) {
+      Ordering::Equal => {}
+      Ordering::Less | Ordering::Greater => continue,
     }
 
     let found = pair(place)?;
@@ -370,15 +386,13 @@ fn degrees(said: &str) -> Result<Option<f64>, Never> {
     _ => return Ok(None),
   };
 
-  let digits = match said.get(1..) {
+  let digits = match said
+    .get(1..)
+    .filter(|digits| digits.bytes().all(|byte| byte.is_ascii_digit()))
+  {
     Some(digits) => digits,
     None => return Ok(None),
   };
-
-  match ::core::primitive::bool::then_some(digits.bytes().all(|byte| byte.is_ascii_digit()), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(None),
-  }
 
   let parts = match digits.len() {
     4 | 5 => digits.split_at_checked(digits.len().saturating_sub(2)),

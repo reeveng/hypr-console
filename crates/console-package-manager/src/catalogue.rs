@@ -428,7 +428,10 @@ impl Catalogue {
         .filter(matching)
         .filter(|(_, row)| match &row.source {
           Source::Pacman(name) => !self.arch_packages.contains(name),
-          source @ (Source::Nix(_) | Source::Aur(_) | Source::Flatpak(_) | Source::Mise { .. }) => {
+          source @ (Source::Nix(_)
+          | Source::Aur(_)
+          | Source::Flatpak(_)
+          | Source::Mise { .. }) => {
             let Ok(identity) = AvailableIdentity::of(source);
             identity.is_none_or(|key| !installed.contains(&key))
           }

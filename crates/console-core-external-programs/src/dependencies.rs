@@ -199,10 +199,7 @@ pub trait DependencyProbe: Programs {
 
 impl DependencyProbe for LocalPrograms {
   fn wait(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
-    console_core_processes::Effect::run(
-      console_core_processes::wait_for_exit(),
-      command,
-    )
+    console_core_processes::Effect::run(console_core_processes::wait_for_exit(), command)
   }
 }
 

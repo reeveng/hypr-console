@@ -383,10 +383,8 @@ impl Inside {
     let Ok(lua) = console_compositor::onto(workspace, console_compositor::Carrying::None);
     let Ok(_focused) = self.request(Request::Dispatch, &lua);
     let Ok(patience) = Schedule::asking_every(A_GOODBYE, Duration::from_millis(50));
-    let Ok(there) = console_waiting::clock::LiveClock::run(until_handed(
-      patience,
-      &mut programs,
-      |commands| {
+    let Ok(there) =
+      console_waiting::clock::LiveClock::run(until_handed(patience, &mut programs, |commands| {
         let Ok(now) = self.query(ActiveWorkspace, commands);
 
         Ok(match now.flatten() {
@@ -396,8 +394,7 @@ impl Inside {
           },
           None => Ready::NotYet,
         })
-      },
-    ));
+      }));
 
     match there {
       Outcome::Happened => {}

@@ -30,22 +30,15 @@ struct SocketName(String);
 
 impl SocketName {
   fn new(layer: Layer, instance: &str) -> io::Result<Self> {
-    match (instance.is_empty() || instance.contains(['/', '\0'])).then_some(()) {
-      Some(()) => {
-        return Err(io::Error::other(
-          "layer focus requires a compositor session",
-        ));
-      }
-      None => {}
-    }
-
     let prefix = match layer {
       Layer::Bar => "b",
       Layer::Popups => "n",
       Layer::ScreenSelection => "s",
     };
 
-    Ok(Self(format!("{prefix}-{instance}.sock")))
+    (!instance.is_empty() && !instance.contains(['/', '\0']))
+      .then(|| Self(format!("{prefix}-{instance}.sock")))
+      .ok_or_else(|| io::Error::other("layer focus requires a compositor session"))
   }
 }
 
@@ -123,9 +116,9 @@ impl Layer {
 }
 
 fn bind_after_stale_socket(at: &Path, bind_fault: io::Error) -> io::Result<UnixDatagram> {
-  match (bind_fault.kind() == io::ErrorKind::AddrInUse).then_some(()) {
-    Some(()) => {}
-    None => return Err(bind_fault),
+  match bind_fault.kind().cmp(&io::ErrorKind::AddrInUse) {
+    std::cmp::Ordering::Equal => {}
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(bind_fault),
   }
 
   let probe = LocalDatagrams::run(unix_datagram::unbound())?;
@@ -134,11 +127,11 @@ fn bind_after_stale_socket(at: &Path, bind_fault: io::Error) -> io::Result<UnixD
     Err(fault) => fault,
   };
 
-  match (probe_fault.kind() == io::ErrorKind::ConnectionRefused).then_some(()) {
-    Some(()) => console_core_atomic_writes::LocalFiles::run(
+  match probe_fault.kind().cmp(&io::ErrorKind::ConnectionRefused) {
+    std::cmp::Ordering::Equal => console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::remove_file(at),
     )?,
-    None => return Err(bind_fault),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(bind_fault),
   }
 
   LocalDatagrams::run(unix_datagram::bind(at))

@@ -1,19 +1,33 @@
 use crate::rows::{battery_rows, charge_limit_rows, inactivity_rows};
 use console_application_settings_controls::level::{Step, apply_step};
 use console_application_settings_controls::rows::{adjustment, computed};
+use console_battery::{Levels, PowerSource, charge_limit::Limit};
+use console_core_atomic_writes::Effect;
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_operating_system_linux::battery::{self, LocalBattery};
+use console_operating_system_linux::battery::{self, LocalBattery, Service};
 use console_panel_user_interface::before::{LocalObservations, last, run_and_note};
 use console_panel_user_interface::page::{Level, Page};
 
 fn guard(step: console_battery::Step) -> Result<Level, Never> {
   adjustment(move |way| {
-    let Ok(levels) = LocalBattery::run(battery::levels());
-    let Ok(at) = levels.at(step);
-    let Ok(going) = apply_step(at, Step(way));
-    let Ok(_) = LocalBattery::run(battery::set_level(levels, step, going));
+    let Ok(()) = LocalBattery::run(adjust_guard(step, Step(way)));
   })
+}
+
+#[must_use]
+fn adjust_guard<Dependency: Service>(
+  step: console_battery::Step,
+  direction: Step,
+) -> impl Effect<(), Never, Dependency> {
+  move |service: &mut Dependency| {
+    let Ok(levels) = battery::levels().run(service);
+    let Ok(at) = levels.at(step);
+    let Ok(going) = apply_step(at, direction);
+    let Ok(_) = battery::set_level(levels, step, going).run(service);
+
+    Ok(())
+  }
 }
 
 const PROFILE: &str = "power profile";
@@ -31,15 +45,35 @@ fn battery_meanwhile() -> Result<Vec<console_panel_user_interface::page::Row>, N
   battery_controls(&profile)
 }
 
+struct BatteryStatus {
+  guard_levels: Levels,
+  charge_limits: Vec<Limit>,
+  source: PowerSource,
+}
+
+#[must_use]
+fn battery_status<Dependency: Service>() -> impl Effect<BatteryStatus, Never, Dependency> {
+  |service: &mut Dependency| {
+    let Ok(guard_levels) = battery::levels().run(service);
+    let Ok(charge_limits) = battery::charge_limit::available().run(service);
+    let Ok(source) = battery::power_source().run(service);
+
+    Ok(BatteryStatus {
+      guard_levels,
+      charge_limits,
+      source,
+    })
+  }
+}
+
 fn battery_controls(
   profile: &str,
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
-  let Ok(levels) = LocalBattery::run(battery::levels());
-  let Ok(mut rows) = battery_rows(Some(profile), levels, guard);
-  let Ok(limits) = charge_limit_rows();
+  let Ok(status) = LocalBattery::run(battery_status());
+  let Ok(mut rows) = battery_rows(Some(profile), status.guard_levels, guard);
+  let Ok(limits) = charge_limit_rows(status.charge_limits);
   rows.extend(limits);
-  let Ok(source) = LocalBattery::run(battery::power_source());
-  let Ok(inactivity) = inactivity_rows(source);
+  let Ok(inactivity) = inactivity_rows(status.source);
   rows.extend(inactivity);
   Ok(rows)
 }

@@ -411,7 +411,10 @@ impl PanelInput<'_> {
       driving,
     );
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(before), &::core::convert::identity(self.state.at)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(before),
+      &::core::convert::identity(self.state.at),
+    ) {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         let Ok(()) = self.state.reveal_focus();
       }

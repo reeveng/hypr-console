@@ -28,17 +28,29 @@ pub enum Stop {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Resume<'a>(pub &'a str);
 
+enum Hibernation {
+  Supported,
+  Unavailable,
+}
+
+impl From<bool> for Hibernation {
+  fn from(supported: bool) -> Self {
+    match supported {
+      true => Self::Supported,
+      false => Self::Unavailable,
+    }
+  }
+}
+
 impl Stop {
   pub fn of(state: &str, resume: Resume<'_>) -> Result<Self, Never> {
     let can = state.split_whitespace().any(|word| word == "disk");
     let somewhere = !matches!(resume.0.trim(), "" | "0:0");
 
-    Ok(
-      match ::core::primitive::bool::then_some(can && somewhere, ()) {
-        ::core::option::Option::Some(()) => Stop::Hibernate,
-        ::core::option::Option::None => Stop::PowerOff,
-      },
-    )
+    Ok(match Hibernation::from(can && somewhere) {
+      Hibernation::Supported => Stop::Hibernate,
+      Hibernation::Unavailable => Stop::PowerOff,
+    })
   }
 
   pub fn arguments(self) -> Result<Vec<String>, Never> {

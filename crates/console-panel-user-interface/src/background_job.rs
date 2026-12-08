@@ -60,16 +60,18 @@ pub(crate) fn submit(submission: Submission) -> Result<(), Never> {
     failure,
   } = submission;
   let effect = background_job::action(request);
-  let started = crate::background_work::PROCESS_JOBS.background.submit(move || {
-    match Runtime::default().run(effect, BackgroundJobs) {
-      Exit::Success(()) => {}
-      Exit::Failure(fault) => {
-        let Ok(()) = report(application, failure, &fault);
+  let started = crate::background_work::PROCESS_JOBS
+    .background
+    .submit(move || {
+      match Runtime::default().run(effect, BackgroundJobs) {
+        Exit::Success(()) => {}
+        Exit::Failure(fault) => {
+          let Ok(()) = report(application, failure, &fault);
+        }
       }
-    }
 
-    let Ok(()) = tell(Notice::Rows);
-  });
+      let Ok(()) = tell(Notice::Rows);
+    });
 
   match started {
     Ok(()) => Ok(()),

@@ -698,16 +698,14 @@ impl<'a> Reading<'a> {
         std::cmp::Ordering::Equal => Ok(ReadStep::Closed),
         std::cmp::Ordering::Greater => Err(Error::Short),
       },
-      ReadFrame::Variant { .. } => {
-        match top.held.len() {
-          0 => {
-            let head = top.walking.head()?;
+      ReadFrame::Variant { .. } => match top.held.len() {
+        0 => {
+          let head = top.walking.head()?;
 
-            self.one(head, &mut top.walking)
-          }
-          1.. => Ok(ReadStep::Closed),
+          self.one(head, &mut top.walking)
         }
-      }
+        1.. => Ok(ReadStep::Closed),
+      },
     }
   }
 

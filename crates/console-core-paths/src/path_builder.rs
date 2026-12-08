@@ -187,12 +187,10 @@ impl PathBuilder {
   }
 
   pub fn is_empty(&self) -> core::result::Result<crate::Emptiness, console_core_never::Never> {
-    Ok(
-      match self.verbs.len() {
-        0 => crate::Emptiness::Empty,
-        1.. => crate::Emptiness::NonEmpty,
-      },
-    )
+    Ok(match self.verbs.len() {
+      0 => crate::Emptiness::Empty,
+      1.. => crate::Emptiness::NonEmpty,
+    })
   }
 
   pub fn move_to_pt(&mut self, point: Point) -> Result<(), Never> {
@@ -307,7 +305,10 @@ impl PathBuilder {
 
   pub fn close(&mut self) -> core::result::Result<(), console_core_never::Never> {
     match self.verbs.len() {
-      1.. => match ::core::cmp::Ord::cmp(&::core::convert::identity(self.verbs.last().cloned()), &::core::convert::identity(Some(PathVerb::Close))) {
+      1.. => match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(self.verbs.last().cloned()),
+        &::core::convert::identity(Some(PathVerb::Close)),
+      ) {
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           self.verbs.push(PathVerb::Close);
         }

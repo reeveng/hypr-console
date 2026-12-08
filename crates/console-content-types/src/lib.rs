@@ -37,11 +37,12 @@ extern crate alloc;
 extern crate std;
 
 use alloc::{
-  collections::BTreeMap,
+  collections::{BTreeMap, btree_map::Entry},
   format,
   string::{String, ToString},
   vec::Vec,
 };
+use core::cmp::Ordering;
 #[cfg(feature = "std")]
 use std::path::{Path, PathBuf};
 
@@ -155,23 +156,19 @@ impl Table {
 
     for (ending, found) in &self.ending {
       let Ok(said) = name.as_matched(found.letters);
-      let matched = said.len() > ending.len() && said.ends_with(ending.as_str());
 
-      match ::core::primitive::bool::then_some(matched, ()) {
-        ::core::option::Option::Some(()) => {
-          best = match best {
-            Some(had) => match ::core::primitive::bool::then_some(
-              (ending.len(), found.weight) > (had.0.len(), had.1.weight),
-              (),
-            ) {
-              ::core::option::Option::Some(()) => Some((ending, found)),
-              ::core::option::Option::None => Some(had),
-            },
-            None => Some((ending, found)),
-          };
-        }
-        ::core::option::Option::None => {}
+      match Matched::from(said.len() > ending.len() && said.ends_with(ending.as_str())) {
+        Matched::Yes => {}
+        Matched::No => continue,
       }
+
+      best = match best {
+        Some(had) => match (ending.len(), found.weight).cmp(&(had.0.len(), had.1.weight)) {
+          Ordering::Greater => Some((ending, found)),
+          Ordering::Equal | Ordering::Less => Some(had),
+        },
+        None => Some((ending, found)),
+      };
     }
 
     Ok(best.map(|(_, found)| found.kind.as_str()))
@@ -189,9 +186,9 @@ impl Table {
           let mine = (found.weight, found.kind.as_str());
 
           best = match best {
-            Some(had) => match ::core::primitive::bool::then_some(mine.0 > had.0, ()) {
-              ::core::option::Option::Some(()) => Some(mine),
-              ::core::option::Option::None => Some(had),
+            Some(had) => match mine.0.cmp(&had.0) {
+              Ordering::Greater => Some(mine),
+              Ordering::Equal | Ordering::Less => Some(had),
             },
             None => Some(mine),
           };
@@ -243,9 +240,9 @@ impl Table {
     for line in said.lines() {
       let line_2 = line.trim_end();
 
-      match ::core::primitive::bool::then_some(line_2.starts_with('#') || line_2.is_empty(), ()) {
-        ::core::option::Option::Some(()) => continue,
-        ::core::option::Option::None => {}
+      match line_2.as_bytes() {
+        [] | [b'#', ..] => continue,
+        [_, ..] => {}
       }
 
       let mut parts = line_2.split(':');
@@ -303,17 +300,15 @@ fn insert_heaviest(
   key: String,
   found: Pattern,
 ) -> Result<(), Never> {
-  let had = into.get(&key).map(|had| had.weight);
-
-  match had {
-    Some(had_2) => match ::core::primitive::bool::then_some(found.weight > had_2, ()) {
-      ::core::option::Option::Some(()) => {
-        into.insert(key, found);
+  match into.entry(key) {
+    Entry::Occupied(mut slot) => match found.weight.cmp(&slot.get().weight) {
+      Ordering::Greater => {
+        slot.insert(found);
       }
-      ::core::option::Option::None => {}
+      Ordering::Equal | Ordering::Less => {}
     },
-    None => {
-      into.insert(key, found);
+    Entry::Vacant(slot) => {
+      slot.insert(found);
     }
   }
 
@@ -324,6 +319,15 @@ fn insert_heaviest(
 enum Matched {
   Yes,
   No,
+}
+
+impl From<bool> for Matched {
+  fn from(matched: bool) -> Self {
+    match matched {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -406,15 +410,9 @@ impl<'a> Place<'a> {
     let (letter, letters_after) = match at.1.split_first() {
       Some(split) => split,
       None => {
-        return Ok(Step::Halt(
-          match ::core::primitive::bool::then_some(
-            at.0.iter().all(|token| *token == Token::Any),
-            (),
-          ) {
-            ::core::option::Option::Some(()) => Matched::Yes,
-            ::core::option::Option::None => Matched::No,
-          },
-        ));
+        return Ok(Step::Halt(Matched::from(
+          at.0.iter().all(|token| *token == Token::Any),
+        )));
       }
     };
 
@@ -433,10 +431,7 @@ impl<'a> Place<'a> {
         }));
       }
       Some(Token::One) => Matched::Yes,
-      Some(Token::Letter(one)) => match ::core::primitive::bool::then_some(one == letter, ()) {
-        ::core::option::Option::Some(()) => Matched::Yes,
-        ::core::option::Option::None => Matched::No,
-      },
+      Some(Token::Letter(one)) => Matched::from(one == letter),
       Some(Token::Class(held)) => {
         let Ok(inside) = one_of(held, *letter);
 
@@ -477,9 +472,9 @@ fn one_of(held: &[char], letter: char) -> Result<Matched, Never> {
       [one, after @ ..] => (*one == letter, after),
     };
 
-    match ::core::primitive::bool::then_some(matches, ()) {
-      ::core::option::Option::Some(()) => return Ok(Matched::Yes),
-      ::core::option::Option::None => rest = after,
+    match Matched::from(matches) {
+      Matched::Yes => return Ok(Matched::Yes),
+      Matched::No => rest = after,
     }
   }
 

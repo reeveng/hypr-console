@@ -67,12 +67,10 @@ impl Paths {
 
         Ok(parse.clamp(15, 600))
       }
-      Err(fault) => {
-        match fault.kind().cmp(&io::ErrorKind::NotFound) {
-          ::core::cmp::Ordering::Equal => Ok(DEFAULT_INTERVAL),
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Failure::from(fault)),
-        }
-      }
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => Ok(DEFAULT_INTERVAL),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Failure::from(fault)),
+      },
     }
   }
 }

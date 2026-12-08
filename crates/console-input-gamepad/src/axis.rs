@@ -22,9 +22,9 @@ pub struct Range {
 pub fn part(value: i32, range: Range) -> Result<f64, Never> {
   let Range { low, high } = range;
 
-  let half = match ::core::primitive::bool::then_some(high > low, ()) {
-    ::core::option::Option::Some(()) => (f64::from(high) - f64::from(low)) / 2.0,
-    ::core::option::Option::None => return Ok(0.0),
+  let half = match high.cmp(&low) {
+    std::cmp::Ordering::Greater => (f64::from(high) - f64::from(low)) / 2.0,
+    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => return Ok(0.0),
   };
   let middle = f64::from(low) + half;
 

@@ -11,6 +11,7 @@ use console_core_geometry::Size;
 use console_core_internal_programs::InternalProgram;
 use console_core_iteration::{Step, iterate};
 use console_core_number_conversion::index;
+use console_core_time::{MonotonicClock, monotonic_time};
 use console_panel_user_interface::keys::{self, Driving, Meaning};
 use console_panel_user_interface::strip::{self, Stop};
 use console_panel_user_interface::ui::shapes::Pixels;
@@ -25,6 +26,7 @@ mod view;
 use console_operating_system_linux::Effect;
 use console_operating_system_linux::camera::{self, LocalCamera, Source, Stream};
 use console_operating_system_linux::screen_capture::{Local, PictureKind, save_picture};
+use console_operating_system_linux::unix_stream::SystemMonotonicClock;
 use view::{Action, Layout};
 
 struct Camera {
@@ -112,11 +114,11 @@ impl Camera {
 
     match Stream::frame(now).run(stream) {
       Ok(Some(frame)) => {
-        match { ::core::primitive::bool::then_some(self.frame.is_none(), ()) } {
-          ::core::option::Option::Some(()) => {
+        match PreviewFrame::from(self.frame.is_none()) {
+          PreviewFrame::Waiting => {
             self.message.clear();
           }
-          ::core::option::Option::None => {}
+          PreviewFrame::Ready => {}
         }
 
         self.frame = Some(frame);
@@ -165,12 +167,12 @@ impl Camera {
   fn select_source(&mut self, source: u32) -> Result<(), Infallible> {
     let Ok(index) = index(source);
 
-    match (self.selected != source && self.sources.get(index).is_some()).then_some(()) {
-      Some(()) => {
+    match SourceSelection::from(self.selected != source && self.sources.get(index).is_some()) {
+      SourceSelection::Switch => {
         self.selected = source;
         self.start()
       }
-      None => Ok(()),
+      SourceSelection::Keep => Ok(()),
     }
   }
 
@@ -230,7 +232,7 @@ fn open() -> Result<(), Box<dyn Error>> {
     message: String::new(),
   };
   let Ok(()) = camera.discover();
-  run(&mut surface, &wearing, &mut camera)?;
+  run(&mut surface, &wearing, &mut camera, &SystemMonotonicClock)?;
   Ok(())
 }
 
@@ -238,6 +240,7 @@ fn run(
   surface: &mut Surface,
   wearing: &Wearing,
   camera: &mut Camera,
+  clock: &impl MonotonicClock<Instant = Instant>,
 ) -> Result<(), Box<dyn Error>> {
   let drawing = WindowState {
     pressed: None,
@@ -248,7 +251,7 @@ fn run(
   let result = iterate(
     (surface, camera, drawing),
     |(target, camera_2, mut window)| {
-      Ok(match window.turn(target, camera_2, wearing) {
+      Ok(match window.turn(target, camera_2, wearing, clock) {
         Ok(WindowChange::Continue) => Step::Again((target, camera_2, window)),
         Ok(WindowChange::Close) => Step::Halt(Ok(())),
         Err(fault) => Step::Halt(Err(fault)),
@@ -282,6 +285,7 @@ impl WindowState {
     surface: &mut Surface,
     camera: &mut Camera,
     wearing: &Wearing,
+    mut clock: &impl MonotonicClock<Instant = Instant>,
   ) -> Result<WindowChange, SurfaceError> {
     let Ok(closed) = surface.closed();
 
@@ -295,12 +299,12 @@ impl WindowState {
 
     match points {
       Some(size) => {
-        match (self.layout.as_ref().map(|layout| layout.points) != Some(size)).then_some(()) {
-          Some(()) => {
+        match CameraLayout::from(self.layout.as_ref().map(|layout| layout.points) != Some(size)) {
+          CameraLayout::Rebuild => {
             let Ok(layout) = Layout::new(size, camera, wearing);
             self.layout = Some(layout);
           }
-          None => {}
+          CameraLayout::Current => {}
         }
       }
       None => self.layout = None,
@@ -315,10 +319,7 @@ impl WindowState {
           hit
         });
         let Ok(feedback) = self.hover.observe(target);
-        let cursor = match target {
-          Some(_) => PointerCursor::Hand,
-          None => PointerCursor::Default,
-        };
+        let cursor = target.map_or(PointerCursor::Default, |_| PointerCursor::Hand);
         let Ok(()) = surface.set_pointer_cursor(cursor);
         let current = Drawing::Ready {
           points: visible.points,
@@ -371,7 +372,7 @@ impl WindowState {
       let Ok(()) = self.act(camera, action);
     }
 
-    let now = Instant::now();
+    let Ok(now) = monotonic_time().run(&mut clock);
     let Ok(refresh) = camera.poll(now);
 
     match refresh {
@@ -423,5 +424,47 @@ impl WindowState {
     }
 
     Ok(WindowChange::Continue)
+  }
+}
+
+enum PreviewFrame {
+  Waiting,
+  Ready,
+}
+
+impl From<bool> for PreviewFrame {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Waiting,
+      false => Self::Ready,
+    }
+  }
+}
+
+enum SourceSelection {
+  Switch,
+  Keep,
+}
+
+impl From<bool> for SourceSelection {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Switch,
+      false => Self::Keep,
+    }
+  }
+}
+
+enum CameraLayout {
+  Rebuild,
+  Current,
+}
+
+impl From<bool> for CameraLayout {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Rebuild,
+      false => Self::Current,
+    }
   }
 }

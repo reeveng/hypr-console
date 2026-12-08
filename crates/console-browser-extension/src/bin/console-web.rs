@@ -174,19 +174,16 @@ fn packed_version(at: &Path) -> Result<Option<String>, Never> {
 
         said
       }
-      Err(fault) => {
-        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
-        {
-          ::core::cmp::Ordering::Equal => None,
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-            eprintln!(
-              "{}: reading the packed add-on for its version: {fault}",
-              at.display()
-            );
-            None
-          }
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => None,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          eprintln!(
+            "{}: reading the packed add-on for its version: {fault}",
+            at.display()
+          );
+          None
         }
-      }
+      },
     },
   )
 }

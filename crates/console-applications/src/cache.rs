@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 
 use console_core_never::Never;
 
-use crate::entry::Application;
+use crate::entry::{Application, LaunchMode};
 
 const NO_PICTURE: &str = "";
 
@@ -47,9 +47,9 @@ pub fn serialize(
   let mut said = String::new();
 
   for application in applications.values() {
-    let terminal = match ::core::primitive::bool::then_some(application.terminal, ()) {
-      ::core::option::Option::Some(()) => "terminal",
-      ::core::option::Option::None => "",
+    let terminal = match LaunchMode::from(application.terminal) {
+      LaunchMode::Terminal => "terminal",
+      LaunchMode::Direct => "",
     };
     let picture = match icon.get(&application.name) {
       Some(picture) => picture.as_str(),
@@ -83,9 +83,9 @@ pub fn read(said: &str) -> Result<Vec<CachedApplication>, Never> {
           _not_four_fields => return None,
         };
 
-        match ::core::primitive::bool::then_some(name.is_empty() || command.is_empty(), ()) {
-          ::core::option::Option::Some(()) => return None,
-          ::core::option::Option::None => {}
+        match (*name, *command) {
+          ("", _) | (_, "") => return None,
+          (_, _) => {}
         }
 
         Some(CachedApplication {

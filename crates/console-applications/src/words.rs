@@ -34,16 +34,14 @@ impl Splitting {
       (Place::Between | Place::Word, '\'' | '"') => Place::Quoted(letter),
       (Place::Between | Place::Word, '\\') => Place::Escaped,
       (Place::Quoted('"'), '\\') => Place::EscapedQuoted,
-      (Place::Quoted(quote), letter_2) => {
-        match ::core::primitive::bool::then_some(letter_2 == quote, ()) {
-          ::core::option::Option::Some(()) => Place::Word,
-          ::core::option::Option::None => {
-            self.word.push(letter_2);
+      (Place::Quoted(quote), letter_2) => match (quote, letter_2) {
+        ('\'', '\'') | ('"', '"') => Place::Word,
+        (_, _) => {
+          self.word.push(letter_2);
 
-            Place::Quoted(quote)
-          }
+          Place::Quoted(quote)
         }
-      }
+      },
       (Place::Escaped, letter_3) => {
         self.word.push(letter_3);
 
@@ -112,12 +110,26 @@ pub fn join_quoted(arguments: &[String]) -> Result<String, Never> {
   Ok(said)
 }
 
+enum Quoting {
+  Plain,
+  Required,
+}
+
+impl From<bool> for Quoting {
+  fn from(plain: bool) -> Self {
+    match plain {
+      true => Self::Plain,
+      false => Self::Required,
+    }
+  }
+}
+
 fn quote(word: &str) -> Result<String, Never> {
   let plain = !word.is_empty() && !word.chars().any(|letter| RESERVED.contains(letter));
 
-  match ::core::primitive::bool::then_some(plain, ()) {
-    ::core::option::Option::Some(()) => return Ok(word.to_string()),
-    ::core::option::Option::None => {}
+  match Quoting::from(plain) {
+    Quoting::Plain => return Ok(word.to_string()),
+    Quoting::Required => {}
   }
 
   let mut said = String::from("\"");

@@ -232,10 +232,7 @@ pub fn trigger_named(spoken: &str) -> Result<&str, Never> {
 pub fn is_trigger(spoken: &str) -> Result<Names, Never> {
   let trigger = lookup(&TRIGGERS, spoken)?;
 
-  Ok(match trigger {
-    ::core::option::Option::Some(_) => Names::ATrigger,
-    ::core::option::Option::None => Names::AButton,
-  })
+  Ok(trigger.map_or(Names::AButton, |_| Names::ATrigger))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

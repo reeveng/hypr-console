@@ -214,9 +214,9 @@ impl Request {
     let Ok(mut command) = self.command();
     let output = programs.capture(&mut command)?;
 
-    match output.status.success().then_some(()) {
-      Some(()) => Ok(()),
-      None => {
+    match output.status.code() {
+      Some(0) => Ok(()),
+      Some(_) | None => {
         let said = match std::str::from_utf8(&output.stderr) {
           Ok(details) => match details.trim() {
             "" => output.status.to_string(),

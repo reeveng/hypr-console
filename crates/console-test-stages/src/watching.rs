@@ -392,10 +392,12 @@ impl Drawing<'_, '_> {
     drop(self.stop.take());
 
     let issue = match worker {
-      DrawingWorker::Running(running) => match console_program_lifetime::threads::join_scoped(running) {
-        Ok(()) => None,
-        Err(fault) => Some(DrawingFault::Panic(fault)),
-      },
+      DrawingWorker::Running(running) => {
+        match console_program_lifetime::threads::join_scoped(running) {
+          Ok(()) => None,
+          Err(fault) => Some(DrawingFault::Panic(fault)),
+        }
+      }
       DrawingWorker::StartFailed(fault) => Some(DrawingFault::Start(fault)),
       DrawingWorker::Stopped => return Ok(None),
     };
@@ -434,9 +436,11 @@ pub fn while_drawing<Context, Value>(
   move |_: &mut LocalDrawing| {
     std::thread::scope(move |scope| {
       let (stop, stopped) = sync_channel(0);
-      let worker = Builder::new().name("verification progress".to_owned()).spawn_scoped(scope, move || {
-        let Ok(()) = draw_until_ended(watching, &stopped);
-      });
+      let worker = Builder::new()
+        .name("verification progress".to_owned())
+        .spawn_scoped(scope, move || {
+          let Ok(()) = draw_until_ended(watching, &stopped);
+        });
       let mut drawing = Drawing {
         watching,
         stop: Some(stop),
@@ -455,11 +459,9 @@ pub fn while_drawing<Context, Value>(
 
 fn draw_until_ended(watching: &Mutex<Watching>, stop: &Receiver<()>) -> Result<(), Never> {
   let Ok(patience) = Schedule::asking_every(OUTSIDE, BETWEEN);
-  let Ok(_) = console_waiting::clock::LiveClock::run(until(patience, || {
-    match stop.try_recv() {
-      Ok(()) | Err(TryRecvError::Disconnected) => Ok(Ready::Yes),
-      Err(TryRecvError::Empty) => redraw_while_running(watching),
-    }
+  let Ok(_) = console_waiting::clock::LiveClock::run(until(patience, || match stop.try_recv() {
+    Ok(()) | Err(TryRecvError::Disconnected) => Ok(Ready::Yes),
+    Err(TryRecvError::Empty) => redraw_while_running(watching),
   }));
 
   Ok(())
@@ -615,7 +617,9 @@ mod tests {
     });
     let Ok(held) = lock(&watching);
 
-    assert!(matches!(outcome, Err(panic) if panic.downcast_ref::<&str>() == Some(&"check panicked")));
+    assert!(
+      matches!(outcome, Err(panic) if panic.downcast_ref::<&str>() == Some(&"check panicked"))
+    );
     assert!(matches!(held, Some(progress) if progress.ended() == Ok(Ended::Yes)));
   }
 

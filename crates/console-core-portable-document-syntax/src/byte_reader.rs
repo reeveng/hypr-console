@@ -71,12 +71,10 @@ impl<'a> Reader<'a> {
 
   #[inline]
   pub fn is_empty(&self) -> core::result::Result<crate::Emptiness, console_core_never::Never> {
-    Ok(
-      match self.data.len() {
-        0 => crate::Emptiness::Empty,
-        1.. => crate::Emptiness::NonEmpty,
-      },
-    )
+    Ok(match self.data.len() {
+      0 => crate::Emptiness::Empty,
+      1.. => crate::Emptiness::NonEmpty,
+    })
   }
 
   #[inline]

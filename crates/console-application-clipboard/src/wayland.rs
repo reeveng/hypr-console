@@ -626,11 +626,14 @@ pub fn read_system_text<Dependency: console_wayland::Connections>(
   clock: &impl console_core_time::MonotonicClock<Instant = Instant>,
 ) -> impl Effect<Option<String>, WatchError, Dependency> {
   move |wayland: &mut Dependency| {
-    read_connected(|| {
-      let Ok(now) = time_from(clock);
+    read_connected(
+      || {
+        let Ok(now) = time_from(clock);
 
-      now
-    }, wayland)
+        now
+      },
+      wayland,
+    )
   }
 }
 
@@ -678,11 +681,15 @@ pub fn watch<Dependency: WatchServices>(
   clock: &impl console_core_time::MonotonicClock<Instant = Instant>,
 ) -> impl Effect<(), WatchError, Dependency> {
   move |services: &mut Dependency| {
-    watch_with(seed, || {
-      let Ok(now) = time_from(clock);
+    watch_with(
+      seed,
+      || {
+        let Ok(now) = time_from(clock);
 
-      now
-    }, services)
+        now
+      },
+      services,
+    )
   }
 }
 

@@ -197,16 +197,12 @@ pub fn summarize(handed: &Provided) -> Result<String, Never> {
 
   match handed.back.len() {
     0 => {}
-    1.. => {
-      lines.push(format!("handed back: {}", sentence(&handed.back)))
-    }
+    1.. => lines.push(format!("handed back: {}", sentence(&handed.back))),
   }
 
   match handed.stuck.len() {
     0 => {}
-    1.. => {
-      lines.push(format!("could not put back: {}", sentence(&handed.stuck)))
-    }
+    1.. => lines.push(format!("could not put back: {}", sentence(&handed.stuck))),
   }
 
   match lines.len() {

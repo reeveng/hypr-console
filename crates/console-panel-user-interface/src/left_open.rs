@@ -353,7 +353,10 @@ mod tests {
     let (saved, observed) = sync_channel(2);
     let deadline = Duration::from_secs(2);
     let journal = Journal::with_note(live, move |record, _storage| {
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(record), &::core::convert::identity("first")) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(record),
+        &::core::convert::identity("first"),
+      ) {
         ::core::cmp::Ordering::Equal => {
           assert_eq!(started.try_send(()), Ok(()));
           assert_eq!(allowed.recv_timeout(deadline), Ok(()));

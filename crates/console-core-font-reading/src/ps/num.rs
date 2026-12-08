@@ -166,7 +166,10 @@ impl BcdComponents {
   }
 
   fn append_integer_digit(&mut self, digit: u8) -> Result<(), console_core_never::Never> {
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(self.number), &::core::convert::identity(BCD_NUMBER_LIMIT)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(self.number),
+      &::core::convert::identity(BCD_NUMBER_LIMIT),
+    ) {
       ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
         self.exponent_add = self.exponent_add.wrapping_add(1);
         return Ok(());
@@ -304,7 +307,10 @@ impl BcdComponents {
       }
     };
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(integer_len), &::core::convert::identity(5)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(integer_len),
+      &::core::convert::identity(5),
+    ) {
       ::core::cmp::Ordering::Greater => {
         return Ok(BCD_OVERFLOW);
       }
@@ -313,14 +319,20 @@ impl BcdComponents {
 
     const MIN_INTEGER_LENGTH: i32 = -5;
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(integer_len), &::core::convert::identity(MIN_INTEGER_LENGTH)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(integer_len),
+      &::core::convert::identity(MIN_INTEGER_LENGTH),
+    ) {
       ::core::cmp::Ordering::Less => {
         return Ok(BCD_UNDERFLOW);
       }
       ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
     }
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(integer_len), &::core::convert::identity(0)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(integer_len),
+      &::core::convert::identity(0),
+    ) {
       ::core::cmp::Ordering::Less => {
         let Ok(value_20) = console_core_number_conversion::index({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
@@ -358,7 +370,10 @@ impl BcdComponents {
       _ => {}
     }
 
-    let mut result = match ::core::cmp::Ord::cmp(&::core::convert::identity(fraction_len), &::core::convert::identity(0)) {
+    let mut result = match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(fraction_len),
+      &::core::convert::identity(0),
+    ) {
       ::core::cmp::Ordering::Greater => {
         let Ok(value_21) = console_core_number_conversion::index({
           let Ok(migrated_value) =
@@ -376,7 +391,10 @@ impl BcdComponents {
           None => return Ok(BCD_UNDERFLOW),
         };
 
-        match ::core::cmp::Ord::cmp(&::core::convert::identity(leading_digits), &::core::convert::identity(BCD_INTEGER_LIMIT)) {
+        match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(leading_digits),
+          &::core::convert::identity(BCD_INTEGER_LIMIT),
+        ) {
           ::core::cmp::Ordering::Greater => 0,
           ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
             let Ok(value_1) = Fixed::from_bits(number);
@@ -402,11 +420,16 @@ impl BcdComponents {
         };
         number = number.wrapping_mul(factor);
 
-        match ::core::cmp::Ord::cmp(&::core::convert::identity(number), &::core::convert::identity(BCD_INTEGER_LIMIT)) {
+        match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(number),
+          &::core::convert::identity(BCD_INTEGER_LIMIT),
+        ) {
           ::core::cmp::Ordering::Greater => {
             return Ok(BCD_OVERFLOW);
           }
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => ::core::primitive::i32::wrapping_shl(number, 16_u32),
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
+            ::core::primitive::i32::wrapping_shl(number, 16_u32)
+          }
         }
       }
     };
@@ -450,7 +473,10 @@ impl BcdComponents {
         .wrapping_add(self.integer_len),
       fraction_len: self.fraction_len.wrapping_add(self.integer_len),
     };
-    let Ok(outcome) = match ::core::cmp::Ord::cmp(&::core::convert::identity(magnitude.fraction_len), &::core::convert::identity(5)) {
+    let Ok(outcome) = match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(magnitude.fraction_len),
+      &::core::convert::identity(5),
+    ) {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => magnitude.scale_short(),
       ::core::cmp::Ordering::Greater => magnitude.scale_long(),
     };
@@ -585,7 +611,10 @@ pub(crate) fn parse_fixed_dynamic(cursor: &mut Cursor) -> Result<(Fixed, i32), E
     28 | 29 | 32..=254 => {
       let num = parse_int(cursor, b0)?;
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(num), &::core::convert::identity(BCD_INTEGER_LIMIT)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(num),
+        &::core::convert::identity(BCD_INTEGER_LIMIT),
+      ) {
         ::core::cmp::Ordering::Greater => {
           const MIN_SCALE_DIGITS: u32 = 5;
           let digits = num.ilog10().saturating_add(1).max(MIN_SCALE_DIGITS);

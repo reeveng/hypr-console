@@ -100,23 +100,21 @@ impl<'a> Iterator for Subtables<'a> {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(at);
         migrated_value
       }
-      ::core::option::Option::None => {
-        match self.n_tables {
-          0 => {
-            let Ok(value_17) = self.data.len();
+      ::core::option::Option::None => match self.n_tables {
+        0 => {
+          let Ok(value_17) = self.data.len();
 
-            value_17
-          }
-          _ => {
-            let at = match self.data.read_at::<u16>(2) {
-              ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-              ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-            }?;
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(at);
-            migrated_value
-          }
+          value_17
         }
-      }
+        _ => {
+          let at = match self.data.read_at::<u16>(2) {
+            ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
+            ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
+          }?;
+          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(at);
+          migrated_value
+        }
+      },
     };
 
     match len {

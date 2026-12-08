@@ -671,10 +671,17 @@ impl Buffer {
 
       let metrics_2 = match metrics.line_height.classify() {
         FpCategory::Zero => {
-          console_core_logging::warn!("using a one-pixel line height for zero-height text metrics");
-          Metrics { line_height: 1.0, ..metrics }
+          console_core_logging::warn!(
+            "using a one-pixel line height for zero-height text metrics"
+          );
+          Metrics {
+            line_height: 1.0,
+            ..metrics
+          }
         }
-        FpCategory::Normal | FpCategory::Subnormal | FpCategory::Infinite | FpCategory::Nan => metrics,
+        FpCategory::Normal | FpCategory::Subnormal | FpCategory::Infinite | FpCategory::Nan => {
+          metrics
+        }
       };
       Ok(Self {
         lines: Vec::new(),
@@ -1236,7 +1243,9 @@ impl Buffer {
 
       match (metrics.font_size.classify(), metrics.line_height.classify()) {
         (FpCategory::Zero, _) | (_, FpCategory::Zero) => {
-          console_core_logging::warn!("keeping text metrics after a zero font size or line height");
+          console_core_logging::warn!(
+            "keeping text metrics after a zero font size or line height"
+          );
           return Ok(());
         }
         _usable => {}

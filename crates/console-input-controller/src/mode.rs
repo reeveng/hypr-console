@@ -77,9 +77,9 @@ impl Mode {
     let Ok(home) = up(screens, HOME);
 
     Ok(match (over, focused) {
-      (Over::Some, _) => Mode::Tabs,
-      (Over::None, Focused::OurApp) => Mode::App,
-      (Over::None, Focused::SomethingElse) => match (home, awake) {
+      (Over::Covered, _) => Mode::Tabs,
+      (Over::Clear, Focused::OurApp) => Mode::App,
+      (Over::Clear, Focused::SomethingElse) => match (home, awake) {
         (Up::OnScreen, WakeState::Yes) => Mode::Standing,
         (Up::OnScreen, WakeState::No) => Mode::HomeScreen,
         (Up::NotThere, _) => Mode::Desktop,

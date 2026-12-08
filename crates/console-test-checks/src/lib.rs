@@ -227,18 +227,16 @@ pub const CHECKS: [&Check; 69] = [
 ];
 
 pub fn select(words: &[String]) -> Result<Vec<&'static Check>, Never> {
-  Ok(
-    match words.len() {
-      0 => CHECKS
-        .into_iter()
-        .filter(|check| check.name != architecture::MAPPED.name)
-        .collect(),
-      1.. => CHECKS
-        .into_iter()
-        .filter(|check| check.named_by(words) == Ok(Named::Yes))
-        .collect(),
-    },
-  )
+  Ok(match words.len() {
+    0 => CHECKS
+      .into_iter()
+      .filter(|check| check.name != architecture::MAPPED.name)
+      .collect(),
+    1.. => CHECKS
+      .into_iter()
+      .filter(|check| check.named_by(words) == Ok(Named::Yes))
+      .collect(),
+  })
 }
 
 #[cfg(test)]

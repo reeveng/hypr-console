@@ -298,12 +298,10 @@ pub fn password(said: &str) -> Result<Option<String>, Never> {
     None => said,
   };
 
-  Ok(
-    match line.len() {
-      0 => None,
-      1.. => Some(line.to_string()),
-    },
-  )
+  Ok(match line.len() {
+    0 => None,
+    1.. => Some(line.to_string()),
+  })
 }
 
 pub fn joining(name: &str, known: Known) -> Result<Command, Never> {

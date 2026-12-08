@@ -45,7 +45,9 @@ pub fn things(folder: &Path) -> Result<Vec<Thing>, Never> {
   Ok(things)
 }
 
-fn about(entry: &console_core_atomic_writes::filesystem::DirectoryEntry) -> Result<Option<Thing>, Never> {
+fn about(
+  entry: &console_core_atomic_writes::filesystem::DirectoryEntry,
+) -> Result<Option<Thing>, Never> {
   let called = entry.file_name();
 
   match bool::then_some(called.as_encoded_bytes().starts_with(b"."), ()) {

@@ -40,6 +40,7 @@ use crate::rows::{Choice, PUT_BACK_SURE, PUT_BACK_YES, Part, choices, every, par
 use crate::table::{self, LocalMappings};
 use crate::update::{Empty, MappingEffect, MappingEvent, Setting, Setup};
 use console_button_guide::guide::{Section, in_front, reference};
+use console_compositor::LocalCompositor;
 use console_core_arguments::{Command, Operands, Presence, Takes, read};
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -186,7 +187,9 @@ fn wrote_initial(writing: &FileWrite) -> Result<(), Unmapped> {
     Err(Unwritten::Moving(at, fault)) => {
       match fault.kind().cmp(&std::io::ErrorKind::AlreadyExists) {
         ::core::cmp::Ordering::Equal => Ok(()),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Unmapped::Writing(Unwritten::Moving(at, fault))),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          Err(Unmapped::Writing(Unwritten::Moving(at, fault)))
+        }
       }
     }
     Err(fault) => Err(Unmapped::Writing(fault)),
@@ -436,7 +439,7 @@ fn opens_on() -> Result<String, Never> {
 }
 
 fn front() -> Result<Mode, Never> {
-  let screens = match console_onscreen::screens() {
+  let screens = match LocalCompositor::run(console_onscreen::screens()) {
     Ok(screens) => screens,
     Err(fault) => {
       eprintln!("mapping-panel: {fault}");
@@ -445,7 +448,7 @@ fn front() -> Result<Mode, Never> {
     }
   };
   let Ok(awake) = WakeState::detect();
-  let focused = match console_onscreen::in_front() {
+  let focused = match LocalCompositor::run(console_onscreen::in_front()) {
     Ok(focused) => focused,
     Err(_the_compositor_would_not_say_which_window_is_in_front) => Focused::SomethingElse,
   };

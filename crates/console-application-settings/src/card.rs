@@ -43,7 +43,16 @@ fn card_with_outputs(
     pages(
       &Navigation {
         address: looking.clone(),
-        save_workspace: console_application_settings_general::quick_workspace::save,
+        save_workspace: |assignment| {
+          let mut services = (
+            console_compositor::quick_workspace::LocalWorkspace::default(),
+            console_notifications::LocalNotifications::default(),
+          );
+          console_compositor::Effect::run(
+            console_application_settings_general::quick_workspace::save(assignment),
+            &mut services,
+          )
+        },
         set_home_screen: console_application_settings_display::home_set,
       },
       read,

@@ -53,12 +53,7 @@ enum Connection {
 
 fn until_word(heard: &Receiver<Received>, word: &str) -> Result<Delivered, Never> {
   let Ok(ended) = heard_before(heard, BEFORE_LONG, |received| match received {
-    Received::Event(change) => {
-      match ::core::primitive::bool::then_some(change.text == word, ()) {
-        ::core::option::Option::Some(()) => Some(Delivered::TheLastWord),
-        ::core::option::Option::None => None,
-      }
-    }
+    Received::Event(change) => (change.text == word).then_some(Delivered::TheLastWord),
     Received::Connected => None,
   });
 

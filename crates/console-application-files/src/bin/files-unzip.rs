@@ -168,9 +168,9 @@ fn perform<E: std::fmt::Display>(
     Effect::Reserve => Some(Report::Reserved(staging_in(archive.folder))),
     Effect::Extract(staging) => {
       let contents = staging.join(extraction::CONTENTS);
-      let extracted = LocalFiles::run(
-        console_core_atomic_writes::filesystem::create_directory(&contents),
-      )
+      let extracted = LocalFiles::run(console_core_atomic_writes::filesystem::create_directory(
+        &contents,
+      ))
       .map_err(|fault| fault.to_string())
       .and_then(|()| extract(archive.archive, &contents).map_err(|fault| fault.to_string()));
 
@@ -228,14 +228,12 @@ fn clean(staging: &Path) -> Result<(), Never> {
     staging,
   )) {
     Ok(()) => {}
-    Err(fault) => {
-      match fault.kind().cmp(&ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => {}
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          eprintln!("files-unzip: cleaning up {}: {fault}", staging.display())
-        }
+    Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        eprintln!("files-unzip: cleaning up {}: {fault}", staging.display())
       }
-    }
+    },
   }
 
   Ok(())
@@ -252,12 +250,10 @@ fn staging_in(holding: &Path) -> io::Result<PathBuf> {
 
     match std::fs::DirBuilder::new().mode(0o700).create(&candidate) {
       Ok(()) => return Ok(candidate),
-      Err(fault) => {
-        match fault.kind().cmp(&ErrorKind::AlreadyExists) {
-          ::core::cmp::Ordering::Equal => {}
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
-        }
-      }
+      Err(fault) => match fault.kind().cmp(&ErrorKind::AlreadyExists) {
+        ::core::cmp::Ordering::Equal => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
+      },
     }
   }
 

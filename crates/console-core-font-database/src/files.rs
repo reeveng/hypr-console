@@ -202,7 +202,7 @@ impl Database {
   ) -> Result<(), Never> {
     let Ok(files) = font_files(dir, seen, sources.files());
 
-    match crate::catalog::load(dir, &files, sources) {
+    match crate::catalog::load(dir, &files).run(sources) {
       Ok(Some(fonts)) => {
         for (path, faces) in files.iter().zip(fonts) {
           let Ok(()) = self.record_faces(path, faces);

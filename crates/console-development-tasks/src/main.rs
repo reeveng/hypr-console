@@ -261,9 +261,7 @@ fn answer(program: Program, arguments: &[&str]) -> Result<String, TaskError> {
   .map_err(|why| TaskError::Unstarted(said.clone(), why))?;
 
   match output.status.code() {
-    Some(0) => {
-      String::from_utf8(output.stdout).map_err(|_not_text| TaskError::Unread(said))
-    }
+    Some(0) => String::from_utf8(output.stdout).map_err(|_not_text| TaskError::Unread(said)),
     Some(_) | None => Err(TaskError::Failed(said)),
   }
 }

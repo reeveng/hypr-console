@@ -63,7 +63,11 @@ pub fn where_to<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, 
   |places: &mut Dependency| {
     let configured = places.variable(ENVIRONMENT)?;
 
-    Ok(configured.filter(|value| !value.is_empty()).map(PathBuf::from))
+    Ok(
+      configured
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from),
+    )
   }
 }
 
@@ -81,7 +85,10 @@ pub fn record<Dependency: filesystem::FileSystem + Writer>(
 
     let mut milestones = match filesystem::read_text(destination).run(files) {
       Ok(text) => text,
-      Err(fault) => match ::core::cmp::Ord::cmp(&::core::convert::identity(fault.kind()), &::core::convert::identity(io::ErrorKind::NotFound)) {
+      Err(fault) => match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(fault.kind()),
+        &::core::convert::identity(io::ErrorKind::NotFound),
+      ) {
         ::core::cmp::Ordering::Equal => String::new(),
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
       },

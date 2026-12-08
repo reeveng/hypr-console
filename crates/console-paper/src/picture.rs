@@ -242,7 +242,9 @@ impl Decode {
 
     match VersionMatch::from(observed == version) {
       VersionMatch::Same => {}
-      VersionMatch::Different => return Err(io::Error::other("wallpaper changed during reading")),
+      VersionMatch::Different => {
+        return Err(io::Error::other("wallpaper changed during reading"));
+      }
     }
 
     let (size, pixels, content) = decode(bytes, self.ground)?;

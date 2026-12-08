@@ -161,18 +161,16 @@ fn create(configuration: &str, kind: &[&str], what: Description<'_>) -> Result<S
     }
   }
 
-  Ok(
-    match answered.out.trim().as_bytes() {
-      [] => Snapshot::Not {
-        configuration: configuration.to_string(),
-        why: "snapper took it and would not say which one".to_string(),
-      },
-      [_, ..] => Snapshot::Made {
-        configuration: configuration.to_string(),
-        number: answered.out.trim().to_string(),
-      },
+  Ok(match answered.out.trim().as_bytes() {
+    [] => Snapshot::Not {
+      configuration: configuration.to_string(),
+      why: "snapper took it and would not say which one".to_string(),
     },
-  )
+    [_, ..] => Snapshot::Made {
+      configuration: configuration.to_string(),
+      number: answered.out.trim().to_string(),
+    },
+  })
 }
 
 pub const MOUNTS: &str = "/proc/self/mountinfo";

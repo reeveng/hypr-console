@@ -51,9 +51,9 @@ pub fn crashed(
     None => SUCCESS,
   };
 
-  match ::core::primitive::bool::then_some(how == SUCCESS || how == DECLINED, ()) {
-    ::core::option::Option::Some(()) => return Ok(None),
-    ::core::option::Option::None => {}
+  match how {
+    SUCCESS | DECLINED => return Ok(None),
+    _ => {}
   }
 
   let what = match said.trim().as_bytes() {

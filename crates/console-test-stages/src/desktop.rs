@@ -415,12 +415,10 @@ impl Desktop {
   }
 
   fn pressing(&self) -> Result<Option<String>, Never> {
-    Ok(
-      match self.press_these.len() {
-        0 => None,
-        1.. => Some(self.press_these.join("; ")),
-      },
-    )
+    Ok(match self.press_these.len() {
+      0 => None,
+      1.. => Some(self.press_these.join("; ")),
+    })
   }
 
   fn picture(&mut self) -> Result<&Picture, Error> {
@@ -508,7 +506,8 @@ impl Desktop {
         let said = console_program_lifetime::Effect::run(
           console_program_lifetime::capture_output(),
           &mut nesting,
-        ).map_err(Error::Machine)?;
+        )
+        .map_err(Error::Machine)?;
 
         match (self.press_argv.is_some(), said.status.success()) {
           (true, false) => {

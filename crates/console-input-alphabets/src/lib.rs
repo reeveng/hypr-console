@@ -45,8 +45,8 @@
 //! often as one person's, and a switch on one that moved the other would be a
 //! machine deciding they are the same hand.
 
-use console_core_never::Never;
 use console_core_atomic_writes::Effect;
+use console_core_never::Never;
 use console_defaults::Store;
 
 pub mod keyboard_socket;

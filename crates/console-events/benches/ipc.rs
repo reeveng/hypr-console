@@ -628,8 +628,8 @@ fn resource(process: &Process) -> Result<Resource, Never> {
 
 fn read_counter(file: &Path, field: &str) -> Result<Option<u64>, Never> {
   let text = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(file),
-    ) {
+    console_core_atomic_writes::filesystem::read_text(file),
+  ) {
     Ok(text) => text,
     Err(_proc_counter_unavailable) => return Ok(None),
   };
@@ -637,12 +637,12 @@ fn read_counter(file: &Path, field: &str) -> Result<Option<u64>, Never> {
     let (name, value) = line.split_once(':')?;
     let reading = value.split_whitespace().next()?;
 
-    match (name.trim() == field).then_some(()) {
-      Some(()) => match reading.parse() {
+    match name.trim().cmp(field) {
+      std::cmp::Ordering::Equal => match reading.parse() {
         Ok(count) => Some(count),
         Err(_malformed_counter) => None,
       },
-      None => None,
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => None,
     }
   });
 

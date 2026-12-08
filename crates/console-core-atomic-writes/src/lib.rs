@@ -679,7 +679,10 @@ fn copy_ownership(target: &Location, live: &Path, staged: &File) -> Result<(), U
     Ok(was) => was,
     Err(Errno::NOENT) => return Ok(()),
     Err(fault) => {
-      return Err(Unwritten::Keeping(live.to_path_buf(), io::Error::from(fault)));
+      return Err(Unwritten::Keeping(
+        live.to_path_buf(),
+        io::Error::from(fault),
+      ));
     }
   };
 
@@ -723,8 +726,7 @@ fn copy_ownership(target: &Location, live: &Path, staged: &File) -> Result<(), U
 
 fn sync_parent(at: &Path) -> Result<(), Unwritten> {
   let holding = match at.parent() {
-    Some(holding) => match holding.as_os_str().len()
-    {
+    Some(holding) => match holding.as_os_str().len() {
       0 => Path::new("."),
       1.. => holding,
     },

@@ -95,12 +95,10 @@ impl<'a> Pages<'a> {
       }
     }
 
-    Ok(
-      match pages.len() {
-        0 => None,
-        1.. => Some(Self { pages, xref }),
-      },
-    )
+    Ok(match pages.len() {
+      0 => None,
+      1.. => Some(Self { pages, xref }),
+    })
   }
 
   pub fn xref(&self) -> core::result::Result<&'a XRef, console_core_never::Never> {

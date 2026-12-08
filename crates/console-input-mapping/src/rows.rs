@@ -77,28 +77,32 @@ pub struct Part {
 
 impl Part {
   pub fn played(&self) -> Result<Played, Never> {
-    let by_a_press = self.plays.iter().any(|one| {
+    let press = self.plays.iter().find_map(|one| {
       let Ok(played) = one.binding.played();
 
-      played == Played::ByAPress
+      match played {
+        Played::ByAPress => Some(played),
+        Played::ByNothing => None,
+      }
     });
 
-    Ok(match ::core::primitive::bool::then_some(by_a_press, ()) {
-      ::core::option::Option::Some(()) => Played::ByAPress,
-      ::core::option::Option::None => Played::ByNothing,
+    Ok(match press {
+      Some(played) => played,
+      None => Played::ByNothing,
     })
   }
 
   pub fn here(&self) -> Result<Has, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self.plays.iter().any(|one| one.here == Has::Yes),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Has::Yes,
-        ::core::option::Option::None => Has::No,
-      },
-    )
+    let present = self
+      .plays
+      .iter()
+      .map(|one| one.here)
+      .find(|has| *has == Has::Yes);
+
+    Ok(match present {
+      Some(has) => has,
+      None => Has::No,
+    })
   }
 
   pub fn unplayed(&self) -> Result<&'static str, Never> {
@@ -253,13 +257,9 @@ pub fn every(table: &Table) -> Result<BTreeMap<String, Vec<Binding>>, Never> {
 pub fn button_label(button: &str) -> Result<String, Never> {
   let Ok(spoken) = spoken_for(button);
 
-  match ::core::primitive::bool::then_some(
-    spoken.contains(|letter: char| letter.is_uppercase()),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => split(spoken),
-    ::core::option::Option::None => Ok(spoken.replace('-', " ")),
-  }
+  spoken
+    .find(|letter: char| letter.is_uppercase())
+    .map_or_else(|| Ok(spoken.replace('-', " ")), |_| split(spoken))
 }
 
 fn split(named: &str) -> Result<String, Never> {
@@ -268,11 +268,7 @@ fn split(named: &str) -> Result<String, Never> {
   for letter in named.chars() {
     let seam = (letter.is_uppercase() || letter.is_ascii_digit()) && !said.is_empty();
 
-    match ::core::primitive::bool::then_some(seam, ()) {
-      ::core::option::Option::Some(()) => said.push(' '),
-      ::core::option::Option::None => {}
-    }
-
+    said.extend(seam.then_some(' '));
     said.extend(letter.to_lowercase());
   }
 
@@ -284,20 +280,13 @@ pub fn rows(
   made: impl Fn(&Part) -> Row,
   putting_back: Handler,
 ) -> Result<Vec<Row>, Never> {
-  let mut rows: Vec<Row> = Vec::new();
+  let Ok(back) = parts
+    .iter()
+    .any(|part| part.moved)
+    .then(|| Row::new(PUT_BACK, Aside(PUT_BACK_ASIDE), putting_back))
+    .transpose();
 
-  match ::core::primitive::bool::then_some(parts.iter().any(|part| part.moved), ()) {
-    ::core::option::Option::Some(()) => {
-      let Ok(back) = Row::new(PUT_BACK, Aside(PUT_BACK_ASIDE), putting_back);
-
-      rows.push(back);
-    }
-    ::core::option::Option::None => {}
-  }
-
-  rows.extend(parts.iter().map(made));
-
-  Ok(rows)
+  Ok(back.into_iter().chain(parts.iter().map(made)).collect())
 }
 
 pub fn row(part: &Part) -> Result<Row, Never> {

@@ -81,6 +81,7 @@
 //! other half, because a fault that repeats faster than it can be read is a
 //! fault no one reads.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::{self, ErrorKind, IoSlice, Read, Write};
@@ -620,18 +621,15 @@ fn run(
           serving_2.publishing = Publication::Queued;
           let Ok(()) = workspace_updates(&mut serving_2);
 
-          match ::core::primitive::bool::then_some(
-            flags.intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL),
-            (),
-          ) {
-            ::core::option::Option::Some(()) => {
+          match (flags & (PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)).bits() {
+            0 => {}
+            _ => {
               let fault = std::io::Error::from(ErrorKind::BrokenPipe);
 
               return Ok(Step::Halt(Exit::Failure(Cause::Fail(Unserved::Waking(
                 fault,
               )))));
             }
-            ::core::option::Option::None => {}
           }
         }
         Watched::Door => {
@@ -695,13 +693,9 @@ fn ready(
   }
 
   for (who, client) in &serving.clients {
-    let flags = match (client.outbox.is_empty()
-      && !matches!(client.workspace, WorkspaceWatch::Pending))
-    .then_some(())
-    {
-      ::core::option::Option::Some(()) => PollFlags::IN,
-      ::core::option::Option::None => PollFlags::IN | PollFlags::OUT,
-    };
+    let mut flags = PollFlags::IN;
+    let writes = !client.outbox.is_empty() || matches!(client.workspace, WorkspaceWatch::Pending);
+    flags.set(PollFlags::OUT, writes);
 
     watch.push(PollFd::from_borrowed_fd(client.connection.as_fd(), flags));
     which.push(Watched::Client(*who));
@@ -796,9 +790,9 @@ fn let_in(
 fn arrived(serving: &mut Serving<'_>, stream: UnixStream) -> Result<(), Never> {
   let Ok(clients) = fixed_index(serving.clients.len());
 
-  match (clients >= u64::from(MAX_CLIENTS)).then_some(()) {
-    Some(()) => return Ok(()),
-    None => {}
+  match clients.cmp(&u64::from(MAX_CLIENTS)) {
+    Ordering::Equal | Ordering::Greater => return Ok(()),
+    Ordering::Less => {}
   }
 
   match stream.set_nonblocking(true) {
@@ -854,12 +848,9 @@ fn read_client(
   flags: PollFlags,
   now: Duration,
 ) -> Result<(), Never> {
-  match ::core::primitive::bool::then_some(
-    flags.intersects(PollFlags::IN | PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(()),
+  match (flags & (PollFlags::IN | PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)).bits() {
+    0 => return Ok(()),
+    _ => {}
   }
 
   let mut buffer = [0_u8; 8 << 10];
@@ -893,11 +884,10 @@ fn read_client(
       };
 
       let decoded = frame(&mut client.heard, part, serving.trace);
-      client.request_due = match client.heard.is_empty().then_some(()) {
-        Some(()) => None,
-        None => client
-          .request_due
-          .or(Some(now.saturating_add(REQUEST_TIME))),
+      client.request_due = match (client.heard.as_slice(), client.request_due) {
+        ([], _) => None,
+        ([_, ..], Some(due)) => Some(due),
+        ([_, ..], None) => Some(now.saturating_add(REQUEST_TIME)),
       };
 
       match decoded {
@@ -949,9 +939,9 @@ fn frame(heard: &mut Vec<u8>, part: &[u8], trace: Trace) -> Result<Option<Frame>
   };
   let Ok(total) = fixed_index(heard.len().saturating_add(bytes.len()));
 
-  match (total <= REQUEST_BYTES).then_some(()) {
-    Some(()) => heard.extend_from_slice(bytes),
-    None => return Err(FrameError::TooLong),
+  match total.cmp(&REQUEST_BYTES) {
+    Ordering::Less | Ordering::Equal => heard.extend_from_slice(bytes),
+    Ordering::Greater => return Err(FrameError::TooLong),
   }
 
   match (terminated, heard.is_empty()) {
@@ -969,8 +959,8 @@ fn frame(heard: &mut Vec<u8>, part: &[u8], trace: Trace) -> Result<Option<Frame>
 }
 
 fn decode_request(line: &str, trace: Trace) -> Result<Frame, FrameError> {
-  match line.starts_with("ipc ").then_some(()) {
-    Some(()) => {
+  match line.as_bytes() {
+    [b'i', b'p', b'c', b' ', ..] => {
       let Ok(()) = ipc::trace_line(line, trace, ipc::Direction::Receive);
       Request::read(line)
         .map(|(serial, request)| Frame::Versioned {
@@ -979,7 +969,7 @@ fn decode_request(line: &str, trace: Trace) -> Result<Frame, FrameError> {
         })
         .map_err(|_malformed_header| FrameError::Invalid)
     }
-    None => {
+    _ => {
       let Ok(message) = wire::decoded(line);
 
       message.map(Frame::Legacy).ok_or(FrameError::Invalid)
@@ -996,10 +986,10 @@ fn stale() -> Result<Published, Never> {
 
 impl WorkspaceDesk {
   fn start(&mut self, workers: &mut Workers) -> Result<(), Fault> {
-    match &self.source {
+    let vacant = match &mut self.source {
       Some(_) => return Ok(()),
-      None => {}
-    }
+      vacant @ None => vacant,
+    };
 
     let wake = self.wake.try_clone().map_err(|_| Fault::Unavailable)?;
     let (source, worker) = workspace::Subscription::start(wake).map_err(|fault| {
@@ -1012,7 +1002,7 @@ impl WorkspaceDesk {
         console_core_logging::warn!("console-events: starting the workspace worker: {fault}");
         Fault::Unavailable
       })?;
-    self.source = Some(source);
+    *vacant = Some(source);
 
     Ok(())
   }
@@ -1043,10 +1033,9 @@ fn requested(
       let fits = bytes <= u64::from(ipc::REPLY_BYTES)
         && waiting.saturating_add(bytes) <= OUTBOX.saturating_sub(IPC_FAULT_RESERVE);
 
-      match fits.then_some(()) {
-        Some(()) => Ok(line),
-        None => Reply::Fault(Fault::Overloaded).line(serial.0),
-      }
+      fits
+        .then_some(line)
+        .map_or_else(|| Reply::Fault(Fault::Overloaded).line(serial.0), Ok)
     }
     Err(fault) => Reply::Fault(fault).line(serial.0),
   };
@@ -1128,9 +1117,9 @@ fn workspace_updates(serving: &mut Serving<'_>) -> Result<(), Never> {
 fn publish_workspace(serving: &mut Serving<'_>, update: Published) -> Result<(), Never> {
   let Ok(encoded) = ipc::workspace_frame(&update.payload, 0);
   let Ok(size) = fixed_index(encoded.len());
-  let (published, line) = match (size <= u64::from(ipc::REPLY_BYTES)).then_some(()) {
-    Some(()) => (update, encoded),
-    None => {
+  let (published, line) = match size.cmp(&u64::from(ipc::REPLY_BYTES)) {
+    Ordering::Less | Ordering::Equal => (update, encoded),
+    Ordering::Greater => {
       console_core_logging::warn!("console-events: workspace snapshot exceeded its wire limit");
       let Ok(lost) = stale();
       let Ok(smaller) = ipc::workspace_frame(&lost.payload, 0);
@@ -1151,9 +1140,9 @@ fn publish_workspace(serving: &mut Serving<'_>, update: Published) -> Result<(),
       WorkspaceWatch::Current | WorkspaceWatch::Pending => {
         let Ok(outbox) = fixed_index(client.outbox.len());
 
-        match (outbox.saturating_add(bytes) <= OUTBOX).then_some(()) {
-          Some(()) => client.workspace = WorkspaceWatch::Pending,
-          None => gone.push(*who),
+        match outbox.saturating_add(bytes).cmp(&OUTBOX) {
+          Ordering::Less | Ordering::Equal => client.workspace = WorkspaceWatch::Pending,
+          Ordering::Greater => gone.push(*who),
         }
       }
     }
@@ -1197,18 +1186,16 @@ fn received(serving: &mut Serving<'_>, who: Who, message: Message) -> Result<(),
 }
 
 fn hold(serving: &mut Serving<'_>, event_group: &EventGroup) -> Result<(), Never> {
-  match ::core::primitive::bool::then_some(serving.held.contains(event_group), ()) {
-    ::core::option::Option::Some(()) => return Ok(()),
-    ::core::option::Option::None => {}
-  }
-
-  let held_now = match (serving.holding)(event_group, serving.sources.clone()) {
-    Ok(held) => held,
-    Err(fault) => {
+  let started = (!serving.held.contains(event_group))
+    .then(|| (serving.holding)(event_group, serving.sources.clone()));
+  let held_now = match started {
+    Some(Ok(held)) => held,
+    Some(Err(fault)) => {
       console_core_logging::warn!("console-events: starting {event_group:?}: {fault}");
 
       return Ok(());
     }
+    None => return Ok(()),
   };
 
   match held_now {
@@ -1245,9 +1232,9 @@ fn publish_pending(
     };
     let Ok(()) = publish(serving, &change);
 
-    match ::core::primitive::bool::then_some(serving.carried >= BATCH, ()) {
-      ::core::option::Option::Some(()) => return Ok(Publication::Queued),
-      ::core::option::Option::None => {}
+    match serving.carried.cmp(&BATCH) {
+      Ordering::Equal | Ordering::Greater => return Ok(Publication::Queued),
+      Ordering::Less => {}
     }
   }
 
@@ -1281,13 +1268,13 @@ fn send(serving: &mut Serving<'_>, who: Who, line: &[u8]) -> Result<(), Never> {
   let Ok(waiting) = queued(client, snapshot_bytes);
   let Ok(bytes) = fixed_index(line.len());
 
-  match (waiting.saturating_add(bytes) > OUTBOX).then_some(()) {
-    Some(()) => {
+  match waiting.saturating_add(bytes).cmp(&OUTBOX) {
+    Ordering::Greater => {
       console_core_logging::warn!("console-events: {who} exceeded its outbox budget");
 
       return let_go(serving, who);
     }
-    None => {}
+    Ordering::Less | Ordering::Equal => {}
   }
 
   client.outbox.extend(line.iter().copied());

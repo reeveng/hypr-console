@@ -24,12 +24,12 @@ pub enum ScopeStatus {
 }
 
 impl From<bool> for ScopeStatus {
-    fn from(finished: bool) -> Self {
-        match finished {
-            true => Self::Finished,
-            false => Self::Running,
-        }
+  fn from(finished: bool) -> Self {
+    match finished {
+      true => Self::Finished,
+      false => Self::Running,
     }
+  }
 }
 
 impl<Stop, Value: Send + 'static, Failure: fmt::Display + Send + 'static>
@@ -151,14 +151,17 @@ const DEFAULT_SHUTDOWN: Duration = Duration::from_secs(3);
 
 #[doc = "Join a scoped worker after its owner has signaled it to stop."]
 pub fn join_scoped<Value>(worker: thread::ScopedJoinHandle<'_, Value>) -> Result<Value, Defect> {
-    let Ok(_shutdown) = Shutdown::start(DEFAULT_SHUTDOWN);
+  let Ok(_shutdown) = Shutdown::start(DEFAULT_SHUTDOWN);
 
-    #[cfg_attr(
-        dylint_lib = "explicit057_no_unbounded_wait",
-        expect(explicit057_no_unbounded_wait, reason = "the shutdown watchdog bounds the join and thread-local teardown")
-    )]
-    let joined = worker.join();
-    joined.map_err(Defect::Panic)
+  #[cfg_attr(
+    dylint_lib = "explicit057_no_unbounded_wait",
+    expect(
+      explicit057_no_unbounded_wait,
+      reason = "the shutdown watchdog bounds the join and thread-local teardown"
+    )
+  )]
+  let joined = worker.join();
+  joined.map_err(Defect::Panic)
 }
 
 #[doc = "Leave the join in the owning thread so the watchdog can also bound native"]

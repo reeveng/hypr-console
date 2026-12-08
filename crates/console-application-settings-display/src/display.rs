@@ -1,5 +1,7 @@
 //! Choices and geometry shared by the Display tab and its settings command.
 
+use std::cmp::Ordering;
+
 use console_compositor::Monitor;
 use console_compositor::setup::{Mode, ModeMatch, Output, OutputScale};
 use console_core_never::Never;
@@ -82,19 +84,11 @@ pub fn mirror_sources<'a>(
 
 #[must_use]
 fn extent(display: &Output) -> core::result::Result<(i64, i64), console_core_never::Never> {
-  let (mut wide, mut tall) = display.mode;
-
-  match {
-    ::core::primitive::bool::then_some(
-      ::core::primitive::i64::wrapping_rem(display.transform, 2) != 0,
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => {
-      std::mem::swap(&mut wide, &mut tall);
-    }
-    ::core::option::Option::None => {}
-  }
+  let (width, height) = display.mode;
+  let (wide, tall) = match display.transform.wrapping_rem(2) {
+    0 => (width, height),
+    _quarter_turn => (height, width),
+  };
 
   let Ok(wide_2) = wide.float();
   let Ok(tall_2) = tall.float();
@@ -132,7 +126,7 @@ pub fn placement(
 ) -> Result<Placement, Never> {
   let Ok((wide, tall)) = extent(display);
   let Ok(mut candidates) = outputs_for_layout(display, outputs);
-  let overlap = candidates.any(|other| {
+  let overlap = candidates.find(|other| {
     let (x, y) = other.position;
     let Ok((its_width, its_height)) = extent(other);
     at.0 < x.saturating_add(its_width)
@@ -140,10 +134,7 @@ pub fn placement(
       && at.1 < y.saturating_add(its_height)
       && y < at.1.saturating_add(tall)
   });
-  Ok(match overlap.then_some(()) {
-    Some(()) => Placement::Overlapping,
-    None => Placement::Available,
-  })
+  Ok(overlap.map_or(Placement::Available, |_| Placement::Overlapping))
 }
 
 #[must_use]
@@ -175,12 +166,7 @@ pub fn modes(display: &Output) -> Result<Vec<Mode>, Never> {
     agreement == ModeMatch::Same
   });
 
-  match (!listed).then_some(()) {
-    ::core::option::Option::Some(()) => {
-      modes.push(current);
-    }
-    ::core::option::Option::None => {}
-  }
+  modes.extend((!listed).then_some(current));
 
   modes.sort_by(|a, b| {
     b.size
@@ -216,17 +202,16 @@ pub fn pixel_aligned_scale(mode: (i64, i64), wanted: OutputScale) -> Result<Outp
   let Ok(wide_2) = wide.float();
   let Ok(tall_2) = tall.float();
 
-  match {
-    ::core::primitive::bool::then_some(
-      (wide_2 / wanted.0).fract().abs() < f64::EPSILON
-        && (tall_2 / wanted.0).fract().abs() < f64::EPSILON,
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => {
-      return Ok(wanted);
-    }
-    ::core::option::Option::None => {}
+  let width_fraction = (wide_2 / wanted.0).fract().abs();
+  let height_fraction = (tall_2 / wanted.0).fract().abs();
+
+  match (
+    width_fraction.partial_cmp(&f64::EPSILON),
+    height_fraction.partial_cmp(&f64::EPSILON),
+  ) {
+    (Some(Ordering::Less), Some(Ordering::Less)) => return Ok(wanted),
+    (Some(Ordering::Equal | Ordering::Greater) | None, _)
+    | (_, Some(Ordering::Equal | Ordering::Greater) | None) => {}
   }
 
   let at = (wanted.0 * 120.0).round();

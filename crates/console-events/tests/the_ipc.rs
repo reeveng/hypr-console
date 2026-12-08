@@ -133,7 +133,11 @@ fn fragmented_and_pipelined_requests_are_answered_in_order() -> Result<(), Failu
   let limit = u32::try_from(REQUEST_BYTES)?;
   let Ok(mut frame) = Line::new(limit, LineEnding::Required);
 
-  for expected in ["ipc 1 101 1 -", "ipc 1 103 2 \"unsupported_version\"", "ipc 1 101 3 -"] {
+  for expected in [
+    "ipc 1 101 1 -",
+    "ipc 1 103 2 \"unsupported_version\"",
+    "ipc 1 101 3 -",
+  ] {
     let arrived = frame.read().run(&mut reading)?;
     assert_eq!(arrived, Some(expected.as_bytes()));
     let Ok(()) = frame.clear();

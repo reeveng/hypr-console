@@ -7,6 +7,8 @@
 //! database, and a machine with no browser on it runs this never.
 
 use console_bookmarks::Where;
+use console_core_atomic_writes::LocalFiles;
+use console_core_places::LocalPlaces;
 
 const WHO: &str = "bookmarks-index";
 
@@ -27,8 +29,8 @@ fn main() {
 
   let Ok(bookmarks) = console_bookmarks::read(&said);
   let Ok(bookmarks_2) = console_bookmarks::apart(bookmarks);
-  let Ok(among) = console_bookmarks::among();
-  let Ok(icons) = console_bookmarks::icons();
+  let Ok(among) = LocalPlaces::run(console_bookmarks::among());
+  let Ok(icons) = LocalPlaces::run(console_bookmarks::icons());
 
   let (among_3, icons_3) = match (among, icons) {
     (Some(among_2), Some(icons_2)) => (among_2, icons_2),
@@ -39,13 +41,13 @@ fn main() {
     }
   };
 
-  match console_bookmarks::keep(
+  match LocalFiles::run(console_bookmarks::keep(
     Where {
       among: &among_3,
       icons: &icons_3,
     },
     &bookmarks_2,
-  ) {
+  )) {
     Ok(()) => {}
     Err(fault) => eprintln!("{WHO}: {fault}"),
   }

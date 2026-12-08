@@ -17,6 +17,29 @@ use console_program_contract::Command;
 
 const NOWHERE_SAID: &str = "";
 
+enum Selection {
+  Current,
+  Other,
+}
+
+impl From<bool> for Selection {
+  fn from(current: bool) -> Self {
+    match current {
+      true => Self::Current,
+      false => Self::Other,
+    }
+  }
+}
+
+impl Selection {
+  fn mark(self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Self::Current => NOW,
+      Self::Other => "",
+    })
+  }
+}
+
 pub fn search_rows(engine: &str, back: impl Chosen) -> Result<Vec<Row>, Never> {
   let leaving = back.clone();
   let Ok(configuration) = configuration();
@@ -25,10 +48,7 @@ pub fn search_rows(engine: &str, back: impl Chosen) -> Result<Vec<Row>, Never> {
   let mut rows = vec![way_back, naming];
 
   for offered in &engines::EVERY {
-    let mark = match ::core::primitive::bool::then_some(offered.key == engine, ()) {
-      ::core::option::Option::Some(()) => NOW,
-      ::core::option::Option::None => "",
-    };
+    let Ok(mark) = Selection::from(offered.key == engine).mark();
     let key = offered.key;
     let back_2 = back.clone();
     let Ok(telling) = set_engine_command(key);
@@ -85,10 +105,7 @@ pub fn region_rows(
   let Ok(here) = hours::part_of(told);
 
   for (at, region) in regions.iter().enumerate() {
-    let mark = match ::core::primitive::bool::then_some(*region == here, ()) {
-      ::core::option::Option::Some(()) => NOW,
-      ::core::option::Option::None => "",
-    };
+    let Ok(mark) = Selection::from(*region == here).mark();
     let Ok(at_2) = console_core_number_conversion::fitted::<_, u32>(at);
     let Ok(opens) = opening(at_2.saturating_add(first), region);
     let Ok(row) = Row::new(region, Aside(mark), opens);
@@ -115,10 +132,7 @@ pub fn zone_rows(
   };
 
   for place in places {
-    let mark = match ::core::primitive::bool::then_some(place.zone == here, ()) {
-      ::core::option::Option::Some(()) => NOW,
-      ::core::option::Option::None => "",
-    };
+    let Ok(mark) = Selection::from(place.zone == here).mark();
     let Ok(hour) = MachineSetting::Hour.word();
     let Ok(choosing) =
       Command::external(Program::Sudo, &["-n", "console-machine", hour, &place.zone]);
@@ -137,10 +151,7 @@ pub fn clock_rows(now: Clock, back: impl Chosen) -> Result<Vec<Row>, Never> {
   let Ok(mut rows) = leading(&the_clock, leaving);
 
   for reading in clock::EVERY {
-    let mark = match ::core::primitive::bool::then_some(reading == now, ()) {
-      ::core::option::Option::Some(()) => NOW,
-      ::core::option::Option::None => "",
-    };
+    let Ok(mark) = Selection::from(reading == now).mark();
     let Ok(says) = reading.says();
     let leaving_2 = back.clone();
     let Ok(chooses) = Handler::and_stay(move |showing| {

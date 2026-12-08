@@ -95,14 +95,9 @@ fn buffer(size: Size<u32>) -> Result<Vec<u8>, BenchFault> {
   let layout = FrameLayout::rgba(size)
     .map_err(|fault| io::Error::other(format!("invalid benchmark framebuffer: {fault:?}")))?;
 
-  match (layout.bytes <= MAX_BUFFER).then_some(()) {
-    Some(()) => {}
-    None => {
-      return Err(Box::from(io::Error::other(
-        "oversized toolbar benchmark frame",
-      )));
-    }
-  }
+  let () = (layout.bytes <= MAX_BUFFER)
+    .then_some(())
+    .ok_or_else(|| io::Error::other("oversized toolbar benchmark frame"))?;
 
   let length = console_core_number_conversion::checked_index(layout.bytes)?;
   Ok(vec![0; length.min(4_194_304)])
@@ -111,14 +106,9 @@ fn buffer(size: Size<u32>) -> Result<Vec<u8>, BenchFault> {
 fn start_edit(toolbar: &mut Toolbar) -> Result<(), BenchFault> {
   let Ok(action) = toolbar.key(Keysym::l, toolbar::CONTROL, ADDRESS);
 
-  match (action == Action::Handled).then_some(()) {
-    Some(()) => {}
-    None => {
-      return Err(Box::from(io::Error::other(
-        "Ctrl+L must begin address editing",
-      )));
-    }
-  }
+  let () = (action == Action::Handled)
+    .then_some(())
+    .ok_or_else(|| io::Error::other("Ctrl+L must begin address editing"))?;
 
   let Ok(()) = toolbar.text(ADDRESS);
   Ok(())

@@ -463,7 +463,10 @@ where
 
         let Ok(()) = self.record_width_command();
 
-        match ::core::cmp::Ord::cmp(&::core::convert::identity(stack_len), &::core::convert::identity(1)) {
+        match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(stack_len),
+          &::core::convert::identity(1),
+        ) {
           ::core::cmp::Ordering::Greater => {
             self.handle_seac(SeacMode::Implicit, nesting_depth)?;
           }

@@ -151,15 +151,9 @@ pub fn every() -> Result<Vec<String>, Never> {
 }
 
 pub fn is_a_modifier(word: &str) -> Result<KeyKind, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(
-      MODIFIERS.iter().any(|(spoken, _, _, _, _)| *spoken == word),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => KeyKind::AModifier,
-      ::core::option::Option::None => KeyKind::AKey,
-    },
-  )
+  let Ok(modifier) = held_as(word);
+
+  Ok(modifier.map_or(KeyKind::AKey, |_| KeyKind::AModifier))
 }
 
 pub fn modifier_of(code: KeyCode) -> Result<Option<&'static str>, Never> {
@@ -180,13 +174,16 @@ pub fn held_as(word: &str) -> Result<Option<&'static str>, Never> {
   )
 }
 
-pub fn code(word: &str) -> Result<Option<KeyCode>, Never> {
+pub fn code(wanted: &str) -> Result<Option<KeyCode>, Never> {
   let Ok(every) = every();
-
-  match ::core::primitive::bool::then_some(every.iter().any(|said| said == word), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(None),
-  }
+  let word = match every
+    .iter()
+    .map(String::as_str)
+    .find(|said| *said == wanted)
+  {
+    Some(word) => word,
+    None => return Ok(None),
+  };
 
   let tail = CALLED
     .iter()

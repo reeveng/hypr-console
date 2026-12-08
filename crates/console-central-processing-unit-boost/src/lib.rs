@@ -100,23 +100,15 @@ enum ValidationError {
   Reported,
 }
 
-enum HintWrites {
-  None,
-  Different,
+enum BoostState {
+  Idle,
+  Active { until: Instant, previous: Entries },
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "`until` is when a hurry ends and `complaint` records whether the one complaint has been printed"
-  )
-)]
 pub struct HighPowerMode {
   cpus: PathBuf,
   note: PathBuf,
-  until: Option<Instant>,
-  was: Vec<(PathBuf, String)>,
+  state: BoostState,
   complaint: ValidationError,
 }
 
@@ -191,8 +183,7 @@ impl HighPowerMode {
     Ok(HighPowerMode {
       cpus: cpus.to_path_buf(),
       note: note.to_path_buf(),
-      until: None,
-      was: Vec::new(),
+      state: BoostState::Idle,
       complaint: ValidationError::Pending,
     })
   }
@@ -249,9 +240,9 @@ impl HighPowerMode {
   }
 
   pub fn on(&self) -> Result<Boost, Never> {
-    Ok(match self.until {
-      Some(_) => Boost::On,
-      None => Boost::Off,
+    Ok(match self.state {
+      BoostState::Active { .. } => Boost::On,
+      BoostState::Idle => Boost::Off,
     })
   }
 
@@ -273,12 +264,12 @@ impl HighPowerMode {
       None => return Ok(()),
     };
 
-    match self.until {
-      Some(_) => {
-        self.until = Some(ending);
+    match &mut self.state {
+      BoostState::Active { until, .. } => {
+        *until = ending;
         return Ok(());
       }
-      None => {}
+      BoostState::Idle => {}
     }
 
     let mut taking: Entries = Vec::new();
@@ -324,23 +315,25 @@ impl HighPowerMode {
       }
     }
 
-    let mut writes = HintWrites::None;
+    let mut previous = Vec::new();
 
     for (hint, was) in taking {
       match services.write_hint(&hint, HURRY) {
-        Ok(()) => {
-          self.was.push((hint, was));
-          writes = HintWrites::Different;
-        }
+        Ok(()) => previous.push((hint, was)),
         Err(_unwritten) => {
           let Ok(()) = self.complain(&hint);
         }
       }
     }
 
-    match writes {
-      HintWrites::Different => self.until = Some(ending),
-      HintWrites::None => {}
+    match previous.as_slice() {
+      [] => {}
+      [_, ..] => {
+        self.state = BoostState::Active {
+          until: ending,
+          previous,
+        }
+      }
     }
 
     Ok(())
@@ -359,17 +352,17 @@ impl HighPowerMode {
     now: Instant,
     services: &mut impl BoostServices,
   ) -> Result<(), Never> {
-    let until = match self.until {
-      Some(until) => until,
-      None => return Ok(()),
+    let (until, previous) = match &mut self.state {
+      BoostState::Active { until, previous } => (until, previous),
+      BoostState::Idle => return Ok(()),
     };
 
-    match now.cmp(&until) {
+    match now.cmp(until) {
       core::cmp::Ordering::Less => return Ok(()),
       core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {}
     }
 
-    for (hint, was) in std::mem::take(&mut self.was) {
+    for (hint, was) in std::mem::take(previous) {
       match services.write_hint(&hint, &was) {
         Ok(()) => {}
         Err(_unwritten) => {
@@ -380,7 +373,7 @@ impl HighPowerMode {
 
     let Ok(()) = forget(&self.note, services.files());
 
-    self.until = None;
+    self.state = BoostState::Idle;
 
     Ok(())
   }
@@ -393,7 +386,10 @@ impl HighPowerMode {
 
     let mut hints = Vec::new();
 
-    for hint in reading.filter_map(Result::ok).map(|entry| entry.path().join(HINT)) {
+    for hint in reading
+      .filter_map(Result::ok)
+      .map(|entry| entry.path().join(HINT))
+    {
       match filesystem::metadata(&hint).run(files) {
         Ok(_attributes) => hints.push(hint),
         Err(_hint_unavailable) => continue,

@@ -55,6 +55,7 @@ use std::time::Duration;
 
 use console_actor::Actor;
 use console_concurrency::{Worker, Workers};
+use console_core_atomic_writes::LocalFiles;
 use console_core_color::Oklch;
 use console_core_color::palette::LocalPalette;
 use console_core_color::palette::{ThemeSettings, Wearing};
@@ -64,6 +65,7 @@ use console_core_geometry::{Bounds, Containment, Point, Rectangle, Size};
 use console_core_highlight::Activation;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32};
+use console_core_places::LocalPlaces;
 use console_core_shapes::{
   Clip, Covers, Edge, Font, Pixels, Round, Shape, Text, Weight, hover_indicator,
 };
@@ -505,7 +507,10 @@ fn editing_line(
   let mut text_2 = text.to_owned();
   text_2.insert_str(prefix.len(), &preedit_2.text);
   let Ok(relative) = index(preedit_2.cursor_end.max(0));
-  let before = match ::core::cmp::Ord::cmp(&::core::convert::identity(preedit_2.cursor_end), &::core::convert::identity(0)) {
+  let before = match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(preedit_2.cursor_end),
+    &::core::convert::identity(0),
+  ) {
     ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => preedit_2
       .text
       .get(..relative)
@@ -1050,7 +1055,10 @@ fn header(
 
   let Ok(many) = fitted::<_, u32>(state.pages.len());
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(many), &::core::convert::identity(1)) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(many),
+    &::core::convert::identity(1),
+  ) {
     ::core::cmp::Ordering::Greater => {}
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
       let x = left.saturating_add(INSIDE_A_ROW);
@@ -2905,9 +2913,14 @@ fn bar_shapes(
 
   let wide = track.to.saturating_sub(track.from);
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(wide), &::core::convert::identity(0)) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(wide),
+    &::core::convert::identity(0),
+  ) {
     ::core::cmp::Ordering::Greater => {}
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => return Ok((Vec::new(), Vec::new())),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
+      return Ok((Vec::new(), Vec::new()));
+    }
   }
 
   let Ok(slider) = bar.slider();
@@ -3348,7 +3361,10 @@ fn picker_frame(picker: &Picker<'_>, (line, from): (Line, i32)) -> Result<Rectan
   let Ok(wanted_2) = fitted::<u32, i32>(wanted);
   let room = line.far.saturating_sub(from).max(0);
 
-  let wide = match ::core::cmp::Ord::cmp(&::core::convert::identity(wanted_2), &::core::convert::identity(room)) {
+  let wide = match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(wanted_2),
+    &::core::convert::identity(room),
+  ) {
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => wanted_2,
     ::core::cmp::Ordering::Greater => room.min(PICKER_MOST),
   };
@@ -3496,8 +3512,13 @@ fn aside_label(
   );
   let Ok(measured) = measured_in(&shortened, Weight::Plain, face);
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(measured.width), &::core::convert::identity(width)) {
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => return Ok(Some((shortened, measured))),
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(measured.width),
+    &::core::convert::identity(width),
+  ) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
+      return Ok(Some((shortened, measured)));
+    }
     ::core::cmp::Ordering::Greater => {}
   }
 
@@ -3799,9 +3820,14 @@ fn zoom_on(state: &CardModel, row: &Row) -> Result<crate::zoom::Zoom, Never> {
 
   Ok(match (still, &state.zoom) {
     (Some(still_2), Some((on, zoom))) => {
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(still_2), &::core::convert::identity(on.as_path())) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(still_2),
+        &::core::convert::identity(on.as_path()),
+      ) {
         ::core::cmp::Ordering::Equal => *zoom,
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => crate::zoom::Zoom::default(),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          crate::zoom::Zoom::default()
+        }
       }
     }
     (Some(_) | None, _) => crate::zoom::Zoom::default(),
@@ -3860,7 +3886,10 @@ fn pressed(state: &CardModel, at: u32, row: &Row) -> Result<u32, Never> {
   let Ok(last) = fitted::<_, u32>(across.presses.len().saturating_sub(1));
 
   Ok(match state.pressing {
-    Some((on, which)) => match ::core::cmp::Ord::cmp(&::core::convert::identity(on), &::core::convert::identity(at)) {
+    Some((on, which)) => match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(on),
+      &::core::convert::identity(at),
+    ) {
       ::core::cmp::Ordering::Equal => which.min(last),
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => across.at.min(last),
     },
@@ -4697,7 +4726,10 @@ pub(crate) fn apply_meaning(
         Some(across) => {
           let Ok(from) = pressed(state, at, row_3);
           let Ok(last) = fitted::<_, u32>(across.presses.len().saturating_sub(1));
-          let going = match ::core::cmp::Ord::cmp(&::core::convert::identity(step), &::core::convert::identity(0)) {
+          let going = match ::core::cmp::Ord::cmp(
+            &::core::convert::identity(step),
+            &::core::convert::identity(0),
+          ) {
             ::core::cmp::Ordering::Greater => from.saturating_add(1).min(last),
             ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => from.saturating_sub(1),
           };
@@ -4705,7 +4737,10 @@ pub(crate) fn apply_meaning(
           state.pressing = Some((at, going));
 
           return Ok(
-            match ::core::cmp::Ord::cmp(&::core::convert::identity(going), &::core::convert::identity(from)) {
+            match ::core::cmp::Ord::cmp(
+              &::core::convert::identity(going),
+              &::core::convert::identity(from),
+            ) {
               ::core::cmp::Ordering::Equal => Outcome::None,
               ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Outcome::Redrawn,
             },
@@ -5045,7 +5080,10 @@ fn extend_tabs(state: &mut CardModel, shown: Option<u32>) -> Result<TabGrowth, N
 
   let selected = state.here;
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(shown), &::core::convert::identity(Some(selected))) {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(shown),
+    &::core::convert::identity(Some(selected)),
+  ) {
     ::core::cmp::Ordering::Equal => return Ok(TabGrowth::Unchanged),
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
   }
@@ -5087,9 +5125,14 @@ fn nudge_level(rows: &[Row], at: u32, step: i32) -> Result<Outcome, Never> {
     None => return Ok(Outcome::None),
   };
 
-  let toward = match ::core::cmp::Ord::cmp(&::core::convert::identity(step), &::core::convert::identity(0)) {
+  let toward = match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(step),
+    &::core::convert::identity(0),
+  ) {
     ::core::cmp::Ordering::Greater => console_core_highlight::Heading::Right,
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => console_core_highlight::Heading::Left,
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
+      console_core_highlight::Heading::Left
+    }
   };
 
   let Ok(holds) = crate::page::holds(row);
@@ -6218,8 +6261,10 @@ impl RowReader {
     let worker = match &mut self.worker {
       Some(worker) => worker,
       empty @ None => {
-        let started =
-          HostWorkers::run(LatestValue::start(String::from("panel row reader"), RowRead::fetch))?;
+        let started = HostWorkers::run(LatestValue::start(
+          String::from("panel row reader"),
+          RowRead::fetch,
+        ))?;
 
         empty.insert(started)
       }
@@ -6779,7 +6824,10 @@ fn in_front(page: Option<&Page>) -> Result<(), Never> {
     None => return Ok(()),
   };
 
-  match console_onscreen::write_tab(title) {
+  match console_core_state_machine::portable::Effect::run(
+    console_onscreen::write_tab(title),
+    &mut (LocalPlaces, LocalFiles),
+  ) {
     Ok(()) => {}
     Err(fault) => console_core_logging::warn!(
       "console-panel: the tab in front could not be written down: {fault}"
@@ -7234,7 +7282,12 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
   let mut accessibility_changed = accessibility::ViewChange::Unchanged;
   let loading = asked.is_some() && state.rows.is_empty();
 
-  match { ::core::cmp::Ord::cmp(&::core::convert::identity(state.loading), &::core::convert::identity(loading)) } {
+  match {
+    ::core::cmp::Ord::cmp(
+      &::core::convert::identity(state.loading),
+      &::core::convert::identity(loading),
+    )
+  } {
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
       state.loading = loading;
       *dirty = Dirty::Yes;
@@ -8349,7 +8402,10 @@ mod tests {
       let elapsed = started.elapsed();
       std::hint::black_box(&pixels);
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(step), &::core::convert::identity(100)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(step),
+        &::core::convert::identity(100),
+      ) {
         ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
           for (set, time) in
             samples
@@ -9060,12 +9116,10 @@ mod tests {
       console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
         let Ok(running) = crate::tasks::running_now(tasks);
 
-        Ok(
-          match running.started.len() {
-            0 => console_waiting::Ready::Yes,
-            1.. => console_waiting::Ready::NotYet,
-          },
-        )
+        Ok(match running.started.len() {
+          0 => console_waiting::Ready::Yes,
+          1.. => console_waiting::Ready::NotYet,
+        })
       }));
     let Ok(patience_2) = console_waiting::Schedule::of(Duration::from_secs(10));
     let Ok(_told) =
@@ -9089,14 +9143,14 @@ mod tests {
     let Ok(mut making) = console_core_external_programs::Program::Sh.command();
     let made = console_program_lifetime::Effect::run(
       console_program_lifetime::wait_for_exit(),
-      making
-        .args(["-c", "mkfifo \"$1\"", "sh"])
-        .arg(&at),
+      making.args(["-c", "mkfifo \"$1\"", "sh"]).arg(&at),
     )?;
 
     match (made).code() {
       ::core::option::Option::Some(0) => Ok(Door(at)),
-      ::core::option::Option::Some(_) | ::core::option::Option::None => Err(Failure::from(format!("no fifo at {}", at.display()))),
+      ::core::option::Option::Some(_) | ::core::option::Option::None => {
+        Err(Failure::from(format!("no fifo at {}", at.display())))
+      }
     }
   }
 
@@ -9207,12 +9261,10 @@ mod tests {
       console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
         let Ok(running_2) = crate::tasks::running_now(&state.tasks);
 
-        Ok(
-          match running_2.started.len() {
-            0 => console_waiting::Ready::Yes,
-            1.. => console_waiting::Ready::NotYet,
-          },
-        )
+        Ok(match running_2.started.len() {
+          0 => console_waiting::Ready::Yes,
+          1.. => console_waiting::Ready::NotYet,
+        })
       }));
 
     assert_eq!(

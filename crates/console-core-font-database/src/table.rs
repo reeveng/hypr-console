@@ -146,7 +146,7 @@ impl<S: AsRef<[FaceSlot]>> FaceTable<S> {
 impl<S: AsMut<[FaceSlot]>> FaceTable<S> {
   pub(crate) fn try_insert(&mut self, mut face: FaceInfo) -> Result<ID, FaceTableFull> {
     let (key, reused) = match self.free {
-      Some(free) => (free, true),
+      Some(free) => (free, SlotUse::Reused),
       None => {
         let key = self.initialized.saturating_add(1);
 
@@ -154,7 +154,7 @@ impl<S: AsMut<[FaceSlot]>> FaceTable<S> {
           u32::MAX => return Err(FaceTableFull),
           _ => {
             let fresh = NonZeroU32::new(key).ok_or(FaceTableFull)?;
-            (fresh, false)
+            (fresh, SlotUse::Uninitialized)
           }
         }
       }
@@ -176,9 +176,9 @@ impl<S: AsMut<[FaceSlot]>> FaceTable<S> {
       })
       .map_err(|_| FaceTableFull)?;
 
-    match ::core::primitive::bool::then_some(reused, ()) {
-      ::core::option::Option::Some(()) => self.free = next_free,
-      ::core::option::Option::None => self.initialized = key.get(),
+    match reused {
+      SlotUse::Reused => self.free = next_free,
+      SlotUse::Uninitialized => self.initialized = key.get(),
     }
 
     self.len = self.len.saturating_add(1);
@@ -233,6 +233,11 @@ impl<S: AsMut<[FaceSlot]>> FaceTable<S> {
   }
 }
 
+enum SlotStorage {
+  Appended,
+  Existing,
+}
+
 impl FaceTable<Vec<FaceSlot>> {
   pub(crate) fn insert(&mut self, face: FaceInfo) -> Result<ID, FaceTableFull> {
     const LAST_INDEX: u32 = u32::MAX.saturating_sub(1);
@@ -241,9 +246,9 @@ impl FaceTable<Vec<FaceSlot>> {
       (None, core::cmp::Ordering::Less) => {
         self.slots.try_reserve(1).map_err(|_| FaceTableFull)?;
         self.slots.push(FaceSlot::EMPTY);
-        Some(())
+        SlotStorage::Appended
       }
-      (Some(_), _) => None,
+      (Some(_), _) => SlotStorage::Existing,
       (None, core::cmp::Ordering::Equal | core::cmp::Ordering::Greater) => {
         return Err(FaceTableFull);
       }
@@ -253,16 +258,21 @@ impl FaceTable<Vec<FaceSlot>> {
       Ok(id) => Ok(id),
       Err(full) => {
         match appended {
-          Some(()) => {
+          SlotStorage::Appended => {
             let _ = self.slots.pop();
           }
-          None => {}
+          SlotStorage::Existing => {}
         }
 
         Err(full)
       }
     }
   }
+}
+
+enum SlotUse {
+  Reused,
+  Uninitialized,
 }
 
 #[cfg(test)]

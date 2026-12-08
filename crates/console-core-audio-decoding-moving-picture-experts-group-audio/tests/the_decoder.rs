@@ -455,7 +455,9 @@ fn the_constructed_layer_one_mono_stream_matches_an_independent_decoder() -> Res
       Err(console_core_audio_decoding_interfaces::errors::Error::IoError(fault)) => {
         match fault.kind().cmp(&std::io::ErrorKind::UnexpectedEof) {
           ::core::cmp::Ordering::Equal => break,
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Failure::from(fault)),
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+            return Err(Failure::from(fault));
+          }
         }
       }
       Err(fault) => return Err(Failure::from(fault)),

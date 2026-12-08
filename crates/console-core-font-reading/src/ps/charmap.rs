@@ -92,7 +92,10 @@ impl Charmap {
       let a_base = a.0 & !VARIANT_BIT;
       let b_base = b.0 & !VARIANT_BIT;
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(a_base), &::core::convert::identity(b_base)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(a_base),
+        &::core::convert::identity(b_base),
+      ) {
         ::core::cmp::Ordering::Equal => a.0.cmp(&b.0),
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => a_base.cmp(&b_base),
       }
@@ -124,7 +127,10 @@ impl Charmap {
       let Ok(index) = console_core_number_conversion::index(mid);
       let entry = self.mapping.get(index)?;
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(entry.0), &::core::convert::identity(ch_2)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(entry.0),
+        &::core::convert::identity(ch_2),
+      ) {
         ::core::cmp::Ordering::Equal => {
           result = Some(entry.1);
           break;
@@ -134,14 +140,20 @@ impl Charmap {
 
       let base_gid = entry.0 & !VARIANT_BIT;
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(base_gid), &::core::convert::identity(ch_2)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(base_gid),
+        &::core::convert::identity(ch_2),
+      ) {
         ::core::cmp::Ordering::Equal => {
           result = Some(entry.1);
         }
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
       }
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(base_gid), &::core::convert::identity(ch_2)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(base_gid),
+        &::core::convert::identity(ch_2),
+      ) {
         ::core::cmp::Ordering::Less => {
           min = mid.wrapping_add(1);
         }
@@ -270,7 +282,10 @@ mod tests {
     assert_eq!(cmap.map('a'), None);
 
     for (ch, gid) in expected {
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(ch & VARIANT_BIT), &::core::convert::identity(0)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(ch & VARIANT_BIT),
+        &::core::convert::identity(0),
+      ) {
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           assert_eq!(cmap.map(ch), None);
         }

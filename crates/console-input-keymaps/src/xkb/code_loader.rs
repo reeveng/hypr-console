@@ -262,20 +262,18 @@ fn read(
 ) -> Result<Option<Loaded>, Never> {
   let bytes = match files.read(path) {
     Ok(read_bytes) => read_bytes,
-    Err(err) => {
-      match err.kind().cmp(&io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => {
-          entry.push(None);
-          return Ok(None);
-        }
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          return Ok(Some(Err(CodeLoaderError {
-            path: path.display().to_string(),
-            err,
-          })));
-        }
+    Err(err) => match err.kind().cmp(&io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => {
+        entry.push(None);
+        return Ok(None);
       }
-    }
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        return Ok(Some(Err(CodeLoaderError {
+          path: path.display().to_string(),
+          err,
+        })));
+      }
+    },
   };
   let Ok(code) = Code::owning(bytes);
   let res = CodeFromPath {

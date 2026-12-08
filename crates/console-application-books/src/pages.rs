@@ -167,12 +167,10 @@ pub fn paginate(blocks: &[Block], layout: Layout, wrap: Wrap<'_>) -> Result<Vec<
 
   let Ok(()) = paginator.next_page();
 
-  Ok(
-    match paginator.pages.len() {
-      0 => vec![Page::Text(Vec::new())],
-      1.. => paginator.pages,
-    },
-  )
+  Ok(match paginator.pages.len() {
+    0 => vec![Page::Text(Vec::new())],
+    1.. => paginator.pages,
+  })
 }
 
 #[cfg(test)]

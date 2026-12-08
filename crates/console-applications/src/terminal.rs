@@ -53,6 +53,15 @@ pub enum Matches {
   No,
 }
 
+impl From<bool> for Matches {
+  fn from(same: bool) -> Self {
+    match same {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 impl Terminal {
   pub fn preferred() -> Result<Self, Never> {
     let Ok(configuration) = LocalPlaces::run(console_core_places::configuration());
@@ -93,13 +102,13 @@ impl Terminal {
         command.current_dir(at);
 
         match self.directory_flag.as_deref() {
-          Some(flag) => match flag.ends_with('=').then_some(()) {
-            Some(()) => {
+          Some(flag) => match flag.as_bytes().last() {
+            Some(b'=') => {
               let mut argument = OsString::from(flag);
               argument.push(at);
               command.arg(argument);
             }
-            None => {
+            Some(_) | None => {
               command.arg(flag).arg(at);
             }
           },
@@ -119,10 +128,7 @@ impl Terminal {
         .as_ref()
         .is_some_and(|id| id.eq_ignore_ascii_case(class));
 
-    Ok(match same.then_some(()) {
-      Some(()) => Matches::Yes,
-      None => Matches::No,
-    })
+    Ok(Matches::from(same))
   }
 }
 
@@ -174,15 +180,31 @@ fn read(path: &Path) -> Result<Option<String>, Never> {
     ) {
       Ok(said) => Some(said),
       Err(fault) => {
-        match (fault.kind() != ErrorKind::NotFound).then_some(()) {
-          Some(()) => console_core_logging::debug!("reading {}: {fault}", path.display()),
-          None => {}
+        match PreferenceRead::from(fault.kind() == ErrorKind::NotFound) {
+          PreferenceRead::Missing => {}
+          PreferenceRead::Failed => {
+            console_core_logging::debug!("reading {}: {fault}", path.display())
+          }
         }
 
         None
       }
     },
   )
+}
+
+enum PreferenceRead {
+  Missing,
+  Failed,
+}
+
+impl From<bool> for PreferenceRead {
+  fn from(missing: bool) -> Self {
+    match missing {
+      true => Self::Missing,
+      false => Self::Failed,
+    }
+  }
 }
 
 fn configured(preference: &str, roots: &[PathBuf]) -> Result<Option<Terminal>, Never> {
@@ -241,6 +263,20 @@ fn find(root: &PathBuf, desktop: &str) -> Result<Option<PathBuf>, Never> {
   }
 }
 
+enum TerminalEntry {
+  Usable,
+  Skipped,
+}
+
+impl From<bool> for TerminalEntry {
+  fn from(usable: bool) -> Self {
+    match usable {
+      true => Self::Usable,
+      false => Self::Skipped,
+    }
+  }
+}
+
 fn from_entry(
   said: &str,
   id: ApplicationId<'_>,
@@ -255,24 +291,25 @@ fn from_entry(
         .any(|category| category == "TerminalEmulator")
     });
 
-  match usable.then_some(()) {
-    Some(()) => {}
-    None => return Ok(None),
+  match TerminalEntry::from(usable) {
+    TerminalEntry::Usable => {}
+    TerminalEntry::Skipped => return Ok(None),
   }
 
   let command = match action {
     Some(action_id) => {
       let Ok(actions) = field(said, DESKTOP_ENTRY, Key("Actions"));
 
-      match actions
-        .is_some_and(|ids| ids.split(';').any(|name| name == action_id))
-        .then_some(())
+      let action_name = match actions
+        .into_iter()
+        .flat_map(|ids| ids.split(';'))
+        .find(|name| *name == action_id)
       {
-        Some(()) => {}
+        Some(name) => name,
         None => return Ok(None),
-      }
+      };
 
-      let group = format!("Desktop Action {action_id}");
+      let group = format!("Desktop Action {action_name}");
       let Ok(exec) = field(said, Under(&group), Key("Exec"));
 
       exec

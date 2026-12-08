@@ -210,38 +210,36 @@ fn ran(search: Search<'_>) -> Result<Looked, Never> {
     }
   };
 
-  Ok(
-    match done.status.code() {
-      Some(0) => match std::str::from_utf8(&done.stdout) {
-        Ok(text) => {
-          let Ok(found) = read(text);
-
-          Looked {
-            asked: asked_2,
-            fault: String::new(),
-            found,
-          }
-        }
-        Err(fault) => Looked {
-          asked: asked_2,
-          fault: format!("Search returned text that is not UTF-8: {fault}"),
-          found: Vec::new(),
-        },
-      },
-      Some(_) | None => {
-        let Ok(fault) = match std::str::from_utf8(&done.stderr) {
-          Ok(text) => looking::complaint(text),
-          Err(fault) => Ok(format!("Search error output is not UTF-8: {fault}")),
-        };
+  Ok(match done.status.code() {
+    Some(0) => match std::str::from_utf8(&done.stdout) {
+      Ok(text) => {
+        let Ok(found) = read(text);
 
         Looked {
           asked: asked_2,
-          fault,
-          found: Vec::new(),
+          fault: String::new(),
+          found,
         }
       }
+      Err(fault) => Looked {
+        asked: asked_2,
+        fault: format!("Search returned text that is not UTF-8: {fault}"),
+        found: Vec::new(),
+      },
     },
-  )
+    Some(_) | None => {
+      let Ok(fault) = match std::str::from_utf8(&done.stderr) {
+        Ok(text) => looking::complaint(text),
+        Err(fault) => Ok(format!("Search error output is not UTF-8: {fault}")),
+      };
+
+      Looked {
+        asked: asked_2,
+        fault,
+        found: Vec::new(),
+      }
+    }
+  })
 }
 
 fn fill_covers(cache: &Path, report: Option<&Path>, found: &[Found]) -> Result<(), Never> {

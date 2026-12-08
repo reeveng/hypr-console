@@ -178,7 +178,11 @@ enum MeterEffect {
 }
 
 impl Display {
-  fn observe(&mut self, frame: Vec<Observation>, now: Duration) -> Result<Option<MeterEffect>, Never> {
+  fn observe(
+    &mut self,
+    frame: Vec<Observation>,
+    now: Duration,
+  ) -> Result<Option<MeterEffect>, Never> {
     let mut next = BTreeMap::new();
     let mut fresh = BTreeMap::new();
 

@@ -32,12 +32,10 @@ fn checkout() -> Result<Checkout, std::io::Error> {
     console_core_atomic_writes::filesystem::open_read_only(Path::new(ROOT).join("docs/forks.md")),
   ) {
     Ok(_marker) => Ok(Checkout::Published),
-    Err(fault) => {
-      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => Ok(Checkout::Private),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(fault),
-      }
-    }
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => Ok(Checkout::Private),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(fault),
+    },
   }
 }
 

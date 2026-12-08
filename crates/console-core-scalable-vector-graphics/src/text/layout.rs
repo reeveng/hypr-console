@@ -608,11 +608,16 @@ fn convert_span(
 
     let mut advance = cluster.advance.0;
 
-    match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(advance), &::core::convert::identity(0.0)) {
-      ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) => {
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &::core::convert::identity(advance),
+      &::core::convert::identity(0.0),
+    ) {
+      ::core::option::Option::Some(::core::cmp::Ordering::Less)
+      | ::core::option::Option::Some(::core::cmp::Ordering::Equal) => {
         advance = 1.0;
       }
-      ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => {}
+      ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+      | ::core::option::Option::None => {}
     }
 
     let Ok(height) = cluster.height();
@@ -1128,11 +1133,16 @@ fn collect_normals(
 
       let offset_2 = advance + half_width;
 
-      match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(offset_2), &::core::convert::identity(0.0)) {
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &::core::convert::identity(offset_2),
+        &::core::convert::identity(0.0),
+      ) {
         ::core::option::Option::Some(::core::cmp::Ordering::Less) => {
           normals.push(None);
         }
-        ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => {}
+        ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+        | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+        | ::core::option::Option::None => {}
       }
 
       offsets.push(<f64 as ::core::convert::From<::core::primitive::f32>>::from(offset_2));
@@ -1471,9 +1481,14 @@ fn adjust_clusters(
     LengthAdjust::SpacingAndGlyphs => {
       let ratio = target.0 / width;
 
-      match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(ratio), &::core::convert::identity(0.001)) {
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &::core::convert::identity(ratio),
+        &::core::convert::identity(0.001),
+      ) {
         ::core::option::Option::Some(::core::cmp::Ordering::Less) => return Ok(()),
-        ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => (UserLength(0.0), Some(ratio)),
+        ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+        | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+        | ::core::option::Option::None => (UserLength(0.0), Some(ratio)),
       }
     }
   };
@@ -1701,11 +1716,16 @@ fn form_glyph_cluster(
     }) * sx;
     advance += glyph_width;
 
-    match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(glyph_width), &::core::convert::identity(width)) {
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &::core::convert::identity(glyph_width),
+      &::core::convert::identity(width),
+    ) {
       ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
         width = glyph_width;
       }
-      ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::None => {}
+      ::core::option::Option::Some(::core::cmp::Ordering::Less)
+      | ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+      | ::core::option::Option::None => {}
     }
   }
 

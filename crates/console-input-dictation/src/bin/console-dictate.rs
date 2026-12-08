@@ -354,14 +354,12 @@ fn stop(process: &OwnedFd) -> io::Result<()> {
     process.as_fd(),
     console_input_dictation::RECORDING_STOP_TIMEOUT,
   ))
-  .map_err(|error| {
-    match error.kind().cmp(&io::ErrorKind::TimedOut) {
-      ::core::cmp::Ordering::Equal => io::Error::new(
-        io::ErrorKind::TimedOut,
-        "the microphone has not finished saving the recording",
-      ),
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => error,
-    }
+  .map_err(|error| match error.kind().cmp(&io::ErrorKind::TimedOut) {
+    ::core::cmp::Ordering::Equal => io::Error::new(
+      io::ErrorKind::TimedOut,
+      "the microphone has not finished saving the recording",
+    ),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => error,
   })
 }
 

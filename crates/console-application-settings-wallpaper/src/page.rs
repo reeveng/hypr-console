@@ -1,95 +1,57 @@
 //! The Wallpaper settings tab and its subpages.
 
-use std::cmp::Ordering;
-
-use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::{Effect, LocalFiles};
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_panel_user_interface::before::{self, LocalObservations, last};
+use console_panel_user_interface::before::{self, LocalObservations, ObservationServices, last};
 use console_panel_user_interface::page::{ActionOutcome, Aside, Handler, Page, Showing};
 use console_panel_user_interface::tasks::Task;
+use console_paper::{LocalWallpaper, Request, WallpaperServices};
 use console_wallpaper::choose::{Selection, Set, Wanted};
-use console_wallpaper::{place, rules};
+use console_wallpaper::{place, rules, scene};
 
 use console_application_settings_controls::rows::computed;
 use console_application_settings_navigation::choosing::{Deeper, Destination, WallpaperView};
 use console_application_settings_navigation::{Navigation, back_up, looking_at, open, went_up};
 
-use crate::wallpaper::{self, ActiveWallpaper, Choice, Edit, Found, Offered, Rotation, wallpaper_rows};
-
-const NONE_AT_ALL: u32 = 0;
+use crate::wallpaper::{
+  self, ActiveWallpaper, Choice, Edit, Found, Offered, Rotation, wallpaper_rows,
+};
 
 const UP: &str = "wallpaper";
 
-fn on_the_screen() -> Result<String, Never> {
-  let said = match console_paper::LocalWallpaper::run(console_paper::ask(
-    &console_paper::Request::Query,
-  )) {
-    Ok(said) => {
-      let Ok(()) = LocalObservations::run(before::keep(UP, said.as_bytes()));
-      said
-    }
-    Err(fault) => {
-      console_core_logging::warn!("could not query the wallpaper: {fault}");
-      let Ok(kept) = LocalObservations::run(last(UP));
-      kept
-    }
-  };
-
-  place::current_picture(&said)
-}
-
-fn was_on_the_screen() -> Result<String, Never> {
-  let Ok(said) = LocalObservations::run(last(UP));
-
-  place::current_picture(&said)
-}
-
-#[derive(Debug)]
-enum Unchosen {
-  NoOnes,
-  Holding(std::path::PathBuf, std::io::Error),
-  Writing(console_core_atomic_writes::Unwritten),
-}
-
-impl std::fmt::Display for Unchosen {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      Unchosen::NoOnes => {
-        write!(to, "This machine will not say whose home to write it in.")
+#[must_use]
+fn on_the_screen<Wallpaper: WallpaperServices, Observations: ObservationServices>()
+-> impl Effect<String, Never, (Wallpaper, Observations)> {
+  |(wallpaper, observations): &mut (Wallpaper, Observations)| {
+    let said = match console_paper::ask(&Request::Query).run(wallpaper) {
+      Ok(said) => {
+        let Ok(()) = before::keep(UP, said.as_bytes()).run(observations);
+        said
       }
-      Unchosen::Holding(at, fault) => {
-        write!(to, "{} could not be made: {fault}", at.display())
+      Err(fault) => {
+        console_core_logging::warn!("could not query the wallpaper: {fault}");
+        return was_on_the_screen().run(observations);
       }
-      Unchosen::Writing(fault) => write!(to, "{fault}"),
-    }
+    };
+
+    place::current_picture(&said)
   }
 }
 
-impl std::error::Error for Unchosen {}
+#[must_use]
+fn was_on_the_screen<Observations: ObservationServices>()
+-> impl Effect<String, Never, Observations> {
+  |observations: &mut Observations| {
+    let Ok(said) = last(UP).run(observations);
 
-fn write_down(wanted: &Wanted) -> Result<(), Unchosen> {
-  let Ok(asked) = place::LocalPlaces::run(place::config_path());
-
-  let at = asked.ok_or(Unchosen::NoOnes)?;
-
-  match at.parent() {
-    Some(holding) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-      holding,
-    ))
-    .map_err(|fault| Unchosen::Holding(holding.to_path_buf(), fault))?,
-    None => {}
+    place::current_picture(&said)
   }
-
-  let Ok(written) = wanted.serialize();
-
-  LocalFiles::run(console_core_atomic_writes::whole(&at, written.as_bytes()))
-    .map_err(Unchosen::Writing)
 }
 
 fn ask_for(showing: &dyn Showing, wanted: &Wanted, going_on: &str) -> Result<(), Never> {
-  match write_down(wanted) {
+  match place::LocalWallpaperFiles::run(wanted.save()) {
     Ok(()) => {
       let Ok(keeping) = console_program_contract::Command::internal(
         InternalProgram::Wallpaper,
@@ -151,55 +113,6 @@ fn offered(table: Option<&Set>) -> Result<Vec<Offered>, Never> {
   )
 }
 
-fn dropped() -> Result<u32, Never> {
-  let Ok(location) = place::LocalPlaces::run(place::dropped());
-  let path = match location {
-    Some(path) => path,
-    None => return Ok(NONE_AT_ALL),
-  };
-  let entries = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(&path),
-  ) {
-    Ok(entries) => entries,
-    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-      Ordering::Equal => return Ok(NONE_AT_ALL),
-      Ordering::Less | Ordering::Greater => {
-        console_core_logging::warn!(
-          "could not read dropped wallpapers at {}: {fault}",
-          path.display()
-        );
-        return Ok(NONE_AT_ALL);
-      }
-    },
-  };
-
-  fitted(
-    entries
-      .filter_map(|entry| match entry {
-        Ok(found) => match console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::metadata(found.path()),
-        ) {
-          Ok(metadata) => metadata.is_file().then_some(()),
-          Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-            Ordering::Equal => None,
-            Ordering::Less | Ordering::Greater => {
-              console_core_logging::warn!(
-                "could not check dropped wallpaper {}: {fault}",
-                found.path().display()
-              );
-              None
-            }
-          },
-        },
-        Err(fault) => {
-          console_core_logging::warn!("could not read a dropped wallpaper entry: {fault}");
-          None
-        }
-      })
-      .count(),
-  )
-}
-
 #[derive(Clone, Copy)]
 enum WallpaperReading {
   Live,
@@ -211,7 +124,7 @@ fn wallpaper_tab(
   reading: WallpaperReading,
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
   let Ok(destination) = looking_at(looking);
-  let Ok(table) = Set::load();
+  let Ok(table) = LocalFiles::run(Set::load());
 
   match destination {
     Destination::Wallpaper(WallpaperView::Pictures) => wallpaper_sets(looking, table.as_ref()),
@@ -232,8 +145,12 @@ fn wallpaper_tab(
     | Destination::Zone(_)
     | Destination::Clock => {
       let Ok(up) = match reading {
-        WallpaperReading::Cached => was_on_the_screen(),
-        WallpaperReading::Live => on_the_screen(),
+        WallpaperReading::Cached => LocalObservations::run(was_on_the_screen()),
+        WallpaperReading::Live => {
+          let Ok(wallpaper) = LocalWallpaper::new();
+          let Ok(observations) = LocalObservations::new();
+          on_the_screen().run(&mut (wallpaper, observations))
+        }
       };
 
       wallpaper_at(looking, table.as_ref(), &up)
@@ -386,11 +303,11 @@ fn wallpaper_at(
   table: Option<&Set>,
   up: &str,
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
-  let Ok(asked) = Wanted::load();
+  let Ok(asked) = place::LocalWallpaperFiles::run(Wanted::load());
 
   let up_2 = up.to_string();
   let Ok(pictures) = offered(table);
-  let Ok(scenes) = console_wallpaper::scene::every();
+  let Ok(scenes) = place::LocalWallpaperFiles::run(scene::every());
   let Ok(scenes_2): Result<Vec<_>, Never> = scenes.iter().map(|name| Offered::of(name)).collect();
   let selection = match &asked.selection {
     Selection::Following => ActiveWallpaper::Following,
@@ -400,7 +317,7 @@ fn wallpaper_at(
       None => ActiveWallpaper::Still,
     },
   };
-  let Ok(waiting) = dropped();
+  let Ok(waiting) = place::LocalWallpaperFiles::run(place::count_dropped());
   let found = Found {
     pictures: &pictures,
     scenes: &scenes_2,

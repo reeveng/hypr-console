@@ -147,12 +147,14 @@ impl Point {
   pub fn is_finite(
     &self,
   ) -> core::result::Result<crate::IsFiniteAnswer, console_core_never::Never> {
-    Ok(
-      match ((self.x * self.y)).classify() {
-        ::core::num::FpCategory::Normal | ::core::num::FpCategory::Subnormal | ::core::num::FpCategory::Zero => crate::IsFiniteAnswer::Yes,
-        ::core::num::FpCategory::Nan | ::core::num::FpCategory::Infinite => crate::IsFiniteAnswer::No,
-      },
-    )
+    Ok(match (self.x * self.y).classify() {
+      ::core::num::FpCategory::Normal
+      | ::core::num::FpCategory::Subnormal
+      | ::core::num::FpCategory::Zero => crate::IsFiniteAnswer::Yes,
+      ::core::num::FpCategory::Nan | ::core::num::FpCategory::Infinite => {
+        crate::IsFiniteAnswer::No
+      }
+    })
   }
 
   pub(crate) fn almost_equal(
@@ -254,20 +256,19 @@ impl Point {
   pub fn length(&self) -> core::result::Result<f32, console_core_never::Never> {
     let mag2 = self.x * self.x + self.y * self.y;
 
-    Ok(
-      match (mag2).classify() {
-        ::core::num::FpCategory::Normal | ::core::num::FpCategory::Subnormal | ::core::num::FpCategory::Zero => mag2.sqrt(),
-        ::core::num::FpCategory::Nan | ::core::num::FpCategory::Infinite => {
-          let xx = f64::from(self.x);
-          let yy = f64::from(self.y);
+    Ok(match (mag2).classify() {
+      ::core::num::FpCategory::Normal
+      | ::core::num::FpCategory::Subnormal
+      | ::core::num::FpCategory::Zero => mag2.sqrt(),
+      ::core::num::FpCategory::Nan | ::core::num::FpCategory::Infinite => {
+        let xx = f64::from(self.x);
+        let yy = f64::from(self.y);
 
-          match ::console_core_number_conversion::nearest_f32_from_f64((xx * xx + yy * yy).sqrt())
-          {
-            ::core::result::Result::Ok(_converted_number) => _converted_number,
-          }
+        match ::console_core_number_conversion::nearest_f32_from_f64((xx * xx + yy * yy).sqrt()) {
+          ::core::result::Result::Ok(_converted_number) => _converted_number,
         }
-      },
-    )
+      }
+    })
   }
 
   #[cfg_attr(

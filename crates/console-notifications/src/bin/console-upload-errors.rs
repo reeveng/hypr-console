@@ -21,14 +21,12 @@ fn main() {
   #[cfg(target_os = "linux")]
   match upload() {
     Ok(()) => {}
-    Err(fault) => {
-      match fault.kind().cmp(&io::ErrorKind::NotConnected) {
-        ::core::cmp::Ordering::Equal => return,
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          console_core_logging::warn!("Orbit reports are still queued: {fault}")
-        }
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotConnected) {
+      ::core::cmp::Ordering::Equal => return,
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        console_core_logging::warn!("Orbit reports are still queued: {fault}")
       }
-    }
+    },
   }
 }
 

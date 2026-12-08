@@ -62,12 +62,9 @@ impl Router {
         None => continue,
       };
 
-      match ::core::primitive::bool::then_some(
-        button.ends_with("Trigger") || button.ends_with("StickTouch"),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => continue,
-        ::core::option::Option::None => {}
+      match RoutedButton::from(button.ends_with("Trigger") || button.ends_with("StickTouch")) {
+        RoutedButton::Excluded => continue,
+        RoutedButton::Candidate => {}
       }
 
       match routing::ROUTE.iter().find(|(named, _)| *named == button) {
@@ -84,12 +81,7 @@ impl Router {
   }
 
   pub fn has(&self, button: &str) -> Result<Has, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.buttons.contains(&button), ()) {
-        ::core::option::Option::Some(()) => Has::Yes,
-        ::core::option::Option::None => Has::No,
-      },
-    )
+    Ok(Has::from(self.buttons.contains(&button)))
   }
 
   pub fn yaml(&self) -> Result<String, Never> {
@@ -203,6 +195,20 @@ pub fn every_profile<Dependency: console_core_atomic_writes::filesystem::FileSys
 
     profiles.insert(NAME.to_string(), routed);
     Ok(profiles)
+  }
+}
+
+enum RoutedButton {
+  Excluded,
+  Candidate,
+}
+
+impl From<bool> for RoutedButton {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Excluded,
+      false => Self::Candidate,
+    }
   }
 }
 

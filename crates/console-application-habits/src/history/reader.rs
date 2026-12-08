@@ -14,7 +14,9 @@ use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_atomic_writes::{Effect, LocalFiles, filesystem};
 use console_core_external_programs::{LocalPrograms, Program, Programs};
 use console_core_never::Never;
-use console_core_temporary_directories::{LocalTemporaryDirectories, configured_root, private_under};
+use console_core_temporary_directories::{
+  LocalTemporaryDirectories, configured_root, private_under,
+};
 
 use super::profiles::{Family, Profile};
 use super::{Bounds, Count};
@@ -95,7 +97,10 @@ impl HistoryServices for LocalHistory {
 
     #[cfg_attr(
       dylint_lib = "explicit085_no_shared_temporary",
-      expect(explicit085_no_shared_temporary, reason = "these names select the parent of an exclusively created owner-only snapshot directory")
+      expect(
+        explicit085_no_shared_temporary,
+        reason = "these names select the parent of an exclusively created owner-only snapshot directory"
+      )
     )]
     let root = match configured.as_deref() {
       Some(at) => match at.cmp(Path::new("/tmp")) {
@@ -105,7 +110,8 @@ impl HistoryServices for LocalHistory {
       None => Path::new("/var/tmp"),
     };
 
-    LocalTemporaryDirectories::run(private_under(root, "habits-history")).map_err(io::Error::other)
+    LocalTemporaryDirectories::run(private_under(root, "habits-history"))
+      .map_err(io::Error::other)
   }
 }
 

@@ -17,11 +17,11 @@ impl Samples {
   pub fn add(&mut self, sample: Duration) -> Result<(), Never> {
     let Ok(length) = fixed_index(self.elapsed.len());
 
-    match (length >= WINDOW).then_some(()) {
-      Some(()) => {
+    match length.cmp(&WINDOW) {
+      std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {
         let _oldest = self.elapsed.pop_front();
       }
-      None => {}
+      std::cmp::Ordering::Less => {}
     }
 
     self.elapsed.push_back(sample);

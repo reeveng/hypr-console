@@ -76,10 +76,7 @@ const ALT: u32 = 4;
 pub(crate) const CONTROL_SHIFT: u32 = CONTROL | SHIFT;
 
 pub(crate) fn edit_press(key: Keysym, mods: u32) -> Result<KeyPress, Never> {
-  let modifiers = match (mods & CONTROL != 0).then_some(()) {
-    Some(()) => KeyPress::CONTROL,
-    None => 0,
-  };
+  let modifiers = u32::from(mods & CONTROL != 0).saturating_mul(KeyPress::CONTROL);
 
   KeyPress::with_modifiers(key, modifiers)
 }
@@ -154,6 +151,15 @@ impl From<bool> for ToolbarChange {
 enum FocusMark {
   Focused,
   Passive,
+}
+
+impl From<bool> for FocusMark {
+  fn from(focused: bool) -> Self {
+    match focused {
+      true => Self::Focused,
+      false => Self::Passive,
+    }
+  }
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -260,9 +266,9 @@ impl Toolbar {
     tabs: Vec<TabLabel>,
     active: u32,
   ) -> core::result::Result<ToolbarChange, console_core_never::Never> {
-    match (self.tabs == tabs && self.active_tab == active).then_some(()) {
-      Some(()) => return Ok(ToolbarChange::Unchanged),
-      None => {}
+    match ToolbarChange::from(self.tabs != tabs || self.active_tab != active) {
+      ToolbarChange::Unchanged => return Ok(ToolbarChange::Unchanged),
+      ToolbarChange::Different => {}
     }
 
     self.tabs = tabs;
@@ -379,10 +385,12 @@ impl Toolbar {
 
   #[must_use]
   pub(crate) fn entry_mode(&self) -> Result<EntryMode, Never> {
-    Ok(match self.prompt {
-      Some(_) => EntryMode::Prompt,
-      None => EntryMode::Address,
-    })
+    Ok(
+      self
+        .prompt
+        .as_ref()
+        .map_or(EntryMode::Address, |_| EntryMode::Prompt),
+    )
   }
 
   pub(crate) fn settings_visibility(&self) -> Result<settings::Visibility, Never> {
@@ -558,34 +566,27 @@ impl Toolbar {
       }
       Control::CloseTab => Action::CloseTab,
       Control::Downloads => Action::Downloads,
-      Control::Address => {
-        match ::core::primitive::bool::then_some(self.editing != Editing::Inactive, ()) {
-          ::core::option::Option::Some(()) => {
-            let Ok(address) = self.address.text();
-            Action::Open(address.to_owned())
-          }
-          ::core::option::Option::None => {
-            let Ok(()) = self.edit();
-            Action::Handled
-          }
+      Control::Address => match self.editing {
+        Editing::Draft | Editing::Selected => {
+          let Ok(address) = self.address.text();
+          Action::Open(address.to_owned())
         }
-      }
+        Editing::Inactive => {
+          let Ok(()) = self.edit();
+          Action::Handled
+        }
+      },
     })
   }
 
   pub fn tap(&mut self, at: Point<i32>, committed: &str) -> Result<Action, Never> {
-    match matches!(
-      self.settings.visibility(),
-      Ok(settings::Visibility::Visible)
-    )
-    .then_some(())
-    {
-      Some(()) => {
+    match self.settings.visibility() {
+      Ok(settings::Visibility::Visible) => {
         let Ok(tap) = self.settings.tap(at, &self.status);
 
         return Ok(tap);
       }
-      None => {}
+      Ok(settings::Visibility::Hidden) => {}
     }
 
     let press = Press::Tap(at);
@@ -595,9 +596,9 @@ impl Toolbar {
       Resolution::Focus(_) | Resolution::Pass => return Ok(Action::Pass),
     };
 
-    match (action == Control::Address && self.editing != Editing::Inactive).then_some(()) {
-      Some(()) => return Ok(Action::Handled),
-      None => {}
+    match AddressTap::from(action == Control::Address && self.editing != Editing::Inactive) {
+      AddressTap::AlreadyEditing => return Ok(Action::Handled),
+      AddressTap::Handle => {}
     }
 
     let Ok(()) = self.blur(committed);
@@ -640,10 +641,7 @@ impl Toolbar {
         cursor,
       })),
       cursor: caret,
-      identity: match self.prompt {
-        Some(_) => 2,
-        None => 1,
-      },
+      identity: self.prompt.as_ref().map_or(1, |_| 2),
     }))
   }
 
@@ -717,29 +715,24 @@ impl Toolbar {
       _ => {}
     }
 
-    match matches!(
-      self.settings.visibility(),
-      Ok(settings::Visibility::Visible)
-    )
-    .then_some(())
-    {
-      Some(()) => {
+    match self.settings.visibility() {
+      Ok(settings::Visibility::Visible) => {
         let Ok(own_key) = self.settings.key(key, mods, &self.status);
 
         return Ok(own_key);
       }
-      None => {}
+      Ok(settings::Visibility::Hidden) => {}
     }
 
     match (mods, key) {
       (0, Keysym::F6 | Keysym::F18 | Keysym::XF86Launch9) => {
-        return Ok(match self.focus {
-          Some(_) => {
+        return Ok(match FocusMark::from(self.focus.is_some()) {
+          FocusMark::Focused => {
             let Ok(()) = self.blur(committed);
 
             Action::FocusPage
           }
-          None => {
+          FocusMark::Passive => {
             let Ok(()) = self.focus();
 
             Action::Handled
@@ -763,9 +756,9 @@ impl Toolbar {
       _ => {}
     }
 
-    match self.focus {
-      Some(_) => {}
-      None => return Ok(Action::Pass),
+    match FocusMark::from(self.focus.is_some()) {
+      FocusMark::Focused => {}
+      FocusMark::Passive => return Ok(Action::Pass),
     }
 
     let draft = self.editing != Editing::Inactive;
@@ -891,9 +884,9 @@ impl Toolbar {
     let Ok(()) = self.paint_button(&mut shapes, Control::Forward, self.status.forward);
     let Ok(()) = self.paint_button(&mut shapes, Control::Reload, ButtonAvailability::Enabled);
     let Ok(close) = self.at(Control::Close);
-    let close_state = match (self.focus == Some(5)).then_some(()) {
-      Some(()) => strip::Control::Focused,
-      None => strip::Control::Ready,
+    let close_state = match CloseTabControl::from(self.focus == Some(5)) {
+      CloseTabControl::Focused => strip::Control::Focused,
+      CloseTabControl::Ready => strip::Control::Ready,
     };
     let Ok(()) =
       strip::paint_control(&mut shapes, close, marks::SHUT, close_state, &self.palette);
@@ -959,17 +952,10 @@ impl Toolbar {
       | (Some(1), Control::Forward)
       | (Some(2), Control::Reload)
       | (Some(SETTINGS), Control::Settings) => FocusMark::Focused,
-      (_, Control::Settings) => {
-        match matches!(
-          self.settings.visibility(),
-          Ok(settings::Visibility::Visible)
-        )
-        .then_some(())
-        {
-          Some(()) => FocusMark::Focused,
-          None => FocusMark::Passive,
-        }
-      }
+      (_, Control::Settings) => match self.settings.visibility() {
+        Ok(settings::Visibility::Visible) => FocusMark::Focused,
+        Ok(settings::Visibility::Hidden) => FocusMark::Passive,
+      },
       (_, Control::Downloads) => {
         let Ok(target) = fitted(
           self
@@ -979,24 +965,19 @@ impl Toolbar {
             .saturating_add(CONTROLS.len()),
         );
 
-        match (self.downloads_open == DownloadsPanel::Open || self.focus == Some(target))
-          .then_some(())
-        {
-          Some(()) => FocusMark::Focused,
-          None => FocusMark::Passive,
-        }
+        FocusMark::from(self.downloads_open == DownloadsPanel::Open || self.focus == Some(target))
       }
       _ => FocusMark::Passive,
     };
 
     let Ok(highlight) = self.focus_edge(FocusMark::Focused);
 
-    match ::core::primitive::bool::then_some(matches!(focused, FocusMark::Focused), ()) {
-      ::core::option::Option::Some(()) => {
+    match focused {
+      FocusMark::Focused => {
         let Ok(shape) = panel(place, CORNER_RADIUS, self.palette.fill, highlight);
         shapes.push(shape);
       }
-      ::core::option::Option::None => {}
+      FocusMark::Passive => {}
     }
 
     let ink = match (control, availability, self.download_status) {
@@ -1211,9 +1192,9 @@ impl Toolbar {
     let Ok(many) = fitted::<_, u32>(self.tabs.len());
     let Ok(next) = strip::along(many, strip::Stop::Tab(current), step);
     let position = match next {
-      strip::Stop::Tab(index) => match (index != current).then_some(()) {
-        Some(()) => index,
-        None => return Ok(Action::Handled),
+      strip::Stop::Tab(index) => match index.cmp(&current) {
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => index,
+        std::cmp::Ordering::Equal => return Ok(Action::Handled),
       },
       strip::Stop::Outside => return Ok(Action::Handled),
     };
@@ -1646,6 +1627,34 @@ pub(crate) fn measured(text: &str, font: &Font) -> Result<Size<u32>, Never> {
     },
     font,
   )
+}
+
+enum AddressTap {
+  AlreadyEditing,
+  Handle,
+}
+
+impl From<bool> for AddressTap {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::AlreadyEditing,
+      false => Self::Handle,
+    }
+  }
+}
+
+enum CloseTabControl {
+  Focused,
+  Ready,
+}
+
+impl From<bool> for CloseTabControl {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Focused,
+      false => Self::Ready,
+    }
+  }
 }
 
 #[cfg(test)]

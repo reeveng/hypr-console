@@ -236,7 +236,7 @@ impl Service for LocalResources {
   }
 
   fn read_log(&mut self, at: &Path) -> std::io::Result<Option<Vec<Moment>>> {
-    log::read_log(at)
+    LocalFiles::run(log::read_log(at))
   }
 }
 
@@ -441,15 +441,9 @@ pub fn restarts_in(said: &str) -> Result<Vec<(String, f64)>, Never> {
       .map(str::parse::<u32>);
 
     match (unit, restarts) {
-      (Some(unit_2), Some(Ok(restarts_2))) => {
-        match ::core::primitive::bool::then_some(restarts_2 > 0, ()) {
-          ::core::option::Option::Some(()) => {
-            counted.push((unit_2.to_string(), f64::from(restarts_2)))
-          }
-          ::core::option::Option::None => {}
-        }
-      }
-      (Some(_), Some(Err(_not_a_number))) => {}
+      (Some(name), Some(Ok(count @ 1..))) => counted.push((name.to_string(), f64::from(count))),
+      (Some(_), Some(Ok(0))) => {}
+      (Some(_), Some(Err(_not_a_count))) => {}
       (None, _) | (_, None) => {}
     }
   }
@@ -480,9 +474,9 @@ fn restarts() -> Result<Vec<(String, f64)>, Never> {
       }
     };
 
-    match bool::then_some(said.status.success(), ()) {
-      Some(()) => {}
-      None => {
+    match said.status.code() {
+      Some(0) => {}
+      Some(_) | None => {
         match std::str::from_utf8(&said.stderr) {
           Ok(message) => {
             let Ok(()) = warn_restarts(format_args!(

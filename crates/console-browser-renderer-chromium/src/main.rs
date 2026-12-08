@@ -8,13 +8,13 @@ fn main() -> ExitCode {
   let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
 
   match arguments.as_slice() {
-    [mode, profile] => match (mode == chromium::POOL_FLAG).then_some(()) {
-      Some(()) => {
+    [mode, profile] => match Invocation::from(mode == chromium::POOL_FLAG) {
+      Invocation::Pool => {
         let Ok(diagnostics) = diagnostics();
         let Ok(pool_main) = chromium::pool_main(PathBuf::from(profile), diagnostics);
         pool_main
       }
-      None => ExitCode::FAILURE,
+      Invocation::Unsupported => ExitCode::FAILURE,
     },
     _ => ExitCode::FAILURE,
   }
@@ -29,10 +29,21 @@ fn main() -> ExitCode {
 )]
 fn diagnostics() -> Result<chromium::Diagnostics, console_core_never::Never> {
   Ok(match std::env::var_os("CONSOLE_BROWSER_CHECK") {
-    Some(value) => match (value == "1").then_some(()) {
-      Some(()) => chromium::Diagnostics::Show,
-      None => chromium::Diagnostics::Disabled,
-    },
+    Some(value) => chromium::Diagnostics::from(value == "1"),
     None => chromium::Diagnostics::Disabled,
   })
+}
+
+enum Invocation {
+  Pool,
+  Unsupported,
+}
+
+impl From<bool> for Invocation {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Pool,
+      false => Self::Unsupported,
+    }
+  }
 }

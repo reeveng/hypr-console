@@ -135,15 +135,13 @@ fn line(
 
   let Ok(says) = job.action.says();
 
-  Ok(
-    match pressed.len() {
-      0 => None,
-      1.. => Some(Line {
-        button: pressed.join(" / "),
-        does: says.to_string(),
-      }),
-    },
-  )
+  Ok(match pressed.len() {
+    0 => None,
+    1.. => Some(Line {
+      button: pressed.join(" / "),
+      does: says.to_string(),
+    }),
+  })
 }
 
 fn chords(table: &Table, on: Input) -> Result<Vec<Vec<String>>, Never> {

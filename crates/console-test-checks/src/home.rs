@@ -86,6 +86,7 @@
 //! the home screen could simply have said.
 
 use console_core_geometry::Point;
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use console_core_never::Never;
@@ -312,15 +313,10 @@ fn cleared(stage: &mut Device) -> CheckResult {
       let Ok(menus) = seen.menus();
       let Ok(worn) = seen.profile();
 
-      Ok(
-        match ::core::primitive::bool::then_some(
-          menus.is_empty() && worn == crate::picker::WORN,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => Ready::Yes,
-          ::core::option::Option::None => Ready::NotYet,
-        },
-      )
+      Ok(match (menus.as_slice(), worn.as_str()) {
+        ([], crate::picker::WORN) => Ready::Yes,
+        ([], _) | ([_, ..], _) => Ready::NotYet,
+      })
     },
     PATIENCE,
   );
@@ -349,8 +345,8 @@ fn arranging_there(stage: &mut Device) -> CheckResult {
   let Ok(holding) = before.occupancy();
 
   match holding {
-    Holding::Some => {}
-    Holding::None => return cannot("the home screen has nothing on it to move"),
+    Holding::Occupied => {}
+    Holding::Empty => return cannot("the home screen has nothing on it to move"),
   }
 
   let Ok(shape) = shaped(stage);
@@ -539,12 +535,14 @@ fn wait_for_menu(stage: &mut Device, namespace: &str) -> Result<Outcome, Never> 
 }
 
 fn on_screen(up: &[String], namespace: &str) -> Result<Ready, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(up.iter().any(|name| name == namespace), ()) {
-      ::core::option::Option::Some(()) => Ready::Yes,
-      ::core::option::Option::None => Ready::NotYet,
-    },
-  )
+  for name in up {
+    match name.as_str().cmp(namespace) {
+      Ordering::Equal => return Ok(Ready::Yes),
+      Ordering::Less | Ordering::Greater => {}
+    }
+  }
+
+  Ok(Ready::NotYet)
 }
 
 const STANDING: &str = "mint";
@@ -573,14 +571,14 @@ fn sample_until_settled(
       let Ok(()) = seen.again();
 
       let found = lit(seen, over, spent, Device::color)?;
-      let same = settling_2.twice.as_ref() == Some(&found);
+      let same = settling_2.twice.as_ref().cmp(&Some(&found));
 
       settling_2.twice = Some(found.clone());
       settling_2.now = found;
 
-      Ok(match ::core::primitive::bool::then_some(same, ()) {
-        ::core::option::Option::Some(()) => Ready::Yes,
-        ::core::option::Option::None => Ready::NotYet,
+      Ok(match same {
+        Ordering::Equal => Ready::Yes,
+        Ordering::Less | Ordering::Greater => Ready::NotYet,
       })
     },
     PATIENCE,
@@ -621,12 +619,10 @@ fn newly(
         1.. => Lit::Somewhere,
       };
 
-      Ok(
-        match ::core::primitive::bool::then_some(lighting == want, ()) {
-          ::core::option::Option::Some(()) => Ready::Yes,
-          ::core::option::Option::None => Ready::NotYet,
-        },
-      )
+      Ok(match (lighting, want) {
+        (Lit::Somewhere, Lit::Somewhere) | (Lit::Nowhere, Lit::Nowhere) => Ready::Yes,
+        (Lit::Somewhere, Lit::Nowhere) | (Lit::Nowhere, Lit::Somewhere) => Ready::NotYet,
+      })
     },
     PATIENCE,
   )?;
@@ -675,11 +671,11 @@ fn lit_at<S>(
         },
       )?;
 
-      match ::core::primitive::bool::then_some(&said == plate, ()) {
-        ::core::option::Option::Some(()) => {
+      match said.cmp(plate) {
+        Ordering::Equal => {
           let _ = found.insert((across, down));
         }
-        ::core::option::Option::None => {}
+        Ordering::Less | Ordering::Greater => {}
       }
     }
   }
@@ -708,12 +704,10 @@ enum Under {
 }
 
 fn under(reaches: (u32, u32), at: u32) -> Result<Under, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(reaches.0 <= at && at <= reaches.1, ()) {
-      ::core::option::Option::Some(()) => Under::ThePointer,
-      ::core::option::Option::None => Under::SomewhereElse,
-    },
-  )
+  Ok(match (at.cmp(&reaches.0), at.cmp(&reaches.1)) {
+    (Ordering::Greater | Ordering::Equal, Ordering::Less | Ordering::Equal) => Under::ThePointer,
+    (Ordering::Less, _) | (_, Ordering::Greater) => Under::SomewhereElse,
+  })
 }
 
 fn stood_on(reaches: (u32, u32), at: (u32, u32), wide: u32) -> CheckResult {

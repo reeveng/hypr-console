@@ -13,6 +13,8 @@ use alloc::vec::Vec;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, index};
 
+use core::cmp::Ordering;
+
 mod record;
 pub use record::{MAX_RECORD_BYTES, of};
 
@@ -150,23 +152,17 @@ pub fn serialize(moment: &Moment) -> Result<String, Never> {
 fn object(named: &[(String, f64)], places: u32) -> Result<String, Never> {
   let Ok(places_2) = index(places);
   let mut text = String::from("{");
-  let mut first = true;
+  let mut separator = "";
 
   for (named_2, amount) in named {
-    match ::core::primitive::bool::then_some(first, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => text.push(','),
-    }
-
-    first = false;
-
     let Ok(named_3) = json_string(named_2);
 
     text.push_str(&format!(
-      "{named}:{amount:.places$}",
+      "{separator}{named}:{amount:.places$}",
       named = named_3,
       places = places_2
     ));
+    separator = ",";
   }
 
   text.push('}');
@@ -214,9 +210,9 @@ pub fn usage_between(moments: &[Moment]) -> Result<Option<Used>, Never> {
       (None, _) | (_, None) => continue,
     };
 
-    match ::core::primitive::bool::then_some(went.0 > NONE, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => continue,
+    match went.0.partial_cmp(&NONE) {
+      Some(Ordering::Greater) => {}
+      Some(Ordering::Less | Ordering::Equal) | None => continue,
     }
 
     let Ok(()) = account_window(&mut used, before, after, went);
@@ -252,15 +248,12 @@ pub fn usage_between(moments: &[Moment]) -> Result<Option<Used>, Never> {
     );
   }
 
-  match ::core::primitive::bool::then_some(used.awake.0 > NONE, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(None),
+  match used.awake.0.partial_cmp(&NONE) {
+    Some(Ordering::Greater) => {}
+    Some(Ordering::Less | Ordering::Equal) | None => return Ok(None),
   }
 
-  used.gpu = match ::core::primitive::bool::then_some(drawn.1 > NONE, ()) {
-    ::core::option::Option::Some(()) => Some(drawn.0 / drawn.1),
-    ::core::option::Option::None => None,
-  };
+  used.gpu = (drawn.1 > NONE).then(|| drawn.0 / drawn.1);
 
   let Ok(busy_2) = largest(busy);
   let Ok(grew) = grew(moments);
@@ -326,9 +319,9 @@ fn worse(held: Option<Sleep>, slept: Sleep) -> Result<Sleep, Never> {
   let Ok(was) = held_3.at_most();
   let Ok(is) = slept.at_most();
 
-  Ok(match ::core::primitive::bool::then_some(is > was, ()) {
-    ::core::option::Option::Some(()) => slept,
-    ::core::option::Option::None => held_3,
+  Ok(match is.partial_cmp(&was) {
+    Some(Ordering::Greater) => slept,
+    Some(Ordering::Less | Ordering::Equal) | None => held_3,
   })
 }
 
@@ -359,9 +352,9 @@ fn add_growth(counted: Counted<'_>, into: &mut BTreeMap<String, f64>) -> Result<
     };
     let since = amount - was;
 
-    match ::core::primitive::bool::then_some(since > NONE, ()) {
-      ::core::option::Option::Some(()) => *into.entry(named.clone()).or_insert(NONE) += since,
-      ::core::option::Option::None => {}
+    match since.partial_cmp(&NONE) {
+      Some(Ordering::Greater) => *into.entry(named.clone()).or_insert(NONE) += since,
+      Some(Ordering::Less | Ordering::Equal) | None => {}
     }
   }
 
@@ -388,11 +381,11 @@ fn grew(moments: &[Moment]) -> Result<Vec<(String, f64)>, Never> {
       None => continue,
     };
 
-    match ::core::primitive::bool::then_some(since > NONE, ()) {
-      ::core::option::Option::Some(()) => {
+    match since.partial_cmp(&NONE) {
+      Some(Ordering::Greater) => {
         grown.insert(named.clone(), since);
       }
-      ::core::option::Option::None => {}
+      Some(Ordering::Less | Ordering::Equal) | None => {}
     }
   }
 

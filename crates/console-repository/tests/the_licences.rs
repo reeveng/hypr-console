@@ -136,13 +136,12 @@ fn every_crate_in_the_tree_is_offered_under_a_copyleft_licence() -> Result<(), B
       console_core_atomic_writes::filesystem::read_text(root.join(relative)),
     ) {
       Ok(read) => read,
-      Err(fault) => {
-        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
-        {
-          ::core::cmp::Ordering::Equal => continue,
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Box::from(fault)),
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => continue,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          return Err(Box::from(fault));
         }
-      }
+      },
     };
     let Ok(licence) = licence(&read);
     let Ok(package) = package(&read);

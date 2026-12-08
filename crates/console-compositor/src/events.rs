@@ -62,12 +62,9 @@ pub enum OutputChange {
 }
 
 pub fn outputs_changed(line: &str) -> Result<OutputChange, Never> {
-  let words = line.trim();
-  let changed = words.starts_with("monitoraddedv2>>") || words.starts_with("monitorremovedv2>>");
-
-  Ok(match changed.then_some(()) {
-    Some(()) => OutputChange::Changed,
-    None => OutputChange::Unchanged,
+  Ok(match line.trim().split_once(">>") {
+    Some(("monitoraddedv2" | "monitorremovedv2", _)) => OutputChange::Changed,
+    Some((_, _)) | None => OutputChange::Unchanged,
   })
 }
 
@@ -90,21 +87,21 @@ pub fn address_of(said: &str) -> Result<String, Never> {
     None => said.trim(),
   };
 
-  Ok(
-    match ::core::primitive::bool::then_some(first.starts_with("0x"), ()) {
-      ::core::option::Option::Some(()) => first.to_string(),
-      ::core::option::Option::None => format!("0x{first}"),
-    },
-  )
+  let digits = match first.strip_prefix("0x") {
+    Some(prefixed) => prefixed,
+    None => first,
+  };
+
+  Ok(format!("0x{digits}"))
 }
 
 fn carrying_no_address(line: &str) -> Result<Option<CompositorEvent>, Never> {
-  Ok(CARRYING_NO_ADDRESS.iter().find_map(
-    |(word, then)| match ::core::primitive::bool::then_some(line.starts_with(word), ()) {
-      ::core::option::Option::Some(()) => Some(then.clone()),
-      ::core::option::Option::None => None,
-    },
-  ))
+  Ok(
+    CARRYING_NO_ADDRESS
+      .iter()
+      .find(|(prefix, _)| line.starts_with(prefix))
+      .map(|(_, event)| event.clone()),
+  )
 }
 
 pub fn read(line: &str) -> Result<CompositorEvent, Never> {

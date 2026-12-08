@@ -129,11 +129,16 @@ impl std::error::Error for Error {}
 
 impl From<io::Error> for Error {
   fn from(fault: io::Error) -> Self {
+    use std::cmp::Ordering;
+
     let kind = fault.kind();
 
-    match (kind == io::ErrorKind::WouldBlock || kind == io::ErrorKind::TimedOut).then_some(()) {
-      Some(()) => Self::TimedOut,
-      None => Self::Io(fault),
+    match (
+      kind.cmp(&io::ErrorKind::WouldBlock),
+      kind.cmp(&io::ErrorKind::TimedOut),
+    ) {
+      (Ordering::Equal, _) | (_, Ordering::Equal) => Self::TimedOut,
+      (Ordering::Less | Ordering::Greater, Ordering::Less | Ordering::Greater) => Self::Io(fault),
     }
   }
 }

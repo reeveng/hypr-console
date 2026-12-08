@@ -31,7 +31,10 @@ impl<'a> Strike<'a> {
       migrated_value
     };
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(start), &::core::convert::identity(end)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(start),
+      &::core::convert::identity(end),
+    ) {
       ::core::cmp::Ordering::Equal => {
         return Ok(None);
       }

@@ -24,12 +24,6 @@ pub trait Timers: WallClock {
 
 pub struct LocalTimers;
 
-impl LocalTimers {
-  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self)
-  }
-}
-
 impl WallClock for LocalTimers {
   fn now(&self) -> Result<UnixTime, Never> {
     LinuxClock.now()

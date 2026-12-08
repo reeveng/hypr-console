@@ -72,7 +72,10 @@ impl<'a> Post<'a> {
         let Ok(value_7) =
           console_core_number_conversion::fitted::<_, u64>(DEFAULT_GLYPH_NAMES.len());
 
-        match ::core::cmp::Ord::cmp(&::core::convert::identity(idx), &::core::convert::identity(value_7)) {
+        match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(idx),
+          &::core::convert::identity(value_7),
+        ) {
           ::core::cmp::Ordering::Less => {
             let Ok(value_8) = console_core_number_conversion::index(idx);
 

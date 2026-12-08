@@ -61,21 +61,19 @@ fn book(entry: Entry) -> Result<Option<Found>, Never> {
     Some(Err(_not_a_number)) => return Ok(None),
   };
 
-  Ok(
-    match entry.title.len() {
-      1.. => Some(Found {
-        id: number.to_string(),
-        title: entry.title,
-        url: format!("{BOOK_PAGE}{number}"),
-        by: entry.by,
-        seconds: 0,
-        views: 0,
-        live: LiveStatus::NotLive,
-        picture: format!("{COVERS}{number}/pg{number}.cover.medium.jpg"),
-      }),
-      0 => None,
-    },
-  )
+  Ok(match entry.title.len() {
+    1.. => Some(Found {
+      id: number.to_string(),
+      title: entry.title,
+      url: format!("{BOOK_PAGE}{number}"),
+      by: entry.by,
+      seconds: 0,
+      views: 0,
+      live: LiveStatus::NotLive,
+      picture: format!("{COVERS}{number}/pg{number}.cover.medium.jpg"),
+    }),
+    0 => None,
+  })
 }
 
 pub fn publication(page: &str) -> Result<String, Never> {

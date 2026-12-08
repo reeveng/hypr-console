@@ -98,18 +98,16 @@ fn every_radio(objects: &Objects, power: Power) -> Result<Result<Calls, Error>, 
     })
     .collect();
 
-  Ok(
-    match messages.len() {
-      0 => Err(Error::Power {
-        power,
-        reason: Reason::NoRadio,
-      }),
-      1.. => Ok(Calls::Needed {
-        name: "Bluetooth".to_string(),
-        messages,
-      }),
-    },
-  )
+  Ok(match messages.len() {
+    0 => Err(Error::Power {
+      power,
+      reason: Reason::NoRadio,
+    }),
+    1.. => Ok(Calls::Needed {
+      name: "Bluetooth".to_string(),
+      messages,
+    }),
+  })
 }
 
 pub fn answered(

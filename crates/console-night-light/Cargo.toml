@@ -24,6 +24,7 @@ console-core-number-conversion.workspace = true
 console-core-places.workspace = true
 console-core-time.workspace = true
 console-core-words.workspace = true
+console-defaults.workspace = true
 console-location.workspace = true
 console-operating-system-linux.workspace = true
 console-readiness.workspace = true

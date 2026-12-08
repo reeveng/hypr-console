@@ -20,6 +20,15 @@ pub(crate) enum PoolConnection {
   Closed,
 }
 
+impl From<bool> for PoolConnection {
+  fn from(closed: bool) -> Self {
+    match closed {
+      true => Self::Closed,
+      false => Self::Open,
+    }
+  }
+}
+
 pub(crate) trait RendererProcesses: RendererChannel {
   fn channel(&mut self) -> io::Result<(OwnedFd, OwnedFd)>;
 
@@ -57,10 +66,7 @@ impl RendererProcesses for LocalRenderer {
       .revents()
       .intersects(PollFlags::HUP | PollFlags::RDHUP | PollFlags::ERR);
 
-    Ok(match closed.then_some(()) {
-      Some(()) => PoolConnection::Closed,
-      None => PoolConnection::Open,
-    })
+    Ok(PoolConnection::from(closed))
   }
 
   fn temporary_profile(&mut self) -> io::Result<PathBuf> {
@@ -240,14 +246,12 @@ impl PrivateChromium {
 
         match pool.tab(staging, services) {
           Ok(tab) => return Ok(tab),
-          Err(fault) => match matches!(
+          Err(fault) => match HostShutdown::from(matches!(
             fault.kind(),
             io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
-          )
-          .then_some(())
-          {
-            Some(()) => {}
-            None => return Err(fault),
+          )) {
+            HostShutdown::AlreadyStopped => {}
+            HostShutdown::Failed => return Err(fault),
           },
         }
       }
@@ -280,9 +284,9 @@ impl PrivateChromium {
       Engine::Dedicated { .. } => None,
     });
 
-    match active {
-      Some(()) => {}
-      None => self.pool = None,
+    match LivePool::from(active.is_some()) {
+      LivePool::Open => {}
+      LivePool::Closed => self.pool = None,
     }
 
     Ok(())
@@ -331,5 +335,33 @@ impl Worker {
       console_browser_renderer::RELEASED,
       None,
     )
+  }
+}
+
+enum HostShutdown {
+  AlreadyStopped,
+  Failed,
+}
+
+impl From<bool> for HostShutdown {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::AlreadyStopped,
+      false => Self::Failed,
+    }
+  }
+}
+
+enum LivePool {
+  Open,
+  Closed,
+}
+
+impl From<bool> for LivePool {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Open,
+      false => Self::Closed,
+    }
   }
 }

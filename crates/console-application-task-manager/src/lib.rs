@@ -10,11 +10,13 @@ use console_actor::{Actor, Closed, SendError};
 use console_applications::entry::{self, DesktopEntry, Worth};
 use console_applications::{DesktopFiles, LocalDesktopFiles};
 use console_compositor::events::{self, CompositorEvent};
-use console_compositor::{Clients, DispatchResult, Window, WindowAction};
+use console_compositor::socket::Connection;
+use console_compositor::{Clients, DispatchResult, LocalCompositor, Window, WindowAction, ask};
 use console_core_arguments::{Command, Operands};
 use console_core_atomic_writes::{Effect, filesystem};
 use console_core_never::Never;
 use console_core_state_machine::{Machine, Queue};
+use console_notifications::{Application, LocalNotifications, notify};
 use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::page::{
   ActionOutcome, Aside, Handler, Page, Picture, Row, Rows, Showing, Subject,
@@ -134,49 +136,55 @@ fn presence(target: &Window, open: &[Window]) -> Result<WindowPresence, Never> {
   })))
 }
 
-enum WindowActionOutcome {
-  Completed,
-  Failed,
+enum WindowActionFailure {
+  Unreadable,
+  Closed,
+  Refused,
 }
 
-fn act(action: WindowAction, target: &Task) -> Result<WindowActionOutcome, Never> {
-  let open = match console_compositor::LocalCompositor::run(console_compositor::ask(Clients)) {
-    Ok(open) => open,
-    Err(_cannot_list_windows) => {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Task Manager"),
-        "Couldn’t read open windows",
-        None,
-      ));
-      return Ok(WindowActionOutcome::Failed);
-    }
-  };
-  let Ok(present) = presence(&target.window, &open);
-
-  match present {
-    WindowPresence::Closed => {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Task Manager"),
-        "That window has closed",
-        None,
-      ));
-      return Ok(WindowActionOutcome::Failed);
-    }
-    WindowPresence::Open => {}
+impl WindowActionFailure {
+  fn message(&self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Self::Unreadable => "Couldn’t read open windows",
+      Self::Closed => "That window has closed",
+      Self::Refused => "The compositor couldn’t complete that action",
+    })
   }
+}
 
-  let Ok(outcome) =
-    console_compositor::LocalCompositor::run(action.dispatch(&target.window.address));
+#[must_use]
+fn act<Compositor: Connection>(
+  action: WindowAction,
+  target: &Window,
+) -> impl Effect<(), WindowActionFailure, Compositor> {
+  move |compositor: &mut Compositor| {
+    let open = ask(Clients)
+      .run(compositor)
+      .map_err(|_| WindowActionFailure::Unreadable)?;
+    let Ok(present) = presence(target, &open);
 
-  Ok(match outcome {
-    DispatchResult::Success => WindowActionOutcome::Completed,
-    DispatchResult::Failure(_could_not_dispatch) => {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Task Manager"),
-        "The compositor couldn’t complete that action",
-        None,
-      ));
-      WindowActionOutcome::Failed
+    match present {
+      WindowPresence::Open => {}
+      WindowPresence::Closed => return Err(WindowActionFailure::Closed),
+    }
+
+    let Ok(outcome) = action.dispatch(&target.address).run(compositor);
+
+    match outcome {
+      DispatchResult::Success => Ok(()),
+      DispatchResult::Failure(_could_not_dispatch) => Err(WindowActionFailure::Refused),
+    }
+  }
+}
+
+fn run_action(action: WindowAction, target: &Task) -> Result<ActionOutcome, Never> {
+  Ok(match LocalCompositor::run(act(action, &target.window)) {
+    Ok(()) => ActionOutcome::Close,
+    Err(fault) => {
+      let Ok(message) = fault.message();
+      let Ok(()) = LocalNotifications::run(notify(Application(TITLE), message, None));
+
+      ActionOutcome::Stay
     }
   })
 }
@@ -310,13 +318,13 @@ fn return_to_windows_after(
   selected: &Selection,
   showing: &dyn Showing,
 ) -> Result<(), Never> {
-  let Ok(outcome) = act(action, task);
+  let Ok(outcome) = run_action(action, task);
 
   match outcome {
-    WindowActionOutcome::Completed => {
+    ActionOutcome::Close => {
       let Ok(_returned) = back(selected, showing);
     }
-    WindowActionOutcome::Failed => {}
+    ActionOutcome::Stay => {}
   }
 
   Ok(())
@@ -373,12 +381,9 @@ fn action_rows(task: &Task, selected: &Selection) -> Result<Vec<Row>, Never> {
   });
   let Ok(task_row) = Row::stacked(Picture::None, &task.name, Aside(&task.detail));
   let Ok(focus) = Handler::call(move |_| {
-    let Ok(outcome) = act(WindowAction::Focus, &go);
+    let Ok(outcome) = run_action(WindowAction::Focus, &go);
 
-    match outcome {
-      WindowActionOutcome::Completed => ActionOutcome::Close,
-      WindowActionOutcome::Failed => ActionOutcome::Stay,
-    }
+    outcome
   });
   let Ok(go_row) = Row::new("Go to window", Aside(""), focus);
   let Ok(close_window) = Handler::and_stay(move |showing| {
@@ -388,12 +393,12 @@ fn action_rows(task: &Task, selected: &Selection) -> Result<Vec<Row>, Never> {
 
   let mut rows = vec![back_row, task_row, go_row, close_row];
 
-  match bool::then_some(task.window.pid > 0, ()) {
-    Some(()) => {
+  match task.window.pid {
+    1.. => {
       let Ok(force_row) = force_quit_row(task, selected);
       rows.push(force_row);
     }
-    None => {}
+    ..=0 => {}
   }
 
   Ok(rows)
@@ -461,6 +466,57 @@ pub fn card(_asked: &[String]) -> Result<Card, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::ffi::OsString;
+
+  use console_core_atomic_writes::Stored;
+  use console_core_places::Locations;
+
+  #[derive(Default)]
+  struct ReplacedWindow {
+    requests: Vec<String>,
+  }
+
+  impl Locations for ReplacedWindow {
+    fn variable(&mut self, _: &str) -> Result<Option<OsString>, Never> {
+      Ok(Some(OsString::from("fixture")))
+    }
+
+    fn variable_text(&mut self, _: &str) -> Result<Option<String>, Never> {
+      Ok(Some("/fixture".to_owned()))
+    }
+
+    fn user_id(&mut self) -> Result<u32, Never> {
+      Ok(1000)
+    }
+
+    fn user_directories(&mut self, _: &Path) -> Result<Stored, Never> {
+      Ok(Stored::Absent)
+    }
+  }
+
+  impl Connection for ReplacedWindow {
+    type Places = Self;
+
+    fn locations(&mut self) -> &mut Self::Places {
+      self
+    }
+
+    fn exchange(
+      &mut self,
+      _: &Path,
+      line: &str,
+    ) -> Result<Vec<u8>, console_compositor::socket::SocketError> {
+      self.requests.push(line.to_owned());
+      Ok(match line {
+        "j/clients" => {
+          br#"[{"address":"0x100","title":"Replacement","initialClass":"org.example.Writer",
+          "pid":11,"workspace":{"id":2,"name":"2"}}]"#
+            .to_vec()
+        }
+        _ => b"ok".to_vec(),
+      })
+    }
+  }
 
   fn two_windows() -> Result<Vec<Window>, console_compositor::HyprctlError> {
     let answer = console_compositor::read_value(
@@ -474,6 +530,20 @@ mod tests {
     let Ok(open) = console_compositor::windows_open(&answer);
 
     Ok(open)
+  }
+
+  #[test]
+  fn an_action_is_skipped_when_another_process_reuses_the_windows_address()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let open = two_windows()?;
+    let target = open.first().ok_or("the first window should be open")?;
+    let mut compositor = ReplacedWindow::default();
+
+    let outcome = act(WindowAction::Close, target).run(&mut compositor);
+
+    assert!(matches!(outcome, Err(WindowActionFailure::Closed)));
+    assert_eq!(compositor.requests, ["j/clients"]);
+    Ok(())
   }
 
   #[test]

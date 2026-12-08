@@ -177,10 +177,7 @@ impl Panel {
   pub fn undimming(&self, now: i64, was: Was) -> Result<Option<i64>, Never> {
     let Ok(dimmed) = self.dimmed();
 
-    match ::core::primitive::bool::then_some(now == dimmed, ()) {
-      ::core::option::Option::Some(()) => Ok(Some(was.0)),
-      ::core::option::Option::None => Ok(None),
-    }
+    Ok((now == dimmed).then_some(was.0))
   }
 
   #[must_use]

@@ -1201,12 +1201,10 @@ impl Group {
   }
 
   pub fn has_children(&self) -> core::result::Result<crate::Presence, console_core_never::Never> {
-    Ok(
-      match self.children.len() {
-        1.. => crate::Presence::Present,
-        0 => crate::Presence::Absent,
-      },
-    )
+    Ok(match self.children.len() {
+      1.. => crate::Presence::Present,
+      0 => crate::Presence::Absent,
+    })
   }
 
   pub fn filters_bounding_box(

@@ -261,9 +261,7 @@ impl Waiting {
 
     match from.len() {
       0 => {}
-      1.. => {
-        notes.push(("from".to_string(), line::Value::Word(from.to_string())))
-      }
+      1.. => notes.push(("from".to_string(), line::Value::Word(from.to_string()))),
     }
 
     Ok(Waiting {

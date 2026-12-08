@@ -291,7 +291,9 @@ where
   match HostWorkers.join(forwarder) {
     Ok(()) => {}
     Err(console_concurrency::Failed) => {
-      console_core_logging::warn!("the program event forwarding worker failed before it could be joined");
+      console_core_logging::warn!(
+        "the program event forwarding worker failed before it could be joined"
+      );
     }
   }
 

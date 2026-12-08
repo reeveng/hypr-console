@@ -58,13 +58,12 @@ impl Process {
     let started = Self { child };
     let Ok(schedule) = Schedule::asking_every(TIMEOUT, Duration::from_millis(5));
     let Ok(ready) = console_waiting::clock::LiveClock::run(until(schedule, || {
-      Ok(match fs::metadata(socket) {
-        Ok(info) => match info.file_type().is_socket().then_some(()) {
-          Some(()) => Ready::Yes,
-          None => Ready::NotYet,
-        },
-        Err(_not_yet_created) => Ready::NotYet,
-      })
+      let found = match fs::metadata(socket) {
+        Ok(info) => Some(info).filter(|at| at.file_type().is_socket()),
+        Err(_not_yet_created) => None,
+      };
+
+      Ok(found.map_or(Ready::NotYet, |_| Ready::Yes))
     }));
 
     match ready {
@@ -87,18 +86,16 @@ impl Process {
 
 impl Drop for Process {
   fn drop(&mut self) {
-    let reaped = self.try_wait();
-
-    match matches!(reaped, Ok(Some(_))).then_some(()) {
-      Some(()) => {}
-      None => {
-        let _already_ended_or_killed = self.child.kill();
-        let _reaped = console_program_lifetime::Children::wait(
+    let child = match self.try_wait() {
+      Ok(Some(_)) => return,
+      Ok(None) => &mut self.child,
+      Err(_exit_could_not_be_confirmed) => &mut self.child,
+    };
+    let _already_ended_or_killed = child.kill();
+    let _reaped = console_program_lifetime::Children::wait(
       &mut console_program_lifetime::LocalChildren,
-      &mut self.child,
+      child,
     );
-      }
-    }
   }
 }
 
@@ -231,16 +228,11 @@ pub fn fresh(client: &mut Client, workspace: i64, previous: u64) -> Result<u64, 
       revision: 1,
       snapshot,
     } => {
-      let is_new = generation > previous
-        && snapshot
-          .front
-          .as_ref()
-          .is_some_and(|front| front.id == workspace);
+      let reached = snapshot.front.filter(|front| front.id == workspace);
 
-      match is_new.then_some(()) {
-        Some(()) => Ok(generation),
-        None => Err(Failure::from("the workspace snapshot did not advance")),
-      }
+      reached
+        .and_then(|_| (generation > previous).then_some(generation))
+        .ok_or_else(|| Failure::from("the workspace snapshot did not advance"))
     }
     Workspace::Fresh { .. } | Workspace::Stale => {
       Err(Failure::from("unexpected workspace generation"))
@@ -273,15 +265,15 @@ fn query_turn(listener: &UnixListener, stop: &OwnedFd, front: &AtomicI64) -> io:
   poll(&mut watching, None)?;
   let [stopped, _incoming] = watching;
 
-  match stopped.revents().is_empty().then_some(()) {
-    Some(()) => {
+  match stopped.revents().bits() {
+    0 => {
       let (mut stream, _address) = listener.accept()?;
       let id = front.load(Ordering::SeqCst);
       answer(&mut stream, id)?;
 
       Ok(Ready::Yes)
     }
-    None => Ok(Ready::NotYet),
+    _ => Ok(Ready::NotYet),
   }
 }
 

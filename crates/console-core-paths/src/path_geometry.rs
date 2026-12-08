@@ -159,21 +159,35 @@ pub(crate) fn quadratic_roots(
   let discriminant =
     f64::from(linear) * f64::from(linear) - 4.0 * f64::from(quadratic) * f64::from(constant);
 
-  match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(discriminant), &::core::convert::identity(0.0)) {
+  match ::core::cmp::PartialOrd::partial_cmp(
+    &::core::convert::identity(discriminant),
+    &::core::convert::identity(0.0),
+  ) {
     ::core::option::Option::Some(::core::cmp::Ordering::Less) => return Ok(0),
-    ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => {}
+    ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+    | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+    | ::core::option::Option::None => {}
   }
 
   let Ok(root_discriminant) = nearest_f32_from_f64(discriminant.sqrt());
 
   match (root_discriminant).classify() {
-    ::core::num::FpCategory::Normal | ::core::num::FpCategory::Subnormal | ::core::num::FpCategory::Zero => {}
+    ::core::num::FpCategory::Normal
+    | ::core::num::FpCategory::Subnormal
+    | ::core::num::FpCategory::Zero => {}
     ::core::num::FpCategory::Nan | ::core::num::FpCategory::Infinite => return Ok(0),
   }
 
-  let q = match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(linear), &::core::convert::identity(0.0)) {
-    ::core::option::Option::Some(::core::cmp::Ordering::Less) => -(linear - root_discriminant) / 2.0,
-    ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => -(linear + root_discriminant) / 2.0,
+  let q = match ::core::cmp::PartialOrd::partial_cmp(
+    &::core::convert::identity(linear),
+    &::core::convert::identity(0.0),
+  ) {
+    ::core::option::Option::Some(::core::cmp::Ordering::Less) => {
+      -(linear - root_discriminant) / 2.0
+    }
+    ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+    | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+    | ::core::option::Option::None => -(linear + root_discriminant) / 2.0,
   };
   let Ok(first) = divide_within_unit_interval(Quotient {
     numerator: q,
@@ -293,9 +307,14 @@ fn divide_within_unit_interval(
 ) -> Result<Option<NormalizedF32Exclusive>, Never> {
   use core::num::FpCategory::Zero;
 
-  let (numer, denom) = match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(numerator), &::core::convert::identity(0.0)) {
+  let (numer, denom) = match ::core::cmp::PartialOrd::partial_cmp(
+    &::core::convert::identity(numerator),
+    &::core::convert::identity(0.0),
+  ) {
     ::core::option::Option::Some(::core::cmp::Ordering::Less) => (-numerator, -denominator),
-    ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => (numerator, denominator),
+    ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+    | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+    | ::core::option::Option::None => (numerator, denominator),
   };
 
   match (numer.classify(), denom.classify(), numer >= denom) {
@@ -322,23 +341,37 @@ pub(crate) fn find_quad_max_curvature(src: &[Point; 3]) -> Result<NormalizedF32,
   let [mut numer, mut denom] =
     bezier::quadratic_speed_extremum(src.map(|point| point.x), src.map(|point| point.y));
 
-  match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(denom), &::core::convert::identity(0.0)) {
+  match ::core::cmp::PartialOrd::partial_cmp(
+    &::core::convert::identity(denom),
+    &::core::convert::identity(0.0),
+  ) {
     ::core::option::Option::Some(::core::cmp::Ordering::Less) => {
       numer = -numer;
       denom = -denom;
     }
-    ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => {}
+    ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+    | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+    | ::core::option::Option::None => {}
   }
 
-  match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(numer), &::core::convert::identity(0.0)) {
-    ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) => {
+  match ::core::cmp::PartialOrd::partial_cmp(
+    &::core::convert::identity(numer),
+    &::core::convert::identity(0.0),
+  ) {
+    ::core::option::Option::Some(::core::cmp::Ordering::Less)
+    | ::core::option::Option::Some(::core::cmp::Ordering::Equal) => {
       return Ok(NormalizedF32::ZERO);
     }
-    ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => {}
+    ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+    | ::core::option::Option::None => {}
   }
 
-  match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(numer), &::core::convert::identity(denom)) {
-    ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
+  match ::core::cmp::PartialOrd::partial_cmp(
+    &::core::convert::identity(numer),
+    &::core::convert::identity(denom),
+  ) {
+    ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+    | ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
       return Ok(NormalizedF32::ONE);
     }
     ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::None => {}
@@ -457,7 +490,10 @@ fn solve_cubic_poly(
   let r2_minus_q3 = r * r - q3;
   let adiv3 = a / 3.0;
 
-  match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(r2_minus_q3), &::core::convert::identity(0.0)) {
+  match ::core::cmp::PartialOrd::partial_cmp(
+    &::core::convert::identity(r2_minus_q3),
+    &::core::convert::identity(0.0),
+  ) {
     ::core::option::Option::Some(::core::cmp::Ordering::Less) => {
       let theta = (r / q3.sqrt()).bound(-1.0, 1.0).acos();
       let neg2_root_q = -2.0 * q.sqrt();
@@ -470,12 +506,19 @@ fn solve_cubic_poly(
       let Ok(()) = sort_array3(t_values);
       collapse_duplicates3(t_values)
     }
-    ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => {
+    ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+    | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+    | ::core::option::Option::None => {
       let mut root = (r.abs() + r2_minus_q3.sqrt()).powf(0.3333333);
 
-      match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(r), &::core::convert::identity(0.0)) {
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &::core::convert::identity(r),
+        &::core::convert::identity(0.0),
+      ) {
         ::core::option::Option::Some(::core::cmp::Ordering::Greater) => root = -root,
-        ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::None => {}
+        ::core::option::Option::Some(::core::cmp::Ordering::Less)
+        | ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+        | ::core::option::Option::None => {}
       }
 
       match root.classify() {
@@ -495,13 +538,16 @@ fn solve_cubic_poly(
 }
 
 fn sort_array3(array: &mut [NormalizedF32; 3]) -> Result<(), Never> {
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(*{
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(*{
       let [projected_element, ..] = &*array;
       projected_element
-    }), &::core::convert::identity(*{
+    }),
+    &::core::convert::identity(*{
       let [_, projected_element, ..] = &*array;
       projected_element
-    })) {
+    }),
+  ) {
     ::core::cmp::Ordering::Greater => {
       {
         let [swap_first, swap_second, ..] = &mut *array;
@@ -511,13 +557,16 @@ fn sort_array3(array: &mut [NormalizedF32; 3]) -> Result<(), Never> {
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
   }
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(*{
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(*{
       let [_, projected_element, ..] = &*array;
       projected_element
-    }), &::core::convert::identity(*{
+    }),
+    &::core::convert::identity(*{
       let [_, _, projected_element, ..] = &*array;
       projected_element
-    })) {
+    }),
+  ) {
     ::core::cmp::Ordering::Greater => {
       {
         let [_, swap_first, swap_second, ..] = &mut *array;
@@ -527,13 +576,16 @@ fn sort_array3(array: &mut [NormalizedF32; 3]) -> Result<(), Never> {
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
   }
 
-  match ::core::cmp::Ord::cmp(&::core::convert::identity(*{
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(*{
       let [projected_element, ..] = &*array;
       projected_element
-    }), &::core::convert::identity(*{
+    }),
+    &::core::convert::identity(*{
       let [_, projected_element, ..] = &*array;
       projected_element
-    })) {
+    }),
+  ) {
     ::core::cmp::Ordering::Greater => {
       {
         let [swap_first, swap_second, ..] = &mut *array;
@@ -769,12 +821,17 @@ pub(crate) fn find_cubic_cusp(src: &[Point; 4]) -> Result<Option<NormalizedF32Ex
     let Ok(d_pt_magnitude) = d_pt.length_sqd();
     let Ok(precision) = calc_cubic_precision(src);
 
-    match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(d_pt_magnitude), &::core::convert::identity(precision)) {
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &::core::convert::identity(d_pt_magnitude),
+      &::core::convert::identity(precision),
+    ) {
       ::core::option::Option::Some(::core::cmp::Ordering::Less) => {
         let Ok(normalized_f32exclusive) = NormalizedF32Exclusive::new_bounded(test_t.get());
         return Ok(Some(normalized_f32exclusive));
       }
-      ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => {}
+      ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+      | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+      | ::core::option::Option::None => {}
     }
   }
 
@@ -797,9 +854,16 @@ fn on_same_side(
   let Ok(second_cross) = line.cross(second - origin);
 
   Ok(
-    match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(first_cross * second_cross), &::core::convert::identity(0.0)) {
-      ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) => crate::OnSameSideAnswer::Yes,
-      ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::None => crate::OnSameSideAnswer::No,
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &::core::convert::identity(first_cross * second_cross),
+      &::core::convert::identity(0.0),
+    ) {
+      ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+      | ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
+        crate::OnSameSideAnswer::Yes
+      }
+      ::core::option::Option::Some(::core::cmp::Ordering::Less)
+      | ::core::option::Option::None => crate::OnSameSideAnswer::No,
     },
   )
 }
@@ -866,9 +930,14 @@ impl Conic {
     let mut depth = 0_u8;
 
     for _ in 0..MAX_CONIC_SUBDIVISIONS {
-      match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(error), &::core::convert::identity(MAX_ERROR_IN_PATH_UNITS)) {
-        ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) => break,
-        ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => {
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &::core::convert::identity(error),
+        &::core::convert::identity(MAX_ERROR_IN_PATH_UNITS),
+      ) {
+        ::core::option::Option::Some(::core::cmp::Ordering::Less)
+        | ::core::option::Option::Some(::core::cmp::Ordering::Equal) => break,
+        ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+        | ::core::option::Option::None => {
           error *= 0.25;
           depth = depth.saturating_add(1);
         }
@@ -956,9 +1025,14 @@ impl Conic {
 
     match (matches!(midpoint_order, crate::BetweenAnswer::No)).then_some(()) {
       Some(()) => {
-        let closer_y = match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity((left_end.y - start.y).abs()), &::core::convert::identity((left_end.y - end.y).abs())) {
+        let closer_y = match ::core::cmp::PartialOrd::partial_cmp(
+          &::core::convert::identity((left_end.y - start.y).abs()),
+          &::core::convert::identity((left_end.y - end.y).abs()),
+        ) {
           ::core::option::Option::Some(::core::cmp::Ordering::Less) => start.y,
-          ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => end.y,
+          ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+          | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+          | ::core::option::Option::None => end.y,
         };
         left_end.y = closer_y;
         right_start.y = closer_y;
@@ -1149,9 +1223,14 @@ fn partial_arc([start, end]: [Point; 2]) -> Result<Option<Conic>, Never> {
 
 fn between([start, point, end]: [f32; 3]) -> Result<crate::BetweenAnswer, Never> {
   Ok(
-    match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity((start - point) * (end - point)), &::core::convert::identity(0.0)) {
-      ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::Some(::core::cmp::Ordering::Equal) => crate::BetweenAnswer::Yes,
-      ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => crate::BetweenAnswer::No,
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &::core::convert::identity((start - point) * (end - point)),
+      &::core::convert::identity(0.0),
+    ) {
+      ::core::option::Option::Some(::core::cmp::Ordering::Less)
+      | ::core::option::Option::Some(::core::cmp::Ordering::Equal) => crate::BetweenAnswer::Yes,
+      ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+      | ::core::option::Option::None => crate::BetweenAnswer::No,
     },
   )
 }

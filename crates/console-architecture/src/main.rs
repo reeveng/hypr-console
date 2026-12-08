@@ -166,7 +166,7 @@ fn expected(root: &Path) -> Result<Workspace, MapError> {
       ])
       .current_dir(root),
   )
-    .map_err(MapError::Cargo)?;
+  .map_err(MapError::Cargo)?;
   let metadata: Metadata = serde_json::from_slice(&said.stdout).map_err(MapError::Metadata)?;
   let mut built = BTreeSet::new();
   let mut portable = BTreeSet::new();
@@ -213,15 +213,12 @@ fn gather<'a>(
       console_core_atomic_writes::filesystem::read_text(&at),
     ) {
       Ok(facts) => said.push_str(&facts),
-      Err(fault) => {
-        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
-        {
-          ::core::cmp::Ordering::Equal => {
-            missing.push(format!("{} ({})", one.package, one.target))
-          }
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(MapError::ReadFile(at, fault)),
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => missing.push(format!("{} ({})", one.package, one.target)),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          return Err(MapError::ReadFile(at, fault));
         }
-      }
+      },
     }
   }
 

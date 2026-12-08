@@ -16,19 +16,17 @@ impl Engine<'_> {
   }
 
   pub(super) fn op_div(&mut self) -> OpResult {
-    self.value_stack.apply_binary(
-      |a, b| match b {
-        0 => Err(HintErrorKind::DivideByZero),
-        _ => Ok({
-          let Ok(math_result_1) = math::mul_div_no_round(math::ProductRatio {
-            value: a,
-            multiplier: 64,
-            divisor: b,
-          });
-          math_result_1
-        }),
-      },
-    )
+    self.value_stack.apply_binary(|a, b| match b {
+      0 => Err(HintErrorKind::DivideByZero),
+      _ => Ok({
+        let Ok(math_result_1) = math::mul_div_no_round(math::ProductRatio {
+          value: a,
+          multiplier: 64,
+          divisor: b,
+        });
+        math_result_1
+      }),
+    })
   }
 
   pub(super) fn op_mul(&mut self) -> OpResult {

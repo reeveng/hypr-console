@@ -21,6 +21,15 @@ pub enum Allowed {
   No,
 }
 
+impl From<bool> for Allowed {
+  fn from(valid: bool) -> Self {
+    match valid {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 pub fn read(said: &str) -> Result<String, Never> {
   Ok(said.trim().to_string())
 }
@@ -33,12 +42,7 @@ pub fn allowed(name: &str) -> Result<Allowed, Never> {
   let Ok(written) = console_core_number_conversion::fitted::<_, u32>(name.chars().count());
   let room = (1..=LONGEST).contains(&written);
 
-  Ok(
-    match ::core::primitive::bool::then_some(letters && room && !ends, ()) {
-      ::core::option::Option::Some(()) => Allowed::Yes,
-      ::core::option::Option::None => Allowed::No,
-    },
-  )
+  Ok(Allowed::from(letters && room && !ends))
 }
 
 #[cfg(test)]

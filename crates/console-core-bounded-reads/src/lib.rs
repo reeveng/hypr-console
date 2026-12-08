@@ -149,9 +149,15 @@ pub struct TextLines<Reader> {
 }
 
 #[must_use]
-pub fn text_lines<Reader: BufRead>(input: Reader, limit: u32) -> Result<TextLines<Reader>, Never> {
+pub fn text_lines<Reader: BufRead>(
+  input: Reader,
+  limit: u32,
+) -> Result<TextLines<Reader>, Never> {
   let Ok(line) = Line::new(limit, LineEnding::OptionalAtEof);
-  Ok(TextLines { input: Some(input), line })
+  Ok(TextLines {
+    input: Some(input),
+    line,
+  })
 }
 
 impl<Reader: BufRead> Iterator for TextLines<Reader> {
@@ -167,9 +173,11 @@ impl<Reader: BufRead> Iterator for TextLines<Reader> {
           Some(content) => content,
           None => bytes,
         };
-        Some(std::str::from_utf8(line).map(str::to_owned).map_err(|fault| {
-          io::Error::new(io::ErrorKind::InvalidData, fault)
-        }))
+        Some(
+          std::str::from_utf8(line)
+            .map(str::to_owned)
+            .map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault)),
+        )
       }
       Ok(None) => {
         self.input = None;

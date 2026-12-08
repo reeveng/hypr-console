@@ -34,7 +34,10 @@ impl<'a> BlendState<'a> {
   }
 
   pub fn set_store_index(&mut self, store_index: u16) -> Result<(), Error> {
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(self.store_index), &::core::convert::identity(store_index)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(self.store_index),
+      &::core::convert::identity(store_index),
+    ) {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         self.store_index = store_index;
         self.update_precomputed_scalars()?;

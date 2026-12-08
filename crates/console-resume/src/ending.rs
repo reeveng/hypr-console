@@ -553,8 +553,11 @@ impl Coordination {
       ::core::option::Option::None => {}
     }
 
-    let lock = console_core_time::Effect::run(console_core_atomic_writes::open_lock_file(&at), services.files())
-      .map_err(|fault| Unresumed::Unsaid(at.display().to_string(), fault))?;
+    let lock = console_core_time::Effect::run(
+      console_core_atomic_writes::open_lock_file(&at),
+      services.files(),
+    )
+    .map_err(|fault| Unresumed::Unsaid(at.display().to_string(), fault))?;
     console_core_time::Effect::run(filesystem::lock(), &mut &lock)
       .map_err(|fault| Unresumed::Unsaid(at.display().to_string(), fault))?;
 
@@ -575,8 +578,9 @@ impl Coordination {
     &self,
     services: &mut impl CoordinationServices,
   ) -> Result<ShutdownStatus, Never> {
-    let stamp = console_core_time::Effect::run(filesystem::metadata(&self.mark), services.files())
-      .and_then(|metadata| metadata.modified());
+    let stamp =
+      console_core_time::Effect::run(filesystem::metadata(&self.mark), services.files())
+        .and_then(|metadata| metadata.modified());
     let changed = match stamp {
       Ok(time) => time,
       Err(_stamp_unavailable) => return Ok(ShutdownStatus::Available),
@@ -606,8 +610,11 @@ impl Coordination {
     &self,
   ) -> impl console_core_time::Effect<(), Unresumed, Dependency> {
     move |services: &mut Dependency| {
-      console_core_time::Effect::run(console_core_atomic_writes::whole(&self.mark, b""), services.files())
-        .map_err(Unresumed::Unwritten)
+      console_core_time::Effect::run(
+        console_core_atomic_writes::whole(&self.mark, b""),
+        services.files(),
+      )
+      .map_err(Unresumed::Unwritten)
     }
   }
 
@@ -619,7 +626,10 @@ impl Coordination {
 
   fn clear_with(services: &mut impl CoordinationServices) -> Result<(), Never> {
     match console_core_time::Effect::run(Self::lock(), services) {
-      Ok(Some(guard)) => match console_core_time::Effect::run(filesystem::remove_file(&guard.mark), services.files()) {
+      Ok(Some(guard)) => match console_core_time::Effect::run(
+        filesystem::remove_file(&guard.mark),
+        services.files(),
+      ) {
         Ok(()) => {}
         Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
           Some(()) => {}

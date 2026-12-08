@@ -1405,7 +1405,10 @@ fn similar_pairs() -> Result<Vec<Pair>, Never> {
   Ok(alike)
 }
 
-fn candidate_prefix(function: &Written, frequency: &HashMap<u64, u32>) -> Result<Vec<u64>, Never> {
+fn candidate_prefix(
+  function: &Written,
+  frequency: &HashMap<u64, u32>,
+) -> Result<Vec<u64>, Never> {
   let Ok(length) = fitted::<_, u32>(function.shape.len());
   let shared = length
     .saturating_mul(ALIKE_NUMERATOR)
@@ -1429,7 +1432,10 @@ fn candidate_prefix(function: &Written, frequency: &HashMap<u64, u32>) -> Result
 fn compare(one: &Written, other: &Written) -> Result<Option<Pair>, Never> {
   let Ok(first) = fitted::<_, u32>(one.shape.len());
   let Ok(second) = fitted::<_, u32>(other.shape.len());
-  let minimum = first.max(second).saturating_mul(ALIKE_NUMERATOR).div_ceil(ALIKE_DENOMINATOR);
+  let minimum = first
+    .max(second)
+    .saturating_mul(ALIKE_NUMERATOR)
+    .div_ceil(ALIKE_DENOMINATOR);
 
   match (first.min(second) >= minimum.max(MET)).then_some(()) {
     Some(()) => {}

@@ -920,8 +920,8 @@ impl Decoder {
           self.threads.wrapping_div(3).clamp(2, 6),
         );
         let width_2 = match std::num::NonZeroU32::new(width) {
-            ::core::option::Option::Some(present) => present,
-            ::core::option::Option::None => std::num::NonZeroU32::MIN,
+          ::core::option::Option::Some(present) => present,
+          ::core::option::Option::None => std::num::NonZeroU32::MIN,
         };
 
         match console_concurrency::HostWorkers::run(console_concurrency::WorkQueue::start(

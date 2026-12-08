@@ -153,12 +153,10 @@ fn drawn(
     .capture(&mut asking)
     .map_err(|fault| PictureError::Query("ffmpeg", fault))?;
 
-  Ok(
-    match said.status.code() {
-      Some(0) => Some(said.stdout),
-      Some(_) | None => None,
-    },
-  )
+  Ok(match said.status.code() {
+    Some(0) => Some(said.stdout),
+    Some(_) | None => None,
+  })
 }
 
 fn pixels(at: &Path, drawn: (Size<u32>, Vec<u8>)) -> Result<Option<Pixels>, PictureError> {

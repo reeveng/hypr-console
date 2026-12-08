@@ -83,12 +83,12 @@ impl KeyValueStore {
       console_core_atomic_writes::filesystem::read(&at),
     ) {
       Ok(bytes) => Ok(Some(Bytes::from(bytes))),
-      Err(fault) => {
-        match fault.kind().cmp(&ErrorKind::NotFound) {
-          ::core::cmp::Ordering::Equal => Ok(None),
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(PlatformError::Get(at, fault.kind())),
+      Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => Ok(None),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          Err(PlatformError::Get(at, fault.kind()))
         }
-      }
+      },
     }
   }
 

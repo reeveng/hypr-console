@@ -3,13 +3,13 @@ use crate::power_profile::Profile;
 use console_application_settings_controls::rows::{Offered, answer, choices, one_of};
 use console_application_settings_controls::words::Word;
 use console_application_settings_security::rows::{apply_lock_timing, lock_switch};
+use console_battery::charge_limit::Limit;
 use console_core_external_programs::Program;
 use console_core_internal_programs::InternalProgram;
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
 use console_lock_screen::LockScreen;
 use console_lock_screen::idle::{self, Delay};
-use console_operating_system_linux::battery::{self, LocalBattery};
 use console_panel_user_interface::page::{Aside, Handler, Initial, Level, Row, Showing};
 use console_panel_user_interface::tasks::Task;
 use console_program_contract::Command;
@@ -96,18 +96,26 @@ pub fn battery_rows(
   Ok(rows)
 }
 
-pub(crate) fn charge_limit_rows() -> Result<Vec<Row>, Never> {
-  let Ok(limits) = LocalBattery::run(battery::charge_limit::available());
-  let multiple = limits.len() > 1;
+enum ChargeLimitLabel {
+  SingleBattery,
+  PerBattery,
+}
+
+pub(crate) fn charge_limit_rows(limits: Vec<Limit>) -> Result<Vec<Row>, Never> {
+  let labeling = match limits.as_slice() {
+    [] | [_] => ChargeLimitLabel::SingleBattery,
+    [_, _, ..] => ChargeLimitLabel::PerBattery,
+  };
+
   Ok(
     limits
       .into_iter()
       .map(|limit| {
-        let label = match ::core::primitive::bool::then_some(multiple, ()) {
-          ::core::option::Option::Some(()) => {
+        let label = match labeling {
+          ChargeLimitLabel::PerBattery => {
             format!("Maximum Charge ({})", limit.battery)
           }
-          ::core::option::Option::None => "Maximum Charge".to_owned(),
+          ChargeLimitLabel::SingleBattery => "Maximum Charge".to_owned(),
         };
         let Ok(row) = charge_limit_row(&label, limit);
         row
@@ -292,11 +300,14 @@ fn save_idle_delay(
     let Ok(before) = target.action.delay(target.profile);
     let Ok(()) = target.action.choose(target.profile, delay);
 
-    match (delay != before).then_some(()) {
-      ::core::option::Option::Some(()) => {
+    let Ok(previous) = before.seconds();
+    let Ok(chosen) = delay.seconds();
+
+    match chosen.cmp(&previous) {
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
         let Ok(()) = apply_lock_timing(showing);
       }
-      ::core::option::Option::None => {
+      std::cmp::Ordering::Equal => {
         showing.refresh();
       }
     }

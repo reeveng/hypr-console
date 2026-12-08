@@ -55,12 +55,10 @@ pub fn named_for(archive: &str) -> Result<String, Never> {
   };
   let named = stem.trim();
 
-  Ok(
-    match named.len() {
-      0 => archive.trim().to_string(),
-      1.. => named.to_string(),
-    },
-  )
+  Ok(match named.len() {
+    0 => archive.trim().to_string(),
+    1.. => named.to_string(),
+  })
 }
 
 pub struct Candidates<'a> {

@@ -52,7 +52,9 @@ pub trait LanguageServices {
 pub struct LocalLanguage;
 
 impl LocalLanguage {
-  pub fn run<Value, Failure>(effect: impl Effect<Value, Failure, Self>) -> Result<Value, Failure> {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
     effect.run(&mut Self)
   }
 }
@@ -85,7 +87,8 @@ impl LanguageServices for LocalLanguage {
 }
 
 #[must_use]
-pub fn active<Dependency: LanguageServices>() -> impl Effect<&'static Alphabet, Never, Dependency> {
+pub fn active<Dependency: LanguageServices>() -> impl Effect<&'static Alphabet, Never, Dependency>
+{
   |services: &mut Dependency| {
     let Ok(home) = services.home();
 
@@ -120,7 +123,9 @@ pub fn select<Dependency: LanguageServices>(
   move |services: &mut Dependency| {
     let Ok(home) = services.home();
     let directory = home.ok_or(SelectError::MissingHome)?;
-    services.select(&directory, alphabet).map_err(SelectError::Layout)?;
+    services
+      .select(&directory, alphabet)
+      .map_err(SelectError::Layout)?;
 
     let Ok(()) = reload_screen().run(services);
 
@@ -132,9 +137,9 @@ pub fn select<Dependency: LanguageServices>(
 pub fn reload_screen<Dependency: LanguageServices>() -> impl Effect<(), Never, Dependency> {
   |services: &mut Dependency| match services.reload() {
     Ok(()) => Ok(()),
-    Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => Ok(()),
-      None => {
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      std::cmp::Ordering::Equal => Ok(()),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
         console_core_logging::warn!("could not refresh the on-screen keyboard: {fault}");
 
         Ok(())

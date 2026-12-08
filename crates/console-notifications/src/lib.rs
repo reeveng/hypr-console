@@ -27,6 +27,7 @@
 //! and a notification that stops repeating itself were worked out three times in
 //! three shell scripts before any of them was written down once.
 
+pub mod activation;
 pub mod notifications;
 pub mod reading;
 pub mod saying;

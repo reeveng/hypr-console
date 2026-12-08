@@ -95,14 +95,10 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
   }
 
   pub fn load_profile(&mut self, name: &str) -> Result<(), GamepadError> {
-    match ::core::primitive::bool::then_some(self.profiles.contains_key(name), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
-        let every: Vec<String> = self.profiles.keys().cloned().collect();
-
-        return Err(GamepadError::NoSuchProfile(name.to_string(), every));
-      }
-    }
+    let _profile = self.profiles.get(name).ok_or_else(|| {
+      let every = self.profiles.keys().cloned().collect();
+      GamepadError::NoSuchProfile(name.to_string(), every)
+    })?;
 
     self.profile = name.to_string();
     Ok(())
@@ -401,12 +397,12 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
         y: part(from.y, to.y, step),
       })?;
 
-      match ::core::primitive::bool::then_some(seconds > 0.0, ()) {
-        ::core::option::Option::Some(()) => {
+      match seconds.partial_cmp(&0.0) {
+        Some(std::cmp::Ordering::Greater) => {
           let Ok(gap) = duration_from_seconds(seconds / f64::from(steps));
           let Ok(()) = self.wait(gap);
         }
-        ::core::option::Option::None => {}
+        Some(std::cmp::Ordering::Less) | Some(std::cmp::Ordering::Equal) | None => {}
       }
     }
 

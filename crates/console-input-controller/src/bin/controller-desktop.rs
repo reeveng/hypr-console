@@ -659,18 +659,15 @@ impl Bound {
     .and_then(|held| held.modified())
     {
       Ok(when) => Some(when),
-      Err(fault) => {
-        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
-        {
-          ::core::cmp::Ordering::Equal => None,
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-            self.written = None;
-            self.read = true;
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => None,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          self.written = None;
+          self.read = true;
 
-            return Err(Unscrolled::Read(at, fault));
-          }
+          return Err(Unscrolled::Read(at, fault));
         }
-      }
+      },
     };
 
     match ::core::primitive::bool::then_some(self.read && written == self.written, ()) {
@@ -856,14 +853,16 @@ fn front_now() -> Result<Option<i64>, Never> {
 }
 
 fn focused_now() -> Result<Focused, Never> {
-  Ok(match console_onscreen::in_front() {
-    Ok(focused) => focused,
-    Err(_the_compositor_would_not_say_which_window_is_in_front) => Focused::SomethingElse,
-  })
+  Ok(
+    match console_compositor::LocalCompositor::run(console_onscreen::in_front()) {
+      Ok(focused) => focused,
+      Err(_the_compositor_would_not_say_which_window_is_in_front) => Focused::SomethingElse,
+    },
+  )
 }
 
 fn look(turning: &mut Turning) -> Result<Vec<Effect>, Unscrolled> {
-  let screens = console_onscreen::screens()?;
+  let screens = console_compositor::LocalCompositor::run(console_onscreen::screens())?;
   let Ok(awake) = WakeState::detect();
 
   let Ok(focused) = focused_now();

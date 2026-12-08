@@ -113,14 +113,16 @@ use console_program_contract::{Effect, Event};
 use console_waiting::clock::SystemMonotonicClock;
 
 fn kinds(files: &mut impl Reader) -> Result<Table, Never> {
-  Ok(match console_core_atomic_writes::Effect::run(Table::here(), files) {
-    Ok(table) => table,
-    Err(why) => {
-      console_core_logging::warn!("nothing says what a file is: {why}");
+  Ok(
+    match console_core_atomic_writes::Effect::run(Table::here(), files) {
+      Ok(table) => table,
+      Err(why) => {
+        console_core_logging::warn!("nothing says what a file is: {why}");
 
-      Table::default()
-    }
-  })
+        Table::default()
+      }
+    },
+  )
 }
 
 #[must_use]
@@ -135,7 +137,8 @@ fn list_with(
   files: &mut (impl Reader + FileSystem),
 ) -> Result<Vec<(String, String)>, Never> {
   let Ok(kinds) = kinds(files);
-  let entries = console_core_atomic_writes::Effect::run(filesystem::read_directory(folder), files);
+  let entries =
+    console_core_atomic_writes::Effect::run(filesystem::read_directory(folder), files);
 
   let mut found = Vec::new();
 
@@ -237,7 +240,8 @@ impl Looking {
     cores: console_concurrency::Cores,
     services: &mut impl ViewerSources,
   ) -> Result<Option<Looking>, Never> {
-    let Ok(status) = console_core_atomic_writes::Effect::run(paths::status(asked), services.files());
+    let Ok(status) =
+      console_core_atomic_writes::Effect::run(paths::status(asked), services.files());
     let (folder, opened) = match status {
       Status::Directory => (asked.to_path_buf(), String::new()),
       Status::File | Status::Other | Status::Unavailable => {

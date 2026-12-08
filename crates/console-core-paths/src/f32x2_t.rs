@@ -56,13 +56,23 @@ impl f32x2 {
   pub fn min(self, other: f32x2) -> core::result::Result<f32x2, console_core_never::Never> {
     let [x, y] = self.0;
     let [other_x, other_y] = other.0;
-    let first = match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(other_x), &::core::convert::identity(x)) {
+    let first = match ::core::cmp::PartialOrd::partial_cmp(
+      &::core::convert::identity(other_x),
+      &::core::convert::identity(x),
+    ) {
       ::core::option::Option::Some(::core::cmp::Ordering::Less) => other_x,
-      ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => x,
+      ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+      | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+      | ::core::option::Option::None => x,
     };
-    let second = match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(other_y), &::core::convert::identity(y)) {
+    let second = match ::core::cmp::PartialOrd::partial_cmp(
+      &::core::convert::identity(other_y),
+      &::core::convert::identity(y),
+    ) {
       ::core::option::Option::Some(::core::cmp::Ordering::Less) => other_y,
-      ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => y,
+      ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+      | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+      | ::core::option::Option::None => y,
     };
 
     Ok(f32x2([first, second]))
@@ -71,13 +81,23 @@ impl f32x2 {
   pub fn max(self, other: f32x2) -> core::result::Result<f32x2, console_core_never::Never> {
     let [x, y] = self.0;
     let [other_x, other_y] = other.0;
-    let first = match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(x), &::core::convert::identity(other_x)) {
+    let first = match ::core::cmp::PartialOrd::partial_cmp(
+      &::core::convert::identity(x),
+      &::core::convert::identity(other_x),
+    ) {
       ::core::option::Option::Some(::core::cmp::Ordering::Less) => other_x,
-      ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => x,
+      ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+      | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+      | ::core::option::Option::None => x,
     };
-    let second = match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(y), &::core::convert::identity(other_y)) {
+    let second = match ::core::cmp::PartialOrd::partial_cmp(
+      &::core::convert::identity(y),
+      &::core::convert::identity(other_y),
+    ) {
       ::core::option::Option::Some(::core::cmp::Ordering::Less) => other_y,
-      ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => y,
+      ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+      | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+      | ::core::option::Option::None => y,
     };
 
     Ok(f32x2([first, second]))
@@ -85,10 +105,17 @@ impl f32x2 {
 
   pub fn max_component(self) -> core::result::Result<f32, console_core_never::Never> {
     let [x, y] = self.0;
-    Ok(match ::core::cmp::PartialOrd::partial_cmp(&::core::convert::identity(x), &::core::convert::identity(y)) {
-      ::core::option::Option::Some(::core::cmp::Ordering::Less) => y,
-      ::core::option::Option::Some(::core::cmp::Ordering::Equal) | ::core::option::Option::Some(::core::cmp::Ordering::Greater) | ::core::option::Option::None => x,
-    })
+    Ok(
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &::core::convert::identity(x),
+        &::core::convert::identity(y),
+      ) {
+        ::core::option::Option::Some(::core::cmp::Ordering::Less) => y,
+        ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+        | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+        | ::core::option::Option::None => x,
+      },
+    )
   }
 
   pub fn x(&self) -> core::result::Result<f32, console_core_never::Never> {

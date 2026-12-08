@@ -137,7 +137,11 @@ fn run_output<Dependency: Programs>(
   move |programs: &mut Dependency| output_with(program, words, programs)
 }
 
-fn output_with(program: Program, words: &[&str], programs: &mut impl Programs) -> Result<String, Unasked> {
+fn output_with(
+  program: Program,
+  words: &[&str],
+  programs: &mut impl Programs,
+) -> Result<String, Unasked> {
   let Ok(mut asking) = program.command();
   let Ok(spelled) = program.arguments(words);
 
@@ -146,11 +150,11 @@ fn output_with(program: Program, words: &[&str], programs: &mut impl Programs) -
       status,
       stdout,
       stderr,
-    }) => match ::core::primitive::bool::then_some(status.success(), ()) {
-      Some(()) => {
+    }) => match status.code() {
+      Some(0) => {
         String::from_utf8(stdout).map_err(|fault| Unasked::InvalidText(spelled.join(" "), fault))
       }
-      None => {
+      Some(_) | None => {
         let said = match std::str::from_utf8(&stderr) {
           Ok(message) => message.trim().to_string(),
           Err(fault) => format!("stderr was not UTF-8: {fault}"),

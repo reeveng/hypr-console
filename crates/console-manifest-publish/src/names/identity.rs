@@ -68,7 +68,9 @@ fn collect_identities(
     Ok(worker) => match services.join(worker) {
       Ok(()) => match received.try_recv() {
         Ok(readings) => Ok(readings),
-        Err(fault) => Ok(host_probes.map(|probe| (probe, Err(Unavailable::NoWorkerReport(fault))))),
+        Err(fault) => {
+          Ok(host_probes.map(|probe| (probe, Err(Unavailable::NoWorkerReport(fault)))))
+        }
       },
       Err(console_concurrency::Failed) => {
         Ok(host_probes.map(|probe| (probe, Err(Unavailable::WorkerPanicked))))
@@ -183,7 +185,9 @@ impl std::fmt::Display for Unavailable {
       Self::Exit(status) => write!(out, "The command reported {status}."),
       Self::Empty => out.write_str("The command returned an empty identity."),
       Self::WorkerPanicked => out.write_str("The local identity worker panicked."),
-      Self::NoWorkerReport(fault) => write!(out, "The local identity worker did not report. {fault}"),
+      Self::NoWorkerReport(fault) => {
+        write!(out, "The local identity worker did not report. {fault}")
+      }
     }
   }
 }

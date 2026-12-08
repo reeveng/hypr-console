@@ -125,10 +125,15 @@ enum WakeupFault {
 fn wakeup_fault(kind: io::ErrorKind) -> Result<WakeupFault, Never> {
   use std::cmp::Ordering::{Equal, Greater, Less};
 
-  Ok(match (kind.cmp(&io::ErrorKind::WouldBlock), kind.cmp(&io::ErrorKind::Interrupted)) {
-    (Equal, _) | (_, Equal) => WakeupFault::Transient,
-    (Less | Greater, Less | Greater) => WakeupFault::Fatal,
-  })
+  Ok(
+    match (
+      kind.cmp(&io::ErrorKind::WouldBlock),
+      kind.cmp(&io::ErrorKind::Interrupted),
+    ) {
+      (Equal, _) | (_, Equal) => WakeupFault::Transient,
+      (Less | Greater, Less | Greater) => WakeupFault::Fatal,
+    },
+  )
 }
 
 fn notify(wake: &UnixDatagram) -> Result<(), Never> {

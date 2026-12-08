@@ -316,10 +316,7 @@ pub fn over(room: (i32, i32), at: Point<i32>) -> Result<crate::On, Never> {
 
   let inside = at.x >= side && at.x < right && at.y >= inset && at.y < bottom;
 
-  Ok(match ::core::primitive::bool::then_some(inside, ()) {
-    ::core::option::Option::Some(()) => crate::On::TheGrid,
-    ::core::option::Option::None => crate::On::None,
-  })
+  Ok(crate::On::from(inside))
 }
 
 pub fn dotted(room: (i32, i32)) -> Result<Point<i32>, Never> {
@@ -529,7 +526,7 @@ mod tests {
     };
 
     assert_eq!(over(ROOM, between), Ok(On::TheGrid), "{between:?}");
-    assert_eq!(over(ROOM, Point { x: 2, y: 300 }), Ok(On::None));
+    assert_eq!(over(ROOM, Point { x: 2, y: 300 }), Ok(On::OutsideGrid));
     assert_eq!(
       over(
         ROOM,
@@ -538,7 +535,7 @@ mod tests {
           y: ROOM.1.saturating_sub(2)
         }
       ),
-      Ok(On::None)
+      Ok(On::OutsideGrid)
     );
   }
 

@@ -1,5 +1,6 @@
 //! Applications and shortcuts for workspaces that open over the current one.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -51,12 +52,18 @@ pub struct LocalWorkspace {
 
 impl LocalWorkspace {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self {
+    effect.run(&mut Self::default())
+  }
+}
+
+impl Default for LocalWorkspace {
+  fn default() -> Self {
+    Self {
       files: LocalFiles,
       places: LocalPlaces,
       compositor: LocalCompositor::default(),
       desktop: LocalDesktopFiles::default(),
-    })
+    }
   }
 }
 
@@ -113,9 +120,9 @@ pub fn load_workspaces<Dependency: Reader>(
 fn read_workspaces(at: &Path, files: &mut impl Reader) -> io::Result<Workspaces> {
   let saved = match console_core_atomic_writes::read_text(at).run(files) {
     Ok(saved) => saved,
-    Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => return Ok(BTreeMap::new()),
-      None => return Err(fault),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      Ordering::Equal => return Ok(BTreeMap::new()),
+      Ordering::Less | Ordering::Greater => return Err(fault),
     },
   };
 
@@ -217,20 +224,11 @@ fn write_assignment(
   let Ok(name) = token(workspace);
   let Ok(desktop_id) = token(id);
 
-  match (name.is_some()
-    && desktop_id.is_some()
-    && id != WORKSPACE_RECORD
-    && (*selection == AppSelection::Remove || !filtered.is_empty()))
-  .then_some(())
-  {
-    Some(()) => {}
-    None => {
-      return Err(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        "invalid workspace app",
-      ));
-    }
-  }
+  let (workspace_name, app_id) = name
+    .zip(desktop_id)
+    .filter(|(_, desktop)| *desktop != WORKSPACE_RECORD)
+    .filter(|_| *selection == AppSelection::Remove || !filtered.is_empty())
+    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid workspace app"))?;
 
   match at.parent() {
     Some(folder) => filesystem::create_folders(folder).run(files)?,
@@ -245,16 +243,19 @@ fn write_assignment(
   match selection {
     AppSelection::Include => {
       for existing in workspaces.values_mut() {
-        existing.remove(id);
+        existing.remove(app_id);
       }
 
       workspaces
-        .entry(workspace.clone())
+        .entry(workspace_name.to_owned())
         .or_default()
-        .insert(id.clone(), filtered);
+        .insert(app_id.to_owned(), filtered);
     }
     AppSelection::Remove => {
-      workspaces.entry(workspace.clone()).or_default().remove(id);
+      workspaces
+        .entry(workspace_name.to_owned())
+        .or_default()
+        .remove(app_id);
     }
   }
 
@@ -298,6 +299,39 @@ pub fn reload<Dependency: Connection>() -> impl Effect<DispatchResult, Never, De
   crate::reload_configuration()
 }
 
+#[derive(Debug)]
+pub enum AssignmentError {
+  NoConfigurationDirectory,
+  Write(io::Error),
+}
+
+impl std::fmt::Display for AssignmentError {
+  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::NoConfigurationDirectory => to.write_str("No configuration directory"),
+      Self::Write(fault) => std::fmt::Display::fmt(fault, to),
+    }
+  }
+}
+
+impl std::error::Error for AssignmentError {}
+
+#[must_use]
+pub fn save_and_reload<Dependency: WorkspaceServices<Files: Writer + FileSystem>>(
+  assignment: &Assignment,
+) -> impl Effect<DispatchResult, AssignmentError, Dependency> {
+  move |services: &mut Dependency| {
+    let Ok(at) = path().run(services.places());
+    let file = at.ok_or(AssignmentError::NoConfigurationDirectory)?;
+    save_assignment(&file, assignment)
+      .run(services.files())
+      .map_err(AssignmentError::Write)?;
+    let Ok(outcome) = reload().run(services.compositor());
+
+    Ok(outcome)
+  }
+}
+
 #[must_use]
 pub fn toggle<Dependency: WorkspaceServices>() -> impl Effect<DispatchResult, Never, Dependency> {
   toggle_named(NAME)
@@ -322,13 +356,13 @@ fn toggle_workspace(
   let selected = match workspaces.remove(name) {
     Some(apps) => apps,
     None => {
-      return match (name == NAME).then_some(()) {
-        Some(()) => request(
+      return match name {
+        NAME => request(
           Request::Script,
           &format!("if hl.get_workspace('special:{NAME}') then hl.dispatch({dispatcher}) end"),
         )
         .run(services.compositor()),
-        None => request(Request::Dispatch, &dispatcher).run(services.compositor()),
+        _named => request(Request::Dispatch, &dispatcher).run(services.compositor()),
       };
     }
   };
@@ -339,9 +373,12 @@ fn toggle_workspace(
   };
   let target = format!("special:{name}");
 
-  match (visible.as_deref() == Some(target.as_str())).then_some(()) {
-    Some(()) => request(Request::Dispatch, &dispatcher).run(services.compositor()),
-    None => {
+  match visible
+    .as_deref()
+    .map(|current| current.cmp(target.as_str()))
+  {
+    Some(Ordering::Equal) => request(Request::Dispatch, &dispatcher).run(services.compositor()),
+    Some(Ordering::Less | Ordering::Greater) | None => {
       let Ok(roots) = console_core_places::applications().run(services.places());
       let Ok(effects) = opening_apps(&target, &selected, &windows, &roots, services.desktop());
       let Ok(script) = opening_script(name, &effects);
@@ -418,21 +455,16 @@ fn opening_apps(
       .iter()
       .filter(|window| classes.contains(&window.first_class));
 
-    match matching
+    let in_place = matching
       .clone()
-      .any(|window| window.workspace_named == target || window.pinned == Pinned::Yes)
-      .then_some(())
-    {
-      Some(()) => continue,
-      None => {}
-    }
+      .any(|window| window.workspace_named == target || window.pinned == Pinned::Yes);
 
-    effects.push(
+    effects.extend((!in_place).then(move || {
       match matching.find(|window| window.workspace != crate::NO_WORKSPACE) {
         Some(window) => AppEffect::Move(window.address.clone()),
         None => AppEffect::Launch(entry),
-      },
-    );
+      }
+    }));
   }
 
   Ok(effects)
@@ -544,6 +576,120 @@ fn literal_pattern(class: &str) -> Result<String, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::ffi::OsString;
+
+  use console_core_atomic_writes::Stored;
+
+  struct Reload {
+    folder: PathBuf,
+    commands: Vec<String>,
+  }
+
+  impl Locations for Reload {
+    fn variable(&mut self, name: &str) -> Result<Option<OsString>, Never> {
+      Ok(match name {
+        crate::session::SIGNATURE => Some(OsString::from("test-instance")),
+        _ => None,
+      })
+    }
+
+    fn variable_text(&mut self, name: &str) -> Result<Option<String>, Never> {
+      Ok(match name {
+        "XDG_CONFIG_HOME" | "XDG_RUNTIME_DIR" => self.folder.to_str().map(str::to_owned),
+        _ => None,
+      })
+    }
+
+    fn user_id(&mut self) -> Result<u32, Never> {
+      Ok(1000)
+    }
+
+    fn user_directories(&mut self, _: &Path) -> Result<Stored, Never> {
+      Ok(Stored::Absent)
+    }
+  }
+
+  impl Connection for Reload {
+    type Places = Self;
+
+    fn locations(&mut self) -> &mut Self::Places {
+      self
+    }
+
+    fn exchange(&mut self, _: &Path, line: &str) -> Result<Vec<u8>, crate::socket::SocketError> {
+      self.commands.push(line.to_owned());
+      Ok(b"error: reload failed".to_vec())
+    }
+  }
+
+  struct WorkspaceFixture {
+    reload: Reload,
+    files: LocalFiles,
+    desktop: LocalDesktopFiles,
+  }
+
+  impl WorkspaceServices for WorkspaceFixture {
+    type Files = LocalFiles;
+    type Places = Reload;
+    type Compositor = Reload;
+    type Desktop = LocalDesktopFiles;
+
+    fn files(&mut self) -> &mut Self::Files {
+      &mut self.files
+    }
+
+    fn places(&mut self) -> &mut Self::Places {
+      &mut self.reload
+    }
+
+    fn compositor(&mut self) -> &mut Self::Compositor {
+      &mut self.reload
+    }
+
+    fn desktop(&mut self) -> &mut Self::Desktop {
+      &mut self.desktop
+    }
+  }
+
+  #[test]
+  fn an_unsaved_assignment_skips_reload_and_a_reload_error_keeps_the_saved_assignment()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("quick-workspace-reload"),
+    )?;
+    let saved_at = folder.join("console/quick-workspace");
+    let mut services = WorkspaceFixture {
+      reload: Reload {
+        folder,
+        commands: Vec::new(),
+      },
+      files: LocalFiles,
+      desktop: LocalDesktopFiles::default(),
+    };
+    let mut assignment = Assignment {
+      workspace: NAME.to_owned(),
+      id: MUSIC.to_owned(),
+      classes: Vec::new(),
+      selection: AppSelection::Include,
+    };
+
+    let failed = save_and_reload(&assignment).run(&mut services);
+    assert!(matches!(failed, Err(AssignmentError::Write(_))));
+    assert!(services.reload.commands.is_empty());
+
+    assignment.classes.push("music".to_owned());
+    let reloaded = save_and_reload(&assignment).run(&mut services)?;
+    assert_eq!(
+      reloaded,
+      DispatchResult::Failure("error: reload failed".to_owned())
+    );
+    assert_eq!(services.reload.commands, ["/reload"]);
+    let saved = load(&saved_at).run(&mut services.files)?;
+    let expected = Applications::from([(assignment.id, assignment.classes)]);
+    assert_eq!(saved, expected);
+
+    Ok(())
+  }
 
   #[test]
   fn named_workspaces_keep_separate_apps_and_preserve_the_original_configuration()

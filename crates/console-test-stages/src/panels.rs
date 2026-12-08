@@ -339,12 +339,10 @@ impl Panel {
       })
       .collect();
 
-    Ok(
-      match every.len() {
-        0 => None,
-        1.. => Some(every.join(" && ")),
-      },
-    )
+    Ok(match every.len() {
+      0 => None,
+      1.. => Some(every.join(" && ")),
+    })
   }
 
   pub fn descriptions(&mut self) -> Result<Vec<Description>, Error> {
@@ -417,7 +415,8 @@ impl Panel {
     let said = console_program_lifetime::Effect::run(
       console_program_lifetime::capture_output(),
       &mut nesting,
-    ).map_err(Error::Machine)?;
+    )
+    .map_err(Error::Machine)?;
 
     match said.status.code() {
       Some(0) => {}
@@ -590,12 +589,10 @@ pub fn every_row_draws_what_it_carries(card: &Description) -> Result<(), Error> 
 }
 
 fn said_of(line: &Line) -> Result<String, Never> {
-  Ok(
-    match line.says.len() {
-      0 => format!("row {}", line.at),
-      1.. => format!("row {} ({})", line.at, line.says),
-    },
-  )
+  Ok(match line.says.len() {
+    0 => format!("row {}", line.at),
+    1.. => format!("row {} ({})", line.at, line.says),
+  })
 }
 
 #[cfg(test)]

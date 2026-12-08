@@ -73,11 +73,10 @@ impl<'de, T: Deserialize<'de>, const MAX: u32> Visitor<'de> for ListVisitor<T, M
 
     let extra = sequence.next_element::<IgnoredAny>()?;
 
-    match extra {
-      Some(_) => Err(A::Error::custom(format_args!(
+    extra.map_or(Ok(List(entries)), |_| {
+      Err(A::Error::custom(format_args!(
         "sequence exceeds {MAX} entries"
-      ))),
-      None => Ok(List(entries)),
-    }
+      )))
+    })
   }
 }

@@ -39,12 +39,10 @@ impl Path {
   }
 
   pub fn is_empty(&self) -> core::result::Result<crate::Emptiness, console_core_never::Never> {
-    Ok(
-      match self.verbs.len() {
-        0 => crate::Emptiness::Empty,
-        1.. => crate::Emptiness::NonEmpty,
-      },
-    )
+    Ok(match self.verbs.len() {
+      0 => crate::Emptiness::Empty,
+      1.. => crate::Emptiness::NonEmpty,
+    })
   }
 
   pub fn bounds(&self) -> core::result::Result<FloatRectangle, console_core_never::Never> {

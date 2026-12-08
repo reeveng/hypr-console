@@ -135,7 +135,9 @@ impl Detached {
   }
 
   #[must_use]
-  pub fn wait_with_output<Dependency: Children>(self) -> impl Effect<Output, io::Error, Dependency> {
+  pub fn wait_with_output<Dependency: Children>(
+    self,
+  ) -> impl Effect<Output, io::Error, Dependency> {
     move |children: &mut Dependency| children.collect(self.child)
   }
 

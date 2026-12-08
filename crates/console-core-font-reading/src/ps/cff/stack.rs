@@ -73,14 +73,20 @@ impl Stack {
   }
 
   pub fn verify_exact_len(&self, len: u64) -> Result<(), Error> {
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(self.top), &::core::convert::identity(len)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(self.top),
+      &::core::convert::identity(len),
+    ) {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Error::StackUnderflow),
       ::core::cmp::Ordering::Equal => Ok(()),
     }
   }
 
   pub fn verify_at_least_len(&self, len: u64) -> Result<(), Error> {
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(self.top), &::core::convert::identity(len)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(self.top),
+      &::core::convert::identity(len),
+    ) {
       ::core::cmp::Ordering::Less => Err(Error::StackUnderflow),
       ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => Ok(()),
     }
@@ -159,7 +165,10 @@ impl Stack {
   }
 
   pub fn set(&mut self, index: u64, number: impl Into<Number>) -> Result<(), Error> {
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(index), &::core::convert::identity(self.top)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(index),
+      &::core::convert::identity(self.top),
+    ) {
       ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
         return Err(Error::StackOverflow);
       }
@@ -276,7 +285,10 @@ impl Stack {
     )
   )]
   pub fn apply_delta_prefix_sum(&mut self) {
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(self.top), &::core::convert::identity(1)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(self.top),
+      &::core::convert::identity(1),
+    ) {
       ::core::cmp::Ordering::Greater => {
         let mut sum = Fixed::ZERO;
         let Ok(used) = index(self.top);
@@ -318,7 +330,10 @@ impl Stack {
       migrated_value
     };
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(target_value_count), &::core::convert::identity(self.top)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(target_value_count),
+      &::core::convert::identity(self.top),
+    ) {
       ::core::cmp::Ordering::Greater => {
         return Err(Error::StackUnderflow);
       }
@@ -332,7 +347,10 @@ impl Stack {
       ::core::primitive::u64::wrapping_add(region_count, 1),
     );
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(self.len()), &::core::convert::identity(operand_count)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(self.len()),
+      &::core::convert::identity(operand_count),
+    ) {
       ::core::cmp::Ordering::Less => {
         return Err(Error::StackUnderflow);
       }
@@ -378,7 +396,10 @@ impl Stack {
     for (region_ix, maybe_scalar) in scalars.enumerate() {
       let scalar = maybe_scalar?;
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(scalar), &::core::convert::identity(Fixed::ZERO)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(scalar),
+        &::core::convert::identity(Fixed::ZERO),
+      ) {
         ::core::cmp::Ordering::Equal => {
           continue;
         }
@@ -475,7 +496,10 @@ impl Stack {
   }
 
   fn pop(&mut self) -> Result<u64, Error> {
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(self.top), &::core::convert::identity(0)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(self.top),
+      &::core::convert::identity(0),
+    ) {
       ::core::cmp::Ordering::Greater => {
         match (1, &mut self.top) {
           (explicit_arithmetic_amount, explicit_arithmetic_place) => {

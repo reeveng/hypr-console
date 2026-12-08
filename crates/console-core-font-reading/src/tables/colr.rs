@@ -135,12 +135,18 @@ impl<'a> Colr<'a> {
     let clip = match clips.binary_search_by(|clip| {
       let Ok(start_glyph_id) = clip.start_glyph_id();
 
-      match ::core::cmp::Ord::cmp(&::core::convert::identity(glyph_id_2), &::core::convert::identity(start_glyph_id)) {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(glyph_id_2),
+        &::core::convert::identity(start_glyph_id),
+      ) {
         ::core::cmp::Ordering::Less => Ordering::Greater,
         ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
           let Ok(end_glyph_id) = clip.end_glyph_id();
 
-          match ::core::cmp::Ord::cmp(&::core::convert::identity(glyph_id_2), &::core::convert::identity(end_glyph_id)) {
+          match ::core::cmp::Ord::cmp(
+            &::core::convert::identity(glyph_id_2),
+            &::core::convert::identity(end_glyph_id),
+          ) {
             ::core::cmp::Ordering::Greater => Ordering::Less,
             ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ordering::Equal,
           }

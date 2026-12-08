@@ -238,16 +238,14 @@ impl Pattern {
 
         Ok(Clicked::Traced(drawn))
       }
-      (Touch::Up, Some(_)) => {
-        match self.path.len() {
-          0 => Ok(Clicked::Traced(lifted)),
-          1.. => {
-            let Ok(secret) = secret_from(&self.path);
+      (Touch::Up, Some(_)) => match self.path.len() {
+        0 => Ok(Clicked::Traced(lifted)),
+        1.. => {
+          let Ok(secret) = secret_from(&self.path);
 
-            Ok(Clicked::Submitted(secret))
-          }
+          Ok(Clicked::Submitted(secret))
         }
-      }
+      },
       (Touch::Moved(_) | Touch::Up, None) => Ok(Clicked::Traced(lifted)),
     }
   }

@@ -1,28 +1,36 @@
 //! Interprets the kernel's battery and external-power attributes.
 
+use std::cmp::Ordering;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::{
+  Effect,
+  filesystem::{self, FileSystem},
+};
 use console_core_never::Never;
 
 use crate::{BATTERY, CHARGING, FULL, MAINS, PowerSource};
 
-pub(crate) fn system_batteries_at(root: &Path) -> Result<Vec<PathBuf>, Never> {
-  let entries = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(root),
-  ) {
+pub(crate) fn system_batteries_at(
+  root: &Path,
+  files: &mut impl FileSystem,
+) -> Result<Vec<PathBuf>, Never> {
+  let entries = match filesystem::read_directory(root).run(files) {
     Ok(entries) => entries,
     Err(_supply_directory_unavailable) => return Ok(Vec::new()),
   };
-  let mut batteries: Vec<_> = entries
-    .flatten()
-    .map(|entry| entry.path())
-    .filter(|at| {
-      let Ok(supply) = supply_at(at);
+  let mut batteries = Vec::new();
 
-      matches!(supply, Supply::SystemBattery)
-    })
-    .collect();
+  for at in entries.flatten().map(|entry| entry.path()) {
+    let Ok(supply) = supply_at(&at, files);
+
+    match supply {
+      Supply::SystemBattery => batteries.push(at),
+      Supply::ExternalPower | Supply::Other => {}
+    }
+  }
+
   batteries.sort();
 
   Ok(batteries)
@@ -34,15 +42,15 @@ pub(crate) enum Supply {
   Other,
 }
 
-pub(crate) fn supply_at(at: &Path) -> Result<Supply, Never> {
-  let Ok(scope) = system_supply(at);
+pub(crate) fn supply_at(at: &Path, files: &mut impl FileSystem) -> Result<Supply, Never> {
+  let Ok(scope) = system_supply(at, files);
 
   match scope {
     SystemSupply::System => {}
     SystemSupply::Peripheral => return Ok(Supply::Other),
   }
 
-  let Ok(reported) = reading(at, Attribute::Type);
+  let Ok(reported) = reading(at, Attribute::Type, files);
   let kind = match reported {
     Reading::Value(kind) => kind,
     Reading::Absent | Reading::Unreadable => return Ok(Supply::Other),
@@ -50,7 +58,7 @@ pub(crate) fn supply_at(at: &Path) -> Result<Supply, Never> {
 
   Ok(match kind.as_str() {
     BATTERY => {
-      let Ok(presence) = present(at);
+      let Ok(presence) = present(at, files);
 
       match presence {
         Presence::Present => Supply::SystemBattery,
@@ -75,10 +83,15 @@ enum ExternalPower {
   Online,
 }
 
-pub(super) fn source_at(supplies: &Path) -> Result<PowerSource, Never> {
-  let entries = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(supplies),
-  ) {
+#[must_use]
+pub(super) fn source_at<Files: FileSystem>(
+  supplies: &Path,
+) -> impl Effect<PowerSource, Never, Files> {
+  move |files: &mut Files| source(supplies, files)
+}
+
+fn source(supplies: &Path, files: &mut impl FileSystem) -> Result<PowerSource, Never> {
+  let entries = match filesystem::read_directory(supplies).run(files) {
     Ok(entries) => entries,
     Err(_supply_directory_unavailable) => return Ok(PowerSource::WithoutBattery),
   };
@@ -87,15 +100,15 @@ pub(super) fn source_at(supplies: &Path) -> Result<PowerSource, Never> {
 
   for entry in entries.flatten() {
     let at = entry.path();
-    let Ok(supply) = supply_at(&at);
+    let Ok(supply) = supply_at(&at, files);
 
     match supply {
       Supply::SystemBattery => {
-        let Ok(next) = observe_battery(&at, battery);
+        let Ok(next) = observe_battery(&at, battery, files);
         battery = next;
       }
       Supply::ExternalPower => {
-        let Ok(next) = observe_external_power(&at, external);
+        let Ok(next) = observe_external_power(&at, external, files);
         external = next;
       }
       Supply::Other => {}
@@ -111,8 +124,12 @@ pub(super) fn source_at(supplies: &Path) -> Result<PowerSource, Never> {
   })
 }
 
-fn observe_battery(at: &Path, previous: Battery) -> Result<Battery, Never> {
-  let Ok(reading) = reading(at, Attribute::Status);
+fn observe_battery(
+  at: &Path,
+  previous: Battery,
+  files: &mut impl FileSystem,
+) -> Result<Battery, Never> {
+  let Ok(reading) = reading(at, Attribute::Status, files);
   let Ok(status) = reading.text();
 
   Ok(match (status.as_deref(), previous) {
@@ -122,8 +139,12 @@ fn observe_battery(at: &Path, previous: Battery) -> Result<Battery, Never> {
   })
 }
 
-fn observe_external_power(at: &Path, previous: ExternalPower) -> Result<ExternalPower, Never> {
-  let Ok(online) = reading(at, Attribute::Online);
+fn observe_external_power(
+  at: &Path,
+  previous: ExternalPower,
+  files: &mut impl FileSystem,
+) -> Result<ExternalPower, Never> {
+  let Ok(online) = reading(at, Attribute::Online, files);
   let reported = match online {
     Reading::Value(reported) => reported.parse::<u8>(),
     Reading::Absent | Reading::Unreadable => return Ok(previous),
@@ -141,8 +162,8 @@ enum SystemSupply {
   Peripheral,
 }
 
-fn system_supply(at: &Path) -> Result<SystemSupply, Never> {
-  let Ok(reading) = reading(at, Attribute::Scope);
+fn system_supply(at: &Path, files: &mut impl FileSystem) -> Result<SystemSupply, Never> {
+  let Ok(reading) = reading(at, Attribute::Scope, files);
   let Ok(scope) = reading.text();
 
   Ok(match scope.as_deref() {
@@ -156,8 +177,8 @@ enum Presence {
   Absent,
 }
 
-fn present(at: &Path) -> Result<Presence, Never> {
-  let Ok(reading) = reading(at, Attribute::Present);
+fn present(at: &Path, files: &mut impl FileSystem) -> Result<Presence, Never> {
+  let Ok(reading) = reading(at, Attribute::Present, files);
   let Ok(present) = reading.text();
 
   Ok(match present.as_deref() {
@@ -189,7 +210,7 @@ impl Reading {
   }
 }
 
-fn reading(at: &Path, which: Attribute) -> Result<Reading, Never> {
+fn reading(at: &Path, which: Attribute, files: &mut impl FileSystem) -> Result<Reading, Never> {
   let path = match which {
     Attribute::Type => at.join("type"),
     Attribute::Scope => at.join("scope"),
@@ -198,22 +219,19 @@ fn reading(at: &Path, which: Attribute) -> Result<Reading, Never> {
     Attribute::Online => at.join("online"),
   };
 
-  Ok(
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(path),
-    ) {
-      Ok(text) => Reading::Value(text.trim().to_owned()),
-      Err(fault) => match bool::then_some(fault.kind() == io::ErrorKind::NotFound, ()) {
-        Some(()) => Reading::Absent,
-        None => Reading::Unreadable,
-      },
+  Ok(match filesystem::read_text(path).run(files) {
+    Ok(text) => Reading::Value(text.trim().to_owned()),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      Ordering::Equal => Reading::Absent,
+      Ordering::Less | Ordering::Greater => Reading::Unreadable,
     },
-  )
+  })
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_atomic_writes::LocalFiles;
 
   fn add_wireless_mouse(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let peripheral = root.join("mouse");
@@ -238,6 +256,7 @@ mod tests {
     let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh("console-power-source"),
     )?;
+    let read_source = || LocalFiles::run(source_at(&root));
     add_wireless_mouse(&root)?;
 
     let battery = root.join("platform-battery");
@@ -252,7 +271,7 @@ mod tests {
       &battery.join("present"),
       b"0\n",
     ))?;
-    assert_eq!(source_at(&root), Ok(PowerSource::WithoutBattery));
+    assert_eq!(read_source(), Ok(PowerSource::WithoutBattery));
 
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &battery.join("present"),
@@ -262,7 +281,7 @@ mod tests {
       &battery.join("status"),
       b"Discharging\n",
     ))?;
-    assert_eq!(source_at(&root), Ok(PowerSource::OnBattery));
+    assert_eq!(read_source(), Ok(PowerSource::OnBattery));
 
     let dock = root.join("dock");
     console_core_atomic_writes::LocalFiles::run(
@@ -280,25 +299,25 @@ mod tests {
       &battery.join("status"),
       b"Not charging\n",
     ))?;
-    assert_eq!(source_at(&root), Ok(PowerSource::PluggedIn));
+    assert_eq!(read_source(), Ok(PowerSource::PluggedIn));
 
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &dock.join("online"),
       b"0\n",
     ))?;
-    assert_eq!(source_at(&root), Ok(PowerSource::OnBattery));
+    assert_eq!(read_source(), Ok(PowerSource::OnBattery));
 
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &dock.join("online"),
       b"unknown\n",
     ))?;
-    assert_eq!(source_at(&root), Ok(PowerSource::PluggedIn));
+    assert_eq!(read_source(), Ok(PowerSource::PluggedIn));
 
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &battery.join("status"),
       b"Discharging\n",
     ))?;
-    assert_eq!(source_at(&root), Ok(PowerSource::OnBattery));
+    assert_eq!(read_source(), Ok(PowerSource::OnBattery));
     Ok(())
   }
 
@@ -342,9 +361,12 @@ mod tests {
       b"0\n",
     ))?;
 
-    assert_eq!(system_batteries_at(&root), Ok(vec![battery]));
     assert_eq!(
-      crate::charge_at(&root).as_deref(),
+      system_batteries_at(&root, &mut LocalFiles),
+      Ok(vec![battery])
+    );
+    assert_eq!(
+      crate::charge_at(&root, &mut LocalFiles).as_deref(),
       Ok("62 unasked Discharging")
     );
 

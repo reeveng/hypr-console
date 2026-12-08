@@ -342,12 +342,8 @@ fn avg_16bpc_avx2_safe(
       let sum_hi = _mm256_add_epi32(_mm256_add_epi32(t1_hi, t2_hi), rnd_vec);
 
       let (result_lo, result_hi) = match sh {
-        3 => {
-          (_mm256_srai_epi32(sum_lo, 3), _mm256_srai_epi32(sum_hi, 3))
-        }
-        _ => {
-          (_mm256_srai_epi32(sum_lo, 5), _mm256_srai_epi32(sum_hi, 5))
-        }
+        3 => (_mm256_srai_epi32(sum_lo, 3), _mm256_srai_epi32(sum_hi, 3)),
+        _ => (_mm256_srai_epi32(sum_lo, 5), _mm256_srai_epi32(sum_hi, 5)),
       };
 
       let clamped_lo = _mm256_min_epi32(_mm256_max_epi32(result_lo, zero), max_vec);
@@ -468,12 +464,8 @@ fn avg_16bpc_avx512_safe(
       let sum_hi = _mm256_add_epi32(_mm256_add_epi32(t1_hi, t2_hi), rnd_256);
 
       let (result_lo, result_hi) = match sh {
-        3 => {
-          (_mm256_srai_epi32(sum_lo, 3), _mm256_srai_epi32(sum_hi, 3))
-        }
-        _ => {
-          (_mm256_srai_epi32(sum_lo, 5), _mm256_srai_epi32(sum_hi, 5))
-        }
+        3 => (_mm256_srai_epi32(sum_lo, 3), _mm256_srai_epi32(sum_hi, 3)),
+        _ => (_mm256_srai_epi32(sum_lo, 5), _mm256_srai_epi32(sum_hi, 5)),
       };
 
       let zero_256 = _mm256_setzero_si256();
@@ -722,7 +714,10 @@ fn w_avg_16bpc_avx2_safe(
     height: h,
   })?;
 
-  let intermediate_bits = match ::core::cmp::Ord::cmp(&::core::convert::identity(::core::primitive::i32::wrapping_shr(bitdepth_max, 11_u32)), &::core::convert::identity(0)) {
+  let intermediate_bits = match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(::core::primitive::i32::wrapping_shr(bitdepth_max, 11_u32)),
+    &::core::convert::identity(0),
+  ) {
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => 2i32,
     ::core::cmp::Ordering::Equal => 4i32,
   };
@@ -824,7 +819,10 @@ fn w_avg_16bpc_avx512_safe(
     height: h,
   })?;
 
-  let intermediate_bits = match ::core::cmp::Ord::cmp(&::core::convert::identity(::core::primitive::i32::wrapping_shr(bitdepth_max, 11_u32)), &::core::convert::identity(0)) {
+  let intermediate_bits = match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(::core::primitive::i32::wrapping_shr(bitdepth_max, 11_u32)),
+    &::core::convert::identity(0),
+  ) {
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => 2i32,
     ::core::cmp::Ordering::Equal => 4i32,
   };

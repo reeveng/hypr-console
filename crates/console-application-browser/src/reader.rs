@@ -1,11 +1,12 @@
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_atomic_writes::Effect;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_color::{Hue, Oklch};
 use console_core_fonts::{Font, TextStyle, Weight};
 use console_core_geometry::{Point, Size};
 use console_core_initialization_files::{Key, Under, field};
 use console_core_never::Never;
 use console_core_places::Base;
-use console_core_places::LocalPlaces;
+use console_core_places::Locations;
 use console_input_key_symbols::Keysym;
 use console_panel_user_interface::ui::painting::{self, Frame, Run};
 use console_panel_user_interface::ui::shapes::{Edge, Panel, Round, Shape, Text};
@@ -51,9 +52,20 @@ pub enum TextSize {
   Larger,
 }
 
-pub fn desktop_font() -> Result<Font, Never> {
+#[must_use = "run the effect to read the desktop font"]
+pub fn desktop_font<Places: Locations, Files: FileSystem>()
+-> impl Effect<Font, Never, (Places, Files)> {
+  |(places, files): &mut (Places, Files)| {
+    let Ok(configuration) = Base::Configuration.user().run(places);
+    desktop_font_in(configuration, files)
+  }
+}
+
+fn desktop_font_in(
+  configuration: Option<std::path::PathBuf>,
+  files: &mut impl FileSystem,
+) -> Result<Font, Never> {
   let Ok(fallback) = TextStyle::Body.font();
-  let Ok(configuration) = LocalPlaces::run(Base::Configuration.user());
   let config = match configuration {
     Some(config) => config,
     None => return Ok(fallback),
@@ -63,17 +75,15 @@ pub fn desktop_font() -> Result<Font, Never> {
     config.join("gtk-4.0/settings.ini"),
     config.join("gtk-3.0/settings.ini"),
   ] {
-    let settings = match LocalFiles::run(filesystem::read_text(path)) {
+    let settings = match filesystem::read_text(path).run(files) {
       Ok(settings) => settings,
-      Err(fault) => {
-        match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-          std::cmp::Ordering::Equal => continue,
-          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-            console_core_logging::debug!("reading browser reader font settings: {fault}");
-            continue;
-          }
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        std::cmp::Ordering::Equal => continue,
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+          console_core_logging::debug!("reading browser reader font settings: {fault}");
+          continue;
         }
-      }
+      },
     };
     let Ok(name) = field(&settings, Under("Settings"), Key("gtk-font-name"));
     let Ok(font) = match name {
@@ -101,9 +111,9 @@ fn interface_font(name: &str) -> Result<Option<Font>, Never> {
   };
   let family_2 = family.trim();
 
-  match (!family_2.is_empty() && points_2.is_finite() && points_2 > 0.0).then_some(()) {
-    Some(()) => {}
-    None => return Ok(None),
+  match FontSetting::from(!family_2.is_empty() && points_2.is_finite() && points_2 > 0.0) {
+    FontSetting::Valid => {}
+    FontSetting::Invalid => return Ok(None),
   }
 
   let Ok(height) = console_core_number_conversion::toward_zero_u32(
@@ -191,15 +201,15 @@ impl Article {
     let changed =
       width != self.width || family != self.font.family || text_size != self.font.height;
 
-    match changed.then_some(()) {
-      Some(()) => {
+    match ReaderLayout::from(changed) {
+      ReaderLayout::Changed => {
         self.width = width;
         self.font.family = family.to_owned();
         self.font.height = text_size;
         let Ok(rows) = self.wrap_rows();
         self.rows = rows;
       }
-      None => {}
+      ReaderLayout::Current => {}
     }
 
     let Ok(last) = self.end(viewport.height);
@@ -268,9 +278,9 @@ impl Article {
     );
     let count = u64::from(rows.unsigned_abs());
     let Ok(last) = self.end(height);
-    self.first = match delta.is_sign_negative().then_some(()) {
-      Some(()) => self.first.saturating_sub(count),
-      None => self.first.saturating_add(count).min(last),
+    self.first = match ScrollDirection::from(delta.is_sign_negative()) {
+      ScrollDirection::Backward => self.first.saturating_sub(count),
+      ScrollDirection::Forward => self.first.saturating_add(count).min(last),
     };
     Ok(())
   }
@@ -333,6 +343,48 @@ impl Article {
     }
 
     painting::onto(pixels, frame, &shapes)
+  }
+}
+
+enum FontSetting {
+  Valid,
+  Invalid,
+}
+
+impl From<bool> for FontSetting {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Valid,
+      false => Self::Invalid,
+    }
+  }
+}
+
+enum ReaderLayout {
+  Changed,
+  Current,
+}
+
+impl From<bool> for ReaderLayout {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Changed,
+      false => Self::Current,
+    }
+  }
+}
+
+enum ScrollDirection {
+  Backward,
+  Forward,
+}
+
+impl From<bool> for ScrollDirection {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Backward,
+      false => Self::Forward,
+    }
   }
 }
 

@@ -45,7 +45,10 @@ pub fn capture_stdout(budget: CaptureBudget) -> impl Effect<Output, io::Error, C
 }
 
 #[must_use]
-fn capture_with_stderr(budget: CaptureBudget, stderr: Stdio) -> impl Effect<Output, io::Error, Command> {
+fn capture_with_stderr(
+  budget: CaptureBudget,
+  stderr: Stdio,
+) -> impl Effect<Output, io::Error, Command> {
   move |command: &mut Command| {
     let child = command.stdout(Stdio::piped()).stderr(stderr).spawn()?;
 
@@ -94,7 +97,13 @@ pub fn collect_child(
   let stdout = child.stdout.take();
   let stderr = child.stderr.take();
 
-  match collect(&mut child, (stdout, stderr), Child::try_wait, budget, report) {
+  match collect(
+    &mut child,
+    (stdout, stderr),
+    Child::try_wait,
+    budget,
+    report,
+  ) {
     Ok(output) => Ok(output),
     Err(fault) => {
       let Ok(()) = kill_and_reap(&mut child);
@@ -231,10 +240,9 @@ impl<P, Report: OutputReport> Reading<'_, P, Report> {
         wait_for_poll(remaining.min(EXIT_POLL))?;
       }
       (Some(_), _) | (None, Some(_)) => {
-        let _progress =
-          self
-            .capture
-            .drain(self.report, remaining.min(PIPE_POLL), self.budget)?;
+        let _progress = self
+          .capture
+          .drain(self.report, remaining.min(PIPE_POLL), self.budget)?;
       }
     }
 
@@ -363,7 +371,6 @@ impl Capture {
       )),
     }
   }
-
 }
 
 enum PipeFault {
@@ -477,12 +484,10 @@ fn wait_for_poll(time: Duration) -> io::Result<()> {
 
 pub fn kill_and_reap(child: &mut Child) -> Result<(), Never> {
   match child.kill() {
-    Ok(()) => {
-      match wait_child(child, KILLED_CHILD_TIMEOUT) {
-        Ok(_status) => {}
-        Err(fault) => console_core_logging::warn!("could not reap child {}: {fault}", child.id()),
-      }
-    }
+    Ok(()) => match wait_child(child, KILLED_CHILD_TIMEOUT) {
+      Ok(_status) => {}
+      Err(fault) => console_core_logging::warn!("could not reap child {}: {fault}", child.id()),
+    },
     Err(fault) => match child.try_wait() {
       Ok(Some(_ended)) => return Ok(()),
       Ok(None) => console_core_logging::warn!("could not stop child {}: {fault}", child.id()),

@@ -754,17 +754,14 @@ impl laying::Lays for Here {
       console_core_atomic_writes::filesystem::link_metadata(&on),
     ) {
       Ok(_held) => Back::Retained,
-      Err(fault) => {
-        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
-        {
-          ::core::cmp::Ordering::Equal => Back::Closed,
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-            eprintln!("console apply: {on}: {fault}");
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => Back::Closed,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          eprintln!("console apply: {on}: {fault}");
 
-            Back::Retained
-          }
+          Back::Retained
         }
-      }
+      },
     }
   }
 

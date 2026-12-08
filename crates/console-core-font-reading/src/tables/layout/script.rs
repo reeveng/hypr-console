@@ -212,7 +212,10 @@ impl ScriptTags {
     let Ok(myanmar) = Tag::new(b"mym2");
 
     match new_tag {
-      Some(tag) => match ::core::cmp::Ord::cmp(&::core::convert::identity(tag), &::core::convert::identity(myanmar)) {
+      Some(tag) => match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(tag),
+        &::core::convert::identity(myanmar),
+      ) {
         ::core::cmp::Ordering::Equal => Self {
           tags: [tag, old_tag, Tag::default()],
           len: 2,

@@ -163,7 +163,11 @@ impl<Peer> State<Peer> {
     effects.offer(Effect::Decode(next, path, motion))
   }
 
-  fn decoded(&mut self, decoded: Decoded, effects: &mut Queue<Effect<Peer>>) -> Result<(), Never> {
+  fn decoded(
+    &mut self,
+    decoded: Decoded,
+    effects: &mut Queue<Effect<Peer>>,
+  ) -> Result<(), Never> {
     match &self.pending {
       Some(pending) => match pending.ticket.0.cmp(&decoded.ticket.0) {
         std::cmp::Ordering::Equal => {}
@@ -363,7 +367,10 @@ mod tests {
     );
     assert!(matches!(
       current.effects.as_slice(),
-      [Effect::Install("second-wallpaper-client", Prepared::Reuse(Motion::Play))]
+      [Effect::Install(
+        "second-wallpaper-client",
+        Prepared::Reuse(Motion::Play)
+      )]
     ));
 
     Ok(())

@@ -106,10 +106,7 @@ impl Sink for Uinput {
   }
 
   fn has(&self, role: &str) -> Has {
-    match ::core::primitive::bool::then_some(self.made.contains_key(role), ()) {
-      ::core::option::Option::Some(()) => Has::Yes,
-      ::core::option::Option::None => Has::No,
-    }
+    Has::from(self.made.contains_key(role))
   }
 
   fn write(&mut self, role: &str, kind: EventType, code: u16, value: i32) {
@@ -126,9 +123,9 @@ impl Sink for Uinput {
     };
     let frame = std::mem::take(&mut made.frame);
 
-    match bool::then_some(frame.is_empty(), ()) {
-      Some(()) => return,
-      None => {}
+    match frame.as_slice() {
+      [] => return,
+      [_, ..] => {}
     }
 
     match console_operating_system_linux::Effect::run(

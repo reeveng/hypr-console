@@ -1,5 +1,6 @@
 //! Keep an SSH inhibitor observable until the connection's input closes.
 
+use std::cmp::Ordering;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::time::{Duration, Instant};
@@ -146,14 +147,14 @@ impl Heartbeats<'_, '_> {
 
   fn pulse(&mut self) -> Result<Pulse, Never> {
     let Ok(current) = self.clock.now();
-    let due = current.saturating_duration_since(self.last) >= self.every;
+    let elapsed = current.saturating_duration_since(self.last);
 
-    Ok(match due.then_some(()) {
-      Some(()) => {
+    Ok(match elapsed.cmp(&self.every) {
+      Ordering::Equal | Ordering::Greater => {
         self.last = current;
         Pulse::Due
       }
-      None => Pulse::Waiting,
+      Ordering::Less => Pulse::Waiting,
     })
   }
 }

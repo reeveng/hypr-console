@@ -367,13 +367,16 @@ impl Intersect for PairPosFormat1<'_> {
     let num_bits = ::core::primitive::u32::wrapping_sub(16, num_pair_sets.leading_zeros());
     let Ok(value_13) = glyph_set.len();
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity({
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(num_pair_sets);
         migrated_value
-      }), &::core::convert::identity(::core::primitive::u64::wrapping_mul(value_13, {
+      }),
+      &::core::convert::identity(::core::primitive::u64::wrapping_mul(value_13, {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(num_bits);
         migrated_value
-      }))) {
+      })),
+    ) {
       ::core::cmp::Ordering::Greater => {
         let Ok(value_34) = glyph_set.iter();
 

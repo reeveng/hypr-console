@@ -368,11 +368,13 @@ fn a_core_crate_reaches_the_machine_only_where_it_is_the_edge() -> Result<(), Bo
 
       files
         .into_iter()
-        .filter_map(|at| match console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::read_text(&at),
-        ) {
-          Ok(said) => Some((at, said)),
-          Err(_unreadable_is_not_reaching) => None,
+        .filter_map(|at| {
+          match console_core_atomic_writes::LocalFiles::run(
+            console_core_atomic_writes::filesystem::read_text(&at),
+          ) {
+            Ok(said) => Some((at, said)),
+            Err(_unreadable_is_not_reaching) => None,
+          }
         })
         .flat_map(move |(at, said)| {
           MACHINE
@@ -405,11 +407,13 @@ fn every_edge_named_here_is_still_a_core_crate_that_reaches() -> Result<(), Box<
       let Ok(files) = crate_sources(&root, named);
       let quiet = files
         .into_iter()
-        .filter_map(|at| match console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::read_text(at),
-        ) {
-          Ok(said) => Some(said),
-          Err(_unreadable_is_quiet) => None,
+        .filter_map(|at| {
+          match console_core_atomic_writes::LocalFiles::run(
+            console_core_atomic_writes::filesystem::read_text(at),
+          ) {
+            Ok(said) => Some(said),
+            Err(_unreadable_is_quiet) => None,
+          }
         })
         .all(|said| MACHINE.iter().all(|reach| !said.contains(reach)));
 

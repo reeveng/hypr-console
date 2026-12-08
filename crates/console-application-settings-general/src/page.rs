@@ -1,8 +1,10 @@
 //! The General settings tab and its subpages.
 
+use console_core_atomic_writes::{Effect, LocalFiles};
 use console_core_external_programs::Program;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
+use console_core_places::LocalPlaces;
 use console_default_applications::editors::{self, Application};
 use console_panel_user_interface::before::{LocalObservations, last, run_and_note};
 use console_panel_user_interface::page::{Aside, Handler, Page};
@@ -49,7 +51,7 @@ fn use_it(
   let Ok(every) = kind.every();
 
   let every_2: Vec<String> = every.map(str::to_string).collect();
-  let scheme = kind.mime.starts_with("x-scheme-handler/");
+  let mime_parts = kind.mime.split_once('/');
   let editor = kind.editor;
   let id = application.id.clone();
   let looking_2 = looking.clone();
@@ -71,8 +73,8 @@ fn use_it(
           }
         }
 
-        match ::core::primitive::bool::then_some(scheme, ()) {
-          ::core::option::Option::Some(()) => {
+        match mime_parts {
+          Some(("x-scheme-handler", _)) => {
             match console_default_applications::browsers::LocalPrograms::run(
               console_default_applications::browsers::set_default(&id),
             ) {
@@ -82,7 +84,7 @@ fn use_it(
               }
             }
           }
-          ::core::option::Option::None => {}
+          Some((_, _)) | None => {}
         }
       }
     }
@@ -347,7 +349,7 @@ fn setting_rows(
   let Ok(here) = here();
   let Ok(called) = called();
   let Ok(mut rows) = device_rows(looking, here.as_deref(), &called);
-  let Ok(placement) = crate::window_placement::row();
+  let Ok(placement) = crate::window_placement::row().run(&mut (LocalPlaces, LocalFiles));
   rows.extend(placement);
   let Ok(pointer) = crate::pointer::rows();
   rows.extend(pointer);

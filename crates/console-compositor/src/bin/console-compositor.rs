@@ -188,10 +188,10 @@ fn music(library: &OsStr, panel: &OsStr) -> Result<ExitCode, Never> {
   match (path, library.to_str()) {
     (Some(path_2), Some(command)) => {
       match quick_workspace::LocalFiles::run(quick_workspace::load(&path_2)) {
-        Ok(apps) => match apps.get(quick_workspace::MUSIC) {
-          Some(_) => {
+        Ok(apps) => match apps.contains_key(quick_workspace::MUSIC).then_some(command) {
+          Some(library_command) => {
             let Ok(outcome) =
-              console_compositor::LocalCompositor::run(quick_workspace::music(command));
+              console_compositor::LocalCompositor::run(quick_workspace::music(library_command));
             return report(outcome);
           }
           None => {}

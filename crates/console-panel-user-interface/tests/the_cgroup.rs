@@ -71,9 +71,9 @@ fn a_launched_program_is_in_a_scope_of_its_own() -> Result<(), Failure> {
   let Ok(cgroup) = wait_for_cgroup(pid);
   let _the_sleep_may_already_have_ended = child.kill();
   let _exit = console_program_lifetime::Children::wait(
-      &mut console_program_lifetime::LocalChildren,
-      &mut child,
-    )?;
+    &mut console_program_lifetime::LocalChildren,
+    &mut child,
+  )?;
   let observed = cgroup.ok_or(format!(
     "/proc/{pid}/cgroup could not be read, though the program was given {HELD} seconds \
          to be there. Something ended it early, and this test has asked nothing."

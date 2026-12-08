@@ -76,10 +76,7 @@ fn naming(held: Option<&Value>, wanted: &str) -> Result<Worth, Never> {
     text == Some(wanted)
   });
 
-  Ok(match ::core::primitive::bool::then_some(named, ()) {
-    ::core::option::Option::Some(()) => Worth::Querying,
-    ::core::option::Option::None => Worth::Ignoring,
-  })
+  Ok(Worth::from(named))
 }
 
 fn changed(message: &Message) -> Result<Worth, Never> {
@@ -124,12 +121,10 @@ fn owner(message: &Message) -> Result<Worth, Never> {
     None => Ok(None),
   };
 
-  Ok(
-    match ::core::primitive::bool::then_some(name == Some(SERVICE), ()) {
-      ::core::option::Option::Some(()) => Worth::Querying,
-      ::core::option::Option::None => Worth::Ignoring,
-    },
-  )
+  Ok(match name {
+    Some(SERVICE) => Worth::Querying,
+    Some(_) | None => Worth::Ignoring,
+  })
 }
 
 pub fn worth(message: &Message) -> Result<Worth, Never> {

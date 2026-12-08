@@ -224,18 +224,13 @@ impl Front {
 
     let capability = crate::vocabulary::capability_of(button)?;
 
-    Ok(
-      match ::core::primitive::bool::then_some(has.contains(&capability), ()) {
-        ::core::option::Option::Some(()) => Has::Yes,
-        ::core::option::Option::None => Has::No,
-      },
-    )
+    Ok(Has::from(has.contains(&capability)))
   }
 
   pub fn missing_buttons<'a>(&self, buttons: &[&'a str]) -> Result<Vec<&'a str>, Never> {
-    match ::core::primitive::bool::then_some(self.capabilities.is_some(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(Vec::new()),
+    match Capabilities::from(self.capabilities.is_some()) {
+      Capabilities::Available => {}
+      Capabilities::Unreported => return Ok(Vec::new()),
     }
 
     let mut missing = Vec::new();
@@ -286,12 +281,10 @@ pub fn capabilities(said: &str) -> Result<Option<BTreeSet<String>>, Never> {
     .map(str::to_string)
     .collect();
 
-  Ok(
-    match found.len() {
-      0 => None,
-      1.. => Some(found),
-    },
-  )
+  Ok(match found.len() {
+    0 => None,
+    1.. => Some(found),
+  })
 }
 
 enum Probe {
@@ -401,6 +394,20 @@ fn properties(line: &str) -> Result<Properties, Never> {
     Ok(bits) => Properties::Bits(bits),
     Err(_not_hex) => Properties::ReadFailed,
   })
+}
+
+enum Capabilities {
+  Available,
+  Unreported,
+}
+
+impl From<bool> for Capabilities {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Available,
+      false => Self::Unreported,
+    }
+  }
 }
 
 #[cfg(test)]

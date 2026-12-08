@@ -143,12 +143,12 @@ impl Sites {
       let ::core::result::Result::Ok(received) = ::console_core_number_conversion::fixed_index(
         match run_shared(unix_datagram::receive(&mut bytes), &self.socket) {
           Ok(length) => length,
-          Err(fault) => {
-            match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
-              ::core::cmp::Ordering::Equal => break,
-              ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Box::new(fault)),
+          Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+            ::core::cmp::Ordering::Equal => break,
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+              return Err(Box::new(fault));
             }
-          }
+          },
         },
       );
 
@@ -538,12 +538,12 @@ pub(crate) fn update_installed_launcher(
     console_core_atomic_writes::filesystem::read(&launcher),
   ) {
     Ok(contents) => contents,
-    Err(fault) => {
-      match fault.kind().cmp(&io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => return Ok(()),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(Box::new(fault)),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => return Ok(()),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        return Err(Box::new(fault));
       }
-    }
+    },
   };
 
   let local = paths.home.join(".local/bin");

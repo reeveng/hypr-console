@@ -14,13 +14,14 @@ use console_core_external_programs::{Effect, Program, replace_process};
 use console_core_never::Never;
 use console_core_time::monotonic_time;
 use console_location::timezone::{CachedLocation, LocalTimezone};
-use console_operating_system_linux::program_runtime::{self, Clock, Interpreter};
 use console_operating_system_linux::program_runtime::commands::{CaptureBudget, capture_command};
+use console_operating_system_linux::program_runtime::{self, Clock, Interpreter};
 use console_paper::{Motion, Request};
 use console_program_contract::{Answer, Event, ExitStatus};
 use console_wallpaper::choose::{Selection, Set, Wanted};
 use console_wallpaper::keeping::{
-  self, Chosen, Going, Input, Observation, PinnedFile, Rendered, Sun, WallpaperEffect, WallpaperEvent,
+  self, Chosen, Going, Input, Observation, PinnedFile, Rendered, Sun, WallpaperEffect,
+  WallpaperEvent,
 };
 use console_wallpaper::{covered, place, rules, scene};
 use console_weather_client::conditions::{self, Weather};
@@ -67,8 +68,8 @@ fn main() -> ExitCode {
 
 #[must_use]
 fn run_scene() -> Result<ExitCode, Never> {
-  let Ok(wanted) = Wanted::load();
-  let Ok(scene) = scene::selected(&wanted);
+  let Ok(wanted) = place::LocalWallpaperFiles::run(Wanted::load());
+  let Ok(scene) = place::LocalWallpaperFiles::run(scene::selected(&wanted));
   let path = match scene {
     Some(path) => path,
     None => return Ok(ExitCode::SUCCESS),
@@ -215,8 +216,8 @@ impl Desktop {
       }
     };
     let Ok(at) = LocalTimezone::run(self.location.here(time.monotonic));
-    let Ok(wanted) = Wanted::load();
-    let Ok(scene) = scene::selected(&wanted);
+    let Ok(wanted) = place::LocalWallpaperFiles::run(Wanted::load());
+    let Ok(scene) = place::LocalWallpaperFiles::run(scene::selected(&wanted));
     let covered = match scene {
       Some(installed) => {
         let Ok(()) = self.sync_scene(Some(installed));

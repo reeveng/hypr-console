@@ -417,10 +417,7 @@ impl From<&Rav1dTask> for QueueOrder {
 }
 
 impl QueueOrder {
-  fn compare_insertion(
-    &self,
-    existing: &Self,
-  ) -> Rav1dResult<cmp::Ordering> {
+  fn compare_insertion(&self, existing: &Self) -> Rav1dResult<cmp::Ordering> {
     let priority = match (self.kind, existing.kind) {
       (incoming, TaskType::TileEntropy) => match incoming.cmp(&TaskType::TileEntropy) {
         cmp::Ordering::Greater => cmp::Ordering::Greater,
@@ -1047,7 +1044,12 @@ fn reference_tile_progress(
         };
         let progress = producer.load(Ordering::SeqCst);
 
-        match { ::core::cmp::Ord::cmp(&::core::convert::identity(progress), &::core::convert::identity(required)) } {
+        match {
+          ::core::cmp::Ord::cmp(
+            &::core::convert::identity(progress),
+            &::core::convert::identity(required),
+          )
+        } {
           ::core::cmp::Ordering::Less => {
             return Ok(TileReadiness::Waiting);
           }

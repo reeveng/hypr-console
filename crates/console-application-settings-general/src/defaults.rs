@@ -189,10 +189,11 @@ pub fn choice_rows(
 
   match opening.len() {
     0 => {
-      let Ok(row) = Row::placeholder(match kind.editor {
-        Some(_) => "No editor installed for these files",
-        None => "Nothing here opens these",
-      });
+      let empty = kind.editor.map_or(
+        "Nothing here opens these",
+        |_| "No editor installed for these files",
+      );
+      let Ok(row) = Row::placeholder(empty);
 
       rows.push(row);
 
@@ -205,12 +206,10 @@ pub fn choice_rows(
     let Ok(uses) = use_(kind, application);
     let Ok(row) = Row::new(
       &application.says,
-      Aside(
-        match ::core::primitive::bool::then_some(application.id == default, ()) {
-          ::core::option::Option::Some(()) => NOW,
-          ::core::option::Option::None => "",
-        },
-      ),
+      Aside(match application.id.cmp(&default) {
+        std::cmp::Ordering::Equal => NOW,
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => "",
+      }),
       uses,
     );
 

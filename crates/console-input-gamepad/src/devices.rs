@@ -20,6 +20,15 @@ pub enum Has {
   No,
 }
 
+impl From<bool> for Has {
+  fn from(present: bool) -> Self {
+    match present {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Report {
   Now,

@@ -31,11 +31,17 @@ struct Child {
 
 #[cfg_attr(
   dylint_lib = "explicit044_no_ambient_value",
-  expect(explicit044_no_ambient_value, reason = "the process owns a shared submission endpoint for detached children, whose handles are owned by the reaping worker")
+  expect(
+    explicit044_no_ambient_value,
+    reason = "the process owns a shared submission endpoint for detached children, whose handles are owned by the reaping worker"
+  )
 )]
 #[cfg_attr(
   dylint_lib = "explicit068_no_global_mutable_state",
-  expect(explicit068_no_global_mutable_state, reason = "detached children outlive their launching providers, so only this process-wide endpoint owns their registration and replaces a stopped reaping worker")
+  expect(
+    explicit068_no_global_mutable_state,
+    reason = "detached children outlive their launching providers, so only this process-wide endpoint owns their registration and replaces a stopped reaping worker"
+  )
 )]
 static REAPER: Mutex<Option<Reaper>> = Mutex::new(None);
 const CHECK_WITHOUT_PIDFD: Timespec = Timespec {
@@ -216,7 +222,10 @@ fn serve(incoming: &Receiver<Detached>, wake: &OwnedFd) -> Result<(), Never> {
   }
 }
 
-fn serve_without_pidfds(incoming: &Receiver<Detached>, children: Vec<Detached>) -> Result<(), Never> {
+fn serve_without_pidfds(
+  incoming: &Receiver<Detached>,
+  children: Vec<Detached>,
+) -> Result<(), Never> {
   let waited = iterate(children, |mut pending| {
     pending.retain_mut(|child| matches!(running(child), Ok(ChildState::Running)));
 

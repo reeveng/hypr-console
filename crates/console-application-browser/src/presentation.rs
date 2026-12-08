@@ -16,6 +16,15 @@ pub(crate) enum Redraw {
   Current,
 }
 
+impl From<bool> for Redraw {
+  fn from(requested: bool) -> Self {
+    match requested {
+      true => Self::Requested,
+      false => Self::Current,
+    }
+  }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Geometry {
   pub(crate) window: Size<u32>,

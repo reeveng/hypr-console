@@ -102,7 +102,10 @@ impl BitmapSize {
           );
           location.data_offset = start;
 
-          match ::core::cmp::Ord::cmp(&::core::convert::identity(end), &::core::convert::identity(start)) {
+          match ::core::cmp::Ord::cmp(
+            &::core::convert::identity(end),
+            &::core::convert::identity(start),
+          ) {
             ::core::cmp::Ordering::Less => {
               return Err(ReadError::OutOfBounds);
             }
@@ -183,7 +186,10 @@ impl BitmapSize {
           );
           location.data_offset = start;
 
-          match ::core::cmp::Ord::cmp(&::core::convert::identity(end), &::core::convert::identity(start)) {
+          match ::core::cmp::Ord::cmp(
+            &::core::convert::identity(end),
+            &::core::convert::identity(start),
+          ) {
             ::core::cmp::Ordering::Less => {
               return Err(ReadError::OutOfBounds);
             }

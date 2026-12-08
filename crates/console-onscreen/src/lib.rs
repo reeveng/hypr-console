@@ -17,14 +17,18 @@
 //! file, and both were written by whichever program happened to be running.
 //! The compositor is not a second opinion about what is on its own screen.
 
-use console_core_places::LocalPlaces;
+use std::cmp::Ordering;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use console_compositor::events::CompositorEvent;
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::Stored;
+use console_compositor::socket::Connection;
+use console_core_atomic_writes::{
+  Effect, Reader, Stored, Writer,
+  filesystem::{self, FileSystem},
+};
 use console_core_never::Never;
+use console_core_places::Locations;
 
 pub mod focus;
 pub mod homeward;
@@ -74,18 +78,14 @@ impl From<console_compositor::HyprctlError> for Error {
   }
 }
 
-fn runtime() -> Result<PathBuf, Error> {
-  let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
-
-  match runtime {
-    Some(runtime_2) => Ok(runtime_2),
-    None => Err(Error::Sessionless),
+#[must_use]
+pub fn screens<CompositorConnection: Connection>()
+-> impl Effect<Vec<console_compositor::Layer>, Error, CompositorConnection> {
+  |connection: &mut CompositorConnection| {
+    console_compositor::ask(console_compositor::Layers)
+      .run(connection)
+      .map_err(Error::Query)
   }
-}
-
-pub fn screens() -> Result<Vec<console_compositor::Layer>, Error> {
-  console_compositor::LocalCompositor::run(console_compositor::ask(console_compositor::Layers))
-    .map_err(Error::Query)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,12 +94,25 @@ pub enum Up {
   NotThere,
 }
 
-pub fn is_open(namespace: &str) -> Result<Up, Error> {
-  let layers = screens()?;
+impl From<bool> for Up {
+  fn from(visible: bool) -> Self {
+    match visible {
+      true => Self::OnScreen,
+      false => Self::NotThere,
+    }
+  }
+}
 
-  let Ok(up) = up(&layers, namespace);
+#[must_use]
+pub fn is_open<CompositorConnection: Connection>(
+  namespace: &str,
+) -> impl Effect<Up, Error, CompositorConnection> {
+  move |connection: &mut CompositorConnection| {
+    let layers = screens().run(connection)?;
+    let Ok(up) = up(&layers, namespace);
 
-  Ok(up)
+    Ok(up)
+  }
 }
 
 fn visible_layers<'a>(
@@ -175,8 +188,17 @@ pub const OVERVIEW_EDGE: &str = "console-overview-edge";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Over {
-  Some,
-  None,
+  Covered,
+  Clear,
+}
+
+impl From<bool> for Over {
+  fn from(covered: bool) -> Self {
+    match covered {
+      true => Self::Covered,
+      false => Self::Clear,
+    }
+  }
 }
 
 pub fn over_the_desktop(layers: &[console_compositor::Layer]) -> Result<Over, Never> {
@@ -193,16 +215,22 @@ pub fn over_the_desktop(layers: &[console_compositor::Layer]) -> Result<Over, Ne
         .any(|known| layer.namespace.starts_with(known))
     });
 
-  Ok(match ::core::primitive::bool::then_some(over, ()) {
-    ::core::option::Option::Some(()) => Over::Some,
-    ::core::option::Option::None => Over::None,
-  })
+  Ok(Over::from(over))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focused {
   OurApp,
   SomethingElse,
+}
+
+impl From<bool> for Focused {
+  fn from(ours: bool) -> Self {
+    match ours {
+      true => Self::OurApp,
+      false => Self::SomethingElse,
+    }
+  }
 }
 
 pub fn focused(window: Option<&console_compositor::Window>) -> Result<Focused, Never> {
@@ -214,20 +242,18 @@ pub fn focused(window: Option<&console_compositor::Window>) -> Result<Focused, N
     })
   });
 
-  Ok(match ::core::primitive::bool::then_some(ours, ()) {
-    ::core::option::Option::Some(()) => Focused::OurApp,
-    ::core::option::Option::None => Focused::SomethingElse,
-  })
+  Ok(Focused::from(ours))
 }
 
-pub fn in_front() -> Result<Focused, Error> {
-  let window = console_compositor::LocalCompositor::run(console_compositor::ask(
-    console_compositor::ActiveWindow,
-  ))?;
+#[must_use]
+pub fn in_front<CompositorConnection: Connection>()
+-> impl Effect<Focused, Error, CompositorConnection> {
+  |connection: &mut CompositorConnection| {
+    let window = console_compositor::ask(console_compositor::ActiveWindow).run(connection)?;
+    let Ok(focused) = focused(window.as_ref());
 
-  let Ok(focused) = focused(window.as_ref());
-
-  Ok(focused)
+    Ok(focused)
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,87 +283,133 @@ pub fn worth_asking_after(line: &str) -> Result<Worth, Never> {
   })
 }
 
-pub fn events() -> Result<PathBuf, Error> {
+#[must_use]
+pub fn events<CompositorConnection: Connection>()
+-> impl Effect<PathBuf, Error, CompositorConnection> {
   use console_compositor::socket::{Socket, Unplaced, socket};
 
-  console_compositor::LocalCompositor::run(socket(Socket::Events)).map_err(|why| match why {
-    Unplaced::Sessionless => Error::Sessionless,
-    Unplaced::Compositorless => Error::Compositorless,
-  })
-}
-
-pub fn note() -> Result<PathBuf, Error> {
-  let runtime = runtime()?;
-
-  Ok(runtime.join(console_core_places::APPLICATION).join("tab"))
-}
-
-pub fn write_tab(tab: &str) -> Result<(), Error> {
-  let note = note()?;
-
-  match note.parent() {
-    Some(above) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-      above,
-    ))
-    .map_err(|fault| Error::Making(above.to_path_buf(), fault))?,
-    None => {}
-  }
-
-  LocalFiles::run(console_core_atomic_writes::publish(&note, tab.as_bytes()))
-    .map_err(Error::Writing)
-}
-
-pub fn forget_if_still(said: &str) -> Result<(), Error> {
-  let front = tab()?;
-
-  match ::core::primitive::bool::then_some(front.as_deref() == Some(said), ()) {
-    ::core::option::Option::Some(()) => forget(),
-    ::core::option::Option::None => Ok(()),
+  |connection: &mut CompositorConnection| {
+    socket(Socket::Events)
+      .run(connection)
+      .map_err(|why| match why {
+        Unplaced::Sessionless => Error::Sessionless,
+        Unplaced::Compositorless => Error::Compositorless,
+      })
   }
 }
 
-pub fn forget() -> Result<(), Error> {
-  let note = note()?;
+#[must_use]
+pub fn note<Places: Locations>() -> impl Effect<PathBuf, Error, Places> {
+  |places: &mut Places| {
+    let runtime = application_runtime().run(places)?;
 
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_file(&note),
-  ) {
-    Ok(()) => Ok(()),
-    Err(fault) => {
-      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => Ok(()),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Error::Removing(note, fault)),
+    Ok(runtime.join("tab"))
+  }
+}
+
+#[must_use]
+fn application_runtime<Places: Locations>() -> impl Effect<PathBuf, Error, Places> {
+  |places: &mut Places| {
+    let Ok(configured) = console_core_places::application_runtime().run(places);
+
+    configured.ok_or(Error::Sessionless)
+  }
+}
+
+#[must_use]
+pub fn write_tab<Places: Locations, Files: FileSystem + Writer>(
+  title: &str,
+) -> impl Effect<(), Error, (Places, Files)> {
+  move |(places, files): &mut (Places, Files)| {
+    let at = note().run(places)?;
+
+    match at.parent() {
+      Some(parent) => {
+        filesystem::create_folders(parent)
+          .run(files)
+          .map_err(|fault| Error::Making(parent.to_path_buf(), fault))?;
       }
+      None => {}
+    }
+
+    console_core_atomic_writes::publish(&at, title.as_bytes())
+      .run(files)
+      .map_err(Error::Writing)
+  }
+}
+
+#[must_use]
+pub fn forget_if_still<Places: Locations, Files: FileSystem + Reader>(
+  said: &str,
+) -> impl Effect<(), Error, (Places, Files)> {
+  move |(places, files): &mut (Places, Files)| {
+    let at = note().run(places)?;
+    let front = read_tab(&at, files)?;
+
+    match front.as_deref().map(|current| current.cmp(said)) {
+      Some(Ordering::Equal) => remove_tab(at, files),
+      Some(Ordering::Less | Ordering::Greater) | None => Ok(()),
     }
   }
 }
 
-pub fn tab() -> Result<Option<String>, Error> {
-  let note = note()?;
+#[must_use]
+pub fn forget<Places: Locations, Files: FileSystem>() -> impl Effect<(), Error, (Places, Files)> {
+  |(places, files): &mut (Places, Files)| {
+    let at = note().run(places)?;
 
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&note));
+    remove_tab(at, files)
+  }
+}
+
+fn remove_tab(at: PathBuf, files: &mut impl FileSystem) -> Result<(), Error> {
+  match filesystem::remove_file(&at).run(files) {
+    Ok(()) => Ok(()),
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      Ordering::Equal => Ok(()),
+      Ordering::Less | Ordering::Greater => Err(Error::Removing(at, fault)),
+    },
+  }
+}
+
+#[must_use]
+pub fn tab<Places: Locations, Files: Reader>()
+-> impl Effect<Option<String>, Error, (Places, Files)> {
+  |(places, files): &mut (Places, Files)| {
+    let at = note().run(places)?;
+
+    read_tab(&at, files)
+  }
+}
+
+fn read_tab(at: &Path, files: &mut impl Reader) -> Result<Option<String>, Error> {
+  let Ok(held) = console_core_atomic_writes::read(at).run(files);
 
   match held {
     Stored::Text(said) => Ok(Some(said.trim().to_string())),
     Stored::Absent => Ok(None),
-    Stored::Failed(fault) => Err(Error::Read(note, fault)),
+    Stored::Failed(fault) => Err(Error::Read(at.to_path_buf(), fault)),
   }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tab<'a>(pub &'a str);
 
-pub fn open_on(namespace: &str, wanted: Tab<'_>) -> Result<Up, Error> {
-  let surface = is_open(namespace)?;
+#[must_use]
+pub fn open_on<'a, CompositorConnection: Connection, Files: Reader>(
+  namespace: &'a str,
+  wanted: Tab<'a>,
+) -> impl Effect<Up, Error, (CompositorConnection, Files)> + 'a {
+  move |(connection, files): &mut (CompositorConnection, Files)| {
+    let surface = is_open(namespace).run(connection)?;
 
-  match surface {
-    Up::NotThere => Ok(Up::NotThere),
-    Up::OnScreen => {
-      let front = tab()?;
+    match surface {
+      Up::NotThere => Ok(Up::NotThere),
+      Up::OnScreen => {
+        let at = note().run(connection.locations())?;
+        let front = read_tab(&at, files)?;
 
-      match ::core::primitive::bool::then_some(front.is_some_and(|said| said == wanted.0), ()) {
-        ::core::option::Option::Some(()) => Ok(Up::OnScreen),
-        ::core::option::Option::None => Ok(Up::NotThere),
+        Ok(Up::from(front.is_some_and(|said| said == wanted.0)))
       }
     }
   }
@@ -346,7 +418,10 @@ pub fn open_on(namespace: &str, wanted: Tab<'_>) -> Result<Up, Error> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_compositor::socket::SocketError;
   use std::error::Error;
+  use std::ffi::OsString;
+  use std::io;
 
   type Failure = Box<dyn Error>;
 
@@ -422,6 +497,77 @@ mod tests {
   const A_PANEL: &str = r#"{"eDP-1":{"levels":{
         "2":[{"namespace":"console-bar","x":0,"y":0,"w":1920,"h":40}],
         "3":[{"namespace":"settings-panel","x":260,"y":140,"w":1400,"h":900}]}}}"#;
+
+  struct TestPlaces;
+
+  impl Locations for TestPlaces {
+    fn variable(&mut self, name: &str) -> Result<Option<OsString>, Never> {
+      assert_eq!(name, console_compositor::session::SIGNATURE);
+
+      Ok(Some(OsString::from("session")))
+    }
+
+    fn variable_text(&mut self, name: &str) -> Result<Option<String>, Never> {
+      assert_eq!(name, "XDG_RUNTIME_DIR");
+
+      Ok(Some("/test-runtime".to_owned()))
+    }
+
+    fn user_id(&mut self) -> Result<u32, Never> {
+      Ok(1000)
+    }
+
+    fn user_directories(&mut self, _: &Path) -> Result<Stored, Never> {
+      Ok(Stored::Absent)
+    }
+  }
+
+  struct TestCompositor(TestPlaces);
+
+  impl Connection for TestCompositor {
+    type Places = TestPlaces;
+
+    fn locations(&mut self) -> &mut TestPlaces {
+      &mut self.0
+    }
+
+    fn exchange(&mut self, at: &Path, line: &str) -> Result<Vec<u8>, SocketError> {
+      assert_eq!(at, Path::new("/test-runtime/hypr/session/.socket.sock"));
+      assert_eq!(line, "j/layers");
+
+      Ok(A_PANEL.as_bytes().to_vec())
+    }
+  }
+
+  #[derive(Default)]
+  struct TestTab {
+    reads: u32,
+  }
+
+  impl Reader for TestTab {
+    fn bytes_up_to(&mut self, at: &Path, _: u64) -> io::Result<Vec<u8>> {
+      assert_eq!(at, Path::new("/test-runtime/console/tab"));
+      self.reads = self.reads.saturating_add(1);
+
+      Ok(b"Display\n".to_vec())
+    }
+  }
+
+  #[test]
+  fn opening_on_a_tab_reads_its_note_only_for_a_visible_panel() -> Result<(), Failure> {
+    let mut services = (TestCompositor(TestPlaces), TestTab::default());
+    let missing = open_on("launcher", Tab("Display")).run(&mut services)?;
+    assert_eq!(missing, Up::NotThere);
+    assert_eq!(services.1.reads, 0);
+
+    let visible = open_on("settings-panel", Tab("Display")).run(&mut services)?;
+    assert_eq!(visible, Up::OnScreen);
+    assert_eq!(services.1.reads, 1);
+    let other_tab = open_on("settings-panel", Tab("Sound")).run(&mut services)?;
+    assert_eq!(other_tab, Up::NotThere);
+
+    Ok(())
+  }
 
   #[test]
   fn a_surface_stands_where_the_compositor_says_it_does() -> Result<(), Failure> {

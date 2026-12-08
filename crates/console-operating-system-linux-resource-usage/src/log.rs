@@ -3,23 +3,30 @@
 use std::io;
 use std::path::Path;
 
+use console_core_atomic_writes::{
+  Effect,
+  filesystem::{self, FileSystem},
+};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_resource_usage::{MAX_RECORD_BYTES, Moment, of};
 
-pub fn read_log(at: &Path) -> io::Result<Option<Vec<Moment>>> {
-  let bytes = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(at),
-  ) {
-    Ok(bytes) => bytes,
-    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
-      std::cmp::Ordering::Equal => return Ok(None),
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(fault),
-    },
-  };
-  let Ok(moments) = read_moments(&bytes);
+#[must_use]
+pub(super) fn read_log<Files: FileSystem>(
+  at: &Path,
+) -> impl Effect<Option<Vec<Moment>>, io::Error, Files> {
+  move |files: &mut Files| {
+    let bytes = match filesystem::read(at).run(files) {
+      Ok(bytes) => bytes,
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        std::cmp::Ordering::Equal => return Ok(None),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(fault),
+      },
+    };
+    let Ok(moments) = read_moments(&bytes);
 
-  Ok(Some(moments))
+    Ok(Some(moments))
+  }
 }
 
 fn read_moments(bytes: &[u8]) -> Result<Vec<Moment>, Never> {
@@ -55,6 +62,7 @@ fn read_moments(bytes: &[u8]) -> Result<Vec<Moment>, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_atomic_writes::LocalFiles;
 
   #[test]
   fn reading_recovers_at_the_next_line_after_oversized_or_unknown_records() -> io::Result<()> {
@@ -78,7 +86,7 @@ mod tests {
   #[test]
   fn an_unreadable_log_returns_an_error() {
     assert_eq!(
-      read_log(Path::new(".")).map_err(|fault| fault.kind()),
+      LocalFiles::run(read_log(Path::new("."))).map_err(|fault| fault.kind()),
       Err(io::ErrorKind::IsADirectory)
     );
   }

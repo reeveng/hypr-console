@@ -33,12 +33,10 @@ impl Walk {
   }
 
   pub fn at_top(&self) -> Result<Top, Never> {
-    Ok(
-      match self.marks.len() {
-        0 => Top::Yes,
-        1.. => Top::No,
-      },
-    )
+    Ok(match self.marks.len() {
+      0 => Top::Yes,
+      1.. => Top::No,
+    })
   }
 
   pub fn called(&self, place: &str) -> Result<String, Never> {

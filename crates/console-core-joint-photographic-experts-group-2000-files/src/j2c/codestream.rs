@@ -324,11 +324,9 @@ impl ComponentInfo {
           .map(|s| (s.exponent, s.mantissa))
           .ok_or(ValidationError::MissingStepSize)?;
         let n_b = match resolution {
-          0 => {
-            match console_core_number_conversion::wrapped::<u8, u16>(n_ll) {
-              Ok(converted) => converted,
-            }
-          }
+          0 => match console_core_number_conversion::wrapped::<u8, u16>(n_ll) {
+            Ok(converted) => converted,
+          },
           _ => u16::wrapping_sub(
             u16::wrapping_add(
               match console_core_number_conversion::wrapped::<u8, u16>(n_ll) {
@@ -436,34 +434,28 @@ impl CodingStyleFlags {
   pub(crate) fn has_precincts(
     &self,
   ) -> core::result::Result<crate::states::Precincts, console_core_never::Never> {
-    Ok(
-      match self.raw & 0x01 {
-        0 => crate::states::Precincts::Default,
-        _ => crate::states::Precincts::Explicit,
-      },
-    )
+    Ok(match self.raw & 0x01 {
+      0 => crate::states::Precincts::Default,
+      _ => crate::states::Precincts::Explicit,
+    })
   }
 
   pub(crate) fn may_use_sop_markers(
     &self,
   ) -> core::result::Result<crate::states::SopMarkers, console_core_never::Never> {
-    Ok(
-      match self.raw & 0x02 {
-        0 => crate::states::SopMarkers::Excluded,
-        _ => crate::states::SopMarkers::Permitted,
-      },
-    )
+    Ok(match self.raw & 0x02 {
+      0 => crate::states::SopMarkers::Excluded,
+      _ => crate::states::SopMarkers::Permitted,
+    })
   }
 
   pub(crate) fn uses_eph_marker(
     &self,
   ) -> core::result::Result<crate::states::EphMarkers, console_core_never::Never> {
-    Ok(
-      match self.raw & 0x04 {
-        0 => crate::states::EphMarkers::Absent,
-        _ => crate::states::EphMarkers::Required,
-      },
-    )
+    Ok(match self.raw & 0x04 {
+      0 => crate::states::EphMarkers::Absent,
+      _ => crate::states::EphMarkers::Required,
+    })
   }
 }
 

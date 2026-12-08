@@ -937,13 +937,12 @@ impl App {
       console_core_atomic_writes::filesystem::remove_file(&open),
     ) {
       Ok(()) => {}
-      Err(fault) => {
-        match fault.kind().cmp(&std::io::ErrorKind::NotFound)
-        {
-          ::core::cmp::Ordering::Equal => {}
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => eprintln!("books: {}: {fault}", open.display()),
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          eprintln!("books: {}: {fault}", open.display())
         }
-      }
+      },
     }
 
     Ok(Update::Redraw)

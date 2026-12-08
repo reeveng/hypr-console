@@ -131,7 +131,8 @@ fn a_door_that_cannot_open_is_not_asked_again_as_fast_as_the_machine_turns() -> 
     limit,
     console_core_bounded_reads::LineEnding::Required,
   );
-  let arrived = console_core_bounded_reads::Effect::run(frame.read(), &mut BufReader::new(queued))?;
+  let arrived =
+    console_core_bounded_reads::Effect::run(frame.read(), &mut BufReader::new(queued))?;
   let bytes = arrived.ok_or("the queued peer closed before publishing")?;
   let told = std::str::from_utf8(bytes)?;
 

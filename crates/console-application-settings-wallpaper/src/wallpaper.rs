@@ -129,10 +129,12 @@ pub fn wallpaper_rows(
   for picture in pictures {
     let aside = match selection {
       ActiveWallpaper::Live(_) => picture.by.as_str(),
-      ActiveWallpaper::Following | ActiveWallpaper::Still => match picture.name.as_str().cmp(up) {
-        std::cmp::Ordering::Equal => NOW,
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => picture.by.as_str(),
-      },
+      ActiveWallpaper::Following | ActiveWallpaper::Still => {
+        match picture.name.as_str().cmp(up) {
+          std::cmp::Ordering::Equal => NOW,
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => picture.by.as_str(),
+        }
+      }
     };
     let Ok(row) = Row::new(
       &picture.says,
@@ -214,12 +216,10 @@ pub fn rule_rows(
   let Ok(mode) = rule.mode();
   let Ok(automatic) = Row::new(
     "Use in automatic rotation",
-    Aside(
-      match mode {
-        RuleMode::Automatic => NOW,
-        RuleMode::Manual => "",
-      },
-    ),
+    Aside(match mode {
+      RuleMode::Automatic => NOW,
+      RuleMode::Manual => "",
+    }),
     edit(Edit::Automatic),
   );
   let mut rows = vec![back_2, title, automatic];

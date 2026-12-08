@@ -118,8 +118,8 @@ fn installed_rows(
       None => "",
     };
     let Ok(choose) = Handler::and_stay(move |showing| {
-      let selected = LocalLanguage::run(console_input_language::select(alphabet))
-        .map_err(LayoutFault::Select);
+      let selected =
+        LocalLanguage::run(console_input_language::select(alphabet)).map_err(LayoutFault::Select);
       let Ok(()) = finish(selected, showing, &close);
     });
     let Ok(row) = Row::new(alphabet.says, Aside(mark), choose);

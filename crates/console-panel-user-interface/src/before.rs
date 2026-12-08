@@ -114,20 +114,16 @@ fn beside(
 fn filed(note: &str) -> Result<String, Never> {
   let filed: String = note
     .chars()
-    .map(
-      |letter| match letter {
-        'a'..='z' | 'A'..='Z' | '0'..='9' => letter.to_ascii_lowercase(),
-        _ => '-',
-      },
-    )
+    .map(|letter| match letter {
+      'a'..='z' | 'A'..='Z' | '0'..='9' => letter.to_ascii_lowercase(),
+      _ => '-',
+    })
     .collect();
 
-  Ok(
-    match filed.len() {
-      0 => "asked".to_string(),
-      1.. => filed,
-    },
-  )
+  Ok(match filed.len() {
+    0 => "asked".to_string(),
+    1.. => filed,
+  })
 }
 
 #[must_use]

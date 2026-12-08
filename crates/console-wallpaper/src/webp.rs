@@ -73,17 +73,13 @@ pub fn image_of(single: &[u8]) -> Result<&[u8], Unpainted> {
 
     let Ok(whole) = index(size.saturating_add(size & 1).saturating_add(8));
 
-    Ok(
-      match tag {
-        b"VP8 " | b"VP8L" => {
-          Step::Halt(rest_2.get(..whole).ok_or(Unpainted::CutShort))
-        }
-        _other_tag => match rest_2.get(whole..) {
-          Some(rest_3) => Step::Again(rest_3),
-          None => Step::Halt(Err(Unpainted::NoPicture)),
-        },
+    Ok(match tag {
+      b"VP8 " | b"VP8L" => Step::Halt(rest_2.get(..whole).ok_or(Unpainted::CutShort)),
+      _other_tag => match rest_2.get(whole..) {
+        Some(rest_3) => Step::Again(rest_3),
+        None => Step::Halt(Err(Unpainted::NoPicture)),
       },
-    )
+    })
   });
 
   match found {

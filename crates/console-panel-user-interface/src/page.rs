@@ -893,7 +893,10 @@ pub fn lettered(rows: Vec<Row>) -> Result<Vec<Row>, Never> {
 
     let Ok(under) = under(&row.says);
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(standing.as_deref()), &::core::convert::identity(Some(under.as_str()))) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(standing.as_deref()),
+      &::core::convert::identity(Some(under.as_str())),
+    ) {
       ::core::cmp::Ordering::Equal => {}
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         let Ok(naming) = Row::naming(&under, Aside(""));

@@ -254,9 +254,9 @@ impl View {
     let root = match current {
       Some(catalog) => match console_core_atomic_writes::LocalFiles::run(catalog.file(id)) {
         Ok(path) => return Ok(path),
-        Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-          Some(()) => catalog.root.clone(),
-          None => return Err(fault),
+        Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+          std::cmp::Ordering::Equal => catalog.root.clone(),
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(fault),
         },
       },
       None => downloads::LocalDownloads::run(downloads::folder())?,
@@ -331,12 +331,10 @@ impl View {
       _ => {}
     }
 
-    match self.menu {
-      Some(_) => {
-        let Ok(menu_key) = self.menu_key(key, mods);
+    let Ok(menu_action) = self.menu_key(key, mods);
 
-        return Ok(menu_key);
-      }
+    match menu_action {
+      Some(action) => return Ok(action),
       None => {}
     }
 
@@ -425,17 +423,13 @@ impl View {
     })
   }
 
-  fn menu_key(
-    &mut self,
-    key: Keysym,
-    mods: u32,
-  ) -> core::result::Result<Action, console_core_never::Never> {
+  fn menu_key(&mut self, key: Keysym, mods: u32) -> Result<Option<Action>, Never> {
     let menu = match &mut self.menu {
       Some(matched_menu) => matched_menu,
-      ::core::option::Option::None => return Ok(Action::Handled),
+      None => return Ok(None),
     };
 
-    Ok(match (mods, key) {
+    let action = match (mods, key) {
       (0, Keysym::Return | Keysym::KP_Enter | Keysym::space) => {
         let action = menu.focus;
         let Ok(choose_file_action) = self.choose_file_action(action);
@@ -455,7 +449,9 @@ impl View {
         Action::Handled
       }
       _ => Action::Handled,
-    })
+    };
+
+    Ok(Some(action))
   }
 
   fn selected_menu(&mut self) -> core::result::Result<Action, console_core_never::Never> {
@@ -516,29 +512,29 @@ impl View {
         && (printable || matches!(key, Keysym::BackSpace | Keysym::Delete));
       self.selection = Selection::Cursor;
 
-      match ::core::primitive::bool::then_some(clear, ()) {
-        ::core::option::Option::Some(()) => {
+      match SearchEdit::from(clear) {
+        SearchEdit::Clear => {
           self.search = TextField::default();
         }
-        ::core::option::Option::None => {}
+        SearchEdit::Keep => {}
       }
 
       let Ok(current) = self.search.text();
 
-      match { ::core::primitive::bool::then_some(printable && current.len() >= 256, ()) } {
-        ::core::option::Option::Some(()) => {
+      match SearchInput::from(printable && current.len() >= 256) {
+        SearchInput::Full => {
           return Ok(());
         }
-        ::core::option::Option::None => {}
+        SearchInput::Accepting => {}
       }
 
       let Ok(edited) = self.search.typed_press(press);
 
-      match { ::core::primitive::bool::then_some(clear || edited == Typed::Edited, ()) } {
-        ::core::option::Option::Some(()) => {
+      match SearchRefresh::from(clear || edited == Typed::Edited) {
+        SearchRefresh::Needed => {
           let Ok(()) = self.find();
         }
-        ::core::option::Option::None => {}
+        SearchRefresh::Current => {}
       }
     };
 
@@ -612,9 +608,9 @@ impl View {
   fn row_click(&mut self, at: Point<i32>, layout: Layout) -> Result<Action, Never> {
     let Ok(in_rows) = under(at, &[layout.rows]);
 
-    match in_rows {
-      Some(_) => {}
-      None => return Ok(Action::Handled),
+    match RowHit::from(in_rows.is_some()) {
+      RowHit::Inside => {}
+      RowHit::Outside => return Ok(Action::Handled),
     }
 
     let delta = at.y.saturating_sub(ROW_TOP).div_euclid(ROW_HEIGHT);
@@ -632,9 +628,9 @@ impl View {
     let Ok(action) = actions_button(row);
     let Ok(on_actions) = under(at, &[action]);
 
-    match on_actions {
-      Some(_) => self.show_row_menu(id, y),
-      None => Ok(Action::Open(id)),
+    match RowPart::from(on_actions.is_some()) {
+      RowPart::Actions => self.show_row_menu(id, y),
+      RowPart::File => Ok(Action::Open(id)),
     }
   }
 
@@ -697,15 +693,15 @@ impl View {
   }
 
   fn move_rows(&mut self, step: i64) -> core::result::Result<Action, console_core_never::Never> {
-    match (self.focus == Focus::Rows).then_some(()) {
-      Some(()) => {
+    match self.focus {
+      Focus::Rows => {
         let Ok(count) = self.count();
         self.selected = self
           .selected
           .saturating_add_signed(step)
           .min(count.saturating_sub(1));
       }
-      None => {
+      Focus::Search | Focus::Folder | Focus::Refresh => {
         self.focus = Focus::Rows;
         self.selected = self.first;
       }
@@ -735,9 +731,11 @@ impl View {
     let Ok(count) = self.count();
     let Ok(page) = self.page_rows();
     let maximum = count.saturating_sub(page.unsigned_abs().max(1));
-    self.first = match (by > 0.0).then_some(()) {
-      Some(()) => self.first.saturating_add(step),
-      None => self.first.saturating_sub(step),
+    self.first = match by.partial_cmp(&0.0) {
+      Some(std::cmp::Ordering::Greater) => self.first.saturating_add(step),
+      Some(std::cmp::Ordering::Less) | Some(std::cmp::Ordering::Equal) | None => {
+        self.first.saturating_sub(step)
+      }
     }
     .min(maximum);
     let last = self
@@ -855,13 +853,13 @@ impl View {
       let text_width = area.size.width.saturating_sub(18).max(1);
       let x = area.origin.x.saturating_add(9);
       let overflow = caret.saturating_sub(text_width.saturating_sub(1)).max(0);
-      let label = match { ::core::primitive::bool::then_some(query.is_empty(), ()) } {
-        ::core::option::Option::Some(()) => "Search by name, site, date, or ID",
-        ::core::option::Option::None => query,
+      let label = match query {
+        "" => "Search by name, site, date, or ID",
+        label => label,
       };
-      let ink = match { ::core::primitive::bool::then_some(query.is_empty(), ()) } {
-        ::core::option::Option::Some(()) => palette.soft,
-        ::core::option::Option::None => palette.text,
+      let ink = match query {
+        "" => palette.soft,
+        _ => palette.text,
       };
       let Ok(metrics) = measured(label, font);
       let Ok(line_height) = console_core_number_conversion::fitted::<_, i32>(metrics.height);
@@ -880,13 +878,10 @@ impl View {
         },
       }));
 
-      match {
-        ::core::primitive::bool::then_some(
-          focused && matches!(self.selection, Selection::All) && !query.is_empty(),
-          (),
-        )
-      } {
-        ::core::option::Option::Some(()) => {
+      match SelectionPaint::from(
+        focused && matches!(self.selection, Selection::All) && !query.is_empty(),
+      ) {
+        SelectionPaint::Highlight => {
           let Ok(selection) = panel(
             Rectangle {
               origin: Point { x, y },
@@ -901,7 +896,7 @@ impl View {
           );
           shapes.push(selection);
         }
-        ::core::option::Option::None => {}
+        SelectionPaint::Plain => {}
       }
 
       let Ok(line) = words(
@@ -916,13 +911,8 @@ impl View {
       );
       shapes.push(line);
 
-      match {
-        ::core::primitive::bool::then_some(
-          focused && matches!(self.selection, Selection::Cursor),
-          (),
-        )
-      } {
-        ::core::option::Option::Some(()) => {
+      match CaretPaint::from(focused && matches!(self.selection, Selection::Cursor)) {
+        CaretPaint::Visible => {
           let at = x.saturating_add(caret.saturating_sub(overflow));
           shapes.push(Shape::Line(Line {
             from: Point { x: at, y },
@@ -934,7 +924,7 @@ impl View {
             color: palette.pink,
           }));
         }
-        ::core::option::Option::None => {}
+        CaretPaint::Hidden => {}
       }
 
       shapes.push(Shape::Clip(Clip::Lifted));
@@ -1047,15 +1037,15 @@ impl View {
         (reveal, FileAction::Reveal, "Reveal in Folder", palette.text),
         (trash, FileAction::Trash, "Move to Trash", palette.coral),
       ] {
-        match { ::core::primitive::bool::then_some(menu.focus == action, ()) } {
-          ::core::option::Option::Some(()) => {
+        match MenuRow::from(menu.focus == action) {
+          MenuRow::Focused => {
             let Ok(selected) = panel(area, 5, palette.fill, {
               let Ok(explicit_value) = edge(Highlight::Focused, palette);
               explicit_value
             });
             shapes.push(selected);
           }
-          ::core::option::Option::None => {}
+          MenuRow::Ready => {}
         }
 
         let Ok(()) = label_at(shapes, area, label, font, ink, Alignment::Start);
@@ -1340,6 +1330,118 @@ fn edge(
       Highlight::Normal => palette.edge,
     },
   })
+}
+
+enum SearchEdit {
+  Clear,
+  Keep,
+}
+
+impl From<bool> for SearchEdit {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Clear,
+      false => Self::Keep,
+    }
+  }
+}
+
+enum SearchInput {
+  Full,
+  Accepting,
+}
+
+impl From<bool> for SearchInput {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Full,
+      false => Self::Accepting,
+    }
+  }
+}
+
+enum SearchRefresh {
+  Needed,
+  Current,
+}
+
+impl From<bool> for SearchRefresh {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Needed,
+      false => Self::Current,
+    }
+  }
+}
+
+enum RowHit {
+  Inside,
+  Outside,
+}
+
+impl From<bool> for RowHit {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Inside,
+      false => Self::Outside,
+    }
+  }
+}
+
+enum RowPart {
+  Actions,
+  File,
+}
+
+impl From<bool> for RowPart {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Actions,
+      false => Self::File,
+    }
+  }
+}
+
+enum SelectionPaint {
+  Highlight,
+  Plain,
+}
+
+impl From<bool> for SelectionPaint {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Highlight,
+      false => Self::Plain,
+    }
+  }
+}
+
+enum CaretPaint {
+  Visible,
+  Hidden,
+}
+
+impl From<bool> for CaretPaint {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Visible,
+      false => Self::Hidden,
+    }
+  }
+}
+
+enum MenuRow {
+  Focused,
+  Ready,
+}
+
+impl From<bool> for MenuRow {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Focused,
+      false => Self::Ready,
+    }
+  }
 }
 
 #[cfg(test)]

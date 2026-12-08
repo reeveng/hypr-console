@@ -46,6 +46,15 @@ pub enum Worth {
   Ignoring,
 }
 
+impl From<bool> for Worth {
+  fn from(querying: bool) -> Self {
+    match querying {
+      true => Self::Querying,
+      false => Self::Ignoring,
+    }
+  }
+}
+
 pub type Worthwhile = fn(&str) -> Result<Worth, Never>;
 
 pub fn always(_every_line_is_a_reason: &str) -> Result<Worth, Never> {
@@ -113,10 +122,7 @@ fn sound_about(line: &str, objects: &[&str]) -> Result<Worth, Never> {
   let mut said = line.split_whitespace().skip_while(|word| *word != "on");
 
   Ok(match said.nth(1) {
-    Some(object) => match bool::then_some(objects.contains(&object), ()) {
-      Some(()) => Worth::Querying,
-      None => Worth::Ignoring,
-    },
+    Some(object) => Worth::from(objects.contains(&object)),
     None => Worth::Querying,
   })
 }
@@ -136,15 +142,9 @@ pub fn notifications(line: &str) -> Result<Worth, Never> {
 }
 
 pub fn scanned(line: &str) -> Result<Worth, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(
-      line == SCAN_COMPLETE || line.contains("'LastScan'"),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Worth::Querying,
-      ::core::option::Option::None => Worth::Ignoring,
-    },
-  )
+  Ok(Worth::from(
+    line == SCAN_COMPLETE || line.contains("'LastScan'"),
+  ))
 }
 
 fn surfaces(line: &str) -> Result<Worth, Never> {

@@ -200,7 +200,9 @@ impl WatchServices for LocalWatch {
 
     Ok(match received.try_recv() {
       Ok(event) => Some(event),
-      Err(std::sync::mpsc::TryRecvError::Empty | std::sync::mpsc::TryRecvError::Disconnected) => None,
+      Err(std::sync::mpsc::TryRecvError::Empty | std::sync::mpsc::TryRecvError::Disconnected) => {
+        None
+      }
     })
   }
 
@@ -1252,8 +1254,9 @@ impl Sessions {
     let Ok(batch) = console_core_number_conversion::index(EVENTS_PER_CHECK);
     let Ok(started) = services.now();
     let initial = (started, setup::Watcher::default(), services, subscriber);
-    let watched =
-      console_core_iteration::iterate(initial, |(saved_when, watcher, services_2, subscriber_2)| {
+    let watched = console_core_iteration::iterate(
+      initial,
+      |(saved_when, watcher, services_2, subscriber_2)| {
         let Ok(mut clock) = services_2.waiting_clock();
         let mut observation = (Changes::default(), watcher, services_2, subscriber_2);
         let Ok(_either_way_it_is_time) = Effect::run(
@@ -1311,7 +1314,8 @@ impl Sessions {
           }
           Err(fault) => Step::Halt(fault),
         })
-      });
+      },
+    );
 
     match watched {
       Ok(fault) => Err(fault),

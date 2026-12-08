@@ -47,7 +47,9 @@ const KEYBOARD: &str = console_input_controller::mode::KEYBOARD;
 
 fn manifest() -> Result<Manifest, Failure> {
   let held = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(Path::new(ROOT).join(console_repository::MARK)),
+    console_core_atomic_writes::filesystem::read_text(
+      Path::new(ROOT).join(console_repository::MARK),
+    ),
   )?;
   let manifest = Manifest::read(&held)?;
 
@@ -61,10 +63,11 @@ fn section(manifest: &Manifest, want: Section) -> Result<Vec<String>, Failure> {
 }
 
 fn the_bin() -> Result<String, Failure> {
-  let held =
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(Path::new(ROOT).join("crates/console-input-keyboard/Cargo.toml")),
-    )?;
+  let held = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(
+      Path::new(ROOT).join("crates/console-input-keyboard/Cargo.toml"),
+    ),
+  )?;
   let mut name = None;
   let mut seen = None;
 
@@ -158,7 +161,9 @@ fn the_toggle_the_show_and_the_keyboard_are_all_built() -> Result<(), Failure> {
 #[test]
 fn the_unit_names_the_keyboard_and_not_something_that_starts_it() -> Result<(), Failure> {
   let unit = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(Path::new(ROOT).join("files/etc/systemd/user/console-input-keyboard.service")),
+    console_core_atomic_writes::filesystem::read_text(
+      Path::new(ROOT).join("files/etc/systemd/user/console-input-keyboard.service"),
+    ),
   )?;
   let path = console_input_keyboard::palette::VIRTUAL_KEYBOARD;
   let started: Vec<&str> = unit

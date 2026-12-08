@@ -115,18 +115,27 @@ impl TimedReader {
   pub fn new(descriptor: OwnedFd, patience: Duration) -> io::Result<Self> {
     let pipe = LocalPipes::run(TimedReadPipe::new(descriptor))?;
     let Ok(opened) = crate::commands::monotonic_now();
-    Ok(Self { pipe, opened, patience })
+    Ok(Self {
+      pipe,
+      opened,
+      patience,
+    })
   }
 }
 
 impl Read for TimedReader {
   #[cfg_attr(
     dylint_lib = "explicit051_no_machine_width",
-    expect(explicit051_no_machine_width, reason = "std::io::Read requires usize in its trait signature")
+    expect(
+      explicit051_no_machine_width,
+      reason = "std::io::Read requires usize in its trait signature"
+    )
   )]
   fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
     let Ok(now) = crate::commands::monotonic_now();
-    let remaining = self.patience.saturating_sub(now.saturating_duration_since(self.opened));
+    let remaining = self
+      .patience
+      .saturating_sub(now.saturating_duration_since(self.opened));
 
     match remaining {
       Duration::ZERO => Err(io::Error::from(io::ErrorKind::TimedOut)),
@@ -258,12 +267,12 @@ impl TimedReadPipe {
 
       pipes.wait(&mut descriptors, duration)?;
 
-      Ok(descriptors.map(
-        |descriptor| match descriptor.revents().bits() {
+      Ok(
+        descriptors.map(|descriptor| match descriptor.revents().bits() {
           0 => PipeReady::Pending,
           _events => PipeReady::Readable,
-        },
-      ))
+        }),
+      )
     }
   }
 }

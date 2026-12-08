@@ -216,9 +216,9 @@ fn a_picker_on_its_way_is_left_to_come() -> Result<(), Failure> {
 
   coming.kill()?;
   let _cleaned_up = console_program_lifetime::Children::wait(
-      &mut console_program_lifetime::LocalChildren,
-      &mut coming,
-    )?;
+    &mut console_program_lifetime::LocalChildren,
+    &mut coming,
+  )?;
 
   Ok(())
 }
@@ -233,9 +233,9 @@ fn a_picker_whose_window_has_gone_hands_the_screen_over() -> Result<(), Failure>
 
   let _the_previous_picker_may_already_be_gone = last.kill();
   let _exit = console_program_lifetime::Children::wait(
-      &mut console_program_lifetime::LocalChildren,
-      &mut last,
-    )?;
+    &mut console_program_lifetime::LocalChildren,
+    &mut last,
+  )?;
 
   Ok(())
 }
@@ -250,9 +250,9 @@ fn a_picker_that_never_draws_is_taken_over() -> Result<(), Failure> {
 
   let _the_timed_out_picker_may_already_be_gone = never.kill();
   let _exit = console_program_lifetime::Children::wait(
-      &mut console_program_lifetime::LocalChildren,
-      &mut never,
-    )?;
+    &mut console_program_lifetime::LocalChildren,
+    &mut never,
+  )?;
 
   Ok(())
 }

@@ -19,6 +19,7 @@
 //! The reading is separate from the fetching, so what the service said can be
 //! tested without the service.
 
+use std::cmp::Ordering;
 use std::fmt;
 
 use console_core_external_programs::Program;
@@ -123,11 +124,11 @@ impl fmt::Display for ReplyError {
 pub(crate) fn decode<T: DeserializeOwned>(answer: &str) -> Result<T, ReplyError> {
   let bytes = u64::try_from(answer.len()).map_err(|_length_too_large| ReplyError::TooLarge)?;
 
-  match ::core::primitive::bool::then_some(bytes <= MAX_ANSWER_BYTES, ()) {
-    ::core::option::Option::Some(()) => {
+  match bytes.cmp(&MAX_ANSWER_BYTES) {
+    Ordering::Less | Ordering::Equal => {
       serde_json::from_str(answer).map_err(ReplyError::Malformed)
     }
-    ::core::option::Option::None => Err(ReplyError::TooLarge),
+    Ordering::Greater => Err(ReplyError::TooLarge),
   }
 }
 
@@ -218,24 +219,21 @@ fn current<S: Service>(
 ) -> Result<Option<Weather>, Never> {
   let asked = request_url(at)?;
 
-  let said = match answer(&asked).run(service) {
+  match answer(&asked).run(service) {
     Ok(said) => {
       let read = read(&said)?;
 
       match read {
-        found @ Some(_) => found,
-        None => complain(told, "open-meteo answered with something this cannot read")?,
+        Some(weather) => {
+          *told = Notified::NotYet;
+
+          Ok(Some(weather))
+        }
+        None => complain(told, "open-meteo answered with something this cannot read"),
       }
     }
-    Err(fault) => complain(told, &fault.to_string())?,
-  };
-
-  match said {
-    Some(_) => *told = Notified::NotYet,
-    None => {}
+    Err(fault) => complain(told, &fault.to_string()),
   }
-
-  Ok(said)
 }
 
 #[derive(Debug)]
@@ -276,14 +274,13 @@ impl Service for Local {
     let Ok(arguments) = request_arguments(address);
     let said = console_program_lifetime::Effect::run(
       console_program_lifetime::capture_output(),
-      asking
-        .args(arguments),
+      asking.args(arguments),
     )
-      .map_err(FetchError::NotAsked)?;
+    .map_err(FetchError::NotAsked)?;
 
-    match said.status.success().then_some(()) {
-      Some(()) => String::from_utf8(said.stdout).map_err(FetchError::NotUtf8),
-      None => Err(FetchError::Failed(said.status)),
+    match said.status.code() {
+      Some(0) => String::from_utf8(said.stdout).map_err(FetchError::NotUtf8),
+      Some(_) | None => Err(FetchError::Failed(said.status)),
     }
   }
 }

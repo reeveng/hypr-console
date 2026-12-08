@@ -35,12 +35,10 @@ impl<F: FnMut(WriteStep<'_>) -> io::Result<()>> configuration::File for Driven<F
         | Unwritten::Keeping(_, cause)
         | Unwritten::Filling(_, cause)
         | Unwritten::Settling(_, cause)
-        | Unwritten::Moving(_, cause) => {
-          match cause.kind().cmp(&io::ErrorKind::StorageFull) {
-            std::cmp::Ordering::Equal => Error::Full,
-            std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Error::Unavailable,
-          }
-        }
+        | Unwritten::Moving(_, cause) => match cause.kind().cmp(&io::ErrorKind::StorageFull) {
+          std::cmp::Ordering::Equal => Error::Full,
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Error::Unavailable,
+        },
         Unwritten::Cleaning(..) => Error::Unavailable,
       })
   }

@@ -282,8 +282,7 @@ fn checkpoint_displays_and_windows(at: &Path, desktop: &Mutex<Desktop>) -> io::R
   let Ok(mut simulated) = resume(at);
   let said = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    simulated
-      .args(["checkpoint", "--simulate", "ending"]),
+    simulated.args(["checkpoint", "--simulate", "ending"]),
   )?;
   assert!(said.status.success(), "{said:?}");
   let setups = at.join("sessions/ending/setups.json");

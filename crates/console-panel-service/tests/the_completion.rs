@@ -24,15 +24,13 @@ fn observed(at: &Path, wanted: &str) -> Result<(), Box<dyn Error>> {
   let found = console_waiting::Effect::run(
     until_some_handed_result(schedule, &mut (at, wanted), |(at_2, wanted_2)| {
       let said = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(at_2),
-    ) {
+        console_core_atomic_writes::filesystem::read_text(at_2),
+      ) {
         Ok(said) => said,
-        Err(fault) => {
-          match fault.kind().cmp(&io::ErrorKind::NotFound) {
-            ::core::cmp::Ordering::Equal => return Ok(None),
-            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
-          }
-        }
+        Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+          ::core::cmp::Ordering::Equal => return Ok(None),
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
+        },
       };
 
       Ok(
@@ -108,8 +106,8 @@ fn acceptance_and_finished_drawing_are_separate_observable_milestones()
   observed(&completion, "accepted")?;
 
   let accepted = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&completion),
-    )?;
+    console_core_atomic_writes::filesystem::read_text(&completion),
+  )?;
 
   assert_eq!(accepted, "accepted\n");
 
@@ -117,8 +115,8 @@ fn acceptance_and_finished_drawing_are_separate_observable_milestones()
   observed(&completion, "drawn")?;
 
   let drawn = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&completion),
-    )?;
+    console_core_atomic_writes::filesystem::read_text(&completion),
+  )?;
 
   assert_eq!(drawn, "accepted\ndrawn\n");
 
@@ -128,8 +126,8 @@ fn acceptance_and_finished_drawing_are_separate_observable_milestones()
 
   assert_eq!(held, Ok(DrawnBy::ByTheHost));
   let gone = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&completion),
-    )?;
+    console_core_atomic_writes::filesystem::read_text(&completion),
+  )?;
 
   assert_eq!(gone, "accepted\ndrawn\ngone\n");
 

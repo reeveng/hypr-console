@@ -159,15 +159,13 @@ impl<'a> FontData<'a> {
   }
 
   pub fn read_at_if_present<T: Scalar>(&self, range: Range<u64>) -> Result<Option<T>, Never> {
-    Ok(
-      match range.start.cmp(&range.end) {
-        core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => None,
-        core::cmp::Ordering::Less => match self.read_at(range.start) {
-          Ok(value) => Some(value),
-          Err(_beyond_the_data) => None,
-        },
+    Ok(match range.start.cmp(&range.end) {
+      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => None,
+      core::cmp::Ordering::Less => match self.read_at(range.start) {
+        Ok(value) => Some(value),
+        Err(_beyond_the_data) => None,
       },
-    )
+    })
   }
 
   pub fn read_array_or_empty<T: AnyBitPattern + FixedSize>(
@@ -184,15 +182,13 @@ impl<'a> FontData<'a> {
     &self,
     range: Range<u64>,
   ) -> Result<Option<&'a [T]>, Never> {
-    Ok(
-      match range.start.cmp(&range.end) {
-        core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => None,
-        core::cmp::Ordering::Less => match self.read_array(range) {
-          Ok(values) => Some(values),
-          Err(_beyond_the_data) => None,
-        },
+    Ok(match range.start.cmp(&range.end) {
+      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => None,
+      core::cmp::Ordering::Less => match self.read_array(range) {
+        Ok(values) => Some(values),
+        Err(_beyond_the_data) => None,
       },
-    )
+    })
   }
 
   pub fn read_with_args_or_default<T>(
@@ -241,7 +237,10 @@ impl<'a> FontData<'a> {
   fn check_in_bounds(&self, offset: u64) -> Result<(), ReadError> {
     let Ok(length) = self.len();
 
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(offset), &::core::convert::identity(length)) {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(offset),
+      &::core::convert::identity(length),
+    ) {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ok(()),
       ::core::cmp::Ordering::Greater => Err(ReadError::OutOfBounds),
     }

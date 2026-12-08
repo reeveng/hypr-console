@@ -32,6 +32,7 @@
 //! shortcuts while the prompt is open. The keycode identifies the physical key,
 //! and the seat's modifier state includes layout options such as Caps as Super.
 
+use std::cmp::Ordering;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -57,12 +58,12 @@ use console_input_bindings::moved::Moved;
 use console_input_controller::actions::Table;
 use console_input_controller::mode::INPUT_BINDING_PROMPT;
 use console_input_controller::reading::{Trigger, pulled};
-use console_waiting::clock::SystemMonotonicClock;
 use console_input_focus::{CONTROLLER, Claim, DeviceKind, Direction, InputEvent};
 use console_input_gamepad::vocabulary::{button_name, spoken_for, trigger_spoken};
 use console_input_mapping::rows::{Part, aloud, every, parts, question};
 use console_input_mapping::table;
 use console_input_mapping::update::REGISTER_SPECIAL_WORKSPACE;
+use console_waiting::clock::SystemMonotonicClock;
 
 const PATIENCE: Duration = Duration::from_secs(12);
 
@@ -176,17 +177,15 @@ impl Reading {
 
   fn handle_pull(&mut self, named: &str, value: i32) -> Result<(), Never> {
     let Ok(pulled) = pulled(value, self.span);
-    let held = pulled == Trigger::Pressed;
     let Ok(trigger) = trigger_spoken(named);
 
-    match (trigger, held) {
-      (Some(word), true) => {
-        match ::core::primitive::bool::then_some(self.held.iter().any(|down| down == word), ()) {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => self.held.push(word.to_string()),
-        }
+    match (trigger, pulled) {
+      (Some(word), Trigger::Pressed) => {
+        let fresh = self.held.iter().all(|down| down != word);
+
+        self.held.extend(fresh.then(|| word.to_string()));
       }
-      (Some(word), false) => self.held.retain(|down| down != word),
+      (Some(word), Trigger::Loose) => self.held.retain(|down| down != word),
       (None, _) => {}
     }
 
@@ -261,20 +260,23 @@ impl Card {
     mut clock: &impl MonotonicClock<Instant = Instant>,
   ) -> Result<Turned, Never> {
     let Ok(now) = monotonic_time().run(&mut clock);
-    let waited_too_long = now.saturating_duration_since(self.since) > PATIENCE
-      && !matches!(self.effect, Action::Replied(_, _));
+    let waited = now.saturating_duration_since(self.since);
 
-    match ::core::primitive::bool::then_some(waited_too_long, ()) {
-      ::core::option::Option::Some(()) => return Ok(Turned::Over),
-      ::core::option::Option::None => {}
+    match (waited.cmp(&PATIENCE), &self.effect) {
+      (Ordering::Greater, Action::Settling | Action::Prompting(_) | Action::Keyboard) => {
+        return Ok(Turned::Over);
+      }
+      (Ordering::Greater, Action::Replied(_, _)) | (Ordering::Less | Ordering::Equal, _) => {}
     }
 
     let heard = match &mut self.effect {
       Action::Replied(when, over) => {
-        match ::core::primitive::bool::then_some(now.saturating_duration_since(*when) > *over, ()) {
-          ::core::option::Option::Some(()) => return Ok(Turned::Over),
-          ::core::option::Option::None => return Ok(Turned::Again),
-        }
+        let elapsed = now.saturating_duration_since(*when);
+
+        return Ok(match elapsed.cmp(over) {
+          Ordering::Greater => Turned::Over,
+          Ordering::Less | Ordering::Equal => Turned::Again,
+        });
       }
       Action::Settling => {
         let Ok(opened) = Reading::open(&mut self.complained);
@@ -407,7 +409,12 @@ impl Card {
     )
   }
 
-  fn set_prompt(&mut self, saying: &str, under: Under<'_>, replied: Instant) -> Result<(), Never> {
+  fn set_prompt(
+    &mut self,
+    saying: &str,
+    under: Under<'_>,
+    replied: Instant,
+  ) -> Result<(), Never> {
     let under_2 = under.0;
 
     self.saying = saying.to_string();
@@ -433,20 +440,17 @@ enum Known {
 fn known(binding: &Binding) -> Result<Known, Never> {
   let said = match binding.on {
     Input::Pad => match button_name(&binding.pressed) {
-      Ok(_named) => true,
-      Err(_unnamed) => false,
+      Ok(_named) => Known::Yes,
+      Err(_unnamed) => Known::No,
     },
     Input::Keyboard => {
       let Ok(code) = keys::code(&binding.pressed);
 
-      code.is_some()
+      code.map_or(Known::No, |_| Known::Yes)
     }
   };
 
-  Ok(match ::core::primitive::bool::then_some(said, ()) {
-    ::core::option::Option::Some(()) => Known::Yes,
-    ::core::option::Option::None => Known::No,
-  })
+  Ok(said)
 }
 
 const JOB: &str = "JOB";
@@ -537,13 +541,15 @@ fn main() -> ExitCode {
 }
 
 fn register_special_workspace(name: &str) -> Result<ExitCode, Never> {
-  Ok(match table::LocalMappings::run(table::register_special_workspace(name)) {
-    Ok(()) => ExitCode::SUCCESS,
-    Err(fault) => {
-      eprintln!("console-input-binding-prompt: {fault}");
-      ExitCode::FAILURE
-    }
-  })
+  Ok(
+    match table::LocalMappings::run(table::register_special_workspace(name)) {
+      Ok(()) => ExitCode::SUCCESS,
+      Err(fault) => {
+        eprintln!("console-input-binding-prompt: {fault}");
+        ExitCode::FAILURE
+      }
+    },
+  )
 }
 
 const FONT: &str = "Noto Sans";
@@ -728,7 +734,11 @@ fn raised(part: Part, parts: Vec<Part>) -> Result<(), Unraised> {
       Err(fault) => {
         eprintln!("console-input-binding-prompt: {fault}");
         let Ok(replied) = monotonic_time().run(&mut clock);
-        let Ok(()) = card.set_prompt("Keyboard shortcut capture is unavailable", Under(""), replied);
+        let Ok(()) = card.set_prompt(
+          "Keyboard shortcut capture is unavailable",
+          Under(""),
+          replied,
+        );
       }
     },
   }

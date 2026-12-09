@@ -8,4 +8,4 @@ pub mod screens;
 pub mod size;
 pub mod turning;
 
-pub use page::{home_set, page, read_outputs};
+pub use page::{HomeGridError, home_set, page, read_outputs};

@@ -53,7 +53,23 @@ fn card_with_outputs(
             &mut services,
           )
         },
-        set_home_screen: console_application_settings_display::home_set,
+        set_home_screen: |shape| {
+          let mut services = (
+            console_compositor::LocalCompositor::default(),
+            console_core_atomic_writes::LocalFiles,
+            console_panel_user_interface::door::send_to_home,
+          );
+
+          match console_compositor::Effect::run(
+            console_application_settings_display::home_set(shape),
+            &mut services,
+          ) {
+            Ok(()) => {}
+            Err(fault) => console_core_logging::warn!("settings-panel: {fault}"),
+          }
+
+          Ok(())
+        },
       },
       read,
     )

@@ -1,17 +1,20 @@
 //! The Display settings tab, including the home screen grid.
 
 use std::cmp::Ordering;
+use std::fmt;
 
 use console_compositor::HyprctlError;
 use console_compositor::setup::{Output, Outputs};
 use console_compositor::socket::Connection;
-use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::{LocalFiles, Writer};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_places::LocalPlaces;
+use console_home_screen::Unkept;
 use console_home_screen::shape::{self, Shape};
 use console_night_light::NightShift;
 use console_panel_user_interface::before::{self, LocalObservations, ObservationServices, last};
+use console_panel_user_interface::door::{self, PadInput};
 use console_panel_user_interface::page::{Level, Page};
 use console_program_contract::{Effect, Event};
 
@@ -218,8 +221,8 @@ fn display_rows(
   Ok(rows)
 }
 
-fn home_standing() -> Result<console_screen::Shape, Never> {
-  let observed = console_screen::LocalCompositor::run(console_home_screen::standing());
+fn home_standing(compositor: &mut impl Connection) -> Result<console_screen::Shape, Never> {
+  let observed = console_compositor::Effect::run(console_home_screen::standing(), compositor);
 
   Ok(match observed {
     Ok(standing) => standing,
@@ -232,7 +235,7 @@ fn home_standing() -> Result<console_screen::Shape, Never> {
 }
 
 fn home_shape() -> Result<Shape, Never> {
-  let Ok(standing) = home_standing();
+  let Ok(standing) = home_standing(&mut console_screen::LocalCompositor::default());
 
   home_shape_at(standing)
 }
@@ -255,40 +258,45 @@ fn home_shape_at(standing: console_screen::Shape) -> Result<Shape, Never> {
   }
 }
 
-pub fn home_set(shape: Shape) -> Result<(), Never> {
-  let Ok(standing) = home_standing();
-  let Ok(hers) = LocalPlaces::run(console_core_places::home());
+#[derive(Debug)]
+pub enum HomeGridError {
+  MissingHome,
+  Save(Unkept),
+  Notify(door::Error),
+}
 
-  let home = match hers {
-    Some(home) => home,
-    None => {
-      console_core_logging::warn!(
-        "settings-panel: this machine will not say whose home to write the grid in"
-      );
-
-      return Ok(());
-    }
-  };
-
-  match LocalFiles::run(console_home_screen::set_grid(&home, standing, shape)) {
-    Ok(()) => {}
-    Err(fault) => {
-      console_core_logging::warn!("settings-panel: {fault}");
-
-      return Ok(());
+impl fmt::Display for HomeGridError {
+  fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::MissingHome => {
+        out.write_str("this machine will not say whose home to write the grid in")
+      }
+      Self::Save(fault) => fault.fmt(out),
+      Self::Notify(fault) => write!(out, "the home screen was not told: {fault}"),
     }
   }
+}
 
-  match console_panel_user_interface::door::send_to_home(
-    console_panel_user_interface::door::PadInput::Again,
-  ) {
-    Ok(()) => {}
-    Err(fault) => {
-      console_core_logging::warn!("settings-panel: the home screen was not told: {fault}")
-    }
+impl std::error::Error for HomeGridError {}
+
+#[must_use]
+pub fn home_set<
+  Compositor: Connection,
+  Files: Writer,
+  Notify: FnMut(PadInput) -> Result<(), door::Error>,
+>(
+  shape: Shape,
+) -> impl console_compositor::Effect<(), HomeGridError, (Compositor, Files, Notify)> {
+  move |(compositor, files, notify): &mut (Compositor, Files, Notify)| {
+    let Ok(standing) = home_standing(compositor);
+    let Ok(configured) =
+      console_compositor::Effect::run(console_core_places::home(), compositor.locations());
+    let home = configured.ok_or(HomeGridError::MissingHome)?;
+    console_compositor::Effect::run(console_home_screen::set_grid(&home, standing, shape), files)
+      .map_err(HomeGridError::Save)?;
+
+    notify(PadInput::Again).map_err(HomeGridError::Notify)
   }
-
-  Ok(())
 }
 
 fn home_rows(
@@ -340,7 +348,7 @@ fn grid(held: &Navigation, heard: SettingsEvent) -> Result<(), Never> {
 
     shape
   }) {
-    let Ok(()) = home_set(*shape);
+    let Ok(()) = (held.set_home_screen)(*shape);
   }
 
   Ok(())

@@ -47,13 +47,13 @@ use std::path::PathBuf;
 
 use console_core_atomic_writes::LocalFiles;
 use console_core_time::{WallClock, wall_time};
-use console_defaults::LocalDefaults;
+use console_defaults::{LocalDefaults, Store};
 use console_operating_system_linux::calendar::LinuxClock;
 
 use console_core_arguments::{Command, Operands};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_core_places::LocalPlaces;
+use console_core_places::{LocalPlaces, Locations};
 use console_location::timezone::{self, LocalTimezone, LocationChoices, Zone};
 use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::icons::Icon;
@@ -63,7 +63,7 @@ use console_panel_user_interface::page::{
 use console_wallpaper::choose::{self, Outside, Turn};
 use console_weather_client::conditions::{self, Weather};
 use console_weather_client::forecast::{
-  self, Day, Degrees, Forecast, Hour, LocalTime, Percent, Unforecast, Unix,
+  self, Cache, Day, Degrees, Forecast, Hour, LocalTime, Percent, Unforecast, Unix,
 };
 use console_weather_client::{Effect, Local};
 
@@ -217,13 +217,24 @@ fn location_row(says: &str, zone: Option<String>, chosen: Option<&str>) -> Resul
     Ordering::Less | Ordering::Greater => "",
   };
   let Ok(chooses) = Handler::and_stay(move |showing| {
-    let Ok(()) = LocalDefaults::run(timezone::choose(zone.as_deref().map(Zone)));
-    let Ok(()) = forecast::forget_cache().run(&mut (LocalPlaces, Local));
+    let Ok(()) =
+      choose_location(zone.as_deref().map(Zone)).run(&mut (LocalDefaults, (LocalPlaces, Local)));
 
     showing.turn_to(0);
   });
 
   Row::new(says, Aside(mark), chooses)
+}
+
+#[must_use]
+fn choose_location<Settings: Store, Places: Locations, ForecastCache: Cache>(
+  zone: Option<Zone<'_>>,
+) -> impl Effect<(), Never, (Settings, (Places, ForecastCache))> {
+  move |(settings, cache): &mut (Settings, (Places, ForecastCache))| {
+    let Ok(()) = timezone::choose(zone).run(settings);
+
+    forecast::forget_cache().run(cache)
+  }
 }
 
 fn page(tab: Tab, source: impl WallClock + Copy + Send + Sync + 'static) -> Result<Page, Never> {

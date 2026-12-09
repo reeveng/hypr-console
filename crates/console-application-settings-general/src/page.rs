@@ -1,7 +1,7 @@
 //! The General settings tab and its subpages.
 
 use console_core_atomic_writes::{Effect, LocalFiles};
-use console_core_external_programs::Program;
+use console_core_external_programs::{LocalPrograms, Program};
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_places::LocalPlaces;
@@ -45,50 +45,16 @@ fn opening(kind: &defaults::Kind, applications: &[Application]) -> Result<String
 
 fn use_it(
   looking: &Navigation,
-  kind: &defaults::Kind,
+  kind: &'static defaults::Kind,
   application: &Application,
 ) -> Result<Handler, Never> {
-  let Ok(every) = kind.every();
-
-  let associations: Vec<_> = every.cloned().collect();
-  let primary = kind.mime.clone();
-  let editor = kind.editor;
   let id = application.id.clone();
   let looking_2 = looking.clone();
 
   Handler::and_stay(move |showing| {
-    match editor {
-      Some(editor_2) => {
-        let Ok(()) = editors::LocalDefaults::run(editor_2.choose(&id));
-      }
-      None => {
-        for mime in &associations {
-          use console_default_applications::opening::{Association, LocalPrograms, set_default};
-
-          match LocalPrograms::run(set_default(Association { mime, desktop: &id })) {
-            Ok(()) => {}
-            Err(fault) => {
-              console_core_logging::warn!("could not associate {mime} with {id}: {fault}")
-            }
-          }
-        }
-
-        match primary.family() {
-          Ok("x-scheme-handler") => {
-            match console_default_applications::browsers::LocalPrograms::run(
-              console_default_applications::browsers::set_default(&id),
-            ) {
-              Ok(()) => {}
-              Err(fault) => {
-                console_core_logging::warn!("could not select {id} as default browser: {fault}")
-              }
-            }
-          }
-          Ok(_family) => {}
-        }
-      }
-    }
-
+    let Ok(()) = kind
+      .set_default(&id)
+      .run(&mut (editors::LocalDefaults, LocalPrograms));
     let Ok(()) = went_up(&looking_2, showing);
   })
 }

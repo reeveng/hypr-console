@@ -1,9 +1,12 @@
 //! Control Console's Night Light and run its session daemon.
 
-use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::filesystem::FileSystem;
+use console_core_atomic_writes::{LocalFiles, Unwritten, Writer};
 use console_core_places::LocalPlaces;
 use std::fmt;
+use std::io;
 use std::ops::RangeInclusive;
+use std::path::Path;
 use std::process::ExitCode;
 
 use console_core_arguments::{Flag, Operands, Presence, Subcommand, Takes, read_with};
@@ -191,37 +194,65 @@ fn main() -> ExitCode {
     }
   };
 
-  match LocalFiles::run(console_night_light::save(&home, wanted)) {
-    Ok(()) => {}
-    Err(fault) => {
+  match change(&home, wanted).run(&mut (LocalFiles, restart)) {
+    Ok(()) => ExitCode::SUCCESS,
+    Err(ChangeError::Save(fault)) => {
       eprintln!("console-warm: {fault}");
-      return ExitCode::FAILURE;
+      ExitCode::FAILURE
     }
-  }
-
-  let Ok(mut asking) = Program::Systemctl.command();
-  let done = console_program_lifetime::Effect::run(
-    console_program_lifetime::wait_for_exit(),
-    asking.args(["--user", "restart", UNIT]),
-  );
-
-  match done.map(|status| status.code()) {
-    Ok(Some(0)) => {}
-    Err(fault) => {
+    Err(ChangeError::Restart(RestartError::Failed(fault))) => {
       eprintln!("console-warm: restarting {UNIT} failed: {fault}");
-      return ExitCode::FAILURE;
+      ExitCode::FAILURE
     }
-    Ok(_) => {
+    Err(ChangeError::Restart(RestartError::Rejected)) => {
       eprintln!(
         "console-warm: {UNIT} would not restart, so the screen is still what it was. \
                  It is written down, and the next start of the desktop will wear it."
       );
 
-      return ExitCode::FAILURE;
+      ExitCode::FAILURE
     }
   }
+}
 
-  ExitCode::SUCCESS
+#[derive(Debug)]
+enum ChangeError {
+  Save(Unwritten),
+  Restart(RestartError),
+}
+
+#[derive(Debug)]
+enum RestartError {
+  Failed(io::Error),
+  Rejected,
+}
+
+#[must_use]
+fn change<Files: FileSystem + Writer, Restart: FnMut() -> Result<(), RestartError>>(
+  home: &Path,
+  wanted: NightShift,
+) -> impl Effect<(), ChangeError, (Files, Restart)> {
+  move |(files, restart): &mut (Files, Restart)| {
+    console_night_light::save(home, wanted)
+      .run(files)
+      .map_err(ChangeError::Save)?;
+
+    restart().map_err(ChangeError::Restart)
+  }
+}
+
+fn restart() -> Result<(), RestartError> {
+  let Ok(mut asking) = Program::Systemctl.command();
+  let status = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    asking.args(["--user", "restart", UNIT]),
+  )
+  .map_err(RestartError::Failed)?;
+
+  match status.code() {
+    Some(0) => Ok(()),
+    Some(_) | None => Err(RestartError::Rejected),
+  }
 }
 
 fn daemon(
@@ -297,7 +328,9 @@ fn bounded_value(
 #[cfg(test)]
 mod tests {
   use super::*;
+
   use console_core_arguments::{Reason, ValidationError};
+  use console_core_temporary_directories::LocalTemporaryDirectories;
 
   #[test]
   fn no_word_flips_the_switch_and_it_refuses_a_word_it_does_not_know()
@@ -312,6 +345,31 @@ mod tests {
       unknown.map_err(|refusal| refusal.reason),
       Err(Reason::NoSuchSubcommand("warmer".to_string()))
     );
+
+    Ok(())
+  }
+
+  #[test]
+  fn restarting_observes_the_saved_preference_and_is_skipped_when_saving_fails()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let home = LocalTemporaryDirectories::run(console_core_temporary_directories::fresh(
+      "night-light-change",
+    ))?;
+
+    let restart_after_save = || {
+      let Ok(saved) = LocalFiles::run(console_night_light::load(&home));
+      assert_eq!(saved, Standing::Loaded(NightShift::On));
+
+      Ok(())
+    };
+    let changed = change(&home, NightShift::On).run(&mut (LocalFiles, restart_after_save));
+    assert!(matches!(changed, Ok(())), "{changed:?}");
+
+    let Ok(preference_file) = at(&home);
+    let unexpected_restart = || Err(RestartError::Rejected);
+    let failed =
+      change(&preference_file, NightShift::Off).run(&mut (LocalFiles, unexpected_restart));
+    assert!(matches!(failed, Err(ChangeError::Save(_))), "{failed:?}");
 
     Ok(())
   }

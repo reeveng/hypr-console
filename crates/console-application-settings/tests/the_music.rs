@@ -47,7 +47,7 @@ fn claimed(said: &str) -> Result<BTreeSet<&str>, Failure> {
 fn the_music_setting_names_the_type_an_opus_file_is() -> Result<(), Failure> {
   let music = music()?;
   let Ok(names) = music.every();
-  let every: BTreeSet<&str> = names.collect();
+  let every: BTreeSet<&str> = names.map(AsRef::as_ref).collect();
 
   assert!(
     every.contains(OPUS),
@@ -68,7 +68,7 @@ fn the_music_panel_claims_everything_the_setting_would_hand_it() -> Result<(), F
 
   for kind in every {
     assert!(
-      claims.contains(kind),
+      claims.contains(kind.as_ref()),
       "console-music.desktop does not open {kind}"
     );
   }
@@ -104,7 +104,7 @@ fn no_type_belongs_to_two_kinds_for_the_same_action() {
     let Ok(every) = kind.every();
 
     for mime in every {
-      let was = seen.insert((kind.editor.is_some(), mime), kind.says);
+      let was = seen.insert((kind.editor.is_some(), mime.as_ref()), kind.says);
 
       assert_eq!(was, None, "{mime} is both {was:?} and {}", kind.says);
     }
@@ -115,7 +115,7 @@ fn no_type_belongs_to_two_kinds_for_the_same_action() {
 fn no_kind_names_a_type_twice() {
   for kind in &KINDS {
     let Ok(names) = kind.every();
-    let every: Vec<&str> = names.collect();
+    let every: Vec<&str> = names.map(AsRef::as_ref).collect();
     let once: BTreeSet<&str> = every.iter().copied().collect();
 
     assert_eq!(

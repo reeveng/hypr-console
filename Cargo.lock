@@ -1163,6 +1163,7 @@ dependencies = [
  "console-core-temporary-directories",
  "console-core-words",
  "console-default-applications",
+ "console-defaults",
  "console-input-mapping",
  "console-manifest-engine",
  "console-notifications",

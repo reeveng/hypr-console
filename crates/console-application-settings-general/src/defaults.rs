@@ -1,8 +1,12 @@
 //! The default applications on the Configuration tab.
 
 use console_content_types::MimeType;
+use console_core_atomic_writes::Effect;
+use console_core_external_programs::Programs;
 use console_core_never::Never;
 use console_default_applications::editors::{self, Application, Support};
+use console_default_applications::{browsers, opening};
+use console_defaults::Store;
 use console_panel_user_interface::page::{Aside, Handler, NOW, Row, Showing, YET};
 
 use console_application_settings_controls::rows::configuration;
@@ -26,6 +30,42 @@ impl Kind {
     };
 
     Ok(support)
+  }
+
+  #[must_use]
+  pub(crate) fn set_default<Settings: Store, ProgramService: Programs>(
+    &self,
+    desktop: &str,
+  ) -> impl Effect<(), Never, (Settings, ProgramService)> {
+    move |(settings, programs): &mut (Settings, ProgramService)| match self.editor {
+      Some(editor) => editor.choose(desktop).run(settings),
+      None => self.associate(desktop, programs),
+    }
+  }
+
+  fn associate(&self, desktop: &str, programs: &mut impl Programs) -> Result<(), Never> {
+    let Ok(types) = self.every();
+
+    for mime in types {
+      match opening::set_default(opening::Association { mime, desktop }).run(programs) {
+        Ok(()) => {}
+        Err(fault) => {
+          console_core_logging::warn!("could not associate {mime} with {desktop}: {fault}");
+        }
+      }
+    }
+
+    match self.mime.family() {
+      Ok("x-scheme-handler") => match browsers::set_default(desktop).run(programs) {
+        Ok(()) => {}
+        Err(fault) => {
+          console_core_logging::warn!("could not select {desktop} as default browser: {fault}");
+        }
+      },
+      Ok(_family) => {}
+    }
+
+    Ok(())
   }
 }
 
@@ -175,7 +215,7 @@ pub fn choice_rows(
   applications: &[Application],
   now: &dyn Fn(&Kind) -> Result<String, Never>,
   back: impl Fn(&dyn Showing) + Send + Sync + 'static,
-  use_: impl Fn(&Kind, &Application) -> Result<Handler, Never>,
+  use_: impl Fn(&'static Kind, &Application) -> Result<Handler, Never>,
 ) -> Result<Vec<Row>, Never> {
   let Ok(configuration) = configuration();
   let Ok(way_back) = Row::back(&configuration, back);

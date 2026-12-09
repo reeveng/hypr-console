@@ -62,9 +62,9 @@ pub struct Along {
 
 impl Along {
   pub fn moved(self, by: i64) -> Result<Along, Never> {
-    let at = match ::core::primitive::bool::then_some(by >= 0, ()) {
-      ::core::option::Option::Some(()) => self.at.saturating_add(by.unsigned_abs()),
-      ::core::option::Option::None => self.at.saturating_sub(by.unsigned_abs()),
+    let at = match by {
+      0.. => self.at.saturating_add(by.unsigned_abs()),
+      ..0 => self.at.saturating_sub(by.unsigned_abs()),
     };
 
     let Ok(ended) = self.ended(at);
@@ -87,33 +87,24 @@ impl Along {
   }
 
   fn ended(self, at: u64) -> Result<u64, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.whole > 0, ()) {
-        ::core::option::Option::Some(()) => at.min(self.whole),
-        ::core::option::Option::None => at,
-      },
-    )
+    Ok(match self.whole {
+      1.. => at.min(self.whole),
+      0 => at,
+    })
   }
 
   pub fn through(self) -> Result<f64, Never> {
     let Ok(at) = self.at.float();
     let Ok(whole) = self.whole.float();
 
-    Ok(
-      match ::core::primitive::bool::then_some(self.whole > 0, ()) {
-        ::core::option::Option::Some(()) => (at / whole).clamp(0.0, 1.0),
-        ::core::option::Option::None => 0.0,
-      },
-    )
+    Ok(match self.whole {
+      1.. => (at / whole).clamp(0.0, 1.0),
+      0 => 0.0,
+    })
   }
 
   pub fn ended_now(self) -> Result<Ended, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.whole > 0 && self.at >= self.whole, ()) {
-        ::core::option::Option::Some(()) => Ended::Yes,
-        ::core::option::Option::None => Ended::No,
-      },
-    )
+    Ok(Ended::from(self.whole > 0 && self.at >= self.whole))
   }
 }
 
@@ -214,13 +205,13 @@ pub fn beside(name: &std::ffi::OsStr) -> Result<Vec<std::ffi::OsString>, Never> 
 pub fn format_position(along: Along) -> Result<String, Never> {
   let Ok(at) = positional(Duration::from_secs(along.at));
 
-  match ::core::primitive::bool::then_some(along.whole > 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match along.whole {
+    1.. => {
       let Ok(whole) = positional(Duration::from_secs(along.whole));
 
       Ok(format!("{at} of {whole}"))
     }
-    ::core::option::Option::None => Ok(at),
+    0 => Ok(at),
   }
 }
 
@@ -460,5 +451,14 @@ mod tests {
   fn the_shoulder_step_is_much_longer_than_the_dpad_step() {
     const _: () = assert!(STRIDE > STEP * 5);
     assert_eq!(STRIDE.div_euclid(STEP), 12);
+  }
+}
+
+impl From<bool> for Ended {
+  fn from(ended: bool) -> Self {
+    match ended {
+      true => Self::Yes,
+      false => Self::No,
+    }
   }
 }

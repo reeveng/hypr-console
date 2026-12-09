@@ -1,8 +1,10 @@
 //! Recursive watches recover their directory registrations after a lost queue or a move.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -15,6 +17,7 @@ use console_core_state_machine::{
 };
 use console_program_contract::FilePath;
 use console_program_contract::file_changes::FileInvalidation;
+use rustix::fs::FileType;
 use rustix::fs::inotify::{ReadFlags, WatchFlags};
 use rustix::io::Errno;
 use std::io;
@@ -22,7 +25,7 @@ use std::io;
 use crate::latch::{Ready, wait};
 use crate::unix_stream::Transfer;
 
-use super::{Notice, Watcher, changed_path, next};
+use super::{Notice, NoticeBuffer, Watcher, changed_path, next};
 
 const MOST: u32 = 4096;
 
@@ -175,9 +178,9 @@ fn round(
     Transfer::Complete(()) => {}
   }
 
-  match watched.is_empty().then_some(()) {
-    Some(()) => return Ok((TreeState::Rearming, WatchRound::Retry)),
-    None => {}
+  match watched.len() {
+    0 => return Ok((TreeState::Rearming, WatchRound::Retry)),
+    1.. => {}
   }
 
   let Ok(registered) = Tree::handle(state, TreeRequest::Registered);
@@ -195,9 +198,9 @@ fn round(
   let watching = iterate(
     (started_reader, registered.state, watched, tell),
     |(mut reader, current, mut watches, publish)| {
-      let (input, timeout) = match reader.is_buffer_empty().then_some(()) {
-        Some(()) => (Some(listening.0.as_fd()), None),
-        None => (None, Some(Duration::ZERO)),
+      let (input, timeout) = match NoticeBuffer::from(reader.is_buffer_empty()) {
+        NoticeBuffer::Empty => (Some(listening.0.as_fd()), None),
+        NoticeBuffer::Buffered => (None, Some(Duration::ZERO)),
       };
       let ready = crate::latch::LocalWakeups::run(wait(stopped, input, timeout));
 
@@ -325,14 +328,18 @@ fn added(
     match (at == from, shown) {
       (true, _) => {}
       (false, Descend::Into) => {
-        let directory = console_core_atomic_writes::LocalFiles::run(
+        let kind = console_core_atomic_writes::LocalFiles::run(
           console_core_atomic_writes::filesystem::link_metadata(&at),
         )
-        .is_ok_and(|metadata| metadata.is_dir());
+        .map(|metadata| FileType::from_raw_mode(metadata.mode()));
 
-        match directory.then_some(()) {
-          Some(()) => {}
-          None => continue,
+        match kind {
+          Ok(FileType::Directory) => {}
+          Ok(
+            FileType::RegularFile | FileType::Symlink | FileType::Fifo | FileType::Socket
+            | FileType::CharacterDevice | FileType::BlockDevice | FileType::Unknown,
+          ) => continue,
+          Err(_unavailable) => continue,
         }
       }
       (false, Descend::Past) => continue,
@@ -340,8 +347,8 @@ fn added(
 
     let Ok(many) = fitted::<_, u32>(watched.len());
 
-    match ::core::primitive::bool::then_some(many >= MOST, ()) {
-      ::core::option::Option::Some(()) => {
+    match many.cmp(&MOST) {
+      Ordering::Equal | Ordering::Greater => {
         console_core_logging::warn!(
           "{} has more than {MOST} folders under it, and what is deeper than that is not watched",
           from.display()
@@ -349,7 +356,7 @@ fn added(
 
         return Ok(Transfer::Complete(()));
       }
-      ::core::option::Option::None => {}
+      Ordering::Less => {}
     }
 
     match listening.add(&at, WatchFlags::DONT_FOLLOW) {

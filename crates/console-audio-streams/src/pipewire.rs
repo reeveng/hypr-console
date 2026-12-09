@@ -41,17 +41,19 @@ pub(crate) fn cue(
   target: Option<&str>,
   lock: Option<File>,
 ) -> Result<Command, Never> {
-  let Ok(mut command) = playback(
-    format,
-    Output {
-      target,
-      properties: Some(match target {
-        Some(_) => VOLUME_PREVIEW,
-        None => SOUND_EFFECT,
-      }),
-      latency: target.map(|_| Duration::from_millis(20)),
+  let output = match target {
+    Some(node) => Output {
+      target: Some(node),
+      properties: Some(VOLUME_PREVIEW),
+      latency: Some(Duration::from_millis(20)),
     },
-  );
+    None => Output {
+      target: None,
+      properties: Some(SOUND_EFFECT),
+      latency: None,
+    },
+  };
+  let Ok(mut command) = playback(format, output);
 
   match lock {
     Some(reservation) => {

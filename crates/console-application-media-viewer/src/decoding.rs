@@ -70,11 +70,12 @@
 //! is slow, or the panel's RSS is ugly while one is open, that is the finding
 //! that justifies it. Nothing here has measured it.
 
+use console_content_types::MimeType;
 use console_core_never::Never;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Decoder {
-  pub mime: &'static str,
+  pub mime: MimeType,
   pub package: &'static str,
   pub because: &'static str,
 }
@@ -86,74 +87,74 @@ const A_PHONE_WRITES_IT: &str =
 
 const A_DEMUXER: &str = "the container, opened by the same program that decodes what is in it";
 
-pub const DECODERS: [Decoder; 14] = [
+pub static DECODERS: [Decoder; 14] = [
   Decoder {
-    mime: "image/png",
+    mime: MimeType::PNG,
     package: "ffmpeg",
     because: READS_IT,
   },
   Decoder {
-    mime: "image/jpeg",
+    mime: MimeType::JPEG,
     package: "ffmpeg",
     because: READS_IT,
   },
   Decoder {
-    mime: "image/webp",
+    mime: MimeType::WEBP,
     package: "ffmpeg",
     because: READS_IT,
   },
   Decoder {
-    mime: "image/gif",
+    mime: MimeType::GIF,
     package: "ffmpeg",
     because: READS_IT,
   },
   Decoder {
-    mime: "image/tiff",
+    mime: MimeType::TIFF,
     package: "ffmpeg",
     because: READS_IT,
   },
   Decoder {
-    mime: "image/avif",
+    mime: MimeType::AVIF,
     package: "ffmpeg",
     because: A_PHONE_WRITES_IT,
   },
   Decoder {
-    mime: "image/heif",
+    mime: MimeType::HEIF,
     package: "ffmpeg",
     because: A_PHONE_WRITES_IT,
   },
   Decoder {
-    mime: "video/mp4",
+    mime: MimeType::VIDEO_MP4,
     package: "ffmpeg",
     because: A_DEMUXER,
   },
   Decoder {
-    mime: "video/matroska",
+    mime: MimeType::MATROSKA,
     package: "ffmpeg",
     because: A_DEMUXER,
   },
   Decoder {
-    mime: "video/x-matroska",
+    mime: MimeType::X_MATROSKA,
     package: "ffmpeg",
     because: A_DEMUXER,
   },
   Decoder {
-    mime: "video/webm",
+    mime: MimeType::WEBM,
     package: "ffmpeg",
     because: A_DEMUXER,
   },
   Decoder {
-    mime: "video/quicktime",
+    mime: MimeType::QUICKTIME,
     package: "ffmpeg",
     because: A_DEMUXER,
   },
   Decoder {
-    mime: "video/vnd.avi",
+    mime: MimeType::AVI,
     package: "ffmpeg",
     because: A_DEMUXER,
   },
   Decoder {
-    mime: "video/ogg",
+    mime: MimeType::VIDEO_OGG,
     package: "ffmpeg",
     because: A_DEMUXER,
   },
@@ -167,8 +168,8 @@ pub fn packages() -> Result<Vec<&'static str>, Never> {
   Ok(every)
 }
 
-pub fn decoder(mime: &str) -> Result<Option<&'static Decoder>, Never> {
-  Ok(DECODERS.iter().find(|one| one.mime == mime))
+pub fn decoder(mime: &MimeType) -> Result<Option<&'static Decoder>, Never> {
+  Ok(DECODERS.iter().find(|one| &one.mime == mime))
 }
 
 #[cfg(test)]
@@ -177,7 +178,7 @@ mod tests {
 
   #[test]
   fn every_claimed_type_says_what_decodes_it() {
-    for one in DECODERS {
+    for one in &DECODERS {
       assert!(!one.package.is_empty(), "{}", one.mime);
       assert!(!one.because.is_empty(), "{} says no reason", one.mime);
     }
@@ -186,11 +187,11 @@ mod tests {
   #[test]
   fn the_two_a_phone_writes_are_not_left_to_luck() {
     assert_eq!(
-      decoder("image/avif").map(|one| one.map(|one_3| one_3.package)),
+      decoder(&MimeType::AVIF).map(|one| one.map(|one_3| one_3.package)),
       Ok(Some("ffmpeg"))
     );
     assert_eq!(
-      decoder("image/heif").map(|one| one.map(|one_2| one_2.package)),
+      decoder(&MimeType::HEIF).map(|one| one.map(|one_2| one_2.package)),
       Ok(Some("ffmpeg"))
     );
   }
@@ -214,7 +215,9 @@ mod tests {
 
   #[test]
   fn a_type_nothing_here_names_has_no_decoder() {
-    assert_eq!(decoder("audio/mpeg"), Ok(None));
-    assert_eq!(decoder("image/jxl"), Ok(None));
+    assert_eq!(decoder(&MimeType::MPEG_AUDIO), Ok(None));
+    let Ok(jpeg_xl) = MimeType::parse("image/jxl");
+
+    assert_eq!(jpeg_xl.as_ref().map(decoder), Some(Ok(None)));
   }
 }

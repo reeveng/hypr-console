@@ -116,14 +116,14 @@ impl Vulkan {
   pub fn export(&self, batch: Batch<'_>) -> io::Result<OwnedFd> {
     let header = batch.header()?;
 
-    match batch.output.is_empty().then_some(()) {
-      Some(()) => {
+    match batch.output.start.cmp(&batch.output.end) {
+      std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {
         return Err(io::Error::new(
           io::ErrorKind::InvalidInput,
           "empty compute export",
         ));
       }
-      None => {}
+      std::cmp::Ordering::Less => {}
     }
 
     let paths = worker::Paths::new(batch.shaders.iter().copied())?;
@@ -233,19 +233,16 @@ impl<K> Batch<'_, K> {
         .iter()
         .any(|pass| pass.shader >= shaders || pass.groups.contains(&0));
 
-    match bool::then_some(invalid_dimensions, ()) {
-      Some(()) => return Err(invalid()),
-      None => {}
-    }
-
-    Ok([
-      u32::from_le_bytes(*b"GPU1"),
-      self.arena_words,
-      inputs,
-      self.output.start,
-      self.output.end.saturating_sub(self.output.start),
-      passes,
-    ])
+    (!invalid_dimensions)
+      .then_some([
+        u32::from_le_bytes(*b"GPU1"),
+        self.arena_words,
+        inputs,
+        self.output.start,
+        self.output.end.saturating_sub(self.output.start),
+        passes,
+      ])
+      .ok_or_else(invalid)
   }
 
   fn write(&self, header: [u32; 6], mut to: impl Write) -> io::Result<()> {

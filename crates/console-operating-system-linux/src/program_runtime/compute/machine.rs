@@ -7,6 +7,7 @@
 //! Each effect reply resumes only its requesting lane. Pending lanes retain their
 //! own transition budgets while other ready lanes are dispatched.
 
+use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -30,19 +31,19 @@ crate::compute_map! {
     let Ok(state): Result<u32, Never> = item.word(u32::wrapping_mul(2, lane));
     let Ok(event): Result<u32, Never> = item.word(u32::wrapping_add(u32::wrapping_mul(2, lane), 1));
 
-    let mut result: u32 = 0;
+    let remaining_states: u32 = u32::saturating_sub(states, state);
+    let remaining_events: u32 = u32::saturating_sub(events, event);
+    let remaining: u32 = u32::min(remaining_states, remaining_events);
 
-    match (state < states && event < events).then_some(()) {
-      Some(()) => {
-        let row: u32 = u32::wrapping_mul(state, events);
-        let address: u32 = u32::wrapping_add(u32::wrapping_mul(2, width), u32::wrapping_add(row, event));
-        let Ok(decision): Result<u32, Never> = item.word(address);
-        result = decision;
-      }
-      None => {}
+    match remaining {
+      0u32 => { return 0u32; }
+      _ => {}
     }
 
-    result
+    let row: u32 = u32::wrapping_mul(state, events);
+    let address: u32 = u32::wrapping_add(u32::wrapping_mul(2, width), u32::wrapping_add(row, event));
+    let Ok(decision): Result<u32, Never> = item.word(address);
+    decision
   }
 }
 
@@ -58,13 +59,13 @@ impl TransitionTable {
     let Ok(length) = fixed_index(decisions.len());
     let expected = u64::from(states.get()).saturating_mul(u64::from(events.get()));
 
-    match (length == expected && length <= u64::from(MAX_WORDS)).then_some(()) {
-      Some(()) => Ok(Self {
+    match (length.cmp(&expected), length.cmp(&u64::from(MAX_WORDS))) {
+      (Ordering::Equal, Ordering::Equal | Ordering::Less) => Ok(Self {
         states,
         events,
         decisions,
       }),
-      None => Err(Error::InvalidTable),
+      _ => Err(Error::InvalidTable),
     }
   }
 
@@ -74,9 +75,9 @@ impl TransitionTable {
   }
 
   fn decision(&self, input: Continuation) -> Result<u32, Rejected> {
-    match (input.state < self.states.get() && input.event < self.events.get()).then_some(()) {
-      Some(()) => {}
-      None => return Err(Rejected),
+    match (input.state.cmp(&self.states.get()), input.event.cmp(&self.events.get())) {
+      (Ordering::Less, Ordering::Less) => {}
+      _ => return Err(Rejected),
     }
 
     let row = input.state.checked_mul(self.events.get()).ok_or(Rejected)?;
@@ -329,9 +330,9 @@ where
         Exit::Failure(fault) => return Exit::Failure(fault),
       }
 
-      match (pending.len() < capacity && !queued.is_empty()).then_some(()) {
-        Some(()) => continue,
-        None => {}
+      match (pending.len().cmp(&capacity), queued.len()) {
+        (Ordering::Less, 1..) => continue,
+        _ => {}
       }
 
       let ready: Vec<_> = slots
@@ -422,9 +423,9 @@ where
     let Ok(table_length) = fixed_index(table_words.len());
     let arena = count.saturating_mul(3).saturating_add(table_length);
 
-    match (arena <= u64::from(MAX_WORDS)).then_some(()) {
-      Some(()) => {}
-      None => return Err(Error::BatchTooLarge),
+    match arena.cmp(&u64::from(MAX_WORDS)) {
+      Ordering::Equal | Ordering::Less => {}
+      Ordering::Greater => return Err(Error::BatchTooLarge),
     }
 
     let Ok(width) = fitted::<u64, u32>(count);
@@ -464,9 +465,9 @@ where
     ready: &[ReadyLane],
     words: Vec<u32>,
   ) -> Result<Authorized<E, R>, Error> {
-    match (words.len() == ready.len()).then_some(()) {
-      Some(()) => {}
-      None => return Err(Error::InvalidReply),
+    match words.len().cmp(&ready.len()) {
+      Ordering::Equal => {}
+      Ordering::Less | Ordering::Greater => return Err(Error::InvalidReply),
     }
 
     let mut effects = Vec::new();
@@ -479,9 +480,9 @@ where
             .decision(lane.state)
             .map_err(|Rejected| Error::InvalidReply)?;
 
-          match (expected == word).then_some(()) {
-            Some(()) => {}
-            None => return Err(Error::InvalidReply),
+          match expected.cmp(&word) {
+            Ordering::Equal => {}
+            Ordering::Less | Ordering::Greater => return Err(Error::InvalidReply),
           }
         }
         None => {}

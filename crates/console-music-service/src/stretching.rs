@@ -20,6 +20,7 @@ use crate::sounding::Tempo;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index, whole_u32, whole_u64};
+use std::cmp::Ordering;
 use std::ops::RangeInclusive;
 
 const OVERLAP: f64 = 0.02;
@@ -89,13 +90,13 @@ impl Stretching {
     let needed = highest.saturating_add(u64::from(self.half).saturating_mul(2));
     let Ok(held) = self.held_frames();
 
-    match ::core::primitive::bool::then_some(self.origin.saturating_add(held) >= needed, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(None),
+    match self.origin.saturating_add(held).cmp(&needed) {
+      Ordering::Greater | Ordering::Equal => {}
+      Ordering::Less => return Ok(None),
     }
 
-    match bool::then_some(self.tail.is_empty(), ()) {
-      Some(()) => {
+    match self.tail.as_slice() {
+      [] => {
         let Ok(initial) = self.frames(self.origin, self.half);
 
         self.tail = match initial {
@@ -106,7 +107,7 @@ impl Stretching {
 
         self.rising = ramp;
       }
-      None => {}
+      [_first, ..] => {}
     }
 
     let Ok(start) = self.best(lowest..=highest);

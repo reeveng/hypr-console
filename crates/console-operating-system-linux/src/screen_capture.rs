@@ -99,9 +99,9 @@ impl Service for Local {
       .stdin(Stdio::null());
     let status = command_status(SCREENSHOT_COMMAND_TIMEOUT).run(&mut service)?;
 
-    match status.success().then_some(()) {
-      Some(()) => Ok(()),
-      None => Err(io::Error::other(format!(
+    match status.code() {
+      Some(0) => Ok(()),
+      Some(_) | None => Err(io::Error::other(format!(
         "screenshot notification exited with {status}"
       ))),
     }
@@ -191,9 +191,9 @@ fn copy_png(png: &[u8]) -> io::Result<()> {
     .stdout(Stdio::null());
   let status = command_status(SCREENSHOT_COMMAND_TIMEOUT).run(&mut copying)?;
 
-  match status.success().then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(io::Error::other(format!(
+  match status.code() {
+    Some(0) => Ok(()),
+    Some(_) | None => Err(io::Error::other(format!(
       "clipboard copy exited with {status}"
     ))),
   }
@@ -226,22 +226,12 @@ fn save(kind: PictureKind, png: &[u8]) -> io::Result<PathBuf> {
   ))?;
 
   let timestamp = calendar::formatted("%Y-%m-%d-%H%M%S").run(&mut calendar::Local)?;
-  let when = timestamp.trim();
-
-  match {
-    ::core::primitive::bool::then_some(
-      when.is_empty()
-        || !when
-          .bytes()
-          .all(|byte| byte.is_ascii_digit() || byte == b'-'),
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => {
-      return Err(io::Error::other("date did not produce a picture timestamp"));
-    }
-    ::core::option::Option::None => {}
-  }
+  let trimmed = timestamp.trim();
+  let valid = !trimmed.is_empty()
+    && trimmed.bytes().all(|byte| byte.is_ascii_digit() || byte == b'-');
+  let when = valid
+    .then_some(trimmed)
+    .ok_or_else(|| io::Error::other("date did not produce a picture timestamp"))?;
 
   save_in(&pictures, &format!("{prefix}-{when}"), png)
 }
@@ -281,9 +271,11 @@ fn save_in(folder: &Path, stem: &str, png: &[u8]) -> io::Result<PathBuf> {
     match LocalFiles::run(whole_without_overwriting(&path, png)) {
       Ok(()) => return Ok(folder.join(name)),
       Err(Unwritten::Moving(temporary, fault)) => {
-        match (fault.kind() == io::ErrorKind::AlreadyExists).then_some(()) {
-          Some(()) => continue,
-          None => return Err(io::Error::other(Unwritten::Moving(temporary, fault))),
+        match fault.kind().cmp(&io::ErrorKind::AlreadyExists) {
+          std::cmp::Ordering::Equal => continue,
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+            return Err(io::Error::other(Unwritten::Moving(temporary, fault)));
+          }
         }
       }
       Err(fault) => return Err(io::Error::other(fault)),

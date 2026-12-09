@@ -1,14 +1,26 @@
+use console_content_types::MimeType;
 use console_core_atomic_writes::LocalFiles;
 use std::collections::HashSet;
 use std::fmt::Write;
 use std::path::{Component, Path, PathBuf};
 
 use console_core_audio_metadata::{
-  FileParseError, ItemKey, MimeType, Picture, PictureType, Tag, TagType, TaggedFile,
+  FileParseError, ItemKey, Picture, PictureMime, PictureType, Tag, TagType, TaggedFile,
 };
 use console_core_never::Never;
 
 type Failure = Box<dyn std::error::Error>;
+
+#[test]
+fn an_artwork_type_keeps_audio_tag_aliases_and_link_markers() {
+  assert_eq!(
+    PictureMime::from_text("IMAGE/JPG"),
+    Ok(PictureMime::Media(MimeType::JPEG))
+  );
+  let Ok(link) = PictureMime::from_text("-->");
+
+  assert_eq!(link.as_text(), Ok("-->"));
+}
 
 const SONGS: [&str; 131] = [
   "UPPER.MP3",
@@ -333,12 +345,12 @@ fn written_tag() -> Result<Tag, Never> {
 
   tag.pictures.push(Picture {
     kind: PictureType::CoverBack,
-    mime_type: Some(MimeType::Jpeg),
+    mime_type: Some(PictureMime::Media(MimeType::JPEG)),
     data: b"the back".to_vec(),
   });
   tag.pictures.push(Picture {
     kind: PictureType::CoverFront,
-    mime_type: Some(MimeType::Png),
+    mime_type: Some(PictureMime::Media(MimeType::PNG)),
     data: b"the front".to_vec(),
   });
 

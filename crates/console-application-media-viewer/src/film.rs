@@ -36,6 +36,7 @@
 
 use console_core_places::LocalPlaces;
 use std::cell::Cell;
+use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{
@@ -106,9 +107,9 @@ fn facts_with(film: &Path, files: &mut impl FilmFiles) -> Result<Option<Facts>, 
   let Ok(words) = fitted::<_, u32>(facts_3.subtitles.len());
 
   Ok(Some(Facts {
-    rate: FramesPerSecond(match (facts_3.rate.0 > 0.0).then_some(()) {
-      ::core::option::Option::Some(()) => facts_3.rate.0.min(FASTEST_RATE),
-      None => ORDINARY_RATE,
+    rate: FramesPerSecond(match facts_3.rate.0.partial_cmp(&0.0) {
+      Some(Ordering::Greater) => facts_3.rate.0.min(FASTEST_RATE),
+      Some(Ordering::Equal) | Some(Ordering::Less) | None => ORDINARY_RATE,
     }),
     seconds: Seconds(facts_3.seconds.0.max(0.0)),
     sound: facts_3.sound,
@@ -132,6 +133,15 @@ pub enum Next {
   Stop,
 }
 
+impl From<bool> for Next {
+  fn from(same: bool) -> Self {
+    match same {
+      true => Self::None,
+      false => Self::Start,
+    }
+  }
+}
+
 pub fn next(
   playing: Option<&PlaybackRequest>,
   wanted: Option<&PlaybackRequest>,
@@ -146,10 +156,7 @@ pub fn next(
         && playing_2.captions == wanted_2.captions
         && playing_2.sought == wanted_2.sought;
 
-      match ::core::primitive::bool::then_some(same, ()) {
-        ::core::option::Option::Some(()) => Next::None,
-        ::core::option::Option::None => Next::Start,
-      }
+      Next::from(same)
     }
   })
 }
@@ -634,9 +641,9 @@ fn shown(
         Put::Shown(due) => {
           let Ok(second) = toward_zero_u64(due.0);
 
-          match ::core::primitive::bool::then_some(second == said_second, ()) {
-            ::core::option::Option::Some(()) => {}
-            ::core::option::Option::None => {
+          match second.cmp(&said_second) {
+            Ordering::Equal => {}
+            Ordering::Less | Ordering::Greater => {
               let Ok(()) = console_panel_user_interface::frames::tell(
                 console_panel_user_interface::frames::Notice::Rows,
               );
@@ -718,9 +725,9 @@ fn put(
 
   let Ok(now) = clock.now().run(&mut &*time);
 
-  match ::core::primitive::bool::then_some(now.0 - due > a_frame * 2.0, ()) {
-    ::core::option::Option::Some(()) => return Ok(Put::Late),
-    ::core::option::Option::None => {}
+  match (now.0 - due).partial_cmp(&(a_frame * 2.0)) {
+    Some(Ordering::Greater) => return Ok(Put::Late),
+    Some(Ordering::Less) | Some(Ordering::Equal) | None => {}
   }
 
   let Ok(said) = console_core_subtitle_files::showing(cues, Seconds(due));
@@ -831,9 +838,9 @@ fn until_due(
   let waited = console_core_iteration::iterate((), |()| {
     let Ok(now) = clock.now().run(&mut &*time);
 
-    match ::core::primitive::bool::then_some(now.0 + early.0 >= due_2.0, ()) {
-      ::core::option::Option::Some(()) => return Ok(Step::Halt(Going::On)),
-      ::core::option::Option::None => {}
+    match (now.0 + early.0).partial_cmp(&due_2.0) {
+      Some(Ordering::Greater) | Some(Ordering::Equal) => return Ok(Step::Halt(Going::On)),
+      Some(Ordering::Less) | None => {}
     }
 
     let Ok(still) = wait(control, Seconds((due_2.0 - now.0) / tempo.0));
@@ -1051,17 +1058,17 @@ mod tests {
 
         match current {
           Some(frame) => {
-            match ::core::primitive::bool::then_some(seen.contains(&frame.bytes), ()) {
-              ::core::option::Option::Some(()) => {}
-              ::core::option::Option::None => {
+            match (!seen.contains(&frame.bytes)).then_some(frame) {
+              Some(new_frame) => {
                 assert_eq!(
-                  (frame.width, frame.height),
+                  (new_frame.width, new_frame.height),
                   (32, 21),
                   "a frame is the film's shape inside the room"
                 );
 
-                seen.push(frame.bytes);
+                seen.push(new_frame.bytes);
               }
+              None => {}
             }
           }
           None => {}
@@ -1069,10 +1076,7 @@ mod tests {
 
         let Ok(said) = console_panel_user_interface::frames::said(&at);
 
-        match ::core::primitive::bool::then_some(heard.contains(&said), ()) {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => heard.push(said),
-        }
+        heard.extend((!heard.contains(&said)).then_some(said));
 
         let Ok(ended) = film.ended();
 

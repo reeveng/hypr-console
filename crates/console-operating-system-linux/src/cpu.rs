@@ -1,5 +1,6 @@
 //! Discover the Linux CPU budget and provide it to programs at startup.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 #[cfg(test)]
 use std::fs;
@@ -108,9 +109,9 @@ fn counted_cores(cpus: &Path, workers: Cores) -> Result<u32, Never> {
       Ok(threads) => {
         let _ = cores.insert(threads);
       }
-      Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => continue,
-        None => return Ok(0),
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        Ordering::Equal => continue,
+        Ordering::Less | Ordering::Greater => return Ok(0),
       },
     }
   }

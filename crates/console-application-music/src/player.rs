@@ -43,6 +43,7 @@ use console_events::bus;
 use console_music_service::answers;
 use console_program_contract::Command;
 use console_waiting::{Outcome, Ready, Schedule, until_handed};
+use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 use console_panel_user_interface::running;
@@ -155,12 +156,7 @@ pub fn about<Player: Playback>() -> impl Effect<About, Never, Player> {
   move |player: &mut Player| {
     let Ok(listed) = run_output(&["--user", "--no-legend", "list"], player);
 
-    Ok(
-      match ::core::primitive::bool::then_some(listed.contains(NAME), ()) {
-        ::core::option::Option::Some(()) => About::Yes,
-        ::core::option::Option::None => About::No,
-      },
-    )
+    Ok(About::from(listed.contains(NAME)))
   }
 }
 
@@ -231,9 +227,9 @@ fn property(name: &str, player: &mut impl Playback) -> Result<Option<Value>, Nev
 fn read_property(said: &str) -> Result<Option<Value>, Never> {
   let Ok(bytes) = fixed_index(said.len());
 
-  match bool::then_some(bytes <= MAX_PROPERTY_BYTES, ()) {
-    Some(()) => {}
-    None => return Ok(None),
+  match bytes.cmp(&MAX_PROPERTY_BYTES) {
+    Ordering::Less | Ordering::Equal => {}
+    Ordering::Greater => return Ok(None),
   }
 
   #[derive(serde::Deserialize)]
@@ -322,9 +318,9 @@ impl Over {
     for over in Over::ROUND {
       let name = over.said()?;
 
-      match ::core::primitive::bool::then_some(name == said, ()) {
-        ::core::option::Option::Some(()) => return Ok(over),
-        ::core::option::Option::None => {}
+      match name.cmp(&said) {
+        Ordering::Equal => return Ok(over),
+        Ordering::Less | Ordering::Greater => {}
       }
     }
 
@@ -414,9 +410,9 @@ pub fn shuffle<Player: Playback>(any_order: Order) -> impl Effect<(), Never, Pla
   move |player: &mut Player| {
     let shuffling = shuffling().run(player)?;
 
-    match ::core::primitive::bool::then_some(shuffling == any_order, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => press(
+    match (shuffling, any_order) {
+      (Order::Any, Order::Any) | (Order::AsListed, Order::AsListed) => {}
+      (Order::Any, Order::AsListed) | (Order::AsListed, Order::Any) => press(
         Property {
           name: "Shuffle",
           kind: "b",
@@ -436,9 +432,9 @@ pub fn repeat<Player: Playback>(wanted: Over) -> impl Effect<(), Never, Player> 
     let over = over().run(player)?;
     let name = wanted.said()?;
 
-    match (over == wanted).then_some(()) {
-      Some(()) => Ok(()),
-      None => press(
+    match RepeatChange::from(over == wanted) {
+      RepeatChange::Unchanged => Ok(()),
+      RepeatChange::Set => press(
         Property {
           name: "LoopStatus",
           kind: "s",
@@ -898,18 +894,41 @@ mod tests {
     let Ok(mut asking) = cli::command(&words);
     let checked = match capture_command(budget).run(asking.stdin(std::process::Stdio::null())) {
       Ok(output) => output,
-      Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => return Ok(()),
-        None => return Err(fault),
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        Ordering::Equal => return Ok(()),
+        Ordering::Less | Ordering::Greater => return Err(fault),
       },
     };
     let why = std::str::from_utf8(&checked.stderr).map_err(std::io::Error::other)?;
 
-    match why.contains("parameters for signature").then_some(()) {
-      Some(()) => Err(std::io::Error::other(format!(
+    match why.split_once("parameters for signature") {
+      Some((_before, _after)) => Err(std::io::Error::other(format!(
         "busctl will not read the call this makes: {why}",
       ))),
       None => Ok(()),
+    }
+  }
+}
+
+impl From<bool> for About {
+  fn from(available: bool) -> Self {
+    match available {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
+enum RepeatChange {
+  Unchanged,
+  Set,
+}
+
+impl From<bool> for RepeatChange {
+  fn from(same: bool) -> Self {
+    match same {
+      true => Self::Unchanged,
+      false => Self::Set,
     }
   }
 }

@@ -17,6 +17,7 @@
 //! errno allocates nothing, so the child says how it failed in the kernel's
 //! own words.
 
+use std::cmp::Ordering;
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
@@ -45,9 +46,9 @@ pub(crate) fn bind(command: &mut Command) -> Result<(), Never> {
       bound?;
 
       match getppid() {
-        Some(parent) => match ::core::primitive::bool::then_some(parent == whose, ()) {
-          ::core::option::Option::Some(()) => Ok(()),
-          ::core::option::Option::None => Err(io::Error::from(Errno::SRCH)),
+        Some(parent) => match parent.as_raw_pid().cmp(&whose.as_raw_pid()) {
+          Ordering::Equal => Ok(()),
+          Ordering::Less | Ordering::Greater => Err(io::Error::from(Errno::SRCH)),
         },
         None => Err(io::Error::from(Errno::SRCH)),
       }

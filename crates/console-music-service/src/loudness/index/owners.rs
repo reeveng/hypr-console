@@ -1,5 +1,6 @@
 //! Associate reusable loudness measurements with the paths that use them.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, ErrorKind};
@@ -103,8 +104,8 @@ pub(super) fn cached_at(
 
   match owner(&text) {
     Ok((held, measurement)) => {
-      match (held.path == source.path && held.file == source.file).then_some(()) {
-        Some(()) => cached(measurement, stamp),
+      match (held.path == source.path && held.file == source.file).then_some(measurement) {
+        Some(payload) => cached(payload, stamp),
         None => Ok(None),
       }
     }
@@ -134,9 +135,9 @@ impl Inventory {
     };
     let entries = match filesystem::read_directory(root.join(DIRECTORY)).run(services.files()) {
       Ok(found) => found,
-      Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
-        Some(()) => return Ok(inventory),
-        None => return Err(fault),
+      Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+        Ordering::Equal => return Ok(inventory),
+        Ordering::Less | Ordering::Greater => return Err(fault),
       },
     };
 
@@ -213,9 +214,9 @@ impl Inventory {
         DiskPresence::Retain => continue,
       }
 
-      match self.files.contains(&held.file).then_some(()) {
-        Some(()) => {}
-        None => remove_old_revision(root, held.file, files)?,
+      match OwnerCoverage::from(self.files.contains(&held.file)) {
+        OwnerCoverage::Shared => {}
+        OwnerCoverage::Orphaned => remove_old_revision(root, held.file, files)?,
       }
 
       match held.audio.filter(|key| !self.audio.contains(key)) {
@@ -243,9 +244,9 @@ fn remove_old_revision(
 fn remove(at: &Path, files: &mut impl filesystem::FileSystem) -> io::Result<()> {
   match filesystem::remove_file(at).run(files) {
     Ok(()) => Ok(()),
-    Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
-      Some(()) => Ok(()),
-      None => Err(fault),
+    Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+      Ordering::Equal => Ok(()),
+      Ordering::Less | Ordering::Greater => Err(fault),
     },
   }
 }
@@ -269,9 +270,9 @@ pub(in crate::loudness) fn prune_old_revisions<Services: LoudnessServices>(
   retained: &BTreeSet<FileId>,
 ) -> impl Effect<(), io::Error, Services> {
   move |services: &mut Services| {
-    match removed.is_empty().then_some(()) {
-      Some(()) => return Ok(()),
-      None => {}
+    match removed.len() {
+      0 => return Ok(()),
+      1.. => {}
     }
 
     let _guard = lock(root, services)?;
@@ -290,5 +291,19 @@ pub(in crate::loudness) fn prune_old_revisions<Services: LoudnessServices>(
     }
 
     Ok(())
+  }
+}
+
+enum OwnerCoverage {
+  Shared,
+  Orphaned,
+}
+
+impl From<bool> for OwnerCoverage {
+  fn from(has_owner: bool) -> Self {
+    match has_owner {
+      true => Self::Shared,
+      false => Self::Orphaned,
+    }
   }
 }

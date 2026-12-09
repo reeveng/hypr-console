@@ -80,6 +80,7 @@
 
 mod stills;
 
+use std::cmp::Ordering;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -201,9 +202,9 @@ impl PictureSources for LocalPictureSources {
 fn file_header(at: &Path) -> std::io::Result<[u8; 12]> {
   let listed = std::fs::metadata(at)?;
 
-  match ::core::primitive::bool::then_some(listed.is_file(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match HeaderSource::from(listed.is_file()) {
+    HeaderSource::RegularFile => {}
+    HeaderSource::Other => {
       return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
     }
   }
@@ -211,9 +212,9 @@ fn file_header(at: &Path) -> std::io::Result<[u8; 12]> {
   let mut file = std::fs::File::open(at)?;
   let opened = file.metadata()?;
 
-  match ::core::primitive::bool::then_some(opened.is_file(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match HeaderSource::from(opened.is_file()) {
+    HeaderSource::RegularFile => {}
+    HeaderSource::Other => {
       return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
     }
   }
@@ -418,16 +419,13 @@ fn webp_shrunk(
   let Ok(scaling) = Scaling::new(region.size.width, kept, made);
   let mut bands = Bands(scaling);
 
-  let decoded = match ::core::primitive::bool::then_some(
-    covering.width.max(covering.height) >= SPREAD_FROM,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => console_core_webp_files::decoded_in_bands(
+  let decoded = match covering.width.max(covering.height).cmp(&SPREAD_FROM) {
+    Ordering::Greater | Ordering::Equal => console_core_webp_files::decoded_in_bands(
       bytes,
       &|tasks| webp_on_every_core(cores, tasks),
       (region, &mut bands),
     ),
-    ::core::option::Option::None => console_core_webp_files::decoded_in_bands(
+    Ordering::Less => console_core_webp_files::decoded_in_bands(
       bytes,
       &|tasks| {
         tasks
@@ -439,9 +437,9 @@ fn webp_shrunk(
   };
 
   match decoded {
-    Ok(drawn) => match ::core::primitive::bool::then_some(drawn == had, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(None),
+    Ok(drawn) => match (drawn.width, drawn.height).cmp(&(had.width, had.height)) {
+      Ordering::Equal => {}
+      Ordering::Less | Ordering::Greater => return Ok(None),
     },
     Err(_unread) => return Ok(None),
   }
@@ -536,9 +534,9 @@ fn unless_decoding<T>(fault: FilmError) -> Result<Option<T>, PictureError> {
 pub fn fit_within(had: Size<u32>, within: Size<u32>) -> Result<Size<u32>, Never> {
   let (wide, tall) = (f64::from(had.width), f64::from(had.height));
 
-  match ::core::primitive::bool::then_some(wide > 0.0 && tall > 0.0, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match (had.width, had.height) {
+    (1.., 1..) => {}
+    (0, _) | (_, 0) => {
       return Ok(Size {
         width: 1,
         height: 1,
@@ -594,16 +592,22 @@ fn shrunk(picture: &Bitmap, shape: Shape, made: Size<u32>) -> Result<Pixels, Nev
   Pixels::packed(made, bytes)
 }
 
+impl From<bool> for Rendering {
+  fn from(drawing: bool) -> Self {
+    match drawing {
+      true => Self::AsPaths,
+      false => Self::AsPixels,
+    }
+  }
+}
+
 fn is_a_drawing(at: &Path) -> Result<Rendering, Never> {
   let drawing = at
     .extension()
     .and_then(std::ffi::OsStr::to_str)
     .is_some_and(|ending| ending.eq_ignore_ascii_case(SVG));
 
-  Ok(match ::core::primitive::bool::then_some(drawing, ()) {
-    ::core::option::Option::Some(()) => Rendering::AsPaths,
-    ::core::option::Option::None => Rendering::AsPixels,
-  })
+  Ok(Rendering::from(drawing))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -730,12 +734,9 @@ fn read(
   let Ok(had) = picture.size();
   let Ok(made) = fit_within(had, within);
 
-  let Ok(rendering_cores) = match ::core::primitive::bool::then_some(
-    within.width.max(within.height) >= SPREAD_FROM,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => Ok(cores),
-    ::core::option::Option::None => Cores::one(),
+  let Ok(rendering_cores) = match within.width.max(within.height).cmp(&SPREAD_FROM) {
+    Ordering::Greater | Ordering::Equal => Ok(cores),
+    Ordering::Less => Cores::one(),
   };
 
   let Ok(drawn) = picture.color_pixels_at(made, rendering_cores);
@@ -1680,5 +1681,19 @@ mod tests {
     );
 
     Ok(())
+  }
+}
+
+enum HeaderSource {
+  RegularFile,
+  Other,
+}
+
+impl From<bool> for HeaderSource {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::RegularFile,
+      false => Self::Other,
+    }
   }
 }

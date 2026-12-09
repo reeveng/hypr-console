@@ -8,6 +8,8 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::Effect;
+use console_core_atomic_writes::filesystem::{self, DirectoryEntry, FileSystem};
 use console_core_never::Never;
 
 pub use console_music_service::library::{
@@ -21,10 +23,13 @@ pub struct Thing {
   pub folder: bool,
 }
 
-pub fn things(folder: &Path) -> Result<Vec<Thing>, Never> {
-  let reading = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(folder),
-  ) {
+#[must_use]
+pub fn things<Files: FileSystem>(folder: &Path) -> impl Effect<Vec<Thing>, Never, Files> {
+  move |files: &mut Files| read_folder(folder, files)
+}
+
+fn read_folder(folder: &Path, files: &mut impl FileSystem) -> Result<Vec<Thing>, Never> {
+  let reading = match filesystem::read_directory(folder).run(files) {
     Ok(reading) => reading,
     Err(_unreadable) => return Ok(Vec::new()),
   };
@@ -32,7 +37,7 @@ pub fn things(folder: &Path) -> Result<Vec<Thing>, Never> {
   let mut things: Vec<Thing> = Vec::new();
 
   for entry in reading.flatten() {
-    let about = about(&entry)?;
+    let about = about(&entry, files)?;
 
     match about {
       Some(thing) => things.push(thing),
@@ -46,23 +51,23 @@ pub fn things(folder: &Path) -> Result<Vec<Thing>, Never> {
 }
 
 fn about(
-  entry: &console_core_atomic_writes::filesystem::DirectoryEntry,
+  entry: &DirectoryEntry,
+  files: &mut impl FileSystem,
 ) -> Result<Option<Thing>, Never> {
-  let called = entry.file_name();
+  let native_name = entry.file_name();
+  let called = match native_name.as_encoded_bytes() {
+    [b'.', ..] => return Ok(None),
+    _ => native_name,
+  };
 
-  match bool::then_some(called.as_encoded_bytes().starts_with(b"."), ()) {
-    ::core::option::Option::Some(()) => return Ok(None),
-    ::core::option::Option::None => {}
-  }
-
-  let kind = match entry.file_type() {
-    Ok(kind) => kind,
+  let file_type = match entry.file_type() {
+    Ok(file_type) => file_type,
     Err(_unavailable) => return Ok(None),
   };
   let path = entry.path();
 
-  match kind.is_dir().then_some(()) {
-    Some(()) => {
+  let kind = match EntryKind::from(file_type) {
+    EntryKind::Directory => {
       let Ok(name) = visible_name(&called);
 
       return Ok(Some(Thing {
@@ -71,8 +76,10 @@ fn about(
         folder: true,
       }));
     }
-    None => {}
-  }
+    EntryKind::File => EntryKind::File,
+    EntryKind::Link => EntryKind::Link,
+    EntryKind::Other => return Ok(None),
+  };
 
   let Ok(playable) = playable(&path);
 
@@ -81,16 +88,16 @@ fn about(
     Playable::No => return Ok(None),
   }
 
-  let is_file = match kind.is_symlink().then_some(()) {
-    Some(()) => match path.metadata() {
-      Ok(target) => target.is_file(),
+  let source = match kind {
+    EntryKind::Link => match filesystem::metadata(&path).run(files) {
+      Ok(target) => EntryKind::from(target.file_type()),
       Err(_missing_target) => return Ok(None),
     },
-    None => kind.is_file(),
+    other @ (EntryKind::Directory | EntryKind::File | EntryKind::Other) => other,
   };
 
-  match is_file.then_some(()) {
-    Some(()) => {
+  match source {
+    EntryKind::File => {
       let Ok(name) = visible_name(&called);
       let Ok(title) = console_core_file_names::title(&name);
 
@@ -100,7 +107,25 @@ fn about(
         folder: false,
       }))
     }
-    None => Ok(None),
+    EntryKind::Directory | EntryKind::Link | EntryKind::Other => Ok(None),
+  }
+}
+
+enum EntryKind {
+  Directory,
+  File,
+  Link,
+  Other,
+}
+
+impl From<std::fs::FileType> for EntryKind {
+  fn from(kind: std::fs::FileType) -> Self {
+    match (kind.is_dir(), kind.is_file(), kind.is_symlink()) {
+      (true, _, _) => Self::Directory,
+      (false, true, _) => Self::File,
+      (false, false, true) => Self::Link,
+      (false, false, false) => Self::Other,
+    }
   }
 }
 
@@ -115,6 +140,15 @@ pub(crate) fn visible_name(name: &OsStr) -> Result<String, Never> {
 pub enum Kind {
   AFolder,
   ASong,
+}
+
+impl From<bool> for Kind {
+  fn from(folder: bool) -> Self {
+    match folder {
+      true => Self::AFolder,
+      false => Self::ASong,
+    }
+  }
 }
 
 #[cfg(test)]
@@ -139,7 +173,7 @@ mod tests {
     symlink("missing.flac", root.join("broken.flac"))?;
     symlink("albums", root.join("other.flac"))?;
 
-    let Ok(listed) = things(&root);
+    let Ok(listed) = console_core_atomic_writes::LocalFiles::run(things(&root));
     let paths: Vec<_> = listed
       .iter()
       .filter_map(|item| item.path.file_name())

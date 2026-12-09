@@ -1,7 +1,9 @@
 //! Lowers the scalar subset accepted by `compute_kernel!`.
 //! The statement form `match (condition).then_some(())` accepts a `Some(())`
 //! block followed by a `None` block and evaluates the condition once.
+//! Unsigned integer matches accept u32 literals and a final wildcard block.
 
+use std::cmp::Ordering;
 use std::fmt::{self, Write};
 use std::io;
 
@@ -21,6 +23,8 @@ int console_not(int x) { return ~x; }
 uint console_not(uint x) { return ~x; }
 uint console_add(uint a, uint b) { return a + b; }
 uint console_sub(uint a, uint b) { return a - b; }
+uint console_saturating_sub(uint a, uint b) { return a - min(a, b); }
+uint console_abs_diff(uint a, uint b) { return max(a, b) - min(a, b); }
 uint console_mul(uint a, uint b) { return a * b; }
 uint console_div(uint a, uint b) { return a / b; }
 uint console_rem(uint a, uint b) { return a % b; }
@@ -56,6 +60,7 @@ void main() {
 "#;
 
 const RANGE_END: &str = "console_range_end";
+const MATCH_VALUE: &str = "console_match_value";
 
 #[derive(Clone, Copy)]
 pub(super) enum Dialect {
@@ -99,11 +104,11 @@ pub(super) fn glsl(
 }
 
 fn lower([x, y, z]: [u32; 3], source: Source<'_>, dialect: Dialect) -> Result<String, Fault> {
-  let positive = x > 0 && y > 0 && z > 0;
-
-  match bool::then_some(positive, ()) {
-    Some(()) => {}
-    None => return Err(Fault::Invalid("workgroup dimensions must be positive")),
+  match [x, y, z] {
+    [0, _, _] | [_, 0, _] | [_, _, 0] => {
+      return Err(Fault::Invalid("workgroup dimensions must be positive"));
+    }
+    _ => {}
   }
 
   let tokens = tokenize(source.body)?;
@@ -160,6 +165,7 @@ fn tokenize(mut source: &str) -> Result<Vec<&str>, Fault> {
 
     match token {
       RANGE_END => return Err(Fault::Invalid("reserved kernel range name")),
+      MATCH_VALUE => return Err(Fault::Invalid("reserved kernel match name")),
       _ => {}
     }
 
@@ -236,6 +242,18 @@ enum Statement {
   Else,
   MatchAlternative,
   EndMatch,
+  UnsignedMatchArm,
+  EndUnsignedMatch,
+}
+
+enum ArmPosition {
+  First,
+  Following,
+}
+
+enum Consumed {
+  Matched,
+  Absent,
 }
 
 struct Scalar(&'static str);
@@ -293,25 +311,25 @@ impl<'a> Parser<'a> {
     Ok(first)
   }
 
-  fn consume(&mut self, value: &str) -> Result<Option<()>, Never> {
-    match self.tokens {
-      [first, rest @ ..] => match bool::then_some(*first == value, ()) {
-        Some(()) => {
+  fn consume(&mut self, value: &str) -> Result<Consumed, Never> {
+    Ok(match self.tokens {
+      [first, rest @ ..] => match first.cmp(&value) {
+        Ordering::Equal => {
           self.tokens = rest;
-          Ok(Some(()))
+          Consumed::Matched
         }
-        None => Ok(None),
+        Ordering::Less | Ordering::Greater => Consumed::Absent,
       },
-      [] => Ok(None),
-    }
+      [] => Consumed::Absent,
+    })
   }
 
   fn require(&mut self, value: &str) -> Result<(), Fault> {
     let token = self.next()?;
 
-    match bool::then_some(token == value, ()) {
-      Some(()) => Ok(()),
-      None => Err(Fault::Unexpected(format!(
+    match token.cmp(value) {
+      Ordering::Equal => Ok(()),
+      Ordering::Less | Ordering::Greater => Err(Fault::Unexpected(format!(
         "expected {value:?}, found {token:?} in kernel"
       ))),
     }
@@ -333,8 +351,8 @@ impl<'a> Parser<'a> {
           let Ok(ending) = self.consume("}");
 
           match ending {
-            Some(()) => out.push_str("}\n"),
-            None => {
+            Consumed::Matched => out.push_str("}\n"),
+            Consumed::Absent => {
               pending.push(Statement::Body(current));
               self.statement(out, current, &mut pending)?;
             }
@@ -347,6 +365,16 @@ impl<'a> Parser<'a> {
           self.require("}")?;
           let Ok(_semicolon) = self.consume(";");
         }
+        Some(Statement::UnsignedMatchArm) => {
+          let Ok(_comma) = self.consume(",");
+          self.unsigned_match_arm(out, &mut pending, ArmPosition::Following)?;
+        }
+        Some(Statement::EndUnsignedMatch) => {
+          let Ok(_comma) = self.consume(",");
+          self.require("}")?;
+          let Ok(_semicolon) = self.consume(";");
+          out.push_str("}\n");
+        }
         None => return Ok(()),
       }
     }
@@ -358,7 +386,7 @@ impl<'a> Parser<'a> {
     let Ok(alternative) = self.consume("else");
 
     match alternative {
-      Some(()) => {
+      Consumed::Matched => {
         out.push_str("else ");
 
         match self.tokens {
@@ -369,7 +397,7 @@ impl<'a> Parser<'a> {
           }
         }
       }
-      None => {}
+      Consumed::Absent => {}
     }
 
     Ok(())
@@ -414,16 +442,71 @@ impl<'a> Parser<'a> {
     Ok(())
   }
 
-  fn conditional_match(
+  fn match_statement(
     &mut self,
     out: &mut String,
     pending: &mut Vec<Statement>,
   ) -> Result<(), Fault> {
     self.require("match")?;
-    self.require("(")?;
-    let condition = self.expression()?;
-    self.require(")")?;
+    let value = self.expression()?;
 
+    match self.tokens {
+      [".", "then_some", ..] => self.conditional_match(out, pending, &value),
+      ["{", ..] => {
+        self.require("{")?;
+        writeln!(out, "{{\nuint {MATCH_VALUE} = {value};")?;
+        self.unsigned_match_arm(out, pending, ArmPosition::First)
+      }
+      _ => Err(Fault::Invalid("expected a conditional or unsigned integer match")),
+    }
+  }
+
+  fn unsigned_match_arm(
+    &mut self,
+    out: &mut String,
+    pending: &mut Vec<Statement>,
+    position: ArmPosition,
+  ) -> Result<(), Fault> {
+    let pattern = self.next()?;
+
+    match (position, pattern) {
+      (ArmPosition::First, "_") => {
+        return Err(Fault::Invalid("kernel integer match must start with a literal"));
+      }
+      (ArmPosition::Following, "_") => {
+        out.push_str("else ");
+        pending.push(Statement::EndUnsignedMatch);
+      }
+      (arm, value) => {
+        match value.strip_suffix("u32").map(str::as_bytes) {
+          Some([b'0'..=b'9', ..]) => {}
+          Some(_) | None => return Err(Fault::Invalid("kernel integer match expects a u32 literal")),
+        }
+
+        let label = literal(value)?;
+        let branch = match arm {
+          ArmPosition::First => "if",
+          ArmPosition::Following => "else if",
+        };
+
+        write!(out, "{branch} ({MATCH_VALUE} == {label}) ")?;
+        pending.push(Statement::UnsignedMatchArm);
+      }
+    }
+
+    self.require("=>")?;
+    self.begin_body(out)?;
+    pending.push(Statement::Body(Body::Statements));
+
+    Ok(())
+  }
+
+  fn conditional_match(
+    &mut self,
+    out: &mut String,
+    pending: &mut Vec<Statement>,
+    condition: &str,
+  ) -> Result<(), Fault> {
     for token in [
       ".",
       "then_some",
@@ -471,8 +554,8 @@ impl<'a> Parser<'a> {
     let Ok(success) = self.consume("Ok");
 
     match success {
-      Some(()) => self.result_binding(out),
-      None => {
+      Consumed::Matched => self.result_binding(out),
+      Consumed::Absent => {
         let Ok(_mutable) = self.consume("mut");
         let name = self.next()?;
         self.require(":")?;
@@ -488,7 +571,7 @@ impl<'a> Parser<'a> {
     let Ok(unit) = self.consume("(");
 
     match unit {
-      Some(()) => {
+      Consumed::Matched => {
         for token in [")", ")", "="] {
           self.require(token)?;
         }
@@ -498,7 +581,7 @@ impl<'a> Parser<'a> {
         writeln!(out, "{call};")?;
         Ok(())
       }
-      None => {
+      Consumed::Absent => {
         let Ok(_mutable) = self.consume("mut");
         let name = self.next()?;
 
@@ -536,7 +619,7 @@ impl<'a> Parser<'a> {
       (["let", ..], _) => self.binding(out)?,
       (["if" | "while", ..], _) => self.control(out, pending)?,
       (["for", ..], _) => self.range_loop(out, pending)?,
-      (["match", ..], _) => self.conditional_match(out, pending)?,
+      (["match", ..], _) => self.match_statement(out, pending)?,
       (["return", ..], Dialect::Map) => {
         self.next()?;
         let value = self.expression()?;
@@ -612,12 +695,12 @@ impl<'a> Parser<'a> {
           let Ok(separator) = self.consume(",");
 
           match (separator, self.tokens) {
-            (Some(()), [")", ..]) | (None, _) => {
+            (Consumed::Matched, [")", ..]) | (Consumed::Absent, _) => {
               self.require(")")?;
               call.push(')');
               value = call;
             }
-            (Some(()), _) => {
+            (Consumed::Matched, _) => {
               call.push_str(", ");
               pending.push(Expression::Argument { call });
               pending.push(Expression::Read { minimum: 1 });
@@ -658,9 +741,9 @@ impl<'a> Parser<'a> {
       _ => return Ok(()),
     };
 
-    match bool::then_some(priority >= minimum, ()) {
-      Some(()) => {}
-      None => return Ok(()),
+    match priority.cmp(&minimum) {
+      Ordering::Equal | Ordering::Greater => {}
+      Ordering::Less => return Ok(()),
     }
 
     self.next()?;
@@ -728,14 +811,14 @@ impl<'a> Parser<'a> {
         self.begin_call(callee, pending, value)?;
       }
       name => {
-        let function = match bool::then_some(name == self.binding, ()) {
-          Some(()) => {
+        let function = match name.cmp(self.binding) {
+          Ordering::Equal => {
             self.require(".")?;
             let field = self.next()?;
             let accessor = self.accessor(field)?;
             Some(accessor)
           }
-          None => self.scalar_function(name)?,
+          Ordering::Less | Ordering::Greater => self.scalar_function(name)?,
         };
 
         match function {
@@ -762,11 +845,11 @@ impl<'a> Parser<'a> {
     let mut call = format!("{function}(");
 
     match ending {
-      Some(()) => {
+      Consumed::Matched => {
         call.push(')');
         *value = call;
       }
-      None => {
+      Consumed::Absent => {
         pending.push(Expression::Argument { call });
         pending.push(Expression::Read { minimum: 1 });
       }
@@ -801,12 +884,15 @@ impl<'a> Parser<'a> {
         match operation {
           "wrapping_add" => Ok(Some("console_add")),
           "wrapping_sub" => Ok(Some("console_sub")),
+          "saturating_sub" => Ok(Some("console_saturating_sub")),
+          "abs_diff" => Ok(Some("console_abs_diff")),
           "wrapping_mul" => Ok(Some("console_mul")),
           "wrapping_div" => Ok(Some("console_div")),
           "wrapping_rem" => Ok(Some("console_rem")),
           "wrapping_shl" => Ok(Some("console_shl")),
           "wrapping_shr" => Ok(Some("console_shr")),
           "max" => Ok(Some("max")),
+          "min" => Ok(Some("min")),
           "cast_signed" => Ok(Some("int")),
           _ => Err(Fault::Unexpected(format!(
             "unsupported kernel integer operation {operation:?}"
@@ -867,8 +953,10 @@ fn literal(number: &str) -> Result<String, Fault> {
     (Some(value), _, _) => (value, "u"),
     (None, Some(value), _) => (value, ""),
     (None, None, Some(value)) => {
-      return Ok(match bool::then_some(value.contains(['.', 'e', 'E']), ()) {
-        Some(()) => value.to_owned(),
+      let fractional = value.contains(['.', 'e', 'E']).then(|| value.to_owned());
+
+      return Ok(match fractional {
+        Some(spelling) => spelling,
         None => format!("{value}.0"),
       });
     }

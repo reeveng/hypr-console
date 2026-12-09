@@ -200,17 +200,14 @@ impl Platform for Linux {
     streams: Streams,
     launch: Launch,
   ) -> io::Result<()> {
-    match ::core::primitive::bool::then_some(
-      streams.stdout == Stream::Capture || streams.stderr == Stream::Capture,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match (streams.stdout, streams.stderr) {
+      (Stream::Capture, _) | (_, Stream::Capture) => {
         return Err(io::Error::new(
           io::ErrorKind::InvalidInput,
           "a detached launch cannot capture output",
         ));
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let mut command = match launch {

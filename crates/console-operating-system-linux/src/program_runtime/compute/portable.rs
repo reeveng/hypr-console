@@ -12,6 +12,7 @@
 //! real grid and output start. Sufficiently large partitions use multiple cores.
 
 use std::cell::Cell;
+use std::cmp::Ordering;
 use std::io;
 use std::path::Path;
 
@@ -204,9 +205,9 @@ impl<'a> Invocation<'a> {
           None => {}
         }
 
-        match (at == words.position).then_some(()) {
-          Some(()) => *words.slot,
-          None => {
+        match at.cmp(&words.position) {
+          Ordering::Equal => *words.slot,
+          Ordering::Less | Ordering::Greater => {
             access.set(PartitionAccess::Violated);
             0
           }
@@ -227,9 +228,9 @@ impl<'a> Invocation<'a> {
           None => {}
         }
       }
-      Storage::Partitioned { words, access } => match (at == words.position).then_some(()) {
-        Some(()) => *words.slot = value,
-        None => access.set(PartitionAccess::Violated),
+      Storage::Partitioned { words, access } => match at.cmp(&words.position) {
+        Ordering::Equal => *words.slot = value,
+        Ordering::Less | Ordering::Greater => access.set(PartitionAccess::Violated),
       },
     }
 
@@ -291,9 +292,9 @@ fn dispatch_with(
 
   let layouts = match partitions {
     Some(declared) => {
-      match (declared.len() == batch.passes.len()).then_some(()) {
-        Some(()) => {}
-        None => {
+      match declared.len().cmp(&batch.passes.len()) {
+        Ordering::Equal => {}
+        Ordering::Less | Ordering::Greater => {
           return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "partition count differs from compute pass count",
@@ -368,9 +369,9 @@ fn on_cpu(
   let tiled = layouts
     .iter()
     .any(|layout| layout.parallelism() == Ok(Parallelism::Tiled));
-  let Ok(cores) = match tiled.then_some(()) {
-    Some(()) => crate::Effect::run(crate::cpu::cores(), &mut crate::cpu::LocalTopology),
-    None => Cores::one(),
+  let Ok(cores) = match Parallelism::from(tiled) {
+    Parallelism::Tiled => crate::Effect::run(crate::cpu::cores(), &mut crate::cpu::LocalTopology),
+    Parallelism::Serial => Cores::one(),
   };
 
   for (step, (pass, &[width, height, depth])) in batch.passes.iter().zip(grids).enumerate() {
@@ -416,9 +417,9 @@ mod tests {
       let Ok(word): Result<u32, Never> = lane.word(index);
       let mut value: f32 = f32::from_bits(word) * 2.5e-1f32;
 
-      match (index & 1 == 0).then_some(()) {
-        Some(()) => { value = -value; }
-        None => {}
+      match index & 1 {
+        0u32 => { value = -value; }
+        _ => {}
       }
 
       let Ok(()) = lane.set_word(WordAt(u32::wrapping_add(index, 4)), f32::to_bits(value));
@@ -433,10 +434,14 @@ mod tests {
       let Ok(width): Result<u32, Never> = lane.param(0);
       let Ok(height): Result<u32, Never> = lane.param(1);
       let Ok(depth): Result<u32, Never> = lane.param(2);
+      let across: u32 = u32::saturating_sub(width, x);
+      let down: u32 = u32::saturating_sub(height, y);
+      let deep: u32 = u32::saturating_sub(depth, z);
+      let remaining: u32 = u32::min(across, u32::min(down, deep));
 
-      match (x >= width || y >= height || z >= depth).then_some(()) {
-        Some(()) => { return; }
-        None => {}
+      match remaining {
+        0u32 => { return; }
+        _ => {}
       }
 
       let row: u32 = u32::wrapping_add(y, u32::wrapping_mul(height, z));
@@ -492,7 +497,8 @@ mod tests {
   #[test]
   fn portable_float_kernel_shares_the_grid_and_rust_expression_order() -> io::Result<()> {
     let glsl = SCALE.glsl()?;
-    assert!(glsl.contains("((index & 1) == 0)"));
+    assert!(glsl.contains("uint console_match_value = (index & 1);"));
+    assert!(glsl.contains("if (console_match_value == 0u)"));
     assert!(glsl.contains("uint word = console_word(index);"));
     assert!(glsl.contains("precise float value = (uintBitsToFloat(word) * 2.5e-1)"));
     let input = [4.0f32, 8.0, 12.0, 16.0].map(f32::to_bits);

@@ -88,10 +88,9 @@ pub fn release_id(said: &str) -> Result<Option<&str>, Never> {
       Some(part) => {
         let Ok(bytes) = console_core_number_conversion::fitted::<_, u32>(part.len());
 
-        match (bytes == length && part.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(())
-        {
-          Some(()) => {}
-          None => return Ok(None),
+        match ReleaseIdPart::from(bytes == length && part.bytes().all(|byte| byte.is_ascii_hexdigit())) {
+          ReleaseIdPart::Valid => {}
+          ReleaseIdPart::Invalid => return Ok(None),
         }
       }
       None => return Ok(None),
@@ -147,6 +146,20 @@ mod tests {
         assert_eq!(artists, ["C", "B", "A"]);
       }
       _ => assert_eq!(albums.len(), 1),
+    }
+  }
+}
+
+enum ReleaseIdPart {
+  Valid,
+  Invalid,
+}
+
+impl From<bool> for ReleaseIdPart {
+  fn from(valid: bool) -> Self {
+    match valid {
+      true => Self::Valid,
+      false => Self::Invalid,
     }
   }
 }

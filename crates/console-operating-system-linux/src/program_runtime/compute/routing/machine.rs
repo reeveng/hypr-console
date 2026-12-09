@@ -109,16 +109,16 @@ impl Profile {
   }
 
   fn begin(mut self, start: Start) -> Result<Turn, Never> {
-    match self.active {
-      Some(_) => return self.emit(None),
-      None => {}
-    }
+    let request = match self.active.is_none().then_some(start) {
+      Some(request) => request,
+      None => return self.emit(None),
+    };
 
     self.history.turns = self.history.turns.saturating_add(1);
-    let (backend, mode) = match start.intent {
+    let (backend, mode) = match request.intent {
       Intent::Verify => (Backend::SerialCpu, Mode::Verify),
       Intent::Automatic(device) => {
-        let Ok(available) = self.history.available(start.policy, device);
+        let Ok(available) = self.history.available(request.policy, device);
         let Ok(preferred) = self.history.preferred(available);
         let Ok(selected) = self.history.choose(available, preferred);
         (selected, Mode::Automatic { preferred, device })
@@ -126,10 +126,10 @@ impl Profile {
     };
     self.attempt(Active {
       attempt: Attempt {
-        id: start.id,
+        id: request.id,
         backend,
       },
-      policy: start.policy,
+      policy: request.policy,
       mode,
     })
   }
@@ -141,18 +141,10 @@ impl Profile {
   }
 
   fn replied(mut self, attempt: Attempt, result: AttemptResult) -> Result<Turn, Never> {
-    let active = match self.active.take() {
+    let active = match self.active.take_if(|pending| pending.attempt == attempt) {
       Some(active) => active,
       None => return self.emit(None),
     };
-
-    match (attempt == active.attempt).then_some(()) {
-      Some(()) => {}
-      None => {
-        self.active = Some(active);
-        return self.emit(None);
-      }
-    }
 
     match result {
       AttemptResult::Measured(elapsed) => self.measured(active, elapsed),

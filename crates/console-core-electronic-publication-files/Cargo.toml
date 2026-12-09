@@ -7,6 +7,7 @@ license.workspace = true
 description = "Read EPUB publication metadata, reading order, and archive resources."
 
 [dependencies]
+console-content-types = { path = "../console-content-types", default-features = false }
 console-core-markup-tokens.workspace = true
 console-core-never.workspace = true
 console-core-percent-decoding.workspace = true

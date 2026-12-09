@@ -22,6 +22,7 @@
 //! cadence, so a machine where the player is not running or the pool is down
 //! redraws now and then instead of never.
 
+use std::cmp::Ordering;
 use std::io::Write;
 use std::process::ExitCode;
 use std::sync::mpsc::{RecvTimeoutError, sync_channel};
@@ -75,9 +76,9 @@ fn main() -> ExitCode {
     |last| -> Result<Step<_, _>, Never> {
       let Ok(said) = line(&icon);
 
-      let written = match bool::then_some(said == last, ()) {
-        ::core::option::Option::Some(()) => last,
-        ::core::option::Option::None => {
+      let written = match said.cmp(&last) {
+        Ordering::Equal => last,
+        Ordering::Less | Ordering::Greater => {
           let mut out = std::io::stdout().lock();
           let printed = writeln!(out, "{said}");
           let flushed = match printed {

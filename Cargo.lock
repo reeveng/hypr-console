@@ -743,6 +743,7 @@ name = "console-application-clipboard"
 version = "0.1.0"
 dependencies = [
  "console-compositor",
+ "console-content-types",
  "console-core-arguments",
  "console-core-atomic-writes",
  "console-core-bounded-reads",
@@ -1148,6 +1149,7 @@ dependencies = [
  "console-application-settings-controls",
  "console-application-settings-navigation",
  "console-compositor",
+ "console-content-types",
  "console-core-arguments",
  "console-core-atomic-writes",
  "console-core-controls",
@@ -1388,6 +1390,7 @@ dependencies = [
 name = "console-applications"
 version = "0.1.0"
 dependencies = [
+ "console-content-types",
  "console-core-atomic-writes",
  "console-core-directory-listing",
  "console-core-effect",
@@ -1983,6 +1986,7 @@ dependencies = [
 name = "console-core-audio-metadata"
 version = "0.25.4"
 dependencies = [
+ "console-content-types",
  "console-core-atomic-writes",
  "console-core-audio-decoding-advanced-audio-coding",
  "console-core-audio-decoding-interfaces",
@@ -2222,6 +2226,7 @@ dependencies = [
 name = "console-core-electronic-publication-files"
 version = "0.1.0"
 dependencies = [
+ "console-content-types",
  "console-core-markup-tokens",
  "console-core-never",
  "console-core-percent-decoding",
@@ -3457,6 +3462,7 @@ dependencies = [
 name = "console-core-uniform-resource-locators"
 version = "0.3.2"
 dependencies = [
+ "console-content-types",
  "console-core-bytes",
  "console-core-never",
  "console-core-percent-decoding",
@@ -3699,6 +3705,7 @@ version = "0.1.0"
 dependencies = [
  "console-applications",
  "console-bus",
+ "console-content-types",
  "console-core-arguments",
  "console-core-atomic-writes",
  "console-core-external-programs",
@@ -4531,6 +4538,7 @@ dependencies = [
  "console-awake",
  "console-bus",
  "console-concurrency",
+ "console-content-types",
  "console-core-arguments",
  "console-core-atomic-writes",
  "console-core-audio-decoding",

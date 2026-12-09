@@ -68,6 +68,7 @@
 //! a speed, a subtitle track -- and the clock under the picture comes back out
 //! of the player on the same read.
 
+use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -77,7 +78,7 @@ use std::time::{Duration, Instant};
 use crate::editing::{self, Edit, EditError, LocalEdits, Planned};
 use crate::film::{self, Facts, Film, LocalVideoPlayback, PlaybackRequest};
 use crate::index;
-use crate::kinds::Kind;
+use crate::kinds::{Kind, MediaType};
 use crate::paths::{self, Name, Status};
 use crate::playing::Running;
 use crate::reel::Reel;
@@ -86,7 +87,7 @@ use crate::waking::Wake;
 use crate::watching::{Alone, Since, ViewerEffect, Watch, Watching, alone, awake, stirred};
 use crate::{playing, saying};
 use console_concurrency::{HostWorkers, Worker, Workers};
-use console_content_types::Table;
+use console_content_types::{MimeType, Table};
 use console_core_arguments::{Command, CommandLine, Flag, NoSubcommand, Operands, Takes, read};
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{LocalFiles, Reader};
@@ -96,8 +97,8 @@ use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_number_conversion::{Float, toward_zero_u64};
 use console_core_places::Folder;
-use console_core_places::LocalPlaces;
 use console_core_places::session::LocalSessions;
+use console_core_places::{LocalPlaces, Locations};
 use console_core_state_machine::{Machine, Transition};
 use console_core_subtitle_files::Seconds;
 use console_core_time::MonotonicClock;
@@ -128,14 +129,14 @@ fn kinds(files: &mut impl Reader) -> Result<Table, Never> {
 #[must_use]
 fn listing<Dependency: Reader + FileSystem>(
   folder: &Path,
-) -> impl console_core_atomic_writes::Effect<Vec<(String, String)>, Never, Dependency> {
+) -> impl console_core_atomic_writes::Effect<Vec<(String, MimeType)>, Never, Dependency> {
   move |files: &mut Dependency| list_with(folder, files)
 }
 
 fn list_with(
   folder: &Path,
   files: &mut (impl Reader + FileSystem),
-) -> Result<Vec<(String, String)>, Never> {
+) -> Result<Vec<(String, MimeType)>, Never> {
   let Ok(kinds) = kinds(files);
   let entries =
     console_core_atomic_writes::Effect::run(filesystem::read_directory(folder), files);
@@ -147,9 +148,9 @@ fn list_with(
 
     let status = console_core_atomic_writes::Effect::run(paths::status(&path), files);
 
-    match (status == Ok(Status::Directory)).then_some(()) {
-      Some(()) => continue,
-      None => {}
+    match status {
+      Ok(Status::Directory) => continue,
+      Ok(Status::File | Status::Other | Status::Unavailable) => {}
     }
 
     let name = match entry.file_name().into_string() {
@@ -160,14 +161,13 @@ fn list_with(
       }
     };
 
-    match name.starts_with('.').then_some(()) {
-      Some(()) => {}
-      None => {
-        let Ok(kind) = console_content_types::of(&kinds, &path);
+    let visible = match (!name.starts_with('.')).then_some(name) {
+      Some(visible) => visible,
+      None => continue,
+    };
+    let Ok(detected) = kinds.mime(&visible);
 
-        found.push((name, kind));
-      }
-    }
+    found.extend(detected.cloned().map(|mime| (visible, mime)));
   }
 
   found.sort_by(|(one, _), (two, _)| one.cmp(two));
@@ -327,11 +327,8 @@ impl Looking {
     let kind = showing.kind;
     let Ok(at) = self.at();
 
-    match &self.measured {
-      Some((was, shape)) => match ::core::primitive::bool::then_some(*was == at, ()) {
-        ::core::option::Option::Some(()) => return Ok(*shape),
-        ::core::option::Option::None => {}
-      },
+    match self.measured.as_ref().filter(|(was, _)| *was == at) {
+      Some((_path, shape)) => return Ok(*shape),
       None => {}
     }
 
@@ -359,11 +356,8 @@ impl Looking {
   }
 
   fn facts(&mut self, at: &Path) -> Result<Option<Facts>, Never> {
-    match &self.facts {
-      Some((was, facts)) => match ::core::primitive::bool::then_some(was.as_path() == at, ()) {
-        ::core::option::Option::Some(()) => return Ok(facts.clone()),
-        ::core::option::Option::None => {}
-      },
+    match self.facts.as_ref().filter(|(was, _)| was.as_path() == at) {
+      Some((_path, facts)) => return Ok(facts.clone()),
       None => {}
     }
 
@@ -750,22 +744,18 @@ impl Looking {
     let Ok(at) = self.at();
     let Ok((wide, tall)) = self.shape();
 
-    let region = match (edit, framed) {
-      (Edit::Crop, Some(framed_2)) => {
-        match ::core::primitive::bool::then_some(framed_2.of == at, ()) {
-          ::core::option::Option::Some(()) => {
-            let Ok(region) = editing::crop_region(
-              &framed_2,
-              Size {
-                width: wide,
-                height: tall,
-              },
-            );
+    let current_frame = framed.filter(|frame| frame.of == at);
+    let region = match (edit, current_frame) {
+      (Edit::Crop, Some(frame)) => {
+        let Ok(region) = editing::crop_region(
+          &frame,
+          Size {
+            width: wide,
+            height: tall,
+          },
+        );
 
-            region
-          }
-          ::core::option::Option::None => None,
-        }
+        region
       }
       (Edit::Crop, None) | (Edit::RotateLeft | Edit::RotateRight | Edit::Flip, _) => None,
     };
@@ -1432,13 +1422,13 @@ fn bar_row(held: &Shared, along: playing::Along) -> Result<Row, Never> {
   let stepping = held.clone();
   let tapped = held.clone();
 
-  let whole = match ::core::primitive::bool::then_some(along.whole > 0, ()) {
-    ::core::option::Option::Some(()) => {
+  let whole = match along.whole {
+    1.. => {
       let Ok(clock) = positional(Duration::from_secs(along.whole));
 
       clock
     }
-    ::core::option::Option::None => String::new(),
+    0 => String::new(),
   };
 
   let Ok(at) = positional(Duration::from_secs(along.at));
@@ -1491,58 +1481,80 @@ const MEDIA: [Folder; 3] = [Folder::Pictures, Folder::Videos, Folder::Downloads]
 
 const CARD: u32 = 0;
 
-fn media_folders(here: &Path) -> Result<Vec<PathBuf>, Never> {
-  let mut folders: Vec<PathBuf> = MEDIA
-    .into_iter()
-    .filter_map(|folder| {
-      let Ok(hers) = LocalPlaces::run(folder.user());
+#[must_use]
+fn media_index<Places: Locations, Files: Reader + FileSystem>(
+  here: &Path,
+) -> impl console_core_atomic_writes::Effect<Vec<index::Found>, Never, (Places, Files)> {
+  move |(places, files): &mut (Places, Files)| {
+    let mut folders = Vec::new();
 
-      hers
+    for folder in MEDIA {
+      let Ok(found) = console_core_atomic_writes::Effect::run(folder.user(), places);
+      let at = match found {
+        Some(at) => at,
+        None => continue,
+      };
+      let Ok(status) = console_core_atomic_writes::Effect::run(paths::status(&at), files);
+
+      match status {
+        Status::Directory => folders.push(at),
+        Status::File | Status::Other | Status::Unavailable => {}
+      }
+    }
+
+    folders.push(here.to_path_buf());
+
+    let Ok(outermost) = index::outermost(&folders);
+    let Ok(kinds) = kinds(files);
+
+    index::under(&outermost, files, |at, file_source| {
+      read_for_the_index(at, &kinds, file_source)
     })
-    .filter(|at| LocalFiles::run(paths::status(at)) == Ok(Status::Directory))
-    .collect();
-
-  folders.push(here.to_path_buf());
-
-  index::outermost(&folders)
+  }
 }
 
-fn read_for_the_index(at: &Path) -> Result<Vec<index::Read>, Never> {
-  let Ok(kinds) = kinds(&mut LocalFiles);
+fn read_for_the_index(
+  at: &Path,
+  kinds: &Table,
+  files: &mut impl FileSystem,
+) -> Result<Vec<index::Read>, Never> {
+  let entries =
+    match console_core_atomic_writes::Effect::run(filesystem::read_directory(at), files) {
+      Ok(listing) => listing,
+      Err(_unreadable_directory) => return Ok(Vec::new()),
+    };
+  let mut found = Vec::new();
 
-  Ok(
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_directory(at),
-    )
-    .into_iter()
-    .flatten()
-    .flatten()
-    .filter_map(|entry| {
-      let name = match entry.file_name().into_string() {
-        Ok(name) => name,
-        Err(_not_text) => return None,
-      };
-      let path = entry.path();
-      let folder = LocalFiles::run(paths::status(&path)) == Ok(Status::Directory);
+  for entry in entries.flatten() {
+    let name = match entry.file_name().into_string() {
+      Ok(name) => name,
+      Err(_not_text) => continue,
+    };
+    let path = entry.path();
+    let Ok(status) = console_core_atomic_writes::Effect::run(paths::status(&path), files);
+    let kind = match status {
+      Status::Directory => index::Entry::Directory,
+      Status::File | Status::Other | Status::Unavailable => {
+        let Ok(detected) = kinds.mime(&name);
+        let Ok(classified) = match detected {
+          Some(mime) => MediaType::from_mime(mime),
+          None => Ok(None),
+        };
 
-      let mime = match ::core::primitive::bool::then_some(folder, ()) {
-        ::core::option::Option::Some(()) => String::new(),
-        ::core::option::Option::None => {
-          let Ok(mime) = console_content_types::of(&kinds, &path);
-
-          mime
+        match classified {
+          Some(media) => index::Entry::Media(media),
+          None => continue,
         }
-      };
+      }
+    };
+    found.push(index::Read {
+      name,
+      path,
+      entry: kind,
+    });
+  }
 
-      Some(index::Read {
-        name,
-        path,
-        folder,
-        mime,
-      })
-    })
-    .collect(),
-  )
+  Ok(found)
 }
 
 fn media_rows(held: &Shared) -> Result<Vec<Row>, Never> {
@@ -1551,28 +1563,31 @@ fn media_rows(held: &Shared) -> Result<Vec<Row>, Never> {
     Some(Reply::Location { folder, at }) => (folder, at),
     Some(_) | None => return Ok(Vec::new()),
   };
-  let Ok(folders) = media_folders(&folder);
-  let Ok(found) = index::under(&folders, &read_for_the_index);
+  let Ok(found) =
+    console_core_atomic_writes::Effect::run(media_index(&folder), &mut (LocalPlaces, LocalFiles));
 
   let mut rows: Vec<Row> = Vec::new();
 
   for thing in found {
     let going = held.clone();
     let at = thing.path.clone();
-    let picture = match thing.kind {
+    let Ok(kind) = thing.media.kind();
+    let picture = match kind {
       Kind::Picture => Picture::At(thing.path.clone()),
       Kind::Film => Picture::Named(Icon::Film),
     };
 
-    let aside = match ::core::primitive::bool::then_some(thing.path == standing, ()) {
-      ::core::option::Option::Some(()) => console_panel_user_interface::page::NOW,
-      ::core::option::Option::None => "",
+    let Ok(mime) = thing.media.mime();
+    let aside = match (thing.path == standing).then_some(console_panel_user_interface::page::NOW)
+    {
+      Some(label) => format!("{mime} · {label}"),
+      None => mime.to_string(),
     };
 
     let Ok(stands) = Handler::and_stay(move |showing| {
       let Ok(()) = looked_at(&going, &at, showing);
     });
-    let Ok(row) = Row::new(&thing.name, Aside(aside), stands);
+    let Ok(row) = Row::new(&thing.name, Aside(&aside), stands);
     let Ok(row_2) = row.picturing(picture);
 
     match thing.path.to_str() {
@@ -1663,8 +1678,8 @@ fn standing_on(
     None => {}
   }
 
-  let Ok(folders) = media_folders(asked);
-  let Ok(found) = index::under(&folders, &read_for_the_index);
+  let Ok(found) =
+    console_core_atomic_writes::Effect::run(media_index(asked), &mut (LocalPlaces, LocalFiles));
 
   let first = match found.first() {
     Some(first) => first.path.clone(),
@@ -1714,21 +1729,18 @@ pub fn worth_opening(arguments: &[String]) -> Result<Worth, Never> {
     None => return Ok(Worth::Opening),
   };
 
-  match ::core::primitive::bool::then_some(
-    LocalFiles::run(paths::status(&asked_3)) == Ok(Status::Directory),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => return Ok(Worth::Opening),
-    ::core::option::Option::None => {}
+  match LocalFiles::run(paths::status(&asked_3)) {
+    Ok(Status::Directory) => return Ok(Worth::Opening),
+    Ok(Status::File | Status::Other | Status::Unavailable) => {}
   }
 
   let Ok(cores) = console_concurrency::Cores::one();
   let Ok(found) = LocalViewer::run(Looking::of(&asked_3, cores));
 
   match found {
-    Some(_) => Ok(Worth::Opening),
+    Some(Looking { .. }) => Ok(Worth::Opening),
     None => {
-      eprintln!(
+      console_core_logging::warn!(
         "viewer: {}: this is neither a picture nor a film",
         asked_3.display()
       );
@@ -1804,9 +1816,9 @@ fn restore_playback(
   let Ok(at) = looking.at();
   let Ok(shot) = looking.watching.current();
 
-  match bool::then_some(at == asked && shot.kind == Kind::Film, ()) {
-    Some(()) => {}
-    None => return Ok(()),
+  match (at.as_path().cmp(asked), shot.kind) {
+    (Ordering::Equal, Kind::Film) => {}
+    (Ordering::Less | Ordering::Greater, _) | (_, Kind::Picture) => return Ok(()),
   }
 
   match resume_option::<u64>(line, RESUME_AT) {
@@ -1919,12 +1931,10 @@ mod tests {
       |viewer| {
         let Ok(()) = viewer.in_step();
 
-        Ok(
-          match ::core::primitive::bool::then_some(viewer.watching.along.at >= 1, ()) {
-            ::core::option::Option::Some(()) => console_waiting::Ready::Yes,
-            ::core::option::Option::None => console_waiting::Ready::NotYet,
-          },
-        )
+        Ok(match viewer.watching.along.at {
+          1.. => console_waiting::Ready::Yes,
+          0 => console_waiting::Ready::NotYet,
+        })
       },
     ));
 

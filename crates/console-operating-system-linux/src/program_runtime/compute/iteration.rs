@@ -5,6 +5,7 @@
 //! pass's input. Reads outside that input yield zero. Optional SPIR-V comes from
 //! the same kernel's GLSL, and a map can export its output in a linear DMA-BUF.
 
+use std::cmp::Ordering;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::path::Path;
@@ -70,9 +71,9 @@ impl MapKernel {
     let [Ok(x), Ok(y), Ok(z)] = [lane.id(0), lane.id(1), lane.id(2)];
     let [Ok(width), Ok(height), Ok(depth)] = [lane.param(0), lane.param(1), lane.param(2)];
 
-    match (x < width && y < height && z < depth).then_some(()) {
-      Some(()) => {}
-      None => return Ok(()),
+    match (x.cmp(&width), y.cmp(&height), z.cmp(&depth)) {
+      (Ordering::Less, Ordering::Less, Ordering::Less) => {}
+      _ => return Ok(()),
     }
 
     let row = y.wrapping_add(height.wrapping_mul(z));
@@ -124,12 +125,12 @@ impl MapItem<'_, '_> {
   pub fn word(&self, index: u32) -> Result<u32, Never> {
     let Ok(length) = self.input_len();
 
-    match (index < length).then_some(()) {
-      Some(()) => {
+    match index.cmp(&length) {
+      Ordering::Less => {
         let Ok(base) = self.lane.param(3);
         self.lane.word(base.wrapping_add(index))
       }
-      None => Ok(0),
+      Ordering::Equal | Ordering::Greater => Ok(0),
     }
   }
 }
@@ -379,9 +380,9 @@ impl From<InvalidSize> for io::Error {
 }
 
 fn count(dimensions: [u32; 3]) -> io::Result<u32> {
-  match bool::then_some(dimensions.contains(&0), ()) {
-    Some(()) => return Ok(0),
-    None => {}
+  match dimensions {
+    [0, _, _] | [_, 0, _] | [_, _, 0] => return Ok(0),
+    _ => {}
   }
 
   let [width, height, depth] = dimensions;
@@ -405,13 +406,14 @@ mod tests {
     static ADD = [4, 4, 2] |item| {
       let Ok(at): Result<u32, Never> = item.index();
       let Ok(length): Result<u32, Never> = item.input_len();
+      let remaining: u32 = u32::saturating_sub(length, at);
 
-      match (at >= length).then_some(()) {
-        Some(()) => {
+      match remaining {
+        0u32 => {
           let Ok(fallback): Result<u32, Never> = item.param(1);
           return fallback;
         }
-        None => {}
+        _ => {}
       }
 
       let Ok(word): Result<u32, Never> = item.word(at);
@@ -451,13 +453,14 @@ mod tests {
     static FIRST = [4, 1, 1] |item| {
       let Ok(at): Result<u32, Never> = item.index();
       let Ok(stride): Result<u32, Never> = item.param(0);
+      let before: u32 = u32::saturating_sub(stride, at);
 
-      match (at < stride).then_some(()) {
-        Some(()) => {
+      match before {
+        0u32 => {}
+        _ => {
           let Ok(current): Result<u32, Never> = item.word(at);
           return current;
         }
-        None => {}
       }
 
       let Ok(previous): Result<u32, Never> = item.word(u32::wrapping_sub(at, stride));
@@ -472,10 +475,11 @@ mod tests {
       let Ok(value): Result<u32, Never> = item.word(left);
       let right: u32 = u32::wrapping_add(left, 1);
       let Ok(length): Result<u32, Never> = item.input_len();
+      let distance: u32 = u32::abs_diff(right, length);
 
-      match (right == length).then_some(()) {
-        Some(()) => { return value; }
-        None => {}
+      match distance {
+        0u32 => { return value; }
+        _ => {}
       }
 
       let Ok(subtrahend): Result<u32, Never> = item.word(right);
@@ -510,7 +514,8 @@ mod tests {
     let shader = ADD.glsl()?;
     assert!(shader.contains("uint fallback = console_map_param(1);"));
     assert!(shader.contains("return fallback;"));
-    assert!(shader.contains("if ((at >= length))"));
+    assert!(shader.contains("uint remaining = console_saturating_sub(length, at);"));
+    assert!(shader.contains("if (console_match_value == 0u)"));
     assert!(shader.contains("greaterThanEqual(gl_GlobalInvocationID"));
     Ok(())
   }

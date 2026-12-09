@@ -28,6 +28,7 @@
 //! a format worth editing is a decoder and an encoder added when somebody
 //! meets it.
 
+use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -221,10 +222,9 @@ fn ending(at: &Path, written: Written) -> Result<String, Never> {
 
   Ok(match came {
     Some(came_2) => {
-      match ::core::primitive::bool::then_some(kept.contains(&came_2.to_lowercase().as_str()), ())
-      {
-        ::core::option::Option::Some(()) => came_2.to_owned(),
-        ::core::option::Option::None => otherwise.to_string(),
+      match kept.iter().find(|ending| came_2.to_lowercase() == **ending) {
+        Some(_accepted_format) => came_2.to_owned(),
+        None => otherwise.to_string(),
       }
     }
     None => otherwise.to_string(),
@@ -415,8 +415,8 @@ fn save_with(
       |files, candidate| match filesystem::link_metadata(candidate).run(files) {
         Ok(_existing) => Ok(NameAvailability::Occupied),
         Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-          std::cmp::Ordering::Equal => Ok(NameAvailability::Free),
-          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+          Ordering::Equal => Ok(NameAvailability::Free),
+          Ordering::Less | Ordering::Greater => {
             Err(EditError::CheckingName(candidate.to_path_buf(), fault))
           }
         },

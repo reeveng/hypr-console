@@ -4,6 +4,7 @@
 //! their own word and the arena outside the output range. Padded GPU items
 //! must return without writing.
 
+use std::cmp::Ordering;
 use std::io;
 use std::num::NonZeroU32;
 use std::ops::Range;
@@ -35,6 +36,15 @@ pub(super) enum Parallelism {
   Tiled,
 }
 
+impl From<bool> for Parallelism {
+  fn from(tiled: bool) -> Self {
+    match tiled {
+      true => Self::Tiled,
+      false => Self::Serial,
+    }
+  }
+}
+
 impl Partition {
   pub(super) fn layout(
     self,
@@ -54,9 +64,9 @@ impl Partition {
     {
       let group = NonZeroU32::new(workgroup_size).ok_or_else(invalid)?;
 
-      match (size.get().div_ceil(group.get()) == dispatched).then_some(()) {
-        Some(()) => {}
-        None => return Err(invalid()),
+      match size.get().div_ceil(group.get()).cmp(&dispatched) {
+        Ordering::Equal => {}
+        Ordering::Less | Ordering::Greater => return Err(invalid()),
       }
     }
 
@@ -81,9 +91,9 @@ impl Layout {
   pub(super) fn parallelism(&self) -> Result<Parallelism, Never> {
     let words = self.output.end.saturating_sub(self.output.start);
 
-    Ok(match (words > TILE_WORDS).then_some(()) {
-      Some(()) => Parallelism::Tiled,
-      None => Parallelism::Serial,
+    Ok(match words.cmp(&TILE_WORDS) {
+      Ordering::Greater => Parallelism::Tiled,
+      Ordering::Equal | Ordering::Less => Parallelism::Serial,
     })
   }
 

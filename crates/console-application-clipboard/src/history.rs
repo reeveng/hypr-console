@@ -1,7 +1,9 @@
 //! In-memory clipboard history and its bounded panel preview.
 
+use std::cmp::Ordering;
 use std::collections::VecDeque;
 
+use console_content_types::MimeType;
 use console_core_bytes::Bytes;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -14,14 +16,20 @@ pub const MAX_TEXT_BYTES: u32 = 1024 * 1024;
 const MAX_IMAGE_BYTES: u32 = 8 * 1024 * 1024;
 
 pub const OWN_OFFER: &str = "application/x-console-clipboard-history";
-pub const PNG: &str = "image/png";
+pub static PNG: MimeType = MimeType::PNG;
 const TEXT_TYPES: &[&str] = &["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
-const IMAGE_TYPES: &[&str] = &[PNG, "image/jpeg", "image/webp", "image/gif", "image/bmp"];
+static IMAGE_TYPES: [MimeType; 5] = [
+  MimeType::PNG,
+  MimeType::JPEG,
+  MimeType::WEBP,
+  MimeType::GIF,
+  MimeType::BMP,
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Format {
   Text,
-  Image(&'static str),
+  Image(&'static MimeType),
 }
 
 impl Format {
@@ -35,20 +43,20 @@ impl Format {
   pub fn offered(self) -> Result<Vec<&'static str>, Never> {
     Ok(match self {
       Self::Text => TEXT_TYPES.to_vec(),
-      Self::Image(mime) => vec![mime],
+      Self::Image(mime) => vec![mime.as_ref()],
     })
   }
 }
 
 pub fn format(offered: &[String]) -> Result<Option<(Format, &str)>, Never> {
-  let private = offered.iter().any(|mime| {
+  let private = offered.iter().find(|mime| {
     mime.eq_ignore_ascii_case(OWN_OFFER)
       || mime.eq_ignore_ascii_case("x-kde-passwordManagerHint")
       || mime.eq_ignore_ascii_case("application/x-kde-passwordManagerHint")
   });
 
-  match private.then_some(()) {
-    Some(()) => return Ok(None),
+  match private {
+    Some(_private_offer) => return Ok(None),
     None => {}
   }
 
@@ -59,9 +67,9 @@ pub fn format(offered: &[String]) -> Result<Option<(Format, &str)>, Never> {
       .iter()
       .find_map(|name| matching(name).map(|mime| (Format::Text, mime.as_str())))
       .or_else(|| {
-        IMAGE_TYPES
-          .iter()
-          .find_map(|name| matching(name).map(|mime| (Format::Image(name), mime.as_str())))
+        IMAGE_TYPES.iter().find_map(|image| {
+          matching(image.as_ref()).map(|wire| (Format::Image(image), wire.as_str()))
+        })
       }),
   )
 }
@@ -126,10 +134,9 @@ impl Contents {
         Err(_invalid_utf8) => return Ok(None),
       },
       Format::Image(mime) => {
-        return Ok(Some(format!(
-          "Image · {}",
-          mime.trim_start_matches("image/").to_uppercase()
-        )));
+        let Ok((_family, subtype)) = mime.parts();
+
+        return Ok(Some(format!("Image · {}", subtype.to_uppercase())));
       }
     };
     let mut chars = text
@@ -140,14 +147,11 @@ impl Contents {
     let mut label: String = chars.by_ref().take(limit).collect();
     label.truncate(label.trim_end().len());
 
-    match chars.any(|letter| letter != ' ').then_some(()) {
-      Some(()) => label.push('…'),
-      None => {}
-    }
+    label.extend(chars.find(|letter| *letter != ' ').map(|_| '…'));
 
-    Ok(Some(match label.is_empty().then_some(()) {
-      Some(()) => "Whitespace".to_string(),
-      None => label,
+    Ok(Some(match label.as_str() {
+      "" => "Whitespace".to_string(),
+      _nonempty => label,
     }))
   }
 }
@@ -252,9 +256,12 @@ impl History {
     for _ in 0..count {
       let Ok(remaining) = fitted::<_, u32>(self.entries.len());
 
-      match (remaining > MAX_ENTRIES || self.bytes > MAX_HISTORY_BYTES).then_some(()) {
-        Some(()) => {}
-        None => break,
+      match (
+        remaining.cmp(&MAX_ENTRIES),
+        self.bytes.cmp(&MAX_HISTORY_BYTES),
+      ) {
+        (Ordering::Greater, _) | (_, Ordering::Greater) => {}
+        (Ordering::Less | Ordering::Equal, Ordering::Less | Ordering::Equal) => break,
       }
 
       match self.entries.pop_back() {
@@ -395,6 +402,20 @@ mod tests {
     assert!(cleared.is_none());
 
     Ok(())
+  }
+
+  #[test]
+  fn an_image_offer_keeps_its_wire_spelling_and_has_a_typed_format() {
+    let offered = [String::from("Image/JPEG")];
+
+    assert_eq!(
+      format(&offered),
+      Ok(Some((Format::Image(&MimeType::JPEG), "Image/JPEG")))
+    );
+    assert_eq!(
+      format(&[String::from("UTF8_STRING")]),
+      Ok(Some((Format::Text, "UTF8_STRING")))
+    );
   }
 
   #[test]

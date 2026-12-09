@@ -19,7 +19,9 @@
 //! `tests/the_families.rs` crosses what this panel's desktop file claims
 //! against that list, from both ends, so a type added there and not to the
 //! desktop file is a failing test rather than a file that opens in a browser.
+//! The Media catalog retains the original MIME type even if decoding fails.
 
+use console_content_types::MimeType;
 use console_core_never::Never;
 use console_core_words::Words;
 
@@ -31,9 +33,43 @@ pub enum Kind {
   Film,
 }
 
-pub fn of(mime: &str) -> Result<Option<Kind>, Never> {
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MediaType {
+  kind: Kind,
+  mime: MimeType,
+}
+
+impl MediaType {
+  pub fn from_mime(mime: &MimeType) -> Result<Option<Self>, Never> {
+    let Ok(classified) = of(mime);
+
+    Ok(classified.map(|kind| Self {
+      kind,
+      mime: mime.clone(),
+    }))
+  }
+
+  pub fn kind(&self) -> Result<Kind, Never> {
+    Ok(self.kind)
+  }
+
+  pub fn mime(&self) -> Result<&MimeType, Never> {
+    Ok(&self.mime)
+  }
+}
+
+pub fn of(mime: &MimeType) -> Result<Option<Kind>, Never> {
+  let Ok(family) = mime.family();
+
+  from_family(family)
+}
+
+fn from_family(family: &str) -> Result<Option<Kind>, Never> {
   Ok(
-    match (mime.starts_with("image/"), mime.starts_with("video/")) {
+    match (
+      family.eq_ignore_ascii_case("image"),
+      family.eq_ignore_ascii_case("video"),
+    ) {
       (true, true) | (true, false) => Some(Kind::Picture),
       (false, true) => Some(Kind::Film),
       (false, false) => None,
@@ -41,11 +77,11 @@ pub fn of(mime: &str) -> Result<Option<Kind>, Never> {
   )
 }
 
-pub fn shows(mime: &str) -> Result<Shows, Never> {
+pub fn shows(mime: &MimeType) -> Result<Shows, Never> {
   let Ok(of) = of(mime);
 
   Ok(match of {
-    Some(_) => Shows::It,
+    Some(Kind::Picture | Kind::Film) => Shows::It,
     None => Shows::Not,
   })
 }
@@ -60,34 +96,41 @@ pub enum Shows {
 mod tests {
   use super::*;
 
+  fn classify(written: &str) -> Result<Option<Kind>, Never> {
+    match MimeType::parse(written) {
+      Ok(Some(mime)) => of(&mime),
+      Ok(None) => Ok(None),
+    }
+  }
+
   #[test]
   fn a_photograph_is_a_picture_and_a_film_is_a_film() {
-    assert_eq!(of("image/jpeg"), Ok(Some(Kind::Picture)));
-    assert_eq!(of("image/png"), Ok(Some(Kind::Picture)));
-    assert_eq!(of("video/mp4"), Ok(Some(Kind::Film)));
-    assert_eq!(of("video/matroska"), Ok(Some(Kind::Film)));
+    assert_eq!(classify("image/jpeg"), Ok(Some(Kind::Picture)));
+    assert_eq!(classify("image/png"), Ok(Some(Kind::Picture)));
+    assert_eq!(classify("video/mp4"), Ok(Some(Kind::Film)));
+    assert_eq!(classify("video/matroska"), Ok(Some(Kind::Film)));
   }
 
   #[test]
   fn a_type_nothing_here_names_is_still_placed_by_its_prefix() {
-    assert_eq!(of("image/x-canon-cr2"), Ok(Some(Kind::Picture)));
-    assert_eq!(of("video/x-ms-wmv"), Ok(Some(Kind::Film)));
+    assert_eq!(classify("image/x-canon-cr2"), Ok(Some(Kind::Picture)));
+    assert_eq!(classify("video/x-ms-wmv"), Ok(Some(Kind::Film)));
   }
 
   #[test]
   fn music_and_writing_are_not_this_panels_business() {
-    assert_eq!(of("audio/mpeg"), Ok(None));
-    assert_eq!(of("audio/x-opus+ogg"), Ok(None));
-    assert_eq!(of("text/plain"), Ok(None));
-    assert_eq!(of("inode/directory"), Ok(None));
-    assert_eq!(shows("audio/flac"), Ok(Shows::Not));
+    assert_eq!(classify("audio/mpeg"), Ok(None));
+    assert_eq!(classify("audio/x-opus+ogg"), Ok(None));
+    assert_eq!(classify("text/plain"), Ok(None));
+    assert_eq!(classify("inode/directory"), Ok(None));
+    assert_eq!(shows(&MimeType::FLAC), Ok(Shows::Not));
   }
 
   #[test]
   fn the_prefix_is_the_front_of_the_type_and_not_a_word_in_it() {
-    assert_eq!(of("application/vnd.image-thing"), Ok(None));
-    assert_eq!(of("text/video-script"), Ok(None));
-    assert_eq!(of(""), Ok(None));
+    assert_eq!(classify("application/vnd.image-thing"), Ok(None));
+    assert_eq!(classify("text/video-script"), Ok(None));
+    assert_eq!(classify(""), Ok(None));
   }
 
   #[test]

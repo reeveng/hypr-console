@@ -18,6 +18,7 @@
 //! "nujabes" puts the song called that above the songs by him, and both above
 //! the one that merely mentions him in a description.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -167,30 +168,31 @@ impl Song {
   }
 }
 
-pub fn under(
+pub fn under<Source>(
   folder: &Path,
-  read: &dyn Fn(&Path) -> Result<Vec<Thing>, Never>,
+  source: &mut Source,
+  read: impl Fn(&Path, &mut Source) -> Result<Vec<Thing>, Never>,
 ) -> Result<Vec<PathBuf>, Never> {
-  let first = (Vec::new(), VecDeque::from([folder.to_path_buf()]));
+  let first = (Vec::new(), VecDeque::from([folder.to_path_buf()]), source);
 
   let walked = console_core_iteration::iterate(
     first,
-    |(mut found, mut waiting): (Vec<PathBuf>, VecDeque<PathBuf>)| {
+    |(mut found, mut waiting, service)| {
       let at = match waiting.pop_front() {
         Some(at) => at,
         None => return Ok(Step::Halt(found)),
       };
 
-      let Ok(things) = read(&at);
+      let Ok(things) = read(&at, service);
 
       for thing in things {
-        match ::core::primitive::bool::then_some(thing.folder, ()) {
-          ::core::option::Option::Some(()) => waiting.push_back(thing.path),
-          ::core::option::Option::None => found.push(thing.path),
+        match crate::library::Kind::from(thing.folder) {
+          crate::library::Kind::AFolder => waiting.push_back(thing.path),
+          crate::library::Kind::ASong => found.push(thing.path),
         }
       }
 
-      Ok(Step::Again((found, waiting)))
+      Ok(Step::Again((found, waiting, service)))
     },
   );
 
@@ -203,24 +205,27 @@ pub fn under(
 #[must_use]
 pub fn songs<'request, Dependency: FileSystem>(
   folder: &'request Path,
-  read: &'request dyn Fn(&Path) -> Result<Vec<Thing>, Never>,
   known: &'request [Song],
 ) -> impl Effect<Vec<Song>, Never, Dependency> + 'request {
-  move |files: &mut Dependency| collect_songs(folder, read, known, files)
+  move |files: &mut Dependency| {
+    collect_songs(folder, known, files, |at, source| {
+      crate::library::things(at).run(source)
+    })
+  }
 }
 
-fn collect_songs(
+fn collect_songs<Files: FileSystem>(
   folder: &Path,
-  read: &dyn Fn(&Path) -> Result<Vec<Thing>, Never>,
   known: &[Song],
-  files: &mut impl FileSystem,
+  files: &mut Files,
+  read: impl Fn(&Path, &mut Files) -> Result<Vec<Thing>, Never>,
 ) -> Result<Vec<Song>, Never> {
   let known_2: HashMap<&Path, &Song> = known
     .iter()
     .map(|song| (song.path.as_path(), song))
     .collect();
 
-  let under = under(folder, read)?;
+  let under = under(folder, files, read)?;
 
   let mut songs: Vec<Song> = Vec::new();
 
@@ -385,7 +390,9 @@ impl<'de> Visitor<'de> for SongsVisitor {
     let extra = list.next_element::<IgnoredAny>()?;
 
     match extra {
-      Some(_) => Err(serde::de::Error::custom("song index has too many records")),
+      Some(serde::de::IgnoredAny) => {
+        Err(serde::de::Error::custom("song index has too many records"))
+      }
       None => Ok(IndexSongs(songs)),
     }
   }
@@ -429,9 +436,9 @@ impl<'de> Deserialize<'de> for IndexText {
     };
     let Ok(bytes) = fixed_index(text.len());
 
-    match bool::then_some(bytes <= u64::from(MAX_FIELD_BYTES), ()) {
-      Some(()) => Ok(Self(text)),
-      None => Ok(Self::default()),
+    match bytes.cmp(&u64::from(MAX_FIELD_BYTES)) {
+      Ordering::Less | Ordering::Equal => Ok(Self(text)),
+      Ordering::Greater => Ok(Self::default()),
     }
   }
 }
@@ -439,9 +446,9 @@ impl<'de> Deserialize<'de> for IndexText {
 pub fn parse(said: &str) -> Result<Vec<Song>, Never> {
   let Ok(bytes) = fixed_index(said.len());
 
-  match bool::then_some(bytes <= u64::from(MAX_TEXT_BYTES), ()) {
-    Some(()) => {}
-    None => return Ok(Vec::new()),
+  match bytes.cmp(&u64::from(MAX_TEXT_BYTES)) {
+    Ordering::Less | Ordering::Equal => {}
+    Ordering::Greater => return Ok(Vec::new()),
   }
 
   let index = match serde_json::from_str::<SongIndex>(said) {
@@ -514,32 +521,36 @@ pub fn how(said: &str, wanted: Wanted<'_>) -> Result<Option<How>, Never> {
   let said_2 = said.trim().to_lowercase();
   let wanted_2 = wanted.0.trim().to_lowercase();
 
-  match ::core::primitive::bool::then_some(said_2.is_empty() || wanted_2.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Ok(None),
-    ::core::option::Option::None => {}
+  match (said_2.as_str(), wanted_2.as_str()) {
+    ("", _) | (_, "") => return Ok(None),
+    (_said, _wanted) => {}
   }
 
-  match ::core::primitive::bool::then_some(said_2 == wanted_2, ()) {
-    ::core::option::Option::Some(()) => return Ok(Some(How::Whole)),
-    ::core::option::Option::None => {}
+  match said_2.cmp(&wanted_2) {
+    Ordering::Equal => return Ok(Some(How::Whole)),
+    Ordering::Less | Ordering::Greater => {}
   }
 
-  match ::core::primitive::bool::then_some(said_2.starts_with(&wanted_2), ()) {
-    ::core::option::Option::Some(()) => return Ok(Some(How::Start)),
-    ::core::option::Option::None => {}
+  let mut found = None;
+
+  for (at, _) in said_2.match_indices(&wanted_2) {
+    match at {
+      0 => return Ok(Some(How::Start)),
+      1.. => {
+        let before = said_2
+          .get(..at)
+          .and_then(|prefix| prefix.chars().next_back())
+          .filter(|letter| !letter.is_alphanumeric());
+
+        match before {
+          Some(_separator) => return Ok(Some(How::Word)),
+          None => found = Some(How::Anywhere),
+        }
+      }
+    }
   }
 
-  let at_a_word = said_2.match_indices(&wanted_2).any(|(at, _)| {
-    said_2
-      .get(..at)
-      .and_then(|before| before.chars().next_back())
-      .is_some_and(|before| !before.is_alphanumeric())
-  });
-
-  Ok(match ::core::primitive::bool::then_some(at_a_word, ()) {
-    ::core::option::Option::Some(()) => Some(How::Word),
-    ::core::option::Option::None => said_2.contains(&wanted_2).then_some(How::Anywhere),
-  })
+  Ok(found)
 }
 
 pub fn rank(song: &Song, word: &str) -> Result<Option<(MatchedIn, How)>, Never> {
@@ -595,9 +606,9 @@ mod tests {
         };
 
         Thing {
-          name: match bool::then_some(folder, ()) {
-            Some(()) => name.to_string(),
-            None => {
+          name: match crate::library::Kind::from(folder) {
+            crate::library::Kind::AFolder => name.to_string(),
+            crate::library::Kind::ASong => {
               let Ok(named) = console_core_file_names::title(name);
 
               named
@@ -691,7 +702,7 @@ mod tests {
 
   #[test]
   fn a_word_reaches_the_songs_in_the_folders_under_this_one() {
-    let Ok(found) = under(Path::new("/music"), &tree);
+    let Ok(found) = under(Path::new("/music"), &mut (), |at, _source| tree(at));
 
     assert_eq!(
       found,
@@ -716,8 +727,12 @@ mod tests {
     );
     let known_2 = vec![known];
 
-    let Ok(songs) =
-      console_core_atomic_writes::LocalFiles::run(songs(Path::new("/music"), &tree, &known_2));
+    let Ok(songs) = collect_songs(
+      Path::new("/music"),
+      &known_2,
+      &mut console_core_atomic_writes::LocalFiles,
+      |at, _files| tree(at),
+    );
     let (first, second) = match songs.as_slice() {
       [first, second] => (first, second),
       _other => return Err("the tree holds two songs"),
@@ -894,8 +909,12 @@ mod tests {
 
   #[test]
   fn a_row_says_whose_the_song_is_or_where_it_is() -> Result<(), &'static str> {
-    let Ok(songs) =
-      console_core_atomic_writes::LocalFiles::run(songs(Path::new("/music"), &tree, &[]));
+    let Ok(songs) = collect_songs(
+      Path::new("/music"),
+      &[],
+      &mut console_core_atomic_writes::LocalFiles,
+      |at, _files| tree(at),
+    );
     let (loose, filed) = match songs.as_slice() {
       [loose, filed] => (loose, filed),
       _other => return Err("the tree holds two songs"),

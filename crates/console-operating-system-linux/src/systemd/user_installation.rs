@@ -41,9 +41,9 @@ impl InstallationServices for UserSystemd {
     command.arg("--user").args(args);
     let status = command_status(super::USER_SYSTEMD_TIMEOUT).run(&mut command)?;
 
-    match status.success().then_some(()) {
-      Some(()) => Ok(()),
-      None => Err(io::Error::other(format!(
+    match status.code() {
+      Some(0) => Ok(()),
+      Some(_) | None => Err(io::Error::other(format!(
         "systemctl --user {}: {status}",
         args.join(" ")
       ))),

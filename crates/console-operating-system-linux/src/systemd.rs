@@ -89,17 +89,14 @@ fn stop_path<S: Service>(process: Pid, service: &mut S) -> io::Result<PathBuf> {
   let invocation = service.invocation()?;
   let valid = invocation.len() == 32 && invocation.bytes().all(|digit| digit.is_ascii_hexdigit());
 
-  match valid.then_some(()) {
-    Some(()) => {}
-    None => {
-      return Err(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        "expected a 32-digit INVOCATION_ID",
-      ));
-    }
-  }
+  let identifier = valid.then_some(invocation).ok_or_else(|| {
+    io::Error::new(
+      io::ErrorKind::InvalidInput,
+      "expected a 32-digit INVOCATION_ID",
+    )
+  })?;
 
-  let id = u128::from_str_radix(&invocation, 16)
+  let id = u128::from_str_radix(&identifier, 16)
     .map_err(|fault| io::Error::new(io::ErrorKind::InvalidInput, fault))?;
   let pid = process.as_raw_pid();
   #[cfg_attr(
@@ -249,9 +246,9 @@ fn available<S: Service>(service: &mut S) -> Result<Scopes, Never> {
   let answered = service.status(&mut asking);
 
   Ok(match answered {
-    Ok(how) => match ::core::primitive::bool::then_some(how.success(), ()) {
-      ::core::option::Option::Some(()) => Scopes::Available,
-      ::core::option::Option::None => Scopes::Unavailable,
+    Ok(how) => match how.code() {
+      Some(0) => Scopes::Available,
+      Some(_) | None => Scopes::Unavailable,
     },
     Err(_no_systemctl) => Scopes::Unavailable,
   })

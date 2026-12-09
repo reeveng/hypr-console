@@ -14,17 +14,19 @@
 //! Once per thing, ever. What is made goes into the store every desktop shares,
 //! so the second visit to a folder is the listing and the pictures together.
 
-use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::{Effect, LocalFiles};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use console_application_files::listing::{Entry, Worth};
+use console_application_files::listing::Worth;
 use console_application_files::thumbnails;
-use console_content_types::Table;
+use console_content_types::{MimeType, Table};
 use console_core_arguments::{Command, Operands, ValidationError, read};
 use console_core_never::Never;
 use console_core_places::Base;
 use console_core_places::LocalPlaces;
+use console_film_decoding::LocalFilmFiles;
+use console_pictures::LocalPictureSources;
 
 const FOLDER: [&str; 1] = ["FOLDER"];
 
@@ -98,7 +100,7 @@ fn make(folder: &str) -> Result<(), Never> {
   Ok(())
 }
 
-fn wanting(folder: &Path, store: &Path) -> Result<Vec<(PathBuf, String)>, Never> {
+fn wanting(folder: &Path, store: &Path) -> Result<Vec<(PathBuf, MimeType)>, Never> {
   let kinds = match LocalFiles::run(Table::here()) {
     Ok(kinds) => kinds,
     Err(why) => {
@@ -115,36 +117,42 @@ fn wanting(folder: &Path, store: &Path) -> Result<Vec<(PathBuf, String)>, Never>
     Err(_nothing_to_walk) => return Ok(Vec::new()),
   };
 
-  let mut wanting: Vec<(PathBuf, String)> = Vec::new();
+  let mut wanting: Vec<(PathBuf, MimeType)> = Vec::new();
 
   for about in children.flatten() {
     let path = about.path();
-    let Ok(kind) = console_content_types::of(&kinds, &path);
-
-    let is_folder = match path.metadata() {
-      Ok(metadata) => metadata.is_dir(),
-      Err(_unavailable) => false,
+    let Ok(detected) = console_content_types::mime_at(&kinds, &path);
+    let mime = match detected {
+      Some(mime) => mime,
+      None => continue,
     };
-    let entry = Entry {
-      folder: is_folder,
-      kind,
-      name: String::new(),
-      size: 0,
-    };
-    let worth = entry.worth_a_picture()?;
-    let found = thumbnails::find_thumbnail(store, &path)?;
 
-    match (worth, found) {
-      (Worth::APicture, None) => wanting.push((path, entry.kind)),
-      (Worth::APicture, Some(_)) | (Worth::ItsNameAlone, _) => {}
+    let location = match path.metadata() {
+      Ok(metadata) => console_application_files::places::Is::from(metadata.is_dir()),
+      Err(_unavailable) => console_application_files::places::Is::AFile,
+    };
+
+    match location {
+      console_application_files::places::Is::AFolder => continue,
+      console_application_files::places::Is::AFile => {}
+    }
+
+    match Worth::of_mime(mime) {
+      Ok(Worth::APicture) => {}
+      Ok(Worth::ItsNameAlone) => continue,
+    }
+
+    match LocalFiles::run(thumbnails::find_thumbnail(store, &path)) {
+      Ok(Some(_existing_thumbnail)) => {}
+      Ok(None) => wanting.push((path, mime.clone())),
     }
   }
 
   Ok(wanting)
 }
 
-fn make_thumbnail(thing: &Path, kind: &str, store: &Path) -> Result<(), Never> {
-  let address = thumbnails::address(thing)?;
+fn make_thumbnail(thing: &Path, kind: &MimeType, store: &Path) -> Result<(), Never> {
+  let Ok(address) = LocalFiles::run(thumbnails::address(thing));
 
   let address_3 = match address {
     Some(address_2) => address_2,
@@ -164,7 +172,8 @@ fn make_thumbnail(thing: &Path, kind: &str, store: &Path) -> Result<(), Never> {
     changed: &changed,
   };
   let Ok(cores) = console_concurrency::Cores::one();
-  let png = match thumbnails::drawn(cores, thing, kind, Some(stamp)) {
+  let made = thumbnails::drawn(cores, thing, kind, Some(stamp));
+  let png = match made.run(&mut (LocalFilmFiles, LocalPictureSources)) {
     Ok(Some(png)) => png,
     Ok(None) => return Ok(()),
     Err(fault) => {

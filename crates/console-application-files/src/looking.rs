@@ -188,7 +188,9 @@ impl Looking<'_> {
         Err(InvalidName) => continue,
       };
 
-      match crate::places::Is::from(thing.folder) {
+      let Ok(location) = thing.kind();
+
+      match location {
         crate::places::Is::AFolder => deeper.push(within.join(name)),
         crate::places::Is::AFile => {}
       }

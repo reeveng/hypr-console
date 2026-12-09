@@ -1,6 +1,7 @@
 //! Publish an explicit copy before accepting it into session history.
 
 use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
+use std::cmp::Ordering;
 
 use crate::history::{Capture, Contents, Format};
 use crate::ipc::{MAX_PNG_REQUEST, Reply};
@@ -56,11 +57,9 @@ impl Machine for Copying {
           Format::Image(_) => MAX_PNG_REQUEST,
         };
 
-        match { ::core::primitive::bool::then_some(length == 0 || length > limit, ()) } {
-          ::core::option::Option::Some(()) => {
-            return Ok(State::Finished(Reply::Unavailable));
-          }
-          ::core::option::Option::None => {}
+        match (length, length.cmp(&limit)) {
+          (0, _) | (_, Ordering::Greater) => return Ok(State::Finished(Reply::Unavailable)),
+          (1.., Ordering::Less | Ordering::Equal) => {}
         }
 
         let remembered = match (capture, length <= history_limit) {

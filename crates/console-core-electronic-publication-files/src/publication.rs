@@ -18,6 +18,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use console_content_types::MimeType;
 use console_core_markup_tokens::Token;
 use console_core_never::Never;
 
@@ -77,7 +78,7 @@ pub fn package_path(container: &str) -> Result<Option<String>, Never> {
 struct Item {
   identifier: String,
   link: String,
-  kind: String,
+  mime: Option<MimeType>,
   properties: String,
 }
 
@@ -112,13 +113,21 @@ impl Manifest {
       "item" => {
         let Ok(identifier) = attribute(attributes, "id");
         let Ok(link) = attribute(attributes, "href");
-        let Ok(kind) = attribute(attributes, "media-type");
+        let Ok(media_type) = console_core_markup_tokens::attribute(attributes, "media-type");
+        let mime = match media_type {
+          Some(written) => {
+            let Ok(detected) = MimeType::parse(written);
+
+            detected
+          }
+          None => None,
+        };
         let Ok(properties) = attribute(attributes, "properties");
 
         self.items.push(Item {
           identifier,
           link,
-          kind,
+          mime,
           properties,
         });
       }
@@ -176,7 +185,11 @@ impl Manifest {
       .as_deref()
       .and_then(|identifier| self.items.iter().find(|item| item.identifier == identifier));
     let guessed = self.items.iter().find(|item| {
-      item.kind.starts_with("image/") && item.identifier.to_lowercase().contains("cover")
+      item
+        .mime
+        .as_ref()
+        .is_some_and(|mime| mime.family() == Ok("image"))
+        && item.identifier.to_lowercase().contains("cover")
     });
 
     Ok(told.or(named).or(guessed))
@@ -317,6 +330,23 @@ mod tests {
     .map(|epub| epub.cover);
 
     assert_eq!(parsed, Ok(Some("c.png".to_string())));
+  }
+
+  #[test]
+  fn a_cover_name_with_an_image_type_is_used_when_no_cover_is_declared() {
+    let package = r#"<package><manifest>
+            <item id="cover-page" href="cover.xhtml" media-type="application/xhtml+xml"/>
+            <item id="cover-image" href="cover.custom" media-type="image/vnd.example"/>
+            <item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>
+            </manifest><spine><itemref idref="chapter"/></spine></package>"#;
+
+    let parsed = parse(Package {
+      path: "content.opf",
+      contents: package,
+    })
+    .map(|epub| epub.cover);
+
+    assert_eq!(parsed, Ok(Some("cover.custom".to_string())));
   }
 
   #[test]

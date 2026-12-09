@@ -134,9 +134,9 @@ fn in_order(dates: impl IntoIterator<Item = String>, format: &str) -> io::Result
     .stdin(Stdio::from(input));
   let result = capture_command(CALENDAR_CAPTURE).run(&mut command)?;
 
-  match result.status.success().then_some(()) {
-    Some(()) => String::from_utf8(result.stdout).map_err(io::Error::other),
-    None => {
+  match result.status.code() {
+    Some(0) => String::from_utf8(result.stdout).map_err(io::Error::other),
+    Some(_) | None => {
       let fault = String::from_utf8(result.stderr).map_err(io::Error::other)?;
 
       Err(io::Error::other(fault))
@@ -150,9 +150,9 @@ fn output(program: Program, arguments: &[&str]) -> io::Result<String> {
   let result = capture_command(CALENDAR_CAPTURE).run(&mut command)?;
   let Ok(name) = program.name();
 
-  match result.status.success().then_some(()) {
-    Some(()) => String::from_utf8(result.stdout).map_err(io::Error::other),
-    None => Err(io::Error::other(format!(
+  match result.status.code() {
+    Some(0) => String::from_utf8(result.stdout).map_err(io::Error::other),
+    Some(_) | None => Err(io::Error::other(format!(
       "{name} exited with {}",
       result.status
     ))),

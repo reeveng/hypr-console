@@ -1,6 +1,7 @@
 //! Local audio comparisons and review decisions. Findings refer to playable paths.
 //! The scanner compares decoded audio and titles without modifying the library.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::io::ErrorKind;
@@ -192,16 +193,16 @@ impl Capture {
 
       let Ok(windows) = console_core_number_conversion::fitted::<_, u32>(self.windows.len());
 
-      match (windows < MAX_WINDOWS).then_some(()) {
-        Some(()) => {
+      match windows.cmp(&MAX_WINDOWS) {
+        Ordering::Less => {
           let mono = sum / f64::from(block.format.channels.max(1));
           self.power.0 += mono * mono;
           self.motion.0 += (mono - self.previous.0).powi(2);
           self.previous = SampleAmplitude(mono);
           self.in_window = self.in_window.saturating_add(1);
 
-          match (self.in_window >= target).then_some(()) {
-            Some(()) => {
+          match self.in_window.cmp(&target) {
+            Ordering::Greater | Ordering::Equal => {
               let count = f64::from(self.in_window);
               self.windows.push(Window {
                 power: SignalPower(self.power.0 / count),
@@ -211,10 +212,10 @@ impl Capture {
               self.power = SquaredSampleSum::default();
               self.motion = SquaredSampleSum::default();
             }
-            None => {}
+            Ordering::Less => {}
           }
         }
-        None => {}
+        Ordering::Greater | Ordering::Equal => {}
       }
     }
 
@@ -330,11 +331,8 @@ fn load_audio(
 
   let Ok(stored) = read_json::<Cached, _>(&at).run(files);
 
-  match stored {
-    Some(cached) => match (cached.path == path && cached.revision == expected).then_some(()) {
-      Some(()) => return Ok(cached.audio),
-      None => {}
-    },
+  match stored.filter(|cached| cached.path == path && cached.revision == expected) {
+    Some(cached) => return Ok(cached.audio),
     None => {}
   }
 
@@ -348,11 +346,11 @@ fn load_audio(
   };
   let Ok(after) = FileRevision::of(&song.path).run(files);
 
-  match (after == Some(expected)).then_some(()) {
-    Some(()) => {
+  match after.filter(|current| *current == expected) {
+    Some(current) => {
       let saved = Cached {
         path,
-        revision: expected,
+        revision: current,
         audio,
       };
       let Ok(()) = record(&at, &saved).run(files);
@@ -377,9 +375,11 @@ fn parse_file<Value: serde::de::DeserializeOwned>(
   let bytes = match read_bytes(path).run(files) {
     Ok(bytes) => bytes,
     Err(fault) => {
-      match (fault.kind() == ErrorKind::NotFound).then_some(()) {
-        Some(()) => {}
-        None => console_core_logging::warn!("could not open {}: {fault}", path.display()),
+      match fault.kind().cmp(&ErrorKind::NotFound) {
+        Ordering::Equal => {}
+        Ordering::Less | Ordering::Greater => {
+          console_core_logging::warn!("could not open {}: {fault}", path.display())
+        }
       }
 
       return Ok(None);
@@ -430,9 +430,9 @@ pub(crate) fn remove<Dependency: FileSystem>(
 ) -> impl Effect<(), io::Error, Dependency> {
   move |files: &mut Dependency| match filesystem::remove_file(at).run(files) {
     Ok(()) => Ok(()),
-    Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
-      Some(()) => Ok(()),
-      None => Err(fault),
+    Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+      Ordering::Equal => Ok(()),
+      Ordering::Less | Ordering::Greater => Err(fault),
     },
   }
 }
@@ -456,9 +456,9 @@ fn forget_removed(
     let Ok(stored) = read_json::<Cached, _>(&at).run(files);
 
     match stored {
-      Some(saved) => match (saved.path == *path).then_some(()) {
-        Some(()) => remove(&at).run(files)?,
-        None => {}
+      Some(saved) => match saved.path.cmp(&*path) {
+        Ordering::Equal => remove(&at).run(files)?,
+        Ordering::Less | Ordering::Greater => {}
       },
       None => {}
     }
@@ -537,9 +537,9 @@ fn base_title(raw: &str) -> Result<String, Never> {
       ]
       .iter()
       .any(|mark| suffix.contains(mark))
-      .then_some(())
+      .then_some(title)
       {
-        Some(()) => title,
+        Some(base) => base,
         None => raw,
       }
     }
@@ -550,14 +550,15 @@ fn base_title(raw: &str) -> Result<String, Never> {
 }
 
 fn same_waveform(a: &Audio, b: &Audio) -> Result<Option<Evidence>, Never> {
-  match (a.hash == b.hash && a.millis.abs_diff(b.millis) <= 5).then_some(()) {
-    Some(()) => return Ok(Some(Evidence::IdenticalAudio)),
+  match (a.hash == b.hash && a.millis.abs_diff(b.millis) <= 5).then_some(Evidence::IdenticalAudio)
+  {
+    Some(evidence) => return Ok(Some(evidence)),
     None => {}
   }
 
-  match (a.millis.abs_diff(b.millis) <= 1_500).then_some(()) {
-    Some(()) => {}
-    None => return Ok(None),
+  match a.millis.abs_diff(b.millis) {
+    0..=1_500 => {}
+    1_501.. => return Ok(None),
   }
 
   for shift in 0..=4 {
@@ -588,20 +589,15 @@ fn resembles<'a>(
   let mut variation = 0.0;
   let mut level_sum = 0.0;
 
-  for (a, b) in windows {
-    match (a.power.0 > 1e-8 && b.power.0 > 1e-8).then_some(()) {
-      Some(()) => {
-        let level = a.power.0.log10();
-        let difference = level - b.power.0.log10();
-        used = used.saturating_add(1);
-        total += difference;
-        squares += difference * difference;
-        level_sum += level;
-        variation += level * level;
-        shape += (a.motion.0 - b.motion.0).abs();
-      }
-      None => {}
-    }
+  for (a, b) in windows.filter(|(left, right)| left.power.0 > 1e-8 && right.power.0 > 1e-8) {
+    let level = a.power.0.log10();
+    let difference = level - b.power.0.log10();
+    used = used.saturating_add(1);
+    total += difference;
+    squares += difference * difference;
+    level_sum += level;
+    variation += level * level;
+    shape += (a.motion.0 - b.motion.0).abs();
   }
 
   let n = f64::from(used.max(1));
@@ -611,10 +607,7 @@ fn resembles<'a>(
     && (squares / n - (total / n).powi(2)) < 0.012
     && shape / n < 0.065;
 
-  Ok(match matched.then_some(()) {
-    Some(()) => Resemblance::Match,
-    None => Resemblance::Difference,
-  })
+  Ok(Resemblance::from(matched))
 }
 
 pub fn compare(songs: &[Song], audio: &[Option<Audio>]) -> Result<Vec<Finding>, Never> {
@@ -629,9 +622,11 @@ pub fn compare(songs: &[Song], audio: &[Option<Audio>]) -> Result<Vec<Finding>, 
     let mut similar = BTreeMap::new();
     let Ok(track) = fixed_index(at);
 
-    match base.chars().nth(3) {
-      Some(_) => {
-        let titled = titles.entry(format!("{artist}/{base}")).or_default();
+    match (base.chars().nth(3).is_some()).then_some(base) {
+      Some(normalized_title) => {
+        let titled = titles
+          .entry(format!("{artist}/{normalized_title}"))
+          .or_default();
         similar.extend(titled.iter().map(|other| (*other, Evidence::Title)));
         titled.push(track);
       }
@@ -706,13 +701,13 @@ fn groups(songs: &[Song], edges: &[Vec<(u64, Evidence)>]) -> Result<Vec<Finding>
   for (at, links) in edges.iter().enumerate() {
     let Ok(track) = fixed_index(at);
 
-    match (!links.is_empty() && seen.insert(track)).then_some(()) {
-      Some(()) => {}
+    let first = match (!links.is_empty() && seen.insert(track)).then_some(track) {
+      Some(first) => first,
       None => continue,
-    }
+    };
 
     let start = (
-      VecDeque::from([track]),
+      VecDeque::from([first]),
       Vec::new(),
       Evidence::IdenticalAudio,
       seen,
@@ -738,10 +733,7 @@ fn groups(songs: &[Song], edges: &[Vec<(u64, Evidence)>]) -> Result<Vec<Finding>
         for (other, why) in edges.get(item).into_iter().flatten() {
           evidence = evidence.min(*why);
 
-          match seen_2.insert(*other).then_some(()) {
-            Some(()) => waiting.push_back(*other),
-            None => {}
-          }
+          waiting.extend(seen_2.insert(*other).then_some(*other));
         }
 
         Ok(Step::Again((waiting, tracks, evidence, seen_2)))
@@ -818,3 +810,12 @@ mod tests {
 
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{Effect, Reader, Writer, read_bytes, whole_with_folders};
+
+impl From<bool> for Resemblance {
+  fn from(matched: bool) -> Self {
+    match matched {
+      true => Self::Match,
+      false => Self::Difference,
+    }
+  }
+}

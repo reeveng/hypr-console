@@ -13,6 +13,8 @@
 //! MPEG-4 edit list and a Matroska timestamp scale are each applied in the
 //! place that understands them.
 
+use std::cmp::Ordering;
+
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index, toward_zero_i64};
@@ -23,8 +25,6 @@ use crate::{FramesPerSecond, Sound};
 use console_core_byte_sources::{ByteSource, FileSource, SourceErrorKind};
 
 const EBML: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
-
-const BOXES: [&[u8; 4]; 6] = [b"ftyp", b"moov", b"mdat", b"free", b"wide", b"skip"];
 
 const ORDINARY_RATE: f64 = 30.0;
 
@@ -65,6 +65,15 @@ pub(crate) enum Container {
 pub(crate) enum Key {
   Yes,
   No,
+}
+
+impl From<bool> for Key {
+  fn from(keyframe: bool) -> Self {
+    match keyframe {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +129,20 @@ pub(crate) struct Read {
   pub(crate) seconds: Seconds,
 }
 
+enum HeaderFault {
+  Truncated,
+  Unreadable,
+}
+
+impl From<bool> for HeaderFault {
+  fn from(truncated: bool) -> Self {
+    match truncated {
+      true => Self::Truncated,
+      false => Self::Unreadable,
+    }
+  }
+}
+
 pub(crate) fn read(opened: &FileSource) -> Result<Option<Read>, ContainerFault> {
   let mut head = [0u8; 8];
 
@@ -128,20 +151,17 @@ pub(crate) fn read(opened: &FileSource) -> Result<Option<Read>, ContainerFault> 
   match begun {
     Ok(()) => {}
     Err(fault) => {
-      return match ::core::primitive::bool::then_some(
-        fault.kind() == SourceErrorKind::UnexpectedEof,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Ok(None),
-        ::core::option::Option::None => Err(ContainerFault::Unread(std::io::Error::from(fault))),
+      return match HeaderFault::from(fault.kind() == SourceErrorKind::UnexpectedEof) {
+        HeaderFault::Truncated => Ok(None),
+        HeaderFault::Unreadable => Err(ContainerFault::Unread(std::io::Error::from(fault))),
       };
     }
   }
 
   let [first, second, third, fourth, fifth, sixth, seventh, eighth] = head;
 
-  match ::core::primitive::bool::then_some([first, second, third, fourth] == EBML, ()) {
-    ::core::option::Option::Some(()) => {
+  match [first, second, third, fourth] {
+    EBML => {
       let file = console_core_video_decoding_matroska_container::open(opened)
         .map_err(ContainerFault::Matroska)?;
 
@@ -149,13 +169,13 @@ pub(crate) fn read(opened: &FileSource) -> Result<Option<Read>, ContainerFault> 
 
       return Ok(Some(read));
     }
-    ::core::option::Option::None => {}
+    _other => {}
   }
 
   let named = [fifth, sixth, seventh, eighth];
 
-  match ::core::primitive::bool::then_some(BOXES.contains(&&named), ()) {
-    ::core::option::Option::Some(()) => {
+  match &named {
+    b"ftyp" | b"moov" | b"mdat" | b"free" | b"wide" | b"skip" => {
       let file = console_core_video_decoding_base_media_container::open(opened)
         .map_err(ContainerFault::Mpeg4)?;
 
@@ -163,7 +183,7 @@ pub(crate) fn read(opened: &FileSource) -> Result<Option<Read>, ContainerFault> 
 
       Ok(Some(read))
     }
-    ::core::option::Option::None => Ok(None),
+    _unknown => Ok(None),
   }
 }
 
@@ -197,9 +217,9 @@ fn rate_of(samples: &[Sample], a_tick: SecondsPerTick) -> Result<FramesPerSecond
       let Ok(ticks) = last_2.saturating_sub(first_2).float();
       let seconds = ticks * a_tick.0;
 
-      match ::core::primitive::bool::then_some(seconds > 0.0 && between_2 > 0.0, ()) {
-        ::core::option::Option::Some(()) => between_2 / seconds,
-        ::core::option::Option::None => ORDINARY_RATE,
+      match (seconds.partial_cmp(&0.0), between) {
+        (Some(Ordering::Greater), 1..) => between_2 / seconds,
+        (Some(Ordering::Equal | Ordering::Less) | None, _) | (_, 0) => ORDINARY_RATE,
       }
     }
     (_, _) => ORDINARY_RATE,
@@ -270,10 +290,7 @@ fn mpeg4_video(
     .iter()
     .map(|sample| Sample {
       pts: sample.pts.saturating_add(track.edit_offset),
-      key: match ::core::primitive::bool::then_some(sample.is_sync, ()) {
-        ::core::option::Option::Some(()) => Key::Yes,
-        ::core::option::Option::None => Key::No,
-      },
+      key: Key::from(sample.is_sync),
     })
     .collect();
 
@@ -317,10 +334,7 @@ fn from_mpeg4(
   Ok(Read {
     container: Container::Mpeg4(file),
     video,
-    sound: match ::core::primitive::bool::then_some(audible, ()) {
-      ::core::option::Option::Some(()) => Sound::Audible,
-      ::core::option::Option::None => Sound::Silent,
-    },
+    sound: Sound::from(audible),
     subtitles: Vec::new(),
     seconds: Seconds(seconds),
   })
@@ -363,15 +377,16 @@ fn a_tick(
   track: &console_core_video_decoding_matroska_container::Track,
 ) -> Result<SecondsPerTick, Never> {
   let (over, under) = track.timebase;
-  let Ok(over_2) = over.float();
-  let Ok(under_2) = under.float();
 
-  Ok(SecondsPerTick(
-    match ::core::primitive::bool::then_some(under_2 > 0.0, ()) {
-      ::core::option::Option::Some(()) => over_2 / under_2,
-      ::core::option::Option::None => 0.001,
-    },
-  ))
+  Ok(SecondsPerTick(match under {
+    0 => 0.001,
+    1.. => {
+      let Ok(numerator) = over.float();
+      let Ok(denominator) = under.float();
+
+      numerator / denominator
+    }
+  }))
 }
 
 fn matroska_video(
@@ -396,10 +411,7 @@ fn matroska_video(
     .iter()
     .map(|sample| Sample {
       pts: sample.pts,
-      key: match ::core::primitive::bool::then_some(sample.keyframe, ()) {
-        ::core::option::Option::Some(()) => Key::Yes,
-        ::core::option::Option::None => Key::No,
-      },
+      key: Key::from(sample.keyframe),
     })
     .collect();
 
@@ -512,10 +524,7 @@ fn from_matroska(
   Ok(Read {
     container: Container::Matroska(Box::new(file)),
     video,
-    sound: match ::core::primitive::bool::then_some(audible, ()) {
-      ::core::option::Option::Some(()) => Sound::Audible,
-      ::core::option::Option::None => Sound::Silent,
-    },
+    sound: Sound::from(audible),
     subtitles,
     seconds: Seconds(seconds),
   })
@@ -606,12 +615,15 @@ pub(crate) fn cues(
       .map_err(ContainerFault::Matroska)?;
     let Ok(lines) = console_core_subtitle_files::said(&block, subtitles.written);
     let Ok(at) = sample.pts.float();
-    let Ok(lasting) = sample.duration.float();
     let from = at * tick.0;
 
-    let until = match ::core::primitive::bool::then_some(lasting > 0.0, ()) {
-      ::core::option::Option::Some(()) => from + lasting * tick.0,
-      ::core::option::Option::None => from + A_LINE_WITH_NO_END,
+    let until = match sample.duration {
+      0 => from + A_LINE_WITH_NO_END,
+      1.. => {
+        let Ok(lasting) = sample.duration.float();
+
+        from + lasting * tick.0
+      }
     };
 
     cues.push(Cue {

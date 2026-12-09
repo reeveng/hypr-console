@@ -3,6 +3,7 @@
 //! complete quoted value has been consumed.
 
 use alloc::{borrow::ToOwned, collections::BTreeSet, string::String, vec::Vec};
+use console_content_types::MimeType;
 use console_core_never::Never;
 use core::fmt::{self, Write};
 use core::str::{FromStr, Split};
@@ -50,22 +51,20 @@ fn http_token(text: &str) -> Result<&str, MimeParsingError> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mime {
-  type_: String,
-  subtype: String,
+  media_type: MimeType,
   parameters: Vec<(String, String)>,
 }
 
 impl Mime {
   pub(super) fn default_for_data_url() -> Result<Self, Never> {
     Ok(Self {
-      type_: String::from("text"),
-      subtype: String::from("plain"),
+      media_type: MimeType::PLAIN_TEXT,
       parameters: alloc::vec![(String::from("charset"), String::from("US-ASCII"))],
     })
   }
 
   pub fn essence(&self) -> Result<(&str, &str), Never> {
-    Ok((&self.type_, &self.subtype))
+    self.media_type.parts()
   }
 
   pub fn parameters(&self) -> Result<&[(String, String)], Never> {
@@ -122,9 +121,12 @@ impl FromStr for Mime {
       None => {}
     }
 
+    let normalized = alloc::format!("{type_token}/{subtype_token}").to_ascii_lowercase();
+    let Ok(detected) = MimeType::parse(&normalized);
+    let media_type = detected.ok_or(MimeParsingError(()))?;
+
     Ok(Mime {
-      type_: type_token.to_ascii_lowercase(),
-      subtype: subtype_token.to_ascii_lowercase(),
+      media_type,
       parameters,
     })
   }
@@ -232,7 +234,7 @@ fn quoted_value<'a>(
 
 impl fmt::Display for Mime {
   fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    write!(to, "{}/{}", self.type_, self.subtype)?;
+    write!(to, "{}", self.media_type)?;
 
     for (name, value) in &self.parameters {
       write!(to, ";{name}=")?;

@@ -18,6 +18,7 @@
 //! read. A `.tar.gz` unpacked once is a `.tar`, and a row that answers a press
 //! with another archive is a row that lied about what it does.
 
+use console_content_types::MimeType;
 use console_core_never::Never;
 
 use crate::places::Is;
@@ -48,8 +49,8 @@ impl From<bool> for Packed {
   }
 }
 
-pub fn packed(kind: &str) -> Result<Packed, Never> {
-  Ok(Packed::from(KINDS.contains(&kind)))
+pub fn packed(kind: &MimeType) -> Result<Packed, Never> {
+  Ok(Packed::from(KINDS.contains(&kind.as_ref())))
 }
 
 pub fn named_for(archive: &str) -> Result<String, Never> {
@@ -123,9 +124,10 @@ mod tests {
   use super::*;
 
   fn kind(said: &str) -> Result<Packed, Never> {
-    let Ok(packed) = packed(said);
-
-    Ok(packed)
+    match MimeType::parse(said) {
+      Ok(Some(mime)) => packed(&mime),
+      Ok(None) => Ok(Packed::NotOne),
+    }
   }
 
   fn free(name: &str, taken: &[&str]) -> Result<Option<String>, Never> {

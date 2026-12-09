@@ -5,19 +5,13 @@
 use std::path::Path;
 
 use console_applications::launch;
+use console_content_types::MimeType;
 use console_core_never::Never;
 use console_default_applications::editors::{self, Application, Support};
 
 use crate::paths;
 
-pub fn programs(kind: &str) -> Result<Vec<Application>, Never> {
-  match kind.len() {
-    0 => {
-      return Ok(Vec::new());
-    }
-    1.. => {}
-  }
-
+pub fn programs(kind: &MimeType) -> Result<Vec<Application>, Never> {
   let installed =
     console_default_applications::LocalDesktopPreferences::run(editors::installed())?;
   let mut found: Vec<Application> = installed

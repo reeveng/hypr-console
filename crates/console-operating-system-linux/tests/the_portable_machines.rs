@@ -49,9 +49,9 @@ compute_map! {
 
     let mut result: u32 = u32::wrapping_mul(event, 2);
 
-    match (state == 0).then_some(()) {
-      Some(()) => { result = u32::wrapping_add(event, 1); }
-      None => {}
+    match state {
+      0u32 => { result = u32::wrapping_add(event, 1); }
+      _ => {}
     }
 
     result
@@ -65,14 +65,14 @@ compute_map! {
     let Ok(event): Result<u32, Never> = item.word(u32::wrapping_add(u32::wrapping_mul(2, lane), 1));
     let mut result: u32 = event;
 
-    match (state == 1).then_some(()) {
-      Some(()) => {
+    match state {
+      1u32 => {
         let red: u32 = u32::wrapping_div(u32::wrapping_mul(u32::wrapping_shr(event, 11) & 31, 255), 31);
         let green: u32 = u32::wrapping_div(u32::wrapping_mul(u32::wrapping_shr(event, 5) & 63, 255), 63);
         let blue: u32 = u32::wrapping_div(u32::wrapping_mul(event & 31, 255), 31);
         result = u32::wrapping_shl(red, 16) | u32::wrapping_shl(green, 8) | blue;
       }
-      None => {}
+      _ => {}
     }
 
     result

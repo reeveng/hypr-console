@@ -1,5 +1,6 @@
 //! The library scan can be observed and claimed independently of the window.
 
+use std::cmp::Ordering;
 use std::fs::File;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -130,9 +131,9 @@ fn observe_scan(services: &mut impl ScanServices) -> Result<Activity, Never> {
 fn observed(at: &Path, files: &mut impl FileSystem) -> io::Result<Activity> {
   let file = match filesystem::open_read_only(at).run(files) {
     Ok(file) => file,
-    Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
-      Some(()) => return Ok(Activity::Idle),
-      None => return Err(fault),
+    Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+      Ordering::Equal => return Ok(Activity::Idle),
+      Ordering::Less | Ordering::Greater => return Err(fault),
     },
   };
 

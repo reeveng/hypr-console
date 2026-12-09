@@ -4,6 +4,7 @@
 //! Keep a router for the interpreter's lifetime and publish external effects
 //! only after calculation succeeds.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::num::NonZeroU64;
@@ -275,16 +276,18 @@ impl History {
 
       let Ok(winner_average) = self.average(winner);
       let Ok(candidate_average) = self.average(candidate);
-      let faster = match (winner_average, candidate_average) {
-        (Some(baseline), Some(elapsed)) => {
-          elapsed.as_nanos().wrapping_mul(10) < baseline.as_nanos().wrapping_mul(9)
-        }
-        (None, _) | (_, None) => false,
-      };
 
-      match bool::then_some(faster, ()) {
-        Some(()) => winner = candidate,
-        None => {}
+      match (winner_average, candidate_average) {
+        (Some(baseline), Some(elapsed)) => {
+          let measured = elapsed.as_nanos().wrapping_mul(10);
+          let threshold = baseline.as_nanos().wrapping_mul(9);
+
+          match measured.cmp(&threshold) {
+            Ordering::Less => winner = candidate,
+            Ordering::Equal | Ordering::Greater => {}
+          }
+        }
+        (None, _) | (_, None) => {}
       }
     }
 
@@ -323,9 +326,9 @@ impl History {
     for samples in [serial, cpu, vulkan] {
       samples.probe = Backoff::default();
 
-      match bool::then_some(samples.elapsed.is_empty(), ()) {
-        Some(()) => {}
-        None => {
+      match samples.elapsed.len() {
+        0 => {}
+        1.. => {
           let Ok(()) = samples.probe.advance(self.turns, policy);
         }
       }
@@ -497,18 +500,17 @@ fn compare_measurement<T>(
   comparison: Option<&mut Comparison<'_, T>>,
 ) -> io::Result<AttemptResult> {
   match (value.as_ref(), comparison) {
-    (Some(reference), Some(equivalent)) => {
-      match equivalent(reference, &candidate).then_some(()) {
-        Some(()) => Ok(AttemptResult::Measured(elapsed)),
-        None => Err(io::Error::new(
+    (Some(reference), Some(equivalent)) => equivalent(reference, &candidate)
+      .then_some(AttemptResult::Measured(elapsed))
+      .ok_or_else(|| {
+        io::Error::new(
           io::ErrorKind::InvalidData,
           format!(
             "compute {:?} returned a different {:?} result for {}",
             attempt.id, attempt.backend, work.effect
           ),
-        )),
-      }
-    }
+        )
+      }),
     (None, _) | (_, None) => {
       *value = Some(candidate);
       Ok(AttemptResult::Measured(elapsed))

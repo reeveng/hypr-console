@@ -324,9 +324,9 @@ fn perform(
         Reply::Reaped(Ok(()))
       }
       Completion::Wait => Reply::Reaped(match audio.wait(&mut child) {
-        Ok(status) => match status.success().then_some(()) {
-          Some(()) => Ok(()),
-          None => Err(CueError::Exit(status)),
+        Ok(status) => match status.code() {
+          Some(0) => Ok(()),
+          Some(_) | None => Err(CueError::Exit(status)),
         },
         Err(fault) => Err(CueError::Drain(fault)),
       }),

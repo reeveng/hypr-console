@@ -45,10 +45,9 @@ use std::collections::BTreeSet;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-use console_core_iteration::Step;
 use console_core_never::Never;
 
-use crate::kinds::{self, Kind};
+use crate::kinds::MediaType;
 
 const ENOUGH: u32 = 4000;
 
@@ -58,15 +57,20 @@ const FAR: u32 = 400;
 pub struct Read {
   pub name: String,
   pub path: PathBuf,
-  pub folder: bool,
-  pub mime: String,
+  pub entry: Entry,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Entry {
+  Directory,
+  Media(MediaType),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Found {
   pub name: String,
   pub path: PathBuf,
-  pub kind: Kind,
+  pub media: MediaType,
 }
 
 pub fn outermost(folders: &[PathBuf]) -> Result<Vec<PathBuf>, Never> {
@@ -80,68 +84,44 @@ pub fn outermost(folders: &[PathBuf]) -> Result<Vec<PathBuf>, Never> {
       .skip(1)
       .any(|above| every.contains(above));
 
-    match ::core::primitive::bool::then_some(inside || !already.insert(folder.as_path()), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => kept.push(folder.clone()),
-    }
+    kept.extend((!inside && already.insert(folder.as_path())).then(|| folder.clone()));
   }
 
   Ok(kept)
 }
 
-pub fn under(
+pub fn under<Source>(
   folders: &[PathBuf],
-  read: &dyn Fn(&Path) -> Result<Vec<Read>, Never>,
+  source: &mut Source,
+  read: impl Fn(&Path, &mut Source) -> Result<Vec<Read>, Never>,
 ) -> Result<Vec<Found>, Never> {
-  let waiting: VecDeque<PathBuf> = folders.iter().cloned().collect();
+  let mut waiting: VecDeque<PathBuf> = folders.iter().cloned().collect();
+  let mut found = Vec::new();
 
-  let walked = console_core_iteration::iterate(
-    (Vec::new(), waiting, 0_u32),
-    |(mut found, mut waiting_2, read_so_far)| {
-      let Ok(many) = console_core_number_conversion::fitted::<_, u32>(found.len());
+  for _ in 0..FAR {
+    let Ok(many) = console_core_number_conversion::fitted::<_, u32>(found.len());
+    let at = match (many, waiting.pop_front()) {
+      (0..ENOUGH, Some(at)) => at,
+      (ENOUGH.., _) | (_, None) => break,
+    };
+    let Ok(entries) = read(&at, source);
 
-      let at = match (many >= ENOUGH || read_so_far >= FAR, waiting_2.pop_front()) {
-        (false, Some(at)) => at,
-        (true, _) | (false, None) => return Ok(Step::Halt(found)),
-      };
-
-      let here = read(&at)?;
-
-      'over_things: for thing in here {
-        match ::core::primitive::bool::then_some(thing.name.starts_with('.'), ()) {
-          ::core::option::Option::Some(()) => continue 'over_things,
-          ::core::option::Option::None => {}
-        }
-
-        match ::core::primitive::bool::then_some(thing.folder, ()) {
-          ::core::option::Option::Some(()) => waiting_2.push_back(thing.path),
-          ::core::option::Option::None => {
-            let Ok(kind) = kinds::of(&thing.mime);
-
-            match kind {
-              Some(kind_2) => found.push(Found {
-                name: thing.name,
-                path: thing.path,
-                kind: kind_2,
-              }),
-              None => {}
-            }
-          }
-        }
+    for thing in entries
+      .into_iter()
+      .filter(|thing| !thing.name.starts_with('.'))
+    {
+      match thing.entry {
+        Entry::Directory => waiting.push_back(thing.path),
+        Entry::Media(media) => found.push(Found {
+          name: thing.name,
+          path: thing.path,
+          media,
+        }),
       }
-
-      Ok(Step::Again((
-        found,
-        waiting_2,
-        read_so_far.saturating_add(1),
-      )))
-    },
-  );
-
-  match walked {
-    Ok(found) => sorted(found),
-    Err(_endless) => Ok(Vec::new()),
+    }
   }
+
+  sorted(found)
 }
 
 pub fn sorted(mut found: Vec<Found>) -> Result<Vec<Found>, Never> {
@@ -164,8 +144,10 @@ mod tests {
   use std::collections::BTreeMap;
   use std::ffi::OsStr;
 
+  use crate::kinds::Kind;
   use crate::paths::Name;
 
+  use console_content_types::MimeType;
   use console_core_number_conversion::index;
 
   use super::*;
@@ -180,42 +162,32 @@ mod tests {
     })
   }
 
-  fn at((name, mime): (&str, &str)) -> Result<Read, Never> {
+  fn at((name, written): (&str, &str)) -> Result<Option<Read>, Never> {
     let Ok(path) = fixture_path(name);
+    let Ok(detected) = MimeType::parse(written);
 
-    Ok(Read {
-      name: String::from(name),
-      path,
-      folder: false,
-      mime: String::from(mime),
-    })
-  }
+    Ok(detected.and_then(|mime| {
+      let Ok(classified) = MediaType::from_mime(&mime);
 
-  fn sample_found(name: &str, kind: Kind) -> Result<Found, Never> {
-    let Ok(path) = fixture_path(name);
-
-    Ok(Found {
-      name: String::from(name),
-      path,
-      kind,
-    })
-  }
-
-  fn reader(
-    tree: BTreeMap<PathBuf, Vec<Read>>,
-  ) -> Result<impl Fn(&Path) -> Result<Vec<Read>, Never>, Never> {
-    Ok(move |at: &Path| {
-      Ok(match tree.get(at) {
-        Some(read) => read.clone(),
-        None => Vec::new(),
+      classified.map(|media| Read {
+        name: String::from(name),
+        path,
+        entry: Entry::Media(media),
       })
+    }))
+  }
+
+  fn reader(at: &Path, tree: &mut BTreeMap<PathBuf, Vec<Read>>) -> Result<Vec<Read>, Never> {
+    Ok(match tree.get(at) {
+      Some(read) => read.clone(),
+      None => Vec::new(),
     })
   }
 
   fn one_folder(names: &[(&str, &str)]) -> Result<BTreeMap<PathBuf, Vec<Read>>, Never> {
     let things = names
       .iter()
-      .map(|(name, mime)| {
+      .filter_map(|(name, mime)| {
         let Ok(read) = at((name, mime));
 
         read
@@ -228,10 +200,12 @@ mod tests {
     )]))
   }
 
-  fn under(tree: BTreeMap<PathBuf, Vec<Read>>) -> Result<Vec<Found>, Never> {
-    let Ok(read) = reader(tree);
-
-    super::under(&[PathBuf::from("/home/someone/Pictures")], &read)
+  fn under(mut tree: BTreeMap<PathBuf, Vec<Read>>) -> Result<Vec<Found>, Never> {
+    super::under(
+      &[PathBuf::from("/home/someone/Pictures")],
+      &mut tree,
+      reader,
+    )
   }
 
   #[test]
@@ -239,35 +213,47 @@ mod tests {
     let Ok(tree) = one_folder(&[
       ("beach.jpg", "image/jpeg"),
       ("notes.txt", "text/plain"),
-      ("holiday.mkv", "video/matroska"),
+      ("holiday.unknown", "video/vnd.example-format"),
     ]);
     let Ok(walked) = under(tree);
-    let Ok(beach) = sample_found("beach.jpg", Kind::Picture);
-    let Ok(holiday) = sample_found("holiday.mkv", Kind::Film);
+    let names: Vec<_> = walked
+      .iter()
+      .map(|found| {
+        let Ok(kind) = found.media.kind();
+        let Ok(mime) = found.media.mime();
 
-    assert_eq!(walked, vec![beach, holiday]);
+        (found.name.as_str(), kind, mime.as_ref())
+      })
+      .collect();
+
+    assert_eq!(
+      names,
+      [
+        ("beach.jpg", Kind::Picture, "image/jpeg"),
+        ("holiday.unknown", Kind::Film, "video/vnd.example-format"),
+      ]
+    );
   }
 
   #[test]
   fn the_walk_goes_into_the_folders_it_finds() {
+    let Ok(file) = at(("boat.png", "image/png"));
+    let pictures = file.into_iter().map(|mut boat| {
+      boat.path = PathBuf::from("/home/someone/Pictures/2019/boat.png");
+      boat
+    });
     let tree = BTreeMap::from([
       (
         PathBuf::from("/home/someone/Pictures"),
         vec![Read {
           name: String::from("2019"),
           path: PathBuf::from("/home/someone/Pictures/2019"),
-          folder: true,
-          mime: String::from("inode/directory"),
+          entry: Entry::Directory,
         }],
       ),
       (
         PathBuf::from("/home/someone/Pictures/2019"),
-        vec![Read {
-          name: String::from("boat.png"),
-          path: PathBuf::from("/home/someone/Pictures/2019/boat.png"),
-          folder: false,
-          mime: String::from("image/png"),
-        }],
+        pictures.collect(),
       ),
     ]);
 
@@ -287,17 +273,19 @@ mod tests {
     let tree = BTreeMap::from([
       (
         PathBuf::from("/home/someone/Pictures"),
-        vec![
-          thumbnail,
-          Read {
+        thumbnail
+          .into_iter()
+          .chain([Read {
             name: String::from(".cache"),
             path: PathBuf::from("/home/someone/Pictures/.cache"),
-            folder: true,
-            mime: String::from("inode/directory"),
-          },
-        ],
+            entry: Entry::Directory,
+          }])
+          .collect(),
       ),
-      (PathBuf::from("/home/someone/Pictures/.cache"), vec![kept]),
+      (
+        PathBuf::from("/home/someone/Pictures/.cache"),
+        kept.into_iter().collect(),
+      ),
     ]);
 
     assert_eq!(under(tree), Ok(Vec::new()));
@@ -365,15 +353,14 @@ mod tests {
 
       tree.insert(
         here,
-        vec![
-          Read {
-            name: String::from("down"),
-            path: below,
-            folder: true,
-            mime: String::from("inode/directory"),
-          },
-          picture,
-        ],
+        [Read {
+          name: String::from("down"),
+          path: below,
+          entry: Entry::Directory,
+        }]
+        .into_iter()
+        .chain(picture)
+        .collect(),
       );
     }
 

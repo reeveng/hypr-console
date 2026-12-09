@@ -1,5 +1,6 @@
 //! Compare the viewer's two frame preparation and Wayland presentation paths.
 
+use std::cmp::Ordering;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -138,10 +139,10 @@ impl Presentation<'_> {
     let grace = deadline(due, self.frame.saturating_mul(2))?;
 
     match Instant::now().cmp(&grace) {
-      std::cmp::Ordering::Greater => {
+      Ordering::Greater => {
         measurement.skipped = measurement.skipped.saturating_add(1);
       }
-      std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {
+      Ordering::Less | Ordering::Equal => {
         let preparing = Instant::now();
         self
           .backend
@@ -267,13 +268,13 @@ fn main() -> Result<(), Failure> {
   const USAGE: &str = "usage: video-presentation CLIP WORKER COLOUR.spv";
   let args: Vec<_> = std::env::args_os().skip(1).collect();
   let (clip, worker, shader) = match args.as_slice() {
-    [switch] => match (switch == "--emit-shader").then_some(()) {
-      Some(()) => {
+    [switch] => match switch.to_str() {
+      Some("--emit-shader") => {
         let glsl = console_film_decoding::colour_glsl()?;
         print!("{glsl}");
         return Ok(());
       }
-      None => return Err(Failure::from(USAGE)),
+      Some(_) | None => return Err(Failure::from(USAGE)),
     },
     [clip, worker, shader] => (clip, worker, shader),
     _ => return Err(Failure::from(USAGE)),

@@ -28,6 +28,7 @@
 //! their own, counted once by whoever draws many pictures.
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 
 #[cfg(feature = "hosted-compute")]
 mod compute;
@@ -288,10 +289,9 @@ fn drawn<T: Sample>(
       .saturating_mul(4),
   );
 
-  match ::core::primitive::bool::then_some(area != 0 && area <= luma.len().saturating_mul(4), ())
-  {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(Vec::new()),
+  match (area, area.cmp(&luma.len().saturating_mul(4))) {
+    (0, _) | (_, Ordering::Greater) => return Ok(Vec::new()),
+    (_, Ordering::Equal | Ordering::Less) => {}
   }
 
   let Ok(line) = index(u64::from(stored.width).saturating_mul(4));
@@ -330,9 +330,9 @@ fn turned(rgba: &[u8], stored: Size<u32>, turn: Turn) -> Result<Vec<u8>, Never> 
   let Size { width, height } = stored;
   let Ok(expected) = index(u64::from(width).saturating_mul(u64::from(height)));
 
-  match ::core::primitive::bool::then_some(pixels.len() == expected, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(Vec::new()),
+  match pixels.len().cmp(&expected) {
+    Ordering::Equal => {}
+    Ordering::Less | Ordering::Greater => return Ok(Vec::new()),
   }
 
   let at = |x: u32, y: u32| -> [u8; 4] {

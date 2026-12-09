@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use console_application_settings::defaults::KINDS;
+use console_content_types::MimeType;
 use console_core_initialization_files::{Key, Under};
 use console_core_never::Never;
 
@@ -90,11 +91,11 @@ fn family() -> Result<BTreeSet<String>, Never> {
 
   for kind in KINDS
     .iter()
-    .filter(|kind| kind.editor.is_none() && SHOWN.contains(&kind.mime))
+    .filter(|kind| kind.editor.is_none() && SHOWN.contains(&kind.mime.as_ref()))
   {
     let Ok(every) = kind.every();
 
-    family.extend(every.map(str::to_string));
+    family.extend(every.map(ToString::to_string));
   }
 
   Ok(family)
@@ -153,8 +154,11 @@ fn nothing_claimed_is_a_kind_this_panel_cannot_show() -> Result<(), Failure> {
   let claimed = claimed()?;
 
   for said in claimed {
+    let Ok(detected) = MimeType::parse(&said);
+    let mime = detected.ok_or("invalid advertised MIME type")?;
+
     assert_eq!(
-      console_application_media_viewer::kinds::shows(&said),
+      console_application_media_viewer::kinds::shows(&mime),
       Ok(console_application_media_viewer::kinds::Shows::It),
       "{said} is claimed and cannot be shown"
     );
@@ -242,15 +246,14 @@ fn every_decoder_a_claimed_type_needs_is_a_package_the_manifest_names() -> Resul
 #[test]
 fn every_type_this_panel_claims_says_what_decodes_it() -> Result<(), Failure> {
   let claimed = claimed()?;
-  let undecodable: Vec<String> = claimed
-    .into_iter()
-    .filter(|mime| {
-      matches!(
-        console_application_media_viewer::decoding::decoder(mime),
-        Ok(None)
-      )
-    })
-    .collect();
+  let mut undecodable = Vec::new();
+
+  for written in claimed {
+    let Ok(detected) = MimeType::parse(&written);
+    let mime = detected.ok_or("invalid advertised MIME type")?;
+    let Ok(decoder) = console_application_media_viewer::decoding::decoder(&mime);
+    undecodable.extend(decoder.is_none().then_some(written));
+  }
 
   assert!(
     undecodable.is_empty(),
@@ -265,7 +268,7 @@ fn nothing_is_installed_for_a_type_this_panel_does_not_claim() -> Result<(), Fai
   let claimed = claimed()?;
   let spare: Vec<&str> = console_application_media_viewer::decoding::DECODERS
     .iter()
-    .map(|one| one.mime)
+    .map(|one| one.mime.as_ref())
     .filter(|mime| !claimed.contains(*mime))
     .collect();
 

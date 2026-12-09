@@ -20,18 +20,33 @@
 //! with no `HOME` and this desktop would rather write no picture than write one
 //! where no one asked for it.
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_audio_metadata::{FileParseError, Picture, PictureType};
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, Writer, whole};
+use console_core_audio_metadata::{Picture, PictureType};
 use console_core_never::Never;
-use console_core_places::Base;
-use console_core_places::LocalPlaces;
-use std::fs::{create_dir_all, read_dir, remove_file};
+use console_core_places::{Base, Locations};
 use std::path::{Path, PathBuf};
 
-fn where_covers_go() -> Result<Option<PathBuf>, Never> {
-  let ours = LocalPlaces::run(Base::Cache.ours())?;
+#[must_use]
+pub fn of<Places: Locations, Files: FileSystem + Writer>(
+  song: &Path,
+  turn: u64,
+) -> impl Effect<Option<PathBuf>, Never, (Places, Files)> {
+  move |(places, files): &mut (Places, Files)| {
+    let Ok(location) = Base::Cache.ours().run(places);
+    let folder = match location {
+      Some(cache) => cache.join("covers"),
+      None => {
+        console_core_logging::warn!(
+          "music-player: no one's home, so the cover is not written anywhere"
+        );
 
-  Ok(ours.map(|ours_2| ours_2.join("covers")))
+        return Ok(None);
+      }
+    };
+
+    publish(song, turn, &folder, files)
+  }
 }
 
 struct CoverName(String);
@@ -42,92 +57,89 @@ impl AsRef<Path> for CoverName {
   }
 }
 
-pub fn of(song: &Path, turn: u64) -> Result<Option<PathBuf>, Never> {
-  let covers = where_covers_go()?;
-
-  let folder = match covers {
-    Some(folder) => folder,
-    None => {
-      eprintln!("music-player: no one's home, so the cover is not written anywhere");
-
-      return Ok(None);
-    }
-  };
-
-  match create_dir_all(&folder) {
+fn publish(
+  song: &Path,
+  turn: u64,
+  folder: &Path,
+  files: &mut (impl FileSystem + Writer),
+) -> Result<Option<PathBuf>, Never> {
+  match filesystem::create_folders(folder).run(files) {
     Ok(()) => {}
     Err(fault) => {
-      eprintln!("music-player: {}: {fault}", folder.display());
+      console_core_logging::warn!("music-player: {}: {fault}", folder.display());
 
       return Ok(None);
     }
   }
 
   let at = folder.join(CoverName(format!("cover-{turn}.jpg")));
-  let Ok(picture) = picture(song);
+  let Ok(picture) = picture(song).run(files);
 
   let bytes = match picture {
     Some(bytes) => bytes,
     None => return Ok(None),
   };
 
-  match LocalFiles::run(console_core_atomic_writes::whole(&at, &bytes)) {
+  match whole(&at, &bytes).run(files) {
     Ok(()) => {}
     Err(fault) => {
-      eprintln!("music-player: {}: {fault}", at.display());
+      console_core_logging::warn!("music-player: {}: {fault}", at.display());
 
       return Ok(None);
     }
   }
 
-  let Ok(()) = swept(&folder, &at);
+  let Ok(()) = swept(folder, &at, files);
 
   Ok(Some(at))
 }
 
-pub fn picture(song: &Path) -> Result<Option<Vec<u8>>, Never> {
-  let read = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::open_read_only(song),
-  )
-  .map_err(FileParseError::Open)
-  .and_then(|mut reader| console_core_audio_metadata::read(&mut reader, song));
-  let file = match read {
-    Ok(file) => file,
-    Err(fault) => {
-      eprintln!(
-        "music-player: {}: asking for the cover: {fault}",
-        song.display()
-      );
+#[must_use]
+pub fn picture<Files: FileSystem>(song: &Path) -> impl Effect<Option<Vec<u8>>, Never, Files> {
+  move |files: &mut Files| {
+    let file = match crate::tags::read_file(song).run(files) {
+      Ok(file) => file,
+      Err(fault) => {
+        console_core_logging::warn!(
+          "music-player: {}: asking for the cover: {fault}",
+          song.display()
+        );
 
-      return Ok(None);
-    }
-  };
+        return Ok(None);
+      }
+    };
 
-  let every: Vec<&Picture> = file.tags.iter().flat_map(|tag| &tag.pictures).collect();
-  let front = every
-    .iter()
-    .find(|picture| picture.kind == PictureType::CoverFront);
+    let mut pictures = file.tags.iter().flat_map(|tag| &tag.pictures);
+    let first = pictures.next();
+    let front = first
+      .into_iter()
+      .chain(pictures)
+      .find(|picture| picture.kind == PictureType::CoverFront);
 
-  Ok(front.or(every.first()).map(|picture| picture.data.clone()))
+    Ok(
+      front
+        .or(first)
+        .map(|picture: &Picture| picture.data.clone()),
+    )
+  }
 }
 
-fn swept(folder: &Path, keeping: &Path) -> Result<(), Never> {
-  let held = match read_dir(folder) {
+fn swept(folder: &Path, keeping: &Path, files: &mut impl FileSystem) -> Result<(), Never> {
+  let held = match filesystem::read_directory(folder).run(files) {
     Ok(held) => held,
     Err(_nothing_to_sweep) => return Ok(()),
   };
 
   for found in held.flatten() {
     let at = found.path();
+    let previous = match (at != keeping).then_some(at) {
+      Some(previous) => previous,
+      None => continue,
+    };
 
-    match ::core::primitive::bool::then_some(at == keeping, ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
-    }
-
-    match remove_file(&at) {
+    match filesystem::remove_file(&previous).run(files) {
       Ok(()) => {}
-      Err(fault) => eprintln!("music-player: {}: {fault}", at.display()),
+      Err(fault) => console_core_logging::warn!("music-player: {}: {fault}", previous.display()),
     }
   }
 
@@ -137,7 +149,9 @@ fn swept(folder: &Path, keeping: &Path) -> Result<(), Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_audio_metadata::{MimeType, Tag, TagType};
+  use console_content_types::MimeType;
+  use console_core_atomic_writes::LocalFiles;
+  use console_core_audio_metadata::{PictureMime, Tag, TagType};
 
   #[test]
   fn the_front_cover_is_the_picture_copied_out_of_a_song_that_carries_two()
@@ -154,12 +168,12 @@ mod tests {
 
     tag.pictures.push(Picture {
       kind: PictureType::CoverBack,
-      mime_type: Some(MimeType::Png),
+      mime_type: Some(PictureMime::Media(MimeType::PNG)),
       data: b"the back".to_vec(),
     });
     tag.pictures.push(Picture {
       kind: PictureType::CoverFront,
-      mime_type: Some(MimeType::Png),
+      mime_type: Some(PictureMime::Media(MimeType::PNG)),
       data: b"the front".to_vec(),
     });
 
@@ -167,8 +181,35 @@ mod tests {
 
     LocalFiles::run(console_core_atomic_writes::whole(&song, &tagged))?;
 
-    assert_eq!(picture(&song), Ok(Some(b"the front".to_vec())));
-    assert_eq!(picture(&folder.join("none.wav")), Ok(None));
+    assert_eq!(
+      LocalFiles::run(picture(&song)),
+      Ok(Some(b"the front".to_vec()))
+    );
+    assert_eq!(LocalFiles::run(picture(&folder.join("none.wav"))), Ok(None));
+
+    let covers = folder.join("covers");
+    let first = covers.join("cover-1.jpg");
+    let next = covers.join("cover-3.jpg");
+    let absent = folder.join("none.wav");
+    assert_eq!(
+      publish(&song, 1, &covers, &mut LocalFiles),
+      Ok(Some(first.clone()))
+    );
+    assert_eq!(publish(&absent, 2, &covers, &mut LocalFiles), Ok(None));
+    let first_bytes = LocalFiles::run(console_core_atomic_writes::read_bytes(&first))?;
+
+    assert_eq!(first_bytes, b"the front");
+    assert_eq!(
+      publish(&song, 3, &covers, &mut LocalFiles),
+      Ok(Some(next.clone()))
+    );
+    let next_bytes = LocalFiles::run(console_core_atomic_writes::read_bytes(&next))?;
+
+    assert_eq!(next_bytes, b"the front");
+    assert!(matches!(
+      LocalFiles::run(filesystem::metadata(&first)),
+      Err(fault) if fault.kind() == std::io::ErrorKind::NotFound
+    ));
 
     Ok(())
   }

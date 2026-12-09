@@ -95,6 +95,7 @@ use console_core_iteration::{Endless, Step};
 use console_core_never::Never;
 use console_core_number_conversion::{Float, index};
 use console_response_times::{LocalTiming, Wait, Waiting};
+use std::cmp::Ordering;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Weak;
@@ -777,9 +778,9 @@ fn ready(state: &State) -> Result<Ready, Never> {
     None => Ready::No,
     Some(ref _song) => match state.wanted {
       Wanted::Playing => {
-        match ::core::primitive::bool::then_some(state.ended == Some(state.job.turn), ()) {
-          ::core::option::Option::Some(()) => Ready::No,
-          ::core::option::Option::None => Ready::Yes,
+        match state.ended.cmp(&Some(state.job.turn)) {
+          Ordering::Equal => Ready::No,
+          Ordering::Less | Ordering::Greater => Ready::Yes,
         }
       }
       Wanted::Paused | Wanted::Stopped => Ready::No,
@@ -906,21 +907,21 @@ fn choose_gain(telling: &Playback, job: &Task, song: &Path) -> Result<TrackGain,
   };
   let Ok(mut state) = lock(&telling.state);
 
-  match (state.job.turn == job.turn).then_some(()) {
-    Some(()) => {
+  match state.job.turn.cmp(&job.turn) {
+    Ordering::Equal => {
       state.job.gain = gain;
 
       Ok(gain)
     }
-    None => Ok(TrackGain::Pending),
+    Ordering::Less | Ordering::Greater => Ok(TrackGain::Pending),
   }
 }
 
 fn stretching(first: &Block, tempo: Tempo) -> Result<Option<Stretching>, Never> {
-  match ::core::primitive::bool::then_some(tempo == Tempo::default(), ()) {
-    ::core::option::Option::Some(()) => Ok(None),
-    ::core::option::Option::None => {
-      let Ok(stretching) = Stretching::new(first.format, tempo);
+  match tempo {
+    Tempo(1.0) => Ok(None),
+    other => {
+      let Ok(stretching) = Stretching::new(first.format, other);
 
       Ok(Some(stretching))
     }
@@ -1061,19 +1062,17 @@ fn write_samples(
             None => Step::Halt(Delivered::Interrupted),
           }
         }
-        Err(fault) => match bool::then_some(
-          matches!(
-            fault.kind(),
-            ErrorKind::Interrupted | ErrorKind::WouldBlock | ErrorKind::TimedOut
-          ),
-          (),
-        ) {
-          Some(()) => Step::Again(pending),
-          None => {
-            console_core_logging::warn!("could not write audio samples: {fault}");
-
+        Err(fault) => match (!matches!(
+          fault.kind(),
+          ErrorKind::Interrupted | ErrorKind::WouldBlock | ErrorKind::TimedOut
+        ))
+        .then_some(fault)
+        {
+          Some(failure) => {
+            console_core_logging::warn!("could not write audio samples: {failure}");
             Step::Halt(Delivered::Interrupted)
           }
+          None => Step::Again(pending),
         },
       },
     )
@@ -1101,12 +1100,10 @@ fn wrote(telling: &Playback, turn: u64, Frames(frames): Frames) -> Result<Crosse
 
   state.written = state.written.saturating_add(frames);
 
-  Ok(
-    match ::core::primitive::bool::then_some(before == state.written.checked_div(a_second), ()) {
-      ::core::option::Option::Some(()) => Crossed::None,
-      ::core::option::Option::None => Crossed::ASecond,
-    },
-  )
+  Ok(match before.cmp(&state.written.checked_div(a_second)) {
+    Ordering::Equal => Crossed::None,
+    Ordering::Less | Ordering::Greater => Crossed::ASecond,
+  })
 }
 
 fn carrying_on(telling: &Playback, turn: u64) -> Result<Payload, Never> {
@@ -1116,12 +1113,10 @@ fn carrying_on(telling: &Playback, turn: u64) -> Result<Payload, Never> {
 }
 
 fn carry(state: &State, turn: u64) -> Result<Payload, Never> {
-  match bool::then_some(
-    state.lifetime == Lifetime::Running && state.job.turn == turn,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(Payload::Stop),
+  match (state.lifetime, state.job.turn.cmp(&turn)) {
+    (Lifetime::Running, Ordering::Equal) => {}
+    (Lifetime::Running, Ordering::Less | Ordering::Greater)
+    | (Lifetime::Closing | Lifetime::Closed, _) => return Ok(Payload::Stop),
   }
 
   Ok(match state.wanted {

@@ -15,14 +15,7 @@ impl<'a> Name<'a> {
 
     Ok(match bytes {
       [] | b"." | b".." => None,
-      _ => match bytes
-        .iter()
-        .any(|byte| matches!(byte, b'/' | 0))
-        .then_some(())
-      {
-        Some(()) => None,
-        None => Some(Self(word)),
-      },
+      _ => (!bytes.iter().any(|byte| matches!(byte, b'/' | 0))).then_some(Self(word)),
     })
   }
 }

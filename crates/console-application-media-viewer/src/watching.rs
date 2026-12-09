@@ -30,6 +30,7 @@ use std::path::PathBuf;
 
 use crate::units::Fraction;
 
+use console_content_types::MimeType;
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
 use console_program_contract::{Command, Effect, Event};
@@ -98,7 +99,7 @@ pub enum ViewerEvent {
     at: Since,
   },
   Listed {
-    listing: Vec<(String, String)>,
+    listing: Vec<(String, MimeType)>,
     at: Since,
   },
   Scrubbed {
@@ -332,7 +333,7 @@ fn decide(
 
 fn relisted(
   state: &Watching,
-  listing: &[(String, String)],
+  listing: &[(String, MimeType)],
   at: Since,
 ) -> Result<Transition<Watching, Effect<ViewerEffect>>, Never> {
   let Ok(showing) = state.current();
@@ -379,9 +380,9 @@ pub fn awake(state: &Watching, now: Since) -> Result<Wake, Never> {
 pub fn alone(state: &Watching) -> Result<Alone, Never> {
   let Ok(many) = state.reel.many();
 
-  Ok(match ::core::primitive::bool::then_some(many > 1, ()) {
-    ::core::option::Option::Some(()) => Alone::No,
-    ::core::option::Option::None => Alone::Yes,
+  Ok(match many {
+    2.. => Alone::No,
+    0 | 1 => Alone::Yes,
   })
 }
 
@@ -405,11 +406,11 @@ mod tests {
 
   type Failure = Box<dyn std::error::Error>;
 
-  fn folder() -> Result<Vec<(String, String)>, Never> {
+  fn folder() -> Result<Vec<(String, MimeType)>, Never> {
     Ok(vec![
-      (String::from("beach.jpg"), String::from("image/jpeg")),
-      (String::from("holiday.mp4"), String::from("video/mp4")),
-      (String::from("sunset.png"), String::from("image/png")),
+      (String::from("beach.jpg"), MimeType::JPEG),
+      (String::from("holiday.mp4"), MimeType::VIDEO_MP4),
+      (String::from("sunset.png"), MimeType::PNG),
     ])
   }
 
@@ -552,7 +553,7 @@ mod tests {
   fn a_thing_that_has_gone_leaves_nothing_of_itself_on_the_next_one() -> Result<(), Failure> {
     let was = a_film_part_way_through()?;
     let Ok(folder) = folder();
-    let gone: Vec<(String, String)> = folder
+    let gone: Vec<(String, MimeType)> = folder
       .into_iter()
       .filter(|(name, _)| name != "holiday.mp4")
       .collect();

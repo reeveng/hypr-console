@@ -2,6 +2,7 @@
 
 use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_atomic_writes::{Effect, LocalFiles, Writer, filesystem};
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -97,9 +98,9 @@ pub fn cached(key: &Key) -> Result<Option<PathBuf>, Never> {
 fn cached_cover(path: &Path) -> Result<Option<()>, Never> {
   match LocalFiles::run(console_core_atomic_writes::read_prefix(path, 0)) {
     Ok(_) => Ok(Some(())),
-    Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => Ok(None),
-      None => {
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      Ordering::Equal => Ok(None),
+      Ordering::Less | Ordering::Greater => {
         console_core_logging::debug!("could not open cached cover {}: {fault}", path.display());
 
         Ok(None)
@@ -117,13 +118,27 @@ pub(crate) fn forget(key: &Key) -> io::Result<()> {
   }
 }
 
-fn is_cover(bytes: &[u8]) -> Result<Option<()>, Never> {
-  Ok(
-    (bytes.starts_with(b"\xff\xd8\xff")
+#[derive(Clone, Copy)]
+enum Artwork {
+  Image,
+  Unrecognized,
+}
+
+impl From<bool> for Artwork {
+  fn from(recognized: bool) -> Self {
+    match recognized {
+      true => Self::Image,
+      false => Self::Unrecognized,
+    }
+  }
+}
+
+fn is_cover(bytes: &[u8]) -> Result<Artwork, Never> {
+  Ok(Artwork::from(
+    bytes.starts_with(b"\xff\xd8\xff")
       || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-      || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")))
-    .then_some(()),
-  )
+      || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")),
+  ))
 }
 
 fn save(destination: &Path, bytes: &[u8]) -> io::Result<Cover> {
@@ -131,7 +146,7 @@ fn save(destination: &Path, bytes: &[u8]) -> io::Result<Cover> {
   let Ok(size) = console_core_number_conversion::fitted::<_, u32>(bytes.len());
 
   match (valid, size <= MAX_ART) {
-    (Some(()), true) => {
+    (Artwork::Image, true) => {
       let parent = destination
         .parent()
         .ok_or_else(|| io::Error::other("album artwork has no cache directory"))?;
@@ -148,7 +163,7 @@ fn save(destination: &Path, bytes: &[u8]) -> io::Result<Cover> {
 
       Ok(Cover::Saved)
     }
-    (None, _) | (_, false) => Ok(Cover::Unavailable),
+    (Artwork::Unrecognized, _) | (_, false) => Ok(Cover::Unavailable),
   }
 }
 
@@ -180,7 +195,7 @@ fn thumbnail(cache: &Path, bytes: &[u8]) -> io::Result<Option<Vec<u8>>> {
     .map_err(io::Error::other)?;
 
   match size.filter(|size_2| size_2.width.max(size_2.height) <= 8192) {
-    Some(_) => {}
+    Some(console_core_geometry::Size { .. }) => {}
     None => return Ok(None),
   }
 
@@ -224,7 +239,7 @@ pub fn local(albums: &[Album<'_>]) -> Result<(), Never> {
       let owner = folders.entry(parent).or_insert(Some(&album.key));
 
       match (*owner).filter(|key| *key == &album.key) {
-        Some(_) => {}
+        Some(Key::Release(_) | Key::Named { .. }) => {}
         None => *owner = None,
       }
     }
@@ -251,7 +266,7 @@ fn local_album(album: &Album<'_>, folders: &BTreeMap<&Path, Option<&Key>>) -> Re
     .tracks
     .iter()
     .find_map(|song| {
-      let Ok(picture) = console_music_service::art::picture(&song.path);
+      let Ok(picture) = LocalFiles::run(console_music_service::art::picture(&song.path));
 
       picture
     })
@@ -295,9 +310,9 @@ fn sidecar(parent: &Path) -> Result<Option<Vec<u8>>, Never> {
     )) {
       Ok(bytes) => bytes,
       Err(fault) => {
-        match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-          Some(()) => {}
-          None => {
+        match fault.kind().cmp(&io::ErrorKind::NotFound) {
+          Ordering::Equal => {}
+          Ordering::Less | Ordering::Greater => {
             console_core_logging::debug!("could not read cover {}: {fault}", candidate.display())
           }
         }
@@ -308,8 +323,8 @@ fn sidecar(parent: &Path) -> Result<Option<Vec<u8>>, Never> {
     let Ok(valid) = is_cover(&bytes);
 
     match valid {
-      Some(()) => return Ok(Some(bytes)),
-      None => {}
+      Artwork::Image => return Ok(Some(bytes)),
+      Artwork::Unrecognized => {}
     }
   }
 
@@ -433,12 +448,12 @@ fn request_slot(
   let stamp = cache.join("musicbrainz-last-request");
   let previous = last_request(&lock, &stamp, files)?;
 
-  match previous.filter(|last| {
-    observed
-      .duration_since(*last)
-      .is_ok_and(|age| age < Duration::from_secs(1))
-  }) {
-    Some(_) => return Ok(RequestSlot::CoolingDown),
+  match previous.map(|last| observed.duration_since(last)) {
+    Some(Ok(age)) => match age.cmp(&Duration::from_secs(1)) {
+      Ordering::Less => return Ok(RequestSlot::CoolingDown),
+      Ordering::Equal | Ordering::Greater => {}
+    },
+    Some(Err(_clock_changed)) => {}
     None => {}
   }
 
@@ -469,9 +484,9 @@ fn last_request(
 
       Some(modified)
     }
-    Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => None,
-      None => return Err(fault),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      Ordering::Equal => None,
+      Ordering::Less | Ordering::Greater => return Err(fault),
     },
   };
 
@@ -546,9 +561,9 @@ fn download(
     .ok_or_else(|| io::Error::other("album artwork request returned an invalid response"))?;
   let Ok(body_bytes) = console_core_number_conversion::fixed_index(body.len());
 
-  match (body_bytes <= u64::from(MAX_ART)).then_some(()) {
-    Some(()) => {}
-    None => {
+  match body_bytes.cmp(&u64::from(MAX_ART)) {
+    Ordering::Less | Ordering::Equal => {}
+    Ordering::Greater => {
       return Err(io::Error::other(
         "album artwork response exceeded its size limit",
       ));
@@ -576,14 +591,14 @@ fn route(
       let Ok(valid) = release_id(id);
 
       match valid {
-        Some(_) => ("release", id.clone()),
+        Some(release) => ("release", release.to_owned()),
         None => return Ok(None),
       }
     }
     Key::Named { artist, title } => {
-      match artist.is_empty().then_some(()) {
-        Some(()) => return Ok(None),
-        None => {}
+      match artist.as_str() {
+        "" => return Ok(None),
+        _artist => {}
       }
 
       let slot = LocalFiles::run(requests(cache, observe()))?;
@@ -795,9 +810,9 @@ fn fallback_cover(
   lookup: &Lookup,
   processes: &mut impl ArtworkProcesses,
 ) -> io::Result<Option<Vec<u8>>> {
-  match (lookup.artist.trim().is_empty() || lookup.title.trim().is_empty()).then_some(()) {
-    Some(()) => return Ok(None),
-    None => {}
+  match (lookup.artist.trim(), lookup.title.trim()) {
+    ("", _) | (_, "") => return Ok(None),
+    (_artist, _title) => {}
   }
 
   let search = format!("ytsearch5:{} {} album", lookup.artist, lookup.title);
@@ -826,16 +841,16 @@ fn fallback_cover(
     .stdin(Stdio::null());
   let output = processes.capture(&mut program, budget)?;
 
-  match output.status.success().then_some(()) {
-    Some(()) => {}
-    None => return Err(io::Error::other("YouTube artwork search failed")),
+  match output.status.code() {
+    Some(0) => {}
+    Some(_) | None => return Err(io::Error::other("YouTube artwork search failed")),
   }
 
   let Ok(output_bytes) = console_core_number_conversion::fixed_index(output.stdout.len());
 
-  match (output_bytes <= u64::from(MAX_ART)).then_some(()) {
-    Some(()) => {}
-    None => {
+  match output_bytes.cmp(&u64::from(MAX_ART)) {
+    Ordering::Less | Ordering::Equal => {}
+    Ordering::Greater => {
       return Err(io::Error::other(
         "artwork search response exceeded its size limit",
       ));

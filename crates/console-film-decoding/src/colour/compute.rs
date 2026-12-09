@@ -295,10 +295,11 @@ compute_map! {
     let Ok(across): Result<u32, Never> = item.id(0);
     let Ok(down): Result<u32, Never> = item.id(1);
     let Ok(displayed_width): Result<u32, Never> = item.word(15);
+    let remaining: u32 = u32::saturating_sub(displayed_width, across);
 
-    match (across >= displayed_width).then_some(()) {
-      Some(()) => { return 0xff00_0000u32; }
-      None => {}
+    match remaining {
+      0u32 => { return 0xff00_0000u32; }
+      _ => {}
     }
 
     let Ok(width): Result<u32, Never> = item.word(12);
@@ -307,28 +308,20 @@ compute_map! {
     let mut x: u32 = across;
     let mut y: u32 = down;
 
-    match (turn == 1).then_some(()) {
-      Some(()) => {
+    match turn {
+      1u32 => {
         x = down;
         y = u32::wrapping_sub(u32::wrapping_sub(height, 1), across);
       }
-      None => {}
-    }
-
-    match (turn == 2).then_some(()) {
-      Some(()) => {
+      2u32 => {
         x = u32::wrapping_sub(u32::wrapping_sub(width, 1), across);
         y = u32::wrapping_sub(u32::wrapping_sub(height, 1), down);
       }
-      None => {}
-    }
-
-    match (turn == 3).then_some(()) {
-      Some(()) => {
+      3u32 => {
         x = u32::wrapping_sub(u32::wrapping_sub(width, 1), down);
         y = across;
       }
-      None => {}
+      _ => {}
     }
 
     let index: u32 = u32::wrapping_add(u32::wrapping_mul(y, width), x);
@@ -352,11 +345,11 @@ compute_map! {
     let red: u32 = u32::wrapping_shr(red_samples, chroma_shift) & 255;
     let Ok(packed_rgb): Result<u32, Never> = item.word(2);
 
-    match (packed_rgb != 0).then_some(()) {
-      Some(()) => {
+    match packed_rgb {
+      0u32 => {}
+      _ => {
         return red | u32::wrapping_shl(luma, 8) | u32::wrapping_shl(blue, 16) | 0xff00_0000u32;
       }
-      None => {}
     }
 
     let Ok(luma_offset): Result<u32, Never> = item.word(8);
@@ -455,6 +448,12 @@ mod tests {
         .collect();
       let Ok(expected) = picture.color_pixels_at(shown, cores);
       assert_eq!(actual, expected.bytes);
+      assert!(
+        output
+          .chunks_exact(64)
+          .flat_map(|row| row.iter().skip(7))
+          .all(|&word| word == 0xff00_0000)
+      );
     }
 
     Ok(())

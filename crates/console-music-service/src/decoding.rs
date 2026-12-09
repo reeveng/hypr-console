@@ -41,6 +41,7 @@ use console_core_audio_decoding::{codec_registry, format_probe};
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, index, toward_zero_u64};
+use std::cmp::Ordering;
 use std::fmt;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -157,9 +158,9 @@ fn open_song(
   let (id, params) = track
     .map(|track_2| (track_2.id, track_2.codec_params.clone()))
     .ok_or(Undecoded::Silent)?;
-  let start = match ::core::primitive::bool::then_some(from > 0.0, ()) {
-    ::core::option::Option::Some(()) => Start::At(from),
-    ::core::option::Option::None => Start::AtTheBeginning,
+  let start = match from.partial_cmp(&0.0) {
+    Some(Ordering::Greater) => Start::At(from),
+    Some(Ordering::Less) | Some(Ordering::Equal) | None => Start::AtTheBeginning,
   };
   let voice = voice(&params, start)?;
 
@@ -252,9 +253,9 @@ impl Decoding {
 
     let Ok(track) = packet.track_id();
 
-    match ::core::primitive::bool::then_some(track == self.track, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(Audio::Empty),
+    match track.cmp(&self.track) {
+      Ordering::Equal => {}
+      Ordering::Less | Ordering::Greater => return Ok(Audio::Empty),
     }
 
     let Ok(voiced) = match self.voice.decode(&packet).and_then(native_audio) {

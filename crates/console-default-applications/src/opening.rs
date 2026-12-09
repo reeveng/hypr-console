@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use console_bus::connection::{Bus, Connector};
 pub use console_bus::connection::{Effect, LocalBus};
 use console_bus::messages::{Kind, Message, Value, Whom};
+use console_content_types::MimeType;
 pub use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::{Program, Programs, Unprinted, capture_output};
 use console_core_never::Never;
@@ -79,10 +80,10 @@ fn show_item_with(
 
 #[must_use]
 pub fn default_for<Dependency: Programs>(
-  mime: &str,
+  mime: &MimeType,
 ) -> impl Effect<String, Unprinted, Dependency> {
   move |programs: &mut Dependency| {
-    let Ok(arguments) = Program::XdgMime.arguments(&["query", "default", mime]);
+    let Ok(arguments) = Program::XdgMime.arguments(&["query", "default", mime.as_ref()]);
 
     capture_output(&arguments)
       .run(programs)
@@ -91,7 +92,7 @@ pub fn default_for<Dependency: Programs>(
 }
 
 pub struct Association<'a> {
-  pub mime: &'a str,
+  pub mime: &'a MimeType,
   pub desktop: &'a str,
 }
 
@@ -100,7 +101,7 @@ pub fn set_default<Dependency: Programs>(
   Association { mime, desktop }: Association<'_>,
 ) -> impl Effect<(), Unprinted, Dependency> {
   move |programs: &mut Dependency| {
-    let Ok(arguments) = Program::XdgMime.arguments(&["default", desktop, mime]);
+    let Ok(arguments) = Program::XdgMime.arguments(&["default", desktop, mime.as_ref()]);
 
     capture_output(&arguments).run(programs).map(|_| ())
   }

@@ -5,6 +5,7 @@
 use super::unix::{Exit, poll_exit};
 use crate::Effect;
 use crate::unix_stream::LocalSocket;
+use std::cmp::Ordering;
 use std::ffi::OsString;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -121,11 +122,12 @@ impl StopSocket {
       Err(fault) => return Err(fault),
     };
 
-    match (current.st_dev == self.entry.st_dev && current.st_ino == self.entry.st_ino)
-      .then_some(())
-    {
-      Some(()) => unlinkat(&self.directory, &self.name, AtFlags::empty()),
-      None => Ok(()),
+    let identity = (current.st_dev, current.st_ino);
+    let bound = (self.entry.st_dev, self.entry.st_ino);
+
+    match identity.cmp(&bound) {
+      Ordering::Equal => unlinkat(&self.directory, &self.name, AtFlags::empty()),
+      Ordering::Less | Ordering::Greater => Ok(()),
     }
   }
 }
@@ -167,12 +169,11 @@ fn open_private_directory(path: &Path) -> io::Result<OwnedFd> {
       reason = "inspect the directory permissions and reject group or other access"
     )
   )]
-  let private =
-    metadata.st_uid == geteuid().as_raw() && !mode.intersects(Mode::RWXG | Mode::RWXO);
+  let sharing = (mode & (Mode::RWXG | Mode::RWXO)).bits();
 
-  match private.then_some(()) {
-    Some(()) => Ok(directory),
-    None => Err(io::Error::new(
+  match (metadata.st_uid.cmp(&geteuid().as_raw()), sharing) {
+    (Ordering::Equal, 0) => Ok(directory),
+    _ => Err(io::Error::new(
       io::ErrorKind::PermissionDenied,
       "stop socket requires an owner-only directory",
     )),
@@ -240,14 +241,14 @@ fn advance(
     Exit::Pending => {}
   }
 
-  match remaining.is_zero().then_some(()) {
-    Some(()) => {
+  match remaining {
+    Duration::ZERO => {
       return Err(io::Error::new(
         io::ErrorKind::TimedOut,
         "process did not exit after a stop request",
       ));
     }
-    None => {}
+    _ => {}
   }
 
   match request {
@@ -267,17 +268,14 @@ fn request_stop(
     Err(fault) => fault,
   };
 
-  match matches!(
+  let wait = matches!(
     fault.kind(),
     io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused | io::ErrorKind::WouldBlock
   )
-  .then_some(())
-  {
-    Some(()) => {}
-    None => return Err(fault),
-  }
+  .then_some(remaining.min(STARTUP_RETRY))
+  .ok_or(fault)?;
 
-  let exited = controls.exited(process, remaining.min(STARTUP_RETRY))?;
+  let exited = controls.exited(process, wait)?;
 
   Ok(match exited {
     Exit::Pending => Step::Again(Request::Connecting),

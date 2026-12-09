@@ -123,8 +123,8 @@ pub fn of(said: &str) -> Result<Option<Bookmark>, Never> {
   }
 
   let at = match fields.get(AT).map(|at| at.parse::<f64>()) {
-    Some(Ok(at)) => match (at.is_finite() && at >= 0.0).then_some(()) {
-      Some(()) => at,
+    Some(Ok(at)) => match (at.is_finite() && at >= 0.0).then_some(at) {
+      Some(seconds) => seconds,
       None => 0.0,
     },
     Some(Err(_that_is_not_a_number)) => 0.0,
@@ -192,9 +192,9 @@ pub fn read<Dependency: BookmarkStorage>() -> impl Effect<Option<Bookmark>, Neve
 #[must_use]
 fn encode_queue(queue: &SavedQueue) -> Result<String, Never> {
   use std::fmt::Write;
-  let shuffle = match { ::core::primitive::bool::then_some(queue.ordered == Order::Any, ()) } {
-    ::core::option::Option::Some(()) => "shuffle",
-    ::core::option::Option::None => "listed",
+  let shuffle = match queue.ordered {
+    Order::Any => "shuffle",
+    Order::AsListed => "listed",
   };
   let repeat = match queue.over {
     Over::On => "none",
@@ -278,19 +278,13 @@ fn decode_queue(text: &str) -> Result<Option<SavedQueue>, Never> {
 
   order.sort_unstable_by_key(|(rank, _)| *rank);
 
-  match {
-    ::core::primitive::bool::then_some(
-      !order
-        .iter()
-        .zip(0_u32..)
-        .all(|((rank, _), index)| *rank == index),
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => {
-      return Ok(None);
-    }
-    ::core::option::Option::None => {}
+  match order
+    .iter()
+    .zip(0_u32..)
+    .find(|((rank, _), index)| rank != index)
+  {
+    Some((_entry, _expected_rank)) => return Ok(None),
+    None => {}
   }
 
   Ok(Some(SavedQueue {

@@ -31,6 +31,7 @@
 use crate::queue::Placement;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 const THE_FRONT_OF_THE_LIST: u32 = 0;
@@ -42,6 +43,15 @@ pub enum Order {
   #[default]
   Any,
   AsListed,
+}
+
+impl From<bool> for Order {
+  fn from(shuffle: bool) -> Self {
+    match shuffle {
+      true => Self::Any,
+      false => Self::AsListed,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -56,6 +66,15 @@ pub enum Over {
 pub enum Moved {
   Yes,
   No,
+}
+
+impl From<bool> for Moved {
+  fn from(moved: bool) -> Self {
+    match moved {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -168,27 +187,24 @@ impl Playlist {
     let mut songs = Vec::new();
 
     for song in saved.songs {
-      match song
-        .is_absolute()
-        .then_some(())
-        .and_then(|()| match song.metadata() {
-          Ok(info) => info.is_file().then_some(()),
-          Err(_unavailable) => None,
-        }) {
-        Some(()) => {
+      match Some(song)
+        .filter(|path| path.is_absolute())
+        .filter(|path| path.metadata().is_ok_and(|info| info.is_file()))
+      {
+        Some(available) => {
           let Ok(position) = fitted::<_, u32>(songs.len());
           slots.push(Some(position));
-          songs.push(song);
+          songs.push(available);
         }
         None => slots.push(None),
       }
     }
 
-    match { ::core::primitive::bool::then_some(songs.is_empty(), ()) } {
-      ::core::option::Option::Some(()) => {
+    match songs.as_slice() {
+      [] => {
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      [_first, ..] => {}
     }
 
     let mut seen = std::collections::BTreeSet::new();
@@ -201,17 +217,14 @@ impl Playlist {
         Some(None) | None => continue,
       };
 
-      match seen.insert(new).then_some(()) {
-        Some(()) => order.push(new),
-        None => {}
-      }
+      order.extend(seen.insert(new).then_some(new));
     }
 
-    match { ::core::primitive::bool::then_some(order.len() != songs.len(), ()) } {
-      ::core::option::Option::Some(()) => {
+    match order.len().cmp(&songs.len()) {
+      Ordering::Less | Ordering::Greater => {
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      Ordering::Equal => {}
     }
 
     let mut playlist = Self {
@@ -277,14 +290,16 @@ impl Playlist {
   pub(crate) fn jump(&mut self, position: u32) -> Result<Moved, Never> {
     let Ok(found) = self.at_position(position);
 
-    match found {
-      Some(_) => {
-        self.at = position;
+    let moved = Moved::from(found.is_some());
 
-        Ok(Moved::Yes)
+    match moved {
+      Moved::Yes => {
+        self.at = position;
       }
-      None => Ok(Moved::No),
+      Moved::No => {}
     }
+
+    Ok(moved)
   }
 
   pub(crate) fn insert(&mut self, path: PathBuf, placement: Placement) -> Result<Moved, Never> {
@@ -299,9 +314,9 @@ impl Playlist {
     });
 
     match previous {
-      Some(position) => match (position == self.at).then_some(()) {
-        Some(()) => return Ok(Moved::No),
-        None => {
+      Some(position) => match position.cmp(&self.at) {
+        Ordering::Equal => return Ok(Moved::No),
+        Ordering::Less | Ordering::Greater => {
           let Ok(()) = self.remove(position);
         }
       },
@@ -337,10 +352,7 @@ impl Playlist {
       Context::Album | Context::OrderedTracks => Context::OrderedTracks,
     };
 
-    Ok(match current {
-      Some(_) => Moved::No,
-      None => Moved::Yes,
-    })
+    Ok(Moved::from(current.is_none()))
   }
 
   pub(crate) fn remove(&mut self, position: u32) -> Result<(), Never> {
@@ -354,18 +366,18 @@ impl Playlist {
     self.order = (0_u32..)
       .zip(std::mem::take(&mut self.order))
       .filter(|(at, _)| *at != position)
-      .map(|(_, held)| match (held > slot).then_some(()) {
-        Some(()) => held.saturating_sub(1),
-        None => held,
+      .map(|(_, held)| match held.cmp(&slot) {
+        Ordering::Greater => held.saturating_sub(1),
+        Ordering::Less | Ordering::Equal => held,
       })
       .collect();
     self.songs = (0_u32..)
       .zip(std::mem::take(&mut self.songs))
       .filter_map(|(at, song)| (at != slot).then_some(song))
       .collect();
-    self.at = match (position < self.at).then_some(()) {
-      Some(()) => self.at.saturating_sub(1),
-      None => self.at,
+    self.at = match position.cmp(&self.at) {
+      Ordering::Less => self.at.saturating_sub(1),
+      Ordering::Equal | Ordering::Greater => self.at,
     };
 
     Ok(())
@@ -388,13 +400,13 @@ impl Playlist {
     let Ok(many) = fitted::<_, u32>(self.order.len());
     let last = many.saturating_sub(1);
 
-    match ::core::primitive::bool::then_some(self.at < last, ()) {
-      ::core::option::Option::Some(()) => {
+    match self.at.cmp(&last) {
+      Ordering::Less => {
         self.at = self.at.saturating_add(1);
 
         Ok(Moved::Yes)
       }
-      ::core::option::Option::None => self.round_to(0),
+      Ordering::Greater | Ordering::Equal => self.round_to(0),
     }
   }
 
@@ -404,13 +416,13 @@ impl Playlist {
       1.. => {}
     }
 
-    match ::core::primitive::bool::then_some(self.at > 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match self.at {
+      1.. => {
         self.at = self.at.saturating_sub(1);
 
         Ok(Moved::Yes)
       }
-      ::core::option::Option::None => {
+      0 => {
         let Ok(many) = fitted::<_, u32>(self.order.len());
 
         self.round_to(many.saturating_sub(1))
@@ -487,9 +499,9 @@ impl Playlist {
 struct Insertion(u32);
 
 fn shifted(held: u32, insertion: Insertion) -> Result<u32, Never> {
-  Ok(match (held >= insertion.0).then_some(()) {
-    Some(()) => held.saturating_add(1),
-    None => held,
+  Ok(match held.cmp(&insertion.0) {
+    Ordering::Greater | Ordering::Equal => held.saturating_add(1),
+    Ordering::Less => held,
   })
 }
 

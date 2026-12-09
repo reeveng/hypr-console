@@ -9,6 +9,7 @@
 //! is the size this crate already said it would be and a short one is a fault.
 //! It goes when a HEIF item reader and a TIFF reader are written here.
 
+use std::cmp::Ordering;
 use std::path::Path;
 use std::process::Stdio;
 
@@ -166,9 +167,9 @@ fn pixels(at: &Path, drawn: (Size<u32>, Vec<u8>)) -> Result<Option<Pixels>, Pict
     .saturating_mul(u64::from(made.height));
   let Ok(got) = console_core_number_conversion::fitted::<_, u64>(bytes.len());
 
-  match ::core::primitive::bool::then_some(got == wanted, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match got.cmp(&wanted) {
+    Ordering::Equal => {}
+    Ordering::Less | Ordering::Greater => {
       return Err(PictureError::Short {
         of: at.to_path_buf(),
         wanted,

@@ -541,7 +541,8 @@ fn found_row(
 ) -> Result<Row, Never> {
   let aside = one.aside()?;
 
-  let row = match places::Is::from(one.thing.folder) {
+  let Ok(location) = one.thing.kind();
+  let row = match location {
     places::Is::AFolder => {
       let held_2 = held.clone();
       let steps = match one.steps() {
@@ -593,7 +594,9 @@ fn picture(store: &Path, here: &Path, thing: &Entry, room: Room) -> Result<Pictu
     Room::Retained => {}
   }
 
-  match places::Is::from(thing.folder) {
+  let Ok(location) = thing.kind();
+
+  match location {
     places::Is::AFolder => return Ok(Picture::Named(Icon::Folder)),
     places::Is::AFile => {}
   }
@@ -607,7 +610,9 @@ fn picture(store: &Path, here: &Path, thing: &Entry, room: Room) -> Result<Pictu
         Err(InvalidName) => return Ok(Picture::Space),
       };
 
-      thumbnails::find_thumbnail(store, &here.join(name))?
+      let Ok(found) = LocalFiles::run(thumbnails::find_thumbnail(store, &here.join(name)));
+
+      found
     }
     Worth::ItsNameAlone => None,
   };
@@ -655,7 +660,8 @@ fn thing_row(
     Err(_unavailable) => return Row::placeholder("This path cannot be passed to a file action"),
   };
 
-  let row = match places::Is::from(thing.folder) {
+  let Ok(location) = thing.kind();
+  let row = match location {
     places::Is::AFolder => {
       let held_2 = held.clone();
       let name = thing.name.clone();
@@ -898,15 +904,18 @@ fn way_rows(
   };
   let path = here.join(name);
   let ways = doing::ways(thing)?;
-  let editors = match places::Is::from(thing.folder) {
-    places::Is::AFolder => Vec::new(),
-    places::Is::AFile => {
-      console_default_applications::LocalDesktopPreferences::run(editors::choices(&thing.kind))?
+  let Ok(detected) = thing.mime();
+  let editors = match detected {
+    Some(mime) => {
+      console_default_applications::LocalDesktopPreferences::run(editors::choices(mime))?
     }
+    None => Vec::new(),
   };
-  let editor_kind = editors::Kind::of(&thing.kind)?;
-  let preferred = match editor_kind {
-    Some(kind) => editors::LocalDefaults::run(kind.preferred(&thing.kind, &editors))?,
+  let preferred = match detected {
+    Some(mime) => match editors::Kind::of(mime) {
+      Ok(Some(kind)) => editors::LocalDefaults::run(kind.preferred(mime, &editors))?,
+      Ok(None) => None,
+    },
     None => None,
   };
 
@@ -976,11 +985,13 @@ fn program_rows(
   let Ok(naming) = Row::naming(opens, Aside(""));
   let mut rows = vec![way_back, naming];
 
-  let found = match use_ {
-    ProgramUse::Open => crate::open_with::programs(&thing.kind)?,
-    ProgramUse::Edit => {
-      console_default_applications::LocalDesktopPreferences::run(editors::choices(&thing.kind))?
+  let Ok(detected) = thing.mime();
+  let found = match (use_, detected) {
+    (ProgramUse::Open, Some(mime)) => crate::open_with::programs(mime)?,
+    (ProgramUse::Edit, Some(mime)) => {
+      console_default_applications::LocalDesktopPreferences::run(editors::choices(mime))?
     }
+    (_, None) => Vec::new(),
   };
 
   match found.len() {

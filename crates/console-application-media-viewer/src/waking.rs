@@ -10,6 +10,7 @@
 //! the last press, so the whole of this can be asked about without anyone
 //! waiting for it.
 
+use std::cmp::Ordering;
 use std::time::Duration;
 
 use console_core_never::Never;
@@ -23,12 +24,10 @@ pub enum Wake {
 }
 
 pub fn awake(since: Duration) -> Result<Wake, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(since < QUIET, ()) {
-      ::core::option::Option::Some(()) => Wake::Yes,
-      ::core::option::Option::None => Wake::No,
-    },
-  )
+  Ok(match since.cmp(&QUIET) {
+    Ordering::Less => Wake::Yes,
+    Ordering::Equal | Ordering::Greater => Wake::No,
+  })
 }
 
 #[cfg(test)]

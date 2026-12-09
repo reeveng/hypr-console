@@ -3,6 +3,7 @@
 //! Playback balance uses a shared gain for all channels in each interleaved
 //! frame. Its state carries across writes without buffering the playback clock.
 
+use std::cmp::Ordering;
 use std::num::NonZeroU32;
 
 use console_core_never::Never;
@@ -144,19 +145,19 @@ impl Balance {
 
   fn gain_for(&mut self, Amplitude(magnitude): Amplitude) -> Result<Gain, Never> {
     let power = magnitude * magnitude;
-    let Response(response) = match (power > self.power.0).then_some(()) {
-      Some(()) => self.attack,
-      None => self.release,
+    let Response(response) = match power.partial_cmp(&self.power.0) {
+      Some(Ordering::Greater) => self.attack,
+      Some(Ordering::Equal) | Some(Ordering::Less) | None => self.release,
     };
     self.power.0 += (power - self.power.0) * response;
 
-    let peak_gain = match (magnitude > self.peak_limit.0).then_some(()) {
-      Some(()) => self.peak_limit.0 / magnitude,
-      None => 1.0,
+    let peak_gain = match magnitude.partial_cmp(&self.peak_limit.0) {
+      Some(Ordering::Greater) => self.peak_limit.0 / magnitude,
+      Some(Ordering::Equal) | Some(Ordering::Less) | None => 1.0,
     };
-    let power_gain = match (self.power.0 > self.power_limit.0).then_some(()) {
-      Some(()) => (self.power_limit.0 / self.power.0).sqrt(),
-      None => 1.0,
+    let power_gain = match self.power.0.partial_cmp(&self.power_limit.0) {
+      Some(Ordering::Greater) => (self.power_limit.0 / self.power.0).sqrt(),
+      Some(Ordering::Equal) | Some(Ordering::Less) | None => 1.0,
     };
     let recovering = self.gain.0 + (1.0 - self.gain.0) * self.release.0;
     let gain = recovering.min(peak_gain).min(power_gain);

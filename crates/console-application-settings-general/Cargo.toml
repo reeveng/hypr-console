@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-content-types.workspace = true
 console-application-settings-controls = { path = "../console-application-settings-controls" }
 console-application-settings-navigation = { path = "../console-application-settings-navigation" }
 console-compositor.workspace = true

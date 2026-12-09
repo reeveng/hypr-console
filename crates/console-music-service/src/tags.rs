@@ -24,7 +24,9 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use console_core_audio_metadata::{FileParseError, ItemKey, Tag};
+use console_core_atomic_writes::Effect;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_audio_metadata::{FileParseError, ItemKey, Tag, TaggedFile};
 use console_core_never::Never;
 use console_core_number_conversion::index;
 
@@ -76,17 +78,20 @@ pub enum Tagged {
   None,
 }
 
+impl From<bool> for Tagged {
+  fn from(has_tags: bool) -> Self {
+    match has_tags {
+      true => Self::Some,
+      false => Self::None,
+    }
+  }
+}
+
 impl Tags {
   pub fn tagged(&self) -> Result<Tagged, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self.title.is_empty() && self.artist.is_empty() && self.rest.is_empty(),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Tagged::None,
-        ::core::option::Option::None => Tagged::Some,
-      },
-    )
+    Ok(Tagged::from(
+      !self.title.is_empty() || !self.artist.is_empty() || !self.rest.is_empty(),
+    ))
   }
 }
 
@@ -111,13 +116,31 @@ impl std::fmt::Display for Unread {
 
 impl std::error::Error for Unread {}
 
-pub fn metadata(path: &Path) -> Result<Metadata, Unread> {
-  let mut reader = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::open_read_only(path),
-  )
-  .map_err(FileParseError::Open)
-  .map_err(Unread::File)?;
-  let file = console_core_audio_metadata::read(&mut reader, path).map_err(Unread::File)?;
+#[must_use]
+pub(crate) fn read_file<Files: FileSystem>(
+  path: &Path,
+) -> impl Effect<TaggedFile, FileParseError, Files> {
+  move |files: &mut Files| {
+    let mut reader = filesystem::open_read_only(path)
+      .run(files)
+      .map_err(FileParseError::Open)?;
+
+    console_core_audio_metadata::read(&mut reader, path)
+  }
+}
+
+#[must_use]
+pub fn metadata<Files: FileSystem>(path: &Path) -> impl Effect<Metadata, Unread, Files> {
+  move |files: &mut Files| {
+    let file = read_file(path).run(files).map_err(Unread::File)?;
+
+    let Ok(summary) = summarize(&file);
+
+    Ok(summary)
+  }
+}
+
+fn summarize(file: &TaggedFile) -> Result<Metadata, Never> {
   let mut items: Vec<(String, String)> = Vec::new();
   let Ok(primary) = file.primary_tag();
 
@@ -133,8 +156,8 @@ pub fn metadata(path: &Path) -> Result<Metadata, Unread> {
   })
 }
 
-fn heard(path: &Path) -> Result<Metadata, Never> {
-  Ok(match metadata(path) {
+fn heard(path: &Path, files: &mut impl FileSystem) -> Result<Metadata, Never> {
+  Ok(match metadata(path).run(files) {
     Ok(metadata) => metadata,
     Err(fault) => {
       console_core_logging::warn!("music: {}: {fault}", path.display());
@@ -144,16 +167,22 @@ fn heard(path: &Path) -> Result<Metadata, Never> {
   })
 }
 
-pub fn of(path: &Path) -> Result<Tags, Never> {
-  let Ok(heard) = heard(path);
+#[must_use]
+pub fn of<Files: FileSystem>(path: &Path) -> impl Effect<Tags, Never, Files> {
+  move |files: &mut Files| {
+    let Ok(heard) = heard(path, files);
 
-  read(&heard.items)
+    read(&heard.items)
+  }
 }
 
-pub fn playing(path: &Path) -> Result<Playing, Never> {
-  let Ok(heard) = heard(path);
+#[must_use]
+pub fn playing<Files: FileSystem>(path: &Path) -> impl Effect<Playing, Never, Files> {
+  move |files: &mut Files| {
+    let Ok(heard) = heard(path, files);
 
-  played(&heard)
+    played(&heard)
+  }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -284,15 +313,10 @@ fn gathered(tag: &Tag, into: &mut Vec<(String, String)>) -> Result<(), Never> {
 
     let said_2 = said.split_whitespace().collect::<Vec<&str>>().join(" ");
 
-    match ::core::primitive::bool::then_some(
-      said_2.is_empty() || !had.insert(name_3.to_string()),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
-    }
-
-    found.push((name_3.to_string(), said_2));
+    found.extend(
+      (!said_2.is_empty() && had.insert(name_3.to_string()))
+        .then(|| (name_3.to_string(), said_2)),
+    );
   }
 
   found.sort();
@@ -312,18 +336,11 @@ fn rest(all: &[(String, String)], song: Song<'_>) -> Result<String, Never> {
   let mut rest: Vec<&str> = Vec::new();
   let mut already: BTreeSet<&str> = BTreeSet::new();
 
-  for (_name, said) in all {
-    let known = said == title || said == artist;
-
-    match ::core::primitive::bool::then_some(known, ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
-    }
-
-    match ::core::primitive::bool::then_some(already.insert(said.as_str()), ()) {
-      ::core::option::Option::Some(()) => rest.push(said),
-      ::core::option::Option::None => {}
-    }
+  for (_name, said) in all
+    .iter()
+    .filter(|(_, said)| said != title && said != artist)
+  {
+    rest.extend(already.insert(said.as_str()).then_some(said.as_str()));
   }
 
   cut(&rest.join(BETWEEN), AS_MUCH)
@@ -426,7 +443,7 @@ pub(crate) mod tests {
       &song, &tagged,
     ))?;
 
-    let Ok(playing) = playing(&song);
+    let Ok(playing) = console_core_atomic_writes::LocalFiles::run(playing(&song));
 
     assert_eq!(playing.title, "Rain");
     assert_eq!(playing.artist, "Nujabes");
@@ -496,7 +513,8 @@ pub(crate) mod tests {
 
   #[test]
   fn a_file_that_could_not_be_read_says_nothing() {
-    let Ok(tags) = of(Path::new("/nowhere/at/all.opus"));
+    let Ok(tags) =
+      console_core_atomic_writes::LocalFiles::run(of(Path::new("/nowhere/at/all.opus")));
 
     assert_eq!(tags, Tags::default());
   }

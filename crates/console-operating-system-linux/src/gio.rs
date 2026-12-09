@@ -82,9 +82,9 @@ impl<Dependency: Programs> Trash for Gio<Dependency> {
     let mut command = Program::Gio.provide().run(&mut self.0)?;
     let output = self.0.capture(command.args(TRASH).arg(path))?;
 
-    match output.status.success().then_some(()) {
-      Some(()) => Ok(()),
-      None => {
+    match output.status.code() {
+      Some(0) => Ok(()),
+      Some(_) | None => {
         #[cfg_attr(
           dylint_lib = "explicit089_no_lossy_text",
           expect(

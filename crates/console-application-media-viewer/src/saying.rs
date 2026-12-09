@@ -11,6 +11,7 @@
 
 use console_core_never::Never;
 use console_core_number_conversion::Float;
+use std::cmp::Ordering;
 
 use crate::fitting;
 use crate::kinds::Kind;
@@ -29,9 +30,9 @@ pub fn size(bytes: u64) -> Result<String, Never> {
     let Ok(held) = bytes.float();
     let Ok(step) = over.float();
 
-    match ::core::primitive::bool::then_some(bytes >= over, ()) {
-      ::core::option::Option::Some(()) => return Ok(format!("{:.1} {unit}", held / step)),
-      ::core::option::Option::None => {}
+    match bytes.cmp(&over) {
+      Ordering::Equal | Ordering::Greater => return Ok(format!("{:.1} {unit}", held / step)),
+      Ordering::Less => {}
     }
   }
 
@@ -43,14 +44,12 @@ pub fn about(of: Size<u32>, bytes: u64) -> Result<String, Never> {
   let Ok(held) = size(bytes);
   let Ok(megapixels) = fitting::megapixels(of);
 
-  Ok(
-    match ::core::primitive::bool::then_some(megapixels >= 1.0, ()) {
-      ::core::option::Option::Some(()) => {
-        format!("{shape} · {megapixels:.0} megapixels · {held}")
-      }
-      ::core::option::Option::None => format!("{shape} · {held}"),
-    },
-  )
+  Ok(match megapixels.partial_cmp(&1.0) {
+    Some(Ordering::Greater) | Some(Ordering::Equal) => {
+      format!("{shape} · {megapixels:.0} megapixels · {held}")
+    }
+    Some(Ordering::Less) | None => format!("{shape} · {held}"),
+  })
 }
 
 pub fn under(kind: Kind, of: Size<u32>, bytes: u64, along: Along) -> Result<String, Never> {
@@ -62,22 +61,22 @@ pub fn under(kind: Kind, of: Size<u32>, bytes: u64, along: Along) -> Result<Stri
     (Kind::Film, _) => {
       let mut said: Vec<String> = Vec::new();
 
-      match ::core::primitive::bool::then_some(along.at > 0 || along.whole > 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match (along.at, along.whole) {
+        (1.., _) | (_, 1..) => {
           let Ok(playing) = crate::playing::format_position(along);
 
           said.push(playing);
         }
-        ::core::option::Option::None => {}
+        (0, 0) => {}
       }
 
-      match ::core::primitive::bool::then_some(pixels > 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match pixels {
+        1.. => {
           let Ok(shape) = fitting::format_size(of);
 
           said.push(shape);
         }
-        ::core::option::Option::None => {}
+        0 => {}
       }
 
       let Ok(held) = size(bytes);

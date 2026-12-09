@@ -169,10 +169,10 @@ impl Subscriptions {
     match wanted
       .event_groups
       .insert(event_group.clone())
-      .then_some(())
+      .then(|| Message::Subscribe(event_group.clone()))
     {
-      Some(()) => {
-        let Ok(()) = send(&mut wanted, &Message::Subscribe(event_group.clone()));
+      Some(message) => {
+        let Ok(()) = send(&mut wanted, &message);
       }
       None => {}
     }
@@ -244,12 +244,10 @@ impl Subscriptions {
   pub fn unsubscribe(&self, event_group: &EventGroup) -> Result<(), Never> {
     let Ok(mut wanted) = lock(&self.desired);
 
-    match ::core::primitive::bool::then_some(wanted.event_groups.remove(event_group), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(()),
+    match wanted.event_groups.take(event_group) {
+      Some(group) => send(&mut wanted, &Message::Unsubscribe(group)),
+      None => Ok(()),
     }
-
-    send(&mut wanted, &Message::Unsubscribe(event_group.clone()))
   }
 }
 

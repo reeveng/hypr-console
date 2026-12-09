@@ -49,5 +49,9 @@ path = "../console-core-percent-decoding"
 [dependencies.console-core-never]
 workspace = true
 
+[dependencies.console-content-types]
+path = "../console-content-types"
+default-features = false
+
 [lints]
 workspace = true

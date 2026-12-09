@@ -37,9 +37,9 @@ fn read_line_with<Reader: AsFd + Read>(
     )
   )]
   loop {
-    let (descriptor, timeout) = match input.buffer().is_empty().then_some(()) {
-      Some(()) => (Some(input.get_ref().as_fd()), None),
-      None => (None, Some(Duration::ZERO)),
+    let (descriptor, timeout) = match input.buffer() {
+      [] => (Some(input.get_ref().as_fd()), None),
+      [_, ..] => (None, Some(Duration::ZERO)),
     };
     let ready = wait(stopped, descriptor, timeout)
       .run(wakeups)

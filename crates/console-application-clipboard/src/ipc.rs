@@ -1,5 +1,6 @@
 //! The session socket accepts one bounded JSON or raw PNG request per connection.
 
+use std::cmp::Ordering;
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
@@ -136,9 +137,9 @@ pub fn capture<Dependency: ClipboardServices>() -> impl Effect<Capture, io::Erro
 
     match filesystem::metadata(flag).run(services.files()) {
       Ok(_marker) => Ok(Capture::Paused),
-      Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => Ok(Capture::Recording),
-        None => Err(fault),
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        Ordering::Equal => Ok(Capture::Recording),
+        Ordering::Less | Ordering::Greater => Err(fault),
       },
     }
   }
@@ -156,9 +157,9 @@ pub fn set_capture<Dependency: ClipboardServices>(
       Capture::Paused => create_pause_marker(&flag, files),
       Capture::Recording => match filesystem::remove_file(flag).run(files) {
         Ok(()) => Ok(()),
-        Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-          Some(()) => Ok(()),
-          None => Err(fault),
+        Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+          Ordering::Equal => Ok(()),
+          Ordering::Less | Ordering::Greater => Err(fault),
         },
       },
     }
@@ -181,9 +182,9 @@ fn create_pause_marker(flag: &Path, files: &mut impl FileSystem) -> io::Result<(
 
   match created {
     Ok(_marker) => Ok(()),
-    Err(fault) => match (fault.kind() == io::ErrorKind::AlreadyExists).then_some(()) {
-      Some(()) => filesystem::metadata(flag).run(files).map(|_marker| ()),
-      None => Err(fault),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::AlreadyExists) {
+      Ordering::Equal => filesystem::metadata(flag).run(files).map(|_marker| ()),
+      Ordering::Less | Ordering::Greater => Err(fault),
     },
   }
 }
@@ -208,9 +209,9 @@ pub fn listen<Dependency: ClipboardServices>() -> impl Effect<UnixListener, io::
 fn bind(socket: &Path, services: &mut impl ClipboardServices) -> io::Result<UnixListener> {
   match unix_stream::bind(socket).run(services.sockets()) {
     Ok(listener) => Ok(listener),
-    Err(fault) => match (fault.kind() == io::ErrorKind::AddrInUse).then_some(()) {
-      Some(()) => rebind_stale(socket, fault, services),
-      None => Err(fault),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::AddrInUse) {
+      Ordering::Equal => rebind_stale(socket, fault, services),
+      Ordering::Less | Ordering::Greater => Err(fault),
     },
   }
 }
@@ -222,15 +223,13 @@ fn rebind_stale(
 ) -> io::Result<UnixListener> {
   match connect(socket).run(services.sockets()) {
     Ok(_active) => Err(bind_fault),
-    Err(connect_fault) => {
-      match (connect_fault.kind() == io::ErrorKind::ConnectionRefused).then_some(()) {
-        Some(()) => {
-          filesystem::remove_file(socket).run(services.files())?;
-          unix_stream::bind(socket).run(services.sockets())
-        }
-        None => Err(bind_fault),
+    Err(connect_fault) => match connect_fault.kind().cmp(&io::ErrorKind::ConnectionRefused) {
+      Ordering::Equal => {
+        filesystem::remove_file(socket).run(services.files())?;
+        unix_stream::bind(socket).run(services.sockets())
       }
-    }
+      Ordering::Less | Ordering::Greater => Err(bind_fault),
+    },
   }
 }
 
@@ -247,8 +246,8 @@ fn read_png(input: impl Read) -> io::Result<Bytes> {
 }
 
 fn png(bytes: Bytes) -> io::Result<Bytes> {
-  match bytes.starts_with(PNG_SIGNATURE).then_some(()) {
-    Some(()) => Ok(bytes),
+  match bytes.strip_prefix(PNG_SIGNATURE) {
+    Some(_payload) => Ok(bytes),
     None => Err(io::Error::new(
       io::ErrorKind::InvalidData,
       "expected a PNG image",

@@ -28,6 +28,7 @@ use console_core_never::Never;
 use console_music_service::bus::{Modified, PlayerState, changed, handle_message, moved};
 use console_music_service::sounding::{Completion, LocalPlayback, Progress, Sounding};
 use console_operating_system_linux::{run_shared, unix_datagram};
+use std::cmp::Ordering;
 use std::io::ErrorKind;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixDatagram;
@@ -83,12 +84,9 @@ impl Answering {
 
     match run_shared(unix_datagram::receive(&mut signal), &self.wakeup) {
       Ok(_received) => {}
-      Err(fault) => match bool::then_some(
-        matches!(fault.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted),
-        (),
-      ) {
-        Some(()) => return Ok(()),
-        None => return Err(ConnectionError::from(fault)),
+      Err(fault) => match (!matches!(fault.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted)).then_some(fault) {
+        Some(failure) => return Err(ConnectionError::from(failure)),
+        None => return Ok(()),
       },
     }
 
@@ -104,14 +102,12 @@ impl Answering {
       (Completion::Pending, [SECOND]) => {
         self.since_checkpoint = self.since_checkpoint.saturating_add(1);
 
-        match {
-          ::core::primitive::bool::then_some(self.since_checkpoint >= CHECKPOINT_SECONDS, ())
-        } {
-          ::core::option::Option::Some(()) => {
+        match self.since_checkpoint.cmp(&CHECKPOINT_SECONDS) {
+          Ordering::Greater | Ordering::Equal => {
             let Ok(()) = self.player.remember_position();
             self.since_checkpoint = 0;
           }
-          ::core::option::Option::None => {}
+          Ordering::Less => {}
         }
 
         let Ok(()) = moved(&self.saying);

@@ -1,5 +1,6 @@
 //! Linux camera capabilities and the frame stream they grant.
 
+use std::cmp::Ordering;
 use std::convert::Infallible;
 use std::io::{self, BufReader};
 use std::os::fd::OwnedFd;
@@ -75,6 +76,20 @@ pub fn discover<CameraDevice: Device>() -> impl crate::Effect<Vec<Source>, io::E
   CameraDevice::discover
 }
 
+enum CameraNode {
+  CharacterDevice,
+  Other,
+}
+
+impl From<bool> for CameraNode {
+  fn from(character_device: bool) -> Self {
+    match character_device {
+      true => Self::CharacterDevice,
+      false => Self::Other,
+    }
+  }
+}
+
 fn sources() -> io::Result<Vec<Source>> {
   let mut found = Vec::new();
   let mut unavailable = None;
@@ -102,11 +117,9 @@ fn sources() -> io::Result<Vec<Source>> {
 
     let file_type = entry_2.file_type()?;
 
-    match (!file_type.is_char_device()).then_some(()) {
-      ::core::option::Option::Some(()) => {
-        continue;
-      }
-      ::core::option::Option::None => {}
+    match CameraNode::from(file_type.is_char_device()) {
+      CameraNode::CharacterDevice => {}
+      CameraNode::Other => continue,
     }
 
     let path = entry_2.path();
@@ -121,14 +134,9 @@ fn sources() -> io::Result<Vec<Source>> {
     }
   }
 
-  match { ::core::primitive::bool::then_some(found.is_empty(), ()) } {
-    ::core::option::Option::Some(()) => match unavailable {
-      Some(fault) => {
-        return Err(fault);
-      }
-      ::core::option::Option::None => {}
-    },
-    ::core::option::Option::None => {}
+  match (found.as_slice(), unavailable) {
+    ([], Some(fault)) => return Err(fault),
+    ([], None) | ([_, ..], _) => {}
   }
 
   found.sort_by_key(|(number, _)| *number);
@@ -152,16 +160,9 @@ fn query(path: &Path, node: &str) -> io::Result<Option<String>> {
   let caps = unsafe { ioctl(fd, Getter::<QUERY_CAPABILITIES, QueryCapabilities>::new()) }?;
   let Ok(flags) = device_flags(&caps);
 
-  match {
-    ::core::primitive::bool::then_some(
-      flags & STREAMING == 0 || flags & (VIDEO_CAPTURE | VIDEO_CAPTURE_MPLANE) == 0,
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => {
-      return Ok(None);
-    }
-    ::core::option::Option::None => {}
+  match (flags & STREAMING, flags & (VIDEO_CAPTURE | VIDEO_CAPTURE_MPLANE)) {
+    (0, _) | (_, 0) => return Ok(None),
+    _ => {}
   }
 
   let card = match caps.card.split(|byte| *byte == 0).next() {
@@ -179,12 +180,10 @@ fn query(path: &Path, node: &str) -> io::Result<Option<String>> {
 }
 
 fn device_flags(caps: &QueryCapabilities) -> Result<u32, Infallible> {
-  Ok(
-    match { ::core::primitive::bool::then_some(caps.capabilities & DEVICE_CAPS == 0, ()) } {
-      ::core::option::Option::Some(()) => caps.capabilities,
-      ::core::option::Option::None => caps.device_caps,
-    },
-  )
+  Ok(match caps.capabilities & DEVICE_CAPS {
+    0 => caps.capabilities,
+    _ => caps.device_caps,
+  })
 }
 
 const MAX_FRAME: Size<u32> = Size {
@@ -335,12 +334,12 @@ impl Stream {
       None => {
         let elapsed = now.saturating_duration_since(self.last_frame);
 
-        match (elapsed >= FRAME_TIMEOUT).then_some(()) {
-          Some(()) => Err(io::Error::new(
+        match elapsed.cmp(&FRAME_TIMEOUT) {
+          Ordering::Equal | Ordering::Greater => Err(io::Error::new(
             io::ErrorKind::TimedOut,
             "camera did not send frames",
           )),
-          None => Ok(None),
+          Ordering::Less => Ok(None),
         }
       }
     }

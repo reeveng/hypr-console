@@ -1,5 +1,6 @@
 //! Async access to compute. The service's owner thread serializes jobs and owns its Vulkan session.
 
+use std::cmp;
 use std::collections::VecDeque;
 use std::fmt;
 use std::io;
@@ -109,14 +110,12 @@ fn prefer<S, T>(
 ) -> io::Result<T> {
   match execute(state, Backend::Vulkan) {
     Ok(value) => Ok(value),
-    Err(fault) => match matches!(
-      fault.kind(),
-      io::ErrorKind::InvalidInput | io::ErrorKind::Interrupted
-    )
-    .then_some(())
-    {
-      Some(()) => Err(fault),
-      None => {
+    Err(fault) => match (
+      fault.kind().cmp(&io::ErrorKind::InvalidInput),
+      fault.kind().cmp(&io::ErrorKind::Interrupted),
+    ) {
+      (cmp::Ordering::Equal, _) | (_, cmp::Ordering::Equal) => Err(fault),
+      _ => {
         console_core_logging::debug!("using CPU compute: {fault}");
         execute(state, Backend::Cpu)
       }
@@ -129,10 +128,11 @@ struct Ticket(AtomicBool);
 
 impl Ticket {
   fn check(&self) -> io::Result<()> {
-    match self.0.load(Ordering::SeqCst).then_some(()) {
-      Some(()) => Err(io::Error::from(io::ErrorKind::Interrupted)),
-      None => Ok(()),
-    }
+    self
+      .0
+      .load(Ordering::SeqCst)
+      .then_some(io::ErrorKind::Interrupted)
+      .map_or(Ok(()), |kind| Err(io::Error::from(kind)))
   }
 }
 
@@ -168,14 +168,14 @@ impl Mailbox {
       State::Open(jobs) => {
         let Ok(pending) = fitted::<_, u32>(jobs.len());
 
-        match (pending < MAX_PENDING).then_some(()) {
-          Some(()) => {
+        match pending.cmp(&MAX_PENDING) {
+          cmp::Ordering::Less => {
             jobs.push_back(job);
             self.ready.notify_one();
 
             Ok(())
           }
-          None => Err(ComputeError::QueueFull),
+          cmp::Ordering::Equal | cmp::Ordering::Greater => Err(ComputeError::QueueFull),
         }
       }
       State::Closed => Err(ComputeError::Closed),

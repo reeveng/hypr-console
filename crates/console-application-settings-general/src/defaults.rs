@@ -1,5 +1,6 @@
 //! The default applications on the Configuration tab.
 
+use console_content_types::MimeType;
 use console_core_never::Never;
 use console_default_applications::editors::{self, Application, Support};
 use console_panel_user_interface::page::{Aside, Handler, NOW, Row, Showing, YET};
@@ -8,20 +9,20 @@ use console_application_settings_controls::rows::configuration;
 
 pub struct Kind {
   pub says: &'static str,
-  pub mime: &'static str,
-  pub and: &'static [&'static str],
+  pub mime: MimeType,
+  pub and: &'static [MimeType],
   pub editor: Option<editors::Kind>,
 }
 
 impl Kind {
-  pub fn every(&self) -> Result<impl Iterator<Item = &'static str> + use<>, Never> {
-    Ok(std::iter::once(self.mime).chain(self.and.iter().copied()))
+  pub fn every(&self) -> Result<impl Iterator<Item = &MimeType>, Never> {
+    Ok(std::iter::once(&self.mime).chain(self.and.iter()))
   }
 
   pub fn support(&self, app: &Application) -> Result<Support, Never> {
     let Ok(support) = match self.editor {
-      Some(kind) => app.edits(kind, self.mime),
-      None => app.opens(self.mime),
+      Some(kind) => app.edits(kind, &self.mime),
+      None => app.opens(&self.mime),
     };
 
     Ok(support)
@@ -30,28 +31,28 @@ impl Kind {
 
 const PICTURES: Kind = Kind {
   says: "View Pictures",
-  mime: "image/png",
+  mime: MimeType::PNG,
   and: &[
-    "image/jpeg",
-    "image/webp",
-    "image/gif",
-    "image/avif",
-    "image/heif",
-    "image/tiff",
+    MimeType::JPEG,
+    MimeType::WEBP,
+    MimeType::GIF,
+    MimeType::AVIF,
+    MimeType::HEIF,
+    MimeType::TIFF,
   ],
   editor: None,
 };
 
 const WEB_PAGES: Kind = Kind {
   says: "View Web Pages",
-  mime: "text/html",
-  and: &["application/xhtml+xml"],
+  mime: MimeType::HTML,
+  and: &[MimeType::XHTML],
   editor: None,
 };
 
 const TEXT: Kind = Kind {
   says: "View Plain Text",
-  mime: "text/plain",
+  mime: MimeType::PLAIN_TEXT,
   and: &[],
   editor: None,
 };
@@ -59,8 +60,8 @@ const TEXT: Kind = Kind {
 pub const KINDS: [Kind; 10] = [
   Kind {
     says: "Links",
-    mime: "x-scheme-handler/https",
-    and: &["x-scheme-handler/http"],
+    mime: MimeType::HTTPS_HANDLER,
+    and: &[MimeType::HTTP_HANDLER],
     editor: None,
   },
   PICTURES,
@@ -83,35 +84,35 @@ pub const KINDS: [Kind; 10] = [
   },
   Kind {
     says: "Video",
-    mime: "video/mp4",
+    mime: MimeType::VIDEO_MP4,
     and: &[
-      "video/matroska",
-      "video/x-matroska",
-      "video/webm",
-      "video/quicktime",
-      "video/vnd.avi",
-      "video/ogg",
+      MimeType::MATROSKA,
+      MimeType::X_MATROSKA,
+      MimeType::WEBM,
+      MimeType::QUICKTIME,
+      MimeType::AVI,
+      MimeType::VIDEO_OGG,
     ],
     editor: None,
   },
   Kind {
     says: "Music",
-    mime: "audio/mpeg",
+    mime: MimeType::MPEG_AUDIO,
     and: &[
-      "audio/flac",
-      "audio/ogg",
-      "audio/x-opus+ogg",
-      "audio/x-vorbis+ogg",
-      "audio/x-flac+ogg",
-      "audio/mp4",
-      "audio/aac",
-      "audio/vnd.wave",
+      MimeType::FLAC,
+      MimeType::OGG_AUDIO,
+      MimeType::OPUS_OGG,
+      MimeType::VORBIS_OGG,
+      MimeType::FLAC_OGG,
+      MimeType::MPEG_4_AUDIO,
+      MimeType::AAC,
+      MimeType::WAVE,
     ],
     editor: None,
   },
   Kind {
     says: "Folders",
-    mime: "inode/directory",
+    mime: MimeType::DIRECTORY,
     and: &[],
     editor: None,
   },
@@ -305,8 +306,8 @@ mod tests {
     let read_2 = read.ok_or("an application")?;
 
     assert_eq!(read_2.says, "LibreWolf");
-    assert_eq!(read_2.opens("image/png"), Ok(Support::Yes));
-    assert_eq!(read_2.opens("video/mp4"), Ok(Support::No));
+    assert_eq!(read_2.opens(&MimeType::PNG), Ok(Support::Yes));
+    assert_eq!(read_2.opens(&MimeType::VIDEO_MP4), Ok(Support::No));
 
     Ok(())
   }
@@ -400,7 +401,7 @@ mod tests {
     let Ok(schemes) = links.every();
     assert_eq!(
       schemes.collect::<Vec<_>>(),
-      ["x-scheme-handler/https", "x-scheme-handler/http"]
+      [&MimeType::HTTPS_HANDLER, &MimeType::HTTP_HANDLER]
     );
     Ok(())
   }

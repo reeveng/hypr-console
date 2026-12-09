@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use console_content_types::MimeType;
 use console_core_atomic_writes::{Effect, filesystem};
 use console_core_directory_listing::Descend;
 use console_core_initialization_files::{Under, fields};
@@ -101,12 +102,15 @@ impl<'a> DesktopEntry<'a> {
     Ok(self.name.filter(|name| !name.is_empty()))
   }
 
-  pub fn opens(&self) -> Result<Vec<String>, Never> {
+  pub fn opens(&self) -> Result<Vec<MimeType>, Never> {
     Ok(match self.mime {
       Some(mime) => mime
         .split(';')
-        .filter(|kind| !kind.is_empty())
-        .map(str::to_string)
+        .filter_map(|written| {
+          let Ok(parsed) = MimeType::parse(written);
+
+          parsed
+        })
         .collect(),
       None => Vec::new(),
     })

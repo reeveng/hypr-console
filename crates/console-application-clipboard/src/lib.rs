@@ -260,10 +260,10 @@ fn paste_after_close(queued: &Receiver<String>) -> Result<(), Never> {
       Err(_the_compositor_is_unavailable) => return Ok(Ready::NotYet),
     };
 
-    let visible = layers.iter().any(|layer| layer.namespace == WHO);
+    let clipboard = layers.iter().find(|layer| layer.namespace == WHO);
 
-    Ok(match visible.then_some(()) {
-      Some(()) => Ready::NotYet,
+    Ok(match clipboard {
+      Some(_surface) => Ready::NotYet,
       None => Ready::Yes,
     })
   }));

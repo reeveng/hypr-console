@@ -1,5 +1,6 @@
 //! Grants a configuration file rooted in an application's XDG directory.
 
+use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -100,14 +101,19 @@ impl AsRef<Path> for Leaf<'_> {
 
 #[must_use]
 fn map_io(kind: io::ErrorKind) -> Result<Error, Never> {
-  match (kind == io::ErrorKind::StorageFull || kind == io::ErrorKind::QuotaExceeded).then_some(())
-  {
-    Some(()) => Ok(Error::Full),
-    None => match (kind == io::ErrorKind::InvalidData).then_some(()) {
-      Some(()) => Ok(Error::InvalidData),
-      None => Ok(Error::Unavailable),
-    },
-  }
+  Ok(match (
+    kind.cmp(&io::ErrorKind::StorageFull),
+    kind.cmp(&io::ErrorKind::QuotaExceeded),
+    kind.cmp(&io::ErrorKind::InvalidData),
+  ) {
+    (Ordering::Equal, _, _) | (_, Ordering::Equal, _) => Error::Full,
+    (_, _, Ordering::Equal) => Error::InvalidData,
+    (
+      Ordering::Less | Ordering::Greater,
+      Ordering::Less | Ordering::Greater,
+      Ordering::Less | Ordering::Greater,
+    ) => Error::Unavailable,
+  })
 }
 
 #[must_use]

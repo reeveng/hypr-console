@@ -40,16 +40,15 @@ use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{Float, toward_zero_i32, toward_zero_u32};
 use console_core_words::Words;
+use std::cmp::Ordering;
 
 use crate::units::{Fraction, Scale};
 
 pub fn area(of: Size<u32>) -> Result<Area, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(of.width > 0 && of.height > 0, ()) {
-      ::core::option::Option::Some(()) => Area::Some,
-      ::core::option::Option::None => Area::None,
-    },
-  )
+  Ok(match (of.width, of.height) {
+    (1.., 1..) => Area::Some,
+    (0, _) | (_, 0) => Area::None,
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,9 +61,9 @@ pub fn contain(of: Size<u32>, room: Size<u32>) -> Result<Scale, Never> {
   let Ok(theirs) = area(of);
   let Ok(ours) = area(room);
 
-  match ::core::primitive::bool::then_some(theirs == Area::None || ours == Area::None, ()) {
-    ::core::option::Option::Some(()) => return Ok(Scale(1.0)),
-    ::core::option::Option::None => {}
+  match (theirs, ours) {
+    (Area::None, _) | (_, Area::None) => return Ok(Scale(1.0)),
+    (Area::Some, Area::Some) => {}
   }
 
   let across = f64::from(room.width) / f64::from(of.width);
@@ -118,15 +117,9 @@ impl Zoom {
     let Ok(scale) = self.scale(of, room);
     let Ok(drawn) = drawn_at(of, scale);
 
-    Ok(
-      match ::core::primitive::bool::then_some(
-        drawn.width > room.width || drawn.height > room.height,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Hangs::Over,
-        ::core::option::Option::None => Hangs::Inside,
-      },
-    )
+    Ok(Hangs::from(
+      drawn.width > room.width || drawn.height > room.height,
+    ))
   }
 }
 
@@ -208,9 +201,9 @@ fn along(across: Across, looking: Fraction) -> Result<i32, Never> {
   let drawn_wide = f64::from(across.drawn);
   let room_wide = f64::from(across.room);
 
-  match ::core::primitive::bool::then_some(across.drawn <= across.room, ()) {
-    ::core::option::Option::Some(()) => return toward_zero_i32((room_wide - drawn_wide) / 2.0),
-    ::core::option::Option::None => {}
+  match across.drawn.cmp(&across.room) {
+    Ordering::Less | Ordering::Equal => return toward_zero_i32((room_wide - drawn_wide) / 2.0),
+    Ordering::Greater => {}
   }
 
   let wanted = looking.0 * drawn_wide - room_wide / 2.0;
@@ -534,5 +527,14 @@ mod tests {
     assert_eq!(format_size(PHOTOGRAPH), Ok(String::from("4000 x 3000")));
     assert_eq!(pixels(PHOTOGRAPH), Ok(12_000_000));
     assert!((many - 12.0).abs() < 0.01);
+  }
+}
+
+impl From<bool> for Hangs {
+  fn from(extends_past_room: bool) -> Self {
+    match extends_past_room {
+      true => Self::Over,
+      false => Self::Inside,
+    }
   }
 }

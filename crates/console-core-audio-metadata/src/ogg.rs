@@ -1,5 +1,6 @@
 //! The identification and comment packets, followed by the final page's sample clock.
 
+use std::cmp::Ordering;
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::time::Duration;
 
@@ -43,12 +44,10 @@ fn final_page<R: Read + Seek>(reader: &mut R) -> Result<Option<PageHeader>, Pars
 
       match Page::read(reader) {
         Ok(page) => return Ok(Some(page.header)),
-        Err(PageError::Io(fault)) => {
-          match bool::then_some(fault.kind() == ErrorKind::UnexpectedEof, ()) {
-            Some(()) => continue 'captures,
-            None => return Err(ParseError::Read(fault)),
-          }
-        }
+        Err(PageError::Io(fault)) => match fault.kind().cmp(&ErrorKind::UnexpectedEof) {
+          Ordering::Equal => continue 'captures,
+          Ordering::Less | Ordering::Greater => return Err(ParseError::Read(fault)),
+        },
         Err(
           PageError::MissingCapturePattern
           | PageError::UnknownVersion

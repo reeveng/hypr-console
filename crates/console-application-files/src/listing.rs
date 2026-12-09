@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use console_content_types::Table;
+use console_content_types::{MimeType, Table};
 use console_core_atomic_writes::{Effect, Reader, filesystem};
 use console_core_never::Never;
 use console_core_number_conversion::{Float, whole_u64};
@@ -12,12 +12,28 @@ use crate::unzipping::{self, Packed};
 
 const SMALLEST: (&str, u64) = ("B", 1);
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Entry {
   pub name: String,
-  pub folder: bool,
-  pub kind: String,
-  pub size: u64,
+  location: Location,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Location {
+  Directory,
+  File { mime: Option<MimeType>, size: u64 },
+}
+
+impl Default for Entry {
+  fn default() -> Self {
+    Self {
+      name: String::new(),
+      location: Location::File {
+        mime: None,
+        size: 0,
+      },
+    }
+  }
 }
 
 #[must_use]
@@ -72,70 +88,83 @@ fn read_entry(
     Shown::Yes => {}
   }
 
-  let (location, size) = match filesystem::metadata(&at).run(files) {
+  let (path_kind, size) = match filesystem::metadata(&at).run(files) {
     Ok(metadata) => (Is::from(metadata.is_dir()), metadata.len()),
     Err(_unreadable) => (Is::AFile, 0),
   };
-  let kind = match location {
-    Is::AFolder => String::new(),
+  let location = match path_kind {
+    Is::AFolder => Location::Directory,
     Is::AFile => {
-      let Ok(kind) = console_content_types::of(kinds, &at);
+      let Ok(detected) = kinds.mime(&name);
 
-      kind
+      Location::File {
+        mime: detected.cloned(),
+        size,
+      }
     }
   };
 
-  Ok(Some(Entry {
-    name,
-    folder: location == Is::AFolder,
-    kind,
-    size,
-  }))
+  Ok(Some(Entry { name, location }))
 }
 
 impl Entry {
   pub fn folder(name: &str) -> Result<Self, Never> {
-    Ok(Entry {
+    Ok(Self {
       name: name.to_string(),
-      folder: true,
-      kind: String::new(),
-      size: 0,
+      location: Location::Directory,
     })
   }
 
   pub fn file(name: &str, size: u64) -> Result<Self, Never> {
-    Ok(Entry {
+    Ok(Self {
       name: name.to_string(),
-      folder: false,
-      kind: String::new(),
-      size,
+      location: Location::File { mime: None, size },
     })
   }
 
-  pub fn of_kind(mut self, kind: &str) -> Result<Self, Never> {
-    self.kind = kind.to_string();
+  pub fn of_mime(mut self, mime: MimeType) -> Result<Self, Never> {
+    match &mut self.location {
+      Location::Directory => {}
+      Location::File { mime: stored, .. } => *stored = Some(mime),
+    }
 
     Ok(self)
   }
 
-  pub fn worth_a_picture(&self) -> Result<Worth, Never> {
-    let drawn =
-      !self.folder && (self.kind.starts_with("image/") || self.kind.starts_with("video/"));
-
-    Ok(Worth::from(drawn))
-  }
-
-  pub fn an_archive(&self) -> Result<Packed, Never> {
-    let Ok(packed) = unzipping::packed(&self.kind);
-
-    Ok(match Is::from(self.folder) {
-      Is::AFolder => Packed::NotOne,
-      Is::AFile => packed,
+  pub fn kind(&self) -> Result<Is, Never> {
+    Ok(match &self.location {
+      Location::Directory => Is::AFolder,
+      Location::File { .. } => Is::AFile,
     })
   }
 
+  pub fn mime(&self) -> Result<Option<&MimeType>, Never> {
+    Ok(match &self.location {
+      Location::Directory => None,
+      Location::File { mime, .. } => mime.as_ref(),
+    })
+  }
+
+  pub fn worth_a_picture(&self) -> Result<Worth, Never> {
+    match self.mime() {
+      Ok(Some(mime)) => Worth::of_mime(mime),
+      Ok(None) => Ok(Worth::ItsNameAlone),
+    }
+  }
+
+  pub fn an_archive(&self) -> Result<Packed, Never> {
+    match self.mime() {
+      Ok(Some(mime)) => unzipping::packed(mime),
+      Ok(None) => Ok(Packed::NotOne),
+    }
+  }
+
   pub fn a_picture(&self) -> Result<Still, Never> {
-    Ok(Still::from(!self.folder && self.kind.starts_with("image/")))
+    let Ok(found) = self.mime();
+
+    Ok(Still::from(
+      found.is_some_and(|mime| mime.family() == Ok("image")),
+    ))
   }
 }
 
@@ -163,12 +192,12 @@ pub enum Shown {
   No,
 }
 
-impl From<bool> for Worth {
-  fn from(pictured: bool) -> Self {
-    match pictured {
-      true => Self::APicture,
-      false => Self::ItsNameAlone,
-    }
+impl Worth {
+  pub fn of_mime(mime: &MimeType) -> Result<Self, Never> {
+    Ok(match mime.family() {
+      Ok("image" | "video") => Self::APicture,
+      Ok(_family) => Self::ItsNameAlone,
+    })
   }
 }
 
@@ -185,7 +214,9 @@ pub fn wants_room(things: &[Entry]) -> Result<Room, Never> {
   for thing in things {
     let worth = thing.worth_a_picture()?;
 
-    match (Is::from(thing.folder), worth) {
+    let Ok(location) = thing.kind();
+
+    match (location, worth) {
       (Is::AFolder, _) | (Is::AFile, Worth::APicture) => return Ok(Room::Retained),
       (Is::AFile, Worth::ItsNameAlone) => {}
     }
@@ -203,9 +234,10 @@ pub fn visibility(name: &str) -> Result<Shown, Never> {
 
 pub fn sorted(mut things: Vec<Entry>) -> Result<Vec<Entry>, Never> {
   things.sort_by(|one, other| {
-    other
-      .folder
-      .cmp(&one.folder)
+    let file = |entry: &Entry| matches!(&entry.location, Location::File { .. });
+
+    file(one)
+      .cmp(&file(other))
       .then_with(|| one.name.to_lowercase().cmp(&other.name.to_lowercase()))
   });
 
@@ -213,9 +245,9 @@ pub fn sorted(mut things: Vec<Entry>) -> Result<Vec<Entry>, Never> {
 }
 
 pub fn aside(entry: &Entry) -> Result<String, Never> {
-  match Is::from(entry.folder) {
-    Is::AFolder => Ok(String::new()),
-    Is::AFile => format_size(entry.size),
+  match &entry.location {
+    Location::Directory => Ok(String::new()),
+    Location::File { size, .. } => format_size(*size),
   }
 }
 
@@ -269,9 +301,10 @@ mod tests {
   }
 
   fn of_kind(entry: Entry, kind: &str) -> Result<Entry, Never> {
-    let Ok(entry_2) = entry.of_kind(kind);
-
-    Ok(entry_2)
+    match MimeType::parse(kind) {
+      Ok(Some(mime)) => entry.of_mime(mime),
+      Ok(None) => Ok(entry),
+    }
   }
 
   fn in_order(things: Vec<Entry>) -> Result<Vec<Entry>, Never> {

@@ -25,7 +25,7 @@ use crate::{defaults, hours, named};
 fn opening(kind: &defaults::Kind, applications: &[Application]) -> Result<String, Never> {
   match kind.editor {
     Some(editor) => {
-      let Ok(app) = editors::LocalDefaults::run(editor.preferred(kind.mime, applications));
+      let Ok(app) = editors::LocalDefaults::run(editor.preferred(&kind.mime, applications));
 
       Ok(match app.map(|app_2| app_2.id.clone()) {
         ::core::option::Option::Some(present) => present,
@@ -34,7 +34,7 @@ fn opening(kind: &defaults::Kind, applications: &[Application]) -> Result<String
     }
     None => Ok(
       match console_default_applications::opening::LocalPrograms::run(
-        console_default_applications::opening::default_for(kind.mime),
+        console_default_applications::opening::default_for(&kind.mime),
       ) {
         Ok(application) => application,
         Err(_default_unavailable) => String::new(),
@@ -50,8 +50,8 @@ fn use_it(
 ) -> Result<Handler, Never> {
   let Ok(every) = kind.every();
 
-  let every_2: Vec<String> = every.map(str::to_string).collect();
-  let mime_parts = kind.mime.split_once('/');
+  let associations: Vec<_> = every.cloned().collect();
+  let primary = kind.mime.clone();
   let editor = kind.editor;
   let id = application.id.clone();
   let looking_2 = looking.clone();
@@ -62,7 +62,7 @@ fn use_it(
         let Ok(()) = editors::LocalDefaults::run(editor_2.choose(&id));
       }
       None => {
-        for mime in &every_2 {
+        for mime in &associations {
           use console_default_applications::opening::{Association, LocalPrograms, set_default};
 
           match LocalPrograms::run(set_default(Association { mime, desktop: &id })) {
@@ -73,8 +73,8 @@ fn use_it(
           }
         }
 
-        match mime_parts {
-          Some(("x-scheme-handler", _)) => {
+        match primary.family() {
+          Ok("x-scheme-handler") => {
             match console_default_applications::browsers::LocalPrograms::run(
               console_default_applications::browsers::set_default(&id),
             ) {
@@ -84,7 +84,7 @@ fn use_it(
               }
             }
           }
-          Some((_, _)) | None => {}
+          Ok(_family) => {}
         }
       }
     }

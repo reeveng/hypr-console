@@ -141,9 +141,9 @@ impl Reporter for Progress {
     )
   )]
   fn line(&mut self, line: &str) -> Result<(), Never> {
-    match ::core::primitive::bool::then_some(line == "first\n", ()) {
-      ::core::option::Option::Some(()) => self.opened = std::fs::write(&self.gate, b"continue\n"),
-      ::core::option::Option::None => {}
+    match line {
+      "first\n" => self.opened = std::fs::write(&self.gate, b"continue\n"),
+      _ => {}
     }
 
     self.lines.push(line.to_string());

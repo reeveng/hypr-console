@@ -185,24 +185,28 @@ compute_map! {
     let mut above: u32 = 0;
     let mut below: u32 = 0;
 
-    match (x > 0).then_some(()) {
-      Some(()) => { left = u32::wrapping_sub(left, 1); }
-      None => {}
+    match x {
+      0u32 => {}
+      _ => { left = u32::wrapping_sub(left, 1); }
     }
 
-    match (u32::wrapping_add(x, 1) < width).then_some(()) {
-      Some(()) => { right = u32::wrapping_add(right, 1); }
-      None => {}
+    let remaining_columns: u32 = u32::saturating_sub(width, u32::wrapping_add(x, 1));
+
+    match remaining_columns {
+      0u32 => {}
+      _ => { right = u32::wrapping_add(right, 1); }
     }
 
-    match (y > 0).then_some(()) {
-      Some(()) => { above = width; }
-      None => {}
+    match y {
+      0u32 => {}
+      _ => { above = width; }
     }
 
-    match (u32::wrapping_add(y, 1) < height).then_some(()) {
-      Some(()) => { below = width; }
-      None => {}
+    let remaining_rows: u32 = u32::saturating_sub(height, u32::wrapping_add(y, 1));
+
+    match remaining_rows {
+      0u32 => {}
+      _ => { below = width; }
     }
 
 
@@ -227,15 +231,15 @@ compute_map! {
     let middle_twice: u32 = u32::wrapping_mul(2, middle);
     let combined: u32 = u32::wrapping_add(u32::wrapping_add(top, middle_twice), bottom);
     let blurred: u32 = u32::wrapping_shr(u32::wrapping_add(combined, 2), 2);
-    let mut value: u32 = 0;
     let Ok(threshold): Result<u32, Never> = item.param(0);
+    let below_threshold: u32 = u32::saturating_sub(threshold, blurred);
 
-    match (blurred >= threshold).then_some(()) {
-      Some(()) => { value = 255; }
-      None => {}
+    match below_threshold {
+      0u32 => { return 255u32; }
+      _ => {}
     }
 
-    value
+    0u32
   }
 }
 
@@ -248,28 +252,30 @@ compute_map! {
     let mut extent: u32 = width;
     let Ok(axis): Result<u32, Never> = item.param(0);
 
-    match (axis != 0).then_some(()) {
-      Some(()) => {
+    match axis {
+      0u32 => {}
+      _ => {
         let Ok(row): Result<u32, Never> = item.id(1);
         let Ok(height): Result<u32, Never> = item.extent(1);
         stride = width;
         coordinate = row;
         extent = height;
       }
-      None => {}
     }
 
     let mut before: u32 = index;
     let mut after: u32 = index;
 
-    match (coordinate > 0).then_some(()) {
-      Some(()) => { before = u32::wrapping_sub(before, stride); }
-      None => {}
+    match coordinate {
+      0u32 => {}
+      _ => { before = u32::wrapping_sub(before, stride); }
     }
 
-    match (u32::wrapping_add(coordinate, 1) < extent).then_some(()) {
-      Some(()) => { after = u32::wrapping_add(after, stride); }
-      None => {}
+    let remaining: u32 = u32::saturating_sub(extent, u32::wrapping_add(coordinate, 1));
+
+    match remaining {
+      0u32 => {}
+      _ => { after = u32::wrapping_add(after, stride); }
     }
 
     let Ok(center): Result<u32, Never> = item.word(index);
@@ -287,14 +293,28 @@ compute_map! {
     let Ok(at): Result<u32, Never> = item.index();
     let Ok(word): Result<u32, Never> = item.word(at);
     let Ok(threshold): Result<u32, Never> = item.param(0);
-    let mut value: u32 = 0;
+    let below_threshold: u32 = u32::saturating_sub(threshold, word);
 
-    match (word >= threshold).then_some(()) {
-      Some(()) => { value = 255; }
-      None => {}
+    match below_threshold {
+      0u32 => { return 255u32; }
+      _ => {}
     }
 
-    value
+    0u32
+  }
+}
+
+enum Parity {
+  Match,
+  Mismatch,
+}
+
+impl From<bool> for Parity {
+  fn from(matches: bool) -> Self {
+    match matches {
+      true => Self::Match,
+      false => Self::Mismatch,
+    }
   }
 }
 
@@ -402,9 +422,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
           },
         )?;
 
-        match (cpu == recovered).then_some(()) {
-          Some(()) => {}
-          None => {
+        match Parity::from(cpu == recovered) {
+          Parity::Match => {}
+          Parity::Mismatch => {
             return Err(Box::from(
               "a failed GPU attempt must publish the CPU result",
             ));
@@ -424,11 +444,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
 
     match (
-      (cpu == result).then_some(()),
+      Parity::from(cpu == result),
       result.exit,
       result.state.len().cmp(&pixels.len()),
     ) {
-      (Some(()), Exit::Success, std::cmp::Ordering::Equal) => {}
+      (Parity::Match, Exit::Success, std::cmp::Ordering::Equal) => {}
       _mismatched => {
         return Err(Box::from(format!(
           "the runtime returned an invalid mask for {width}×{height}"

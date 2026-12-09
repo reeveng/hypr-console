@@ -9,6 +9,7 @@
 //! comment also carries, written out in base64 -- is read here because both
 //! of them hold one.
 
+use console_content_types::MimeType;
 use console_core_never::Never;
 
 use crate::bytes::Cursor;
@@ -41,19 +42,15 @@ pub enum PictureType {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum MimeType {
-  Png,
-  Jpeg,
-  Tiff,
-  Bmp,
-  Gif,
-  Unknown(String),
+pub enum PictureMime {
+  Media(MimeType),
+  Unrecognized(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Picture {
   pub kind: PictureType,
-  pub mime_type: Option<MimeType>,
+  pub mime_type: Option<PictureMime>,
   pub data: Vec<u8>,
 }
 
@@ -113,37 +110,39 @@ impl PictureType {
   }
 }
 
-impl MimeType {
-  pub fn from_text(text: &str) -> Result<MimeType, Never> {
-    Ok(match text.to_lowercase().as_str() {
-      "image/jpeg" | "image/jpg" => MimeType::Jpeg,
-      "image/png" => MimeType::Png,
-      "image/tiff" => MimeType::Tiff,
-      "image/bmp" => MimeType::Bmp,
-      "image/gif" => MimeType::Gif,
-      _named => MimeType::Unknown(text.to_string()),
+impl PictureMime {
+  pub fn from_text(text: &str) -> Result<Self, Never> {
+    let common = match text.to_lowercase().as_str() {
+      "image/jpeg" | "image/jpg" => Some(MimeType::JPEG),
+      "image/png" => Some(MimeType::PNG),
+      "image/tiff" => Some(MimeType::TIFF),
+      "image/bmp" => Some(MimeType::BMP),
+      "image/gif" => Some(MimeType::GIF),
+      _named => None,
+    };
+    let Ok(detected) = MimeType::parse(text);
+
+    Ok(match common.or(detected) {
+      Some(mime) => Self::Media(mime),
+      None => Self::Unrecognized(text.to_string()),
     })
   }
 
   pub fn as_text(&self) -> Result<&str, Never> {
     Ok(match self {
-      MimeType::Jpeg => "image/jpeg",
-      MimeType::Png => "image/png",
-      MimeType::Tiff => "image/tiff",
-      MimeType::Bmp => "image/bmp",
-      MimeType::Gif => "image/gif",
-      MimeType::Unknown(text) => text,
+      Self::Media(mime) => mime.as_ref(),
+      Self::Unrecognized(text) => text,
     })
   }
 
-  pub(crate) fn sniffed(data: &[u8]) -> Result<MimeType, Never> {
+  pub(crate) fn sniffed(data: &[u8]) -> Result<Self, Never> {
     Ok(match data {
-      [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, ..] => MimeType::Png,
-      [0xFF, 0xD8, ..] => MimeType::Jpeg,
-      [b'G', b'I', b'F', 0x38, 0x37 | 0x39, 0x61, ..] => MimeType::Gif,
-      [b'B', b'M', ..] => MimeType::Bmp,
-      [b'I', b'I', b'*', 0x00, ..] | [b'M', b'M', 0x00, b'*', ..] => MimeType::Tiff,
-      _unknown => MimeType::Unknown(String::from("image/")),
+      [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, ..] => Self::Media(MimeType::PNG),
+      [0xFF, 0xD8, ..] => Self::Media(MimeType::JPEG),
+      [b'G', b'I', b'F', 0x38, 0x37 | 0x39, 0x61, ..] => Self::Media(MimeType::GIF),
+      [b'B', b'M', ..] => Self::Media(MimeType::BMP),
+      [b'I', b'I', b'*', 0x00, ..] | [b'M', b'M', 0x00, b'*', ..] => Self::Media(MimeType::TIFF),
+      _unknown => Self::Unrecognized(String::from("image/")),
     })
   }
 }
@@ -188,7 +187,7 @@ pub(crate) fn from_flac_block(content: &[u8]) -> Result<Picture, Malformed> {
   let mime_type = match mime {
     "" => None,
     media_type => {
-      let Ok(mime_type) = MimeType::from_text(media_type);
+      let Ok(mime_type) = PictureMime::from_text(media_type);
 
       Some(mime_type)
     }

@@ -98,12 +98,12 @@ pub(super) fn of(
   )?;
   let status = services.wait_for_child(&mut probe)?;
 
-  match status.success().then_some(()) {
-    Some(()) => {
+  match status.code() {
+    Some(0) => {
       let Ok(key) = report.finish();
       Ok(key)
     }
-    None => Err(io::Error::other("encoded audio inspection did not finish")),
+    Some(_) | None => Err(io::Error::other("encoded audio inspection did not finish")),
   }
 }
 
@@ -117,9 +117,9 @@ struct Report {
 impl Report {
   fn take(&mut self, bytes: &[u8]) -> io::Result<()> {
     for piece in bytes.split_inclusive(|byte| *byte == b'\n') {
-      match (self.line.len().saturating_add(piece.len()) <= 8192).then_some(()) {
-        Some(()) => self.line.extend_from_slice(piece),
-        None => return Err(io::Error::from(ErrorKind::InvalidData)),
+      match self.line.len().saturating_add(piece.len()) {
+        0..=8192 => self.line.extend_from_slice(piece),
+        8193.. => return Err(io::Error::from(ErrorKind::InvalidData)),
       }
 
       match piece.last() {
@@ -180,9 +180,9 @@ impl Report {
 
   #[must_use]
   fn finish(self) -> Result<Option<AudioKey>, Never> {
-    match (self.line.is_empty() && self.packets > 0).then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    match (self.line.as_slice(), self.packets) {
+      ([], 1..) => {}
+      (_, 0) | ([_, ..], _) => return Ok(None),
     }
 
     let Ok(hash) = self.digest.finalize();

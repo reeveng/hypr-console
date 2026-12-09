@@ -256,9 +256,9 @@ fn running(child: &mut Detached) -> Result<ChildState, Never> {
   Ok(match LocalChildren::run(child.try_wait()) {
     Ok(None) => ChildState::Running,
     Ok(Some(_)) => ChildState::Reaped,
-    Err(fault) => match (fault.kind() == io::ErrorKind::Interrupted).then_some(()) {
-      Some(()) => ChildState::Running,
-      None => {
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::Interrupted) {
+      std::cmp::Ordering::Equal => ChildState::Running,
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
         console_core_logging::warn!("could not reap a detached child: {fault}");
         ChildState::Reaped
       }

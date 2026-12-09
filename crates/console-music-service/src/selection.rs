@@ -1,5 +1,6 @@
 //! The library's explicit visibility selections. Source files stay in place.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -107,9 +108,9 @@ impl Selection {
   }
 
   pub fn forget(paths: &BTreeSet<&Path>) -> io::Result<()> {
-    match paths.is_empty().then_some(()) {
-      Some(()) => Ok(()),
-      None => Self::edit(|selection| {
+    match paths.len() {
+      0 => Ok(()),
+      1.. => Self::edit(|selection| {
         let Ok(before) = console_core_number_conversion::fixed_index(selection.0.len());
         selection
           .0
@@ -117,9 +118,9 @@ impl Selection {
 
         let Ok(after) = console_core_number_conversion::fixed_index(selection.0.len());
 
-        Ok(match (after == before).then_some(()) {
-          Some(()) => Change::Unchanged,
-          None => Change::Recorded,
+        Ok(match after.cmp(&before) {
+          Ordering::Equal => Change::Unchanged,
+          Ordering::Less | Ordering::Greater => Change::Recorded,
         })
       }),
     }

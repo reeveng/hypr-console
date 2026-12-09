@@ -89,12 +89,12 @@ fn recording_list(held: &Panel, files: &[Song]) -> Result<Vec<Row>, Never> {
     rows.push(entry);
   }
 
-  match rows.is_empty().then_some(()) {
-    Some(()) => {
+  match rows.as_slice() {
+    [] => {
       let Ok(complete) = Row::placeholder("All visible tracks have an artist and title");
       rows.push(complete);
     }
-    None => {}
+    [_first, ..] => {}
   }
 
   Ok(rows)
@@ -148,13 +148,13 @@ fn recording(
   let Ok(missing) = suggestions::missing(song);
 
   match missing {
-    Some(()) => {
+    suggestions::Metadata::Incomplete => {
       let Ok(online) = musicbrainz_door(held, song, state);
       rows.push(online);
       let Ok(local) = library_matches(held, file);
       rows.extend(local);
     }
-    None => {
+    suggestions::Metadata::Complete => {
       let Ok(saved) = section("Current Metadata");
       let Ok(tags) = Row::stacked(Picture::None, &song.tags.title, Aside(&song.tags.artist));
       rows.extend([saved, tags]);
@@ -174,10 +174,7 @@ fn musicbrainz_door(held: &Panel, song: &Song, state: &Management) -> Result<Row
   let Ok(query) = suggestions::query(song);
   let Ok(previous) = suggestions::LocalMetadata::run(suggestions::online_results(&query.file));
   let Ok(activity) = state.lookup(&query.file);
-  let cached = match previous {
-    Some(_) => Cached::Yes,
-    None => Cached::No,
-  };
+  let cached = Cached::from(previous.is_some());
   let (title, status) = match (activity, cached) {
     (Lookup::Pending, _) => ("MusicBrainz Results", "Searching…"),
     (Lookup::Failed, _) => ("MusicBrainz Results", "Search failed"),
@@ -229,13 +226,13 @@ fn musicbrainz(
   let mut rows = vec![back, play];
 
   match missing {
-    Some(()) => {
+    suggestions::Metadata::Incomplete => {
       let Ok(heading) = section("MusicBrainz Results");
       rows.push(heading);
       let Ok(results) = musicbrainz_rows(held, song, state);
       rows.extend(results);
     }
-    None => {
+    suggestions::Metadata::Complete => {
       let Ok(heading) = section("Current Metadata");
       let Ok(saved) = Row::stacked(Picture::None, &song.tags.title, Aside(&song.tags.artist));
       rows.extend([heading, saved]);

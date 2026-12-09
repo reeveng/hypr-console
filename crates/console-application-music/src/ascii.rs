@@ -77,9 +77,9 @@ impl Cover {
       let mut run = String::new();
 
       for cell in line {
-        match ::core::primitive::bool::then_some(color == Some(cell.rgb), ()) {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => {
+        match ColorRun::from(color == Some(cell.rgb)) {
+          ColorRun::Continues => {}
+          ColorRun::Changes => {
             close(&mut out, &run, color)?;
             (color, run) = (Some(cell.rgb), String::new());
           }
@@ -333,5 +333,19 @@ mod tests {
     assert_eq!(empty.plain(), Ok(String::new()));
     assert_eq!(large.rows, MAX_ROWS);
     assert_eq!(large.cells.len(), 163_840);
+  }
+}
+
+enum ColorRun {
+  Continues,
+  Changes,
+}
+
+impl From<bool> for ColorRun {
+  fn from(same: bool) -> Self {
+    match same {
+      true => Self::Continues,
+      false => Self::Changes,
+    }
   }
 }

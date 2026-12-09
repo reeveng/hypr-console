@@ -1,6 +1,7 @@
 //! Systemd owns named background jobs and removes their activity directories
 //! when they finish. Callers can observe or stop a job from another process.
 
+use std::cmp::Ordering;
 use std::io;
 use std::path::Path;
 
@@ -44,9 +45,11 @@ impl Platform for BackgroundJobs {
     match answer.status {
       ExitStatus::Success => Ok(()),
       ExitStatus::Failure(_) | ExitStatus::Interrupt => match self.activity(job) {
-        Ok(activity) => match (activity == accepted).then_some(()) {
-          Some(()) => Ok(()),
-          None => Err(io::Error::other(answer.error_output.trim())),
+        Ok(activity) => match (activity, accepted) {
+          (Activity::Running, Activity::Running) | (Activity::Idle, Activity::Idle) => Ok(()),
+          (Activity::Running, Activity::Idle) | (Activity::Idle, Activity::Running) => {
+            Err(io::Error::other(answer.error_output.trim()))
+          }
         },
         Err(fault) => {
           console_core_logging::warn!("checking background job {job:?}: {fault}");
@@ -76,13 +79,17 @@ impl Platform for BackgroundJobs {
     match console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::metadata(at),
     ) {
-      Ok(metadata) => Ok(match metadata.is_dir().then_some(()) {
-        Some(()) => Activity::Running,
-        None => Activity::Idle,
-      }),
-      Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => Ok(Activity::Idle),
-        None => Err(fault),
+      Ok(metadata) => {
+        let running = metadata.is_dir().then_some(Activity::Running);
+
+        Ok(match running {
+          Some(active) => active,
+          None => Activity::Idle,
+        })
+      }
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        Ordering::Equal => Ok(Activity::Idle),
+        Ordering::Less | Ordering::Greater => Err(fault),
       },
     }
   }
@@ -108,13 +115,9 @@ fn validated(Name(name): Name) -> io::Result<&'static str> {
       .bytes()
       .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
 
-  match valid.then_some(()) {
-    Some(()) => Ok(name),
-    None => Err(io::Error::new(
-      io::ErrorKind::InvalidInput,
-      "invalid background job name",
-    )),
-  }
+  valid
+    .then_some(name)
+    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid background job name"))
 }
 
 pub fn command_waiting_for_completion(command: &Command) -> io::Result<Command> {

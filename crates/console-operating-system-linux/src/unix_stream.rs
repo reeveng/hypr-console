@@ -228,12 +228,10 @@ impl Write for Within<'_> {
 }
 
 fn timed_io<T>(result: io::Result<T>) -> io::Result<T> {
-  result.map_err(
-    |fault| match (fault.kind() == io::ErrorKind::WouldBlock).then_some(()) {
-      Some(()) => io::Error::from(io::ErrorKind::TimedOut),
-      None => fault,
-    },
-  )
+  result.map_err(|fault| match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+    std::cmp::Ordering::Equal => io::Error::from(io::ErrorKind::TimedOut),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => fault,
+  })
 }
 
 pub enum Transfer<T> {
@@ -280,9 +278,9 @@ fn wait_for_io(
       Ok(_) => {
         let [stop, _socket] = &watched;
 
-        return Ok(match stop.revents().is_empty().then_some(()) {
-          Some(()) => Transfer::Complete(()),
-          None => Transfer::Interrupted,
+        return Ok(match stop.revents().bits() {
+          0 => Transfer::Complete(()),
+          _ => Transfer::Interrupted,
         });
       }
       Err(Errno::INTR) => continue,
@@ -305,9 +303,9 @@ fn write_frame(
   stopped: BorrowedFd<'_>,
 ) -> io::Result<Transfer<()>> {
   loop {
-    match bytes.is_empty().then_some(()) {
-      Some(()) => return Ok(Transfer::Complete(())),
-      None => {}
+    match bytes {
+      [] => return Ok(Transfer::Complete(())),
+      [_, ..] => {}
     }
 
     let can_write = wait_for_io(stream, PollFlags::OUT, stopped, Some(deadline))?;
@@ -351,9 +349,9 @@ fn time_left(deadline: Instant) -> io::Result<Duration> {
   let Ok(now) = console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock);
   let remaining = deadline.saturating_duration_since(now);
 
-  match remaining.is_zero().then_some(()) {
-    Some(()) => Err(io::Error::from(io::ErrorKind::TimedOut)),
-    None => Ok(remaining),
+  match remaining {
+    Duration::ZERO => Err(io::Error::from(io::ErrorKind::TimedOut)),
+    _ => Ok(remaining),
   }
 }
 
@@ -385,8 +383,8 @@ fn read_frame(
   loop {
     let _budget = deadline.map(time_left).transpose().map_err(ReadError::Io)?;
 
-    match (input.buffer().is_empty(), stopped) {
-      (true, Some(stop)) => {
+    match (input.buffer(), stopped) {
+      ([], Some(stop)) => {
         let ready =
           wait_for_io(input.get_ref(), PollFlags::IN, stop, deadline).map_err(ReadError::Io)?;
 
@@ -395,29 +393,32 @@ fn read_frame(
           Transfer::Interrupted => return Ok(Transfer::Interrupted),
         }
       }
-      (false, Some(stop)) => {
+      ([_, ..], Some(stop)) => {
         let mut watched = [PollFd::from_borrowed_fd(stop, PollFlags::IN)];
         let stopped_now = poll(&mut watched, Some(&Timespec::default()))
-          .map(|count| count > 0)
+          .map(|count| match count {
+            0 => Transfer::Complete(()),
+            1.. => Transfer::Interrupted,
+          })
           .map_err(|fault| ReadError::Io(io::Error::from(fault)))?;
 
-        match stopped_now.then_some(()) {
-          Some(()) => return Ok(Transfer::Interrupted),
-          None => {}
+        match stopped_now {
+          Transfer::Interrupted => return Ok(Transfer::Interrupted),
+          Transfer::Complete(()) => {}
         }
       }
       (_, None) => {}
     }
 
-    match input.buffer().is_empty().then_some(()) {
-      Some(()) => {
+    match input.buffer() {
+      [] => {
         let remaining_after_poll = deadline.map(time_left).transpose().map_err(ReadError::Io)?;
         input
           .get_ref()
           .set_read_timeout(remaining_after_poll)
           .map_err(ReadError::Io)?;
       }
-      None => {}
+      [_, ..] => {}
     }
 
     let part = console_core_bounded_reads::Effect::run(frame.read_part(), input)?;

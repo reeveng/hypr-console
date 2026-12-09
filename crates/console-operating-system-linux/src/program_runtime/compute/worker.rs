@@ -53,13 +53,9 @@ impl Paths {
       }
     });
 
-    match bool::then_some(invalid, ()) {
-      Some(()) => Err(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        "invalid Vulkan shader path",
-      )),
-      None => Ok(Self(paths)),
-    }
+    (!invalid)
+      .then_some(Self(paths))
+      .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid Vulkan shader path"))
   }
 
   fn write(self, to: &mut impl Write) -> io::Result<()> {
@@ -124,13 +120,11 @@ impl Session {
   }
 
   pub(super) fn reuse(&mut self) -> io::Result<Reuse> {
-    match bool::then_some(self.started_by == thread::current().id(), ()) {
-      Some(()) => {
-        let status = self.child.try_wait()?;
-        Ok(match status {
-          Some(_) => Reuse::Restart,
-          None => Reuse::Keep,
-        })
+    match (self.started_by == thread::current().id()).then_some(&mut self.child) {
+      Some(child) => {
+        let status = child.try_wait()?;
+
+        Ok(status.map_or(Reuse::Keep, |_finished| Reuse::Restart))
       }
       None => Ok(Reuse::Restart),
     }
@@ -233,13 +227,9 @@ fn read_descriptor(from: &TimedReadPipe) -> io::Result<OwnedFd> {
     _ => {}
   }
 
-  match reply
-    .flags
-    .intersects(ReturnFlags::TRUNC | ReturnFlags::CTRUNC)
-    .then_some(())
-  {
-    Some(()) => return Err(invalid()),
-    None => {}
+  match (reply.flags & (ReturnFlags::TRUNC | ReturnFlags::CTRUNC)).bits() {
+    0 => {}
+    _ => return Err(invalid()),
   }
 
   let mut descriptor = None;
@@ -258,8 +248,10 @@ fn read_descriptor(from: &TimedReadPipe) -> io::Result<OwnedFd> {
     };
 
     for received in rights {
-      match descriptor.replace(received) {
-        Some(_) => return Err(invalid()),
+      let fault = descriptor.replace(received).map(|_duplicate| invalid());
+
+      match fault {
+        Some(duplicate) => return Err(duplicate),
         None => {}
       }
     }
@@ -334,9 +326,9 @@ fn read_words(
   from: &TimedReadPipe,
   ReplyLength { reported, expected }: ReplyLength,
 ) -> io::Result<Vec<u32>> {
-  match (reported == expected && reported <= MAX_WORDS).then_some(()) {
-    Some(()) => {}
-    None => {
+  match (reported.cmp(&expected), reported.cmp(&MAX_WORDS)) {
+    (std::cmp::Ordering::Equal, std::cmp::Ordering::Equal | std::cmp::Ordering::Less) => {}
+    _ => {
       return Err(io::Error::new(
         io::ErrorKind::InvalidData,
         "Vulkan worker returned an unexpected output size",

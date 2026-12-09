@@ -1,5 +1,6 @@
 //! Navigation and requests for catalog work. Jobs carry the identity of their completion.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -67,6 +68,15 @@ pub enum Lookup {
 pub enum Cached {
   Yes,
   No,
+}
+
+impl From<bool> for Cached {
+  fn from(found: bool) -> Self {
+    match found {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }
 
 enum Completion {
@@ -276,13 +286,13 @@ impl Management {
 
   pub fn lookup(&self, target: &FoundTrack) -> Result<Lookup, Never> {
     Ok(match self.searches.get(&target.path) {
-      Some(SearchJob::Pending { file, .. }) => match (file == target).then_some(()) {
-        Some(()) => Lookup::Pending,
-        None => Lookup::Ready,
+      Some(SearchJob::Pending { file, .. }) => match RecordingMatch::from(file == target) {
+        RecordingMatch::Same => Lookup::Pending,
+        RecordingMatch::Different => Lookup::Ready,
       },
-      Some(SearchJob::Failed(file)) => match (file == target).then_some(()) {
-        Some(()) => Lookup::Failed,
-        None => Lookup::Ready,
+      Some(SearchJob::Failed(file)) => match RecordingMatch::from(file == target) {
+        RecordingMatch::Same => Lookup::Failed,
+        RecordingMatch::Different => Lookup::Ready,
       },
       None => Lookup::Ready,
     })
@@ -309,9 +319,9 @@ impl Management {
 
   fn open_musicbrainz(&mut self, query: Search, cached: Cached) -> Result<Vec<Work>, Never> {
     match &self.metadata {
-      MetadataView::Recording(file) => match (*file == query.file).then_some(()) {
-        Some(()) => self.metadata = MetadataView::MusicBrainz(query.file.clone()),
-        None => return Ok(Vec::new()),
+      MetadataView::Recording(file) => match RecordingMatch::from(*file == query.file) {
+        RecordingMatch::Same => self.metadata = MetadataView::MusicBrainz(query.file.clone()),
+        RecordingMatch::Different => return Ok(Vec::new()),
       },
       MetadataView::Recordings | MetadataView::MusicBrainz(_) => return Ok(Vec::new()),
     }
@@ -345,9 +355,9 @@ impl Management {
 
     match (&self.metadata, lookup) {
       (MetadataView::MusicBrainz(file), Lookup::Ready | Lookup::Failed) => {
-        match (*file == query.file).then_some(()) {
-          Some(()) => {}
-          None => return Ok(None),
+        match RecordingMatch::from(*file == query.file) {
+          RecordingMatch::Same => {}
+          RecordingMatch::Different => return Ok(None),
         }
       }
       (_, Lookup::Pending) | (MetadataView::Recordings | MetadataView::Recording(_), _) => {
@@ -395,12 +405,12 @@ impl Management {
 impl Status {
   fn finished(&mut self, id: u64, status: ExitStatus) -> Result<Completion, Never> {
     Ok(match self {
-      Self::Pending(expected) => match (*expected == id).then_some(()) {
-        Some(()) => {
+      Self::Pending(expected) => match (*expected).cmp(&id) {
+        Ordering::Equal => {
           *self = Self::Finished(status);
           Completion::Applied
         }
-        None => Completion::Stale,
+        Ordering::Less | Ordering::Greater => Completion::Stale,
       },
       Self::Idle | Self::Finished(_) => Completion::Stale,
     })
@@ -531,5 +541,19 @@ mod tests {
     });
     assert_eq!(state_3.scan, Status::Pending(1));
     assert!(reply.is_empty());
+  }
+}
+
+enum RecordingMatch {
+  Same,
+  Different,
+}
+
+impl From<bool> for RecordingMatch {
+  fn from(same: bool) -> Self {
+    match same {
+      true => Self::Same,
+      false => Self::Different,
+    }
   }
 }

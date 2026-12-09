@@ -47,10 +47,15 @@
 
 use console_bus::connection::{ConnectionError, Effect, Sender};
 use console_bus::messages::{Message, Signal, Truth, ValidationError, Value};
+use console_core_atomic_writes::filesystem::FileSystem;
+use console_core_atomic_writes::{LocalFiles, Writer};
+use console_core_directory_listing::LocalDirectories;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use console_core_places::{LocalPlaces, Locations};
 use console_core_randomness::{Randomness, SystemRandomness};
 use console_response_times::{LocalTiming, Wait, Waiting};
+use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 use crate::answers::{self, Reply, Song, Status};
@@ -234,9 +239,9 @@ impl PlayerState {
       }
     };
 
-    match checked.is_file().then_some(()) {
-      Some(()) => {}
-      None => return Ok(()),
+    match RestorableSong::from(checked.is_file()) {
+      RestorableSong::RegularFile => {}
+      RestorableSong::Other => return Ok(()),
     }
 
     let under = match &self.folder {
@@ -251,7 +256,7 @@ impl PlayerState {
       who: "music-player",
       what: "remembered",
     }));
-    let Ok(songs) = library::songs_under(&under);
+    let Ok(songs) = library::songs_under(&under).run(&mut (LocalDirectories, LocalFiles));
 
     let Ok(()) = LocalTiming::run(waiting.mark("walked"));
     let Ok(many) = fitted::<_, u64>(songs.len());
@@ -297,9 +302,9 @@ impl PlayerState {
       }
     };
     self.saved_queue = Some(checkpoint);
-    let at = match (path == kept.song).then_some(()) {
-      Some(()) => kept.at,
-      None => crate::Seconds(0.0),
+    let at = match path.cmp(&kept.song) {
+      Ordering::Equal => kept.at,
+      Ordering::Less | Ordering::Greater => crate::Seconds(0.0),
     };
     let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
       who: "music-player",
@@ -316,12 +321,12 @@ impl PlayerState {
     self.queue_revision = self.queue_revision.wrapping_add(1);
     let Ok(queue) = self.list.checkpoint();
 
-    match (self.saved_queue.as_ref() != Some(&queue)).then_some(()) {
-      Some(()) => {
-        let Ok(saved) = bookmark::LocalBookmarks::run(bookmark::write_queue(&queue));
+    match (self.saved_queue.as_ref() != Some(&queue)).then_some(queue) {
+      Some(updated) => {
+        let Ok(saved) = bookmark::LocalBookmarks::run(bookmark::write_queue(&updated));
 
         match saved {
-          QueueSaved::Yes => self.saved_queue = Some(queue),
+          QueueSaved::Yes => self.saved_queue = Some(updated),
           QueueSaved::No => {}
         }
       }
@@ -382,11 +387,11 @@ impl PlayerState {
       Some(path) => path.clone(),
       None => return Ok(()),
     };
-    tracks.retain(|track| library::queueable(track) == Ok(library::Playable::Yes));
+    tracks.retain(|track| LocalFiles::run(library::queueable(track)) == Ok(library::Playable::Yes));
 
-    match tracks.contains(&path).then_some(()) {
-      Some(()) => {}
-      None => return Ok(()),
+    match RequestedTrack::from(tracks.contains(&path)) {
+      RequestedTrack::InQueue => {}
+      RequestedTrack::Missing => return Ok(()),
     }
 
     let gain = match context {
@@ -423,7 +428,7 @@ impl PlayerState {
       },
     };
 
-    let Ok(mut songs) = library::songs_under(&under);
+    let Ok(mut songs) = library::songs_under(&under).run(&mut (LocalDirectories, LocalFiles));
 
     match crate::selection::Selection::load() {
       Ok(selection) => songs.retain(|song| {
@@ -434,10 +439,12 @@ impl PlayerState {
       }
     }
 
-    match (!songs.contains(&at_2) && library::queueable(&at_2) == Ok(library::Playable::Yes))
-      .then_some(())
-    {
-      Some(()) => songs.insert(0, at_2.clone()),
+    let requested = (!songs.contains(&at_2)
+      && LocalFiles::run(library::queueable(&at_2)) == Ok(library::Playable::Yes))
+    .then(|| at_2.clone());
+
+    match requested {
+      Some(song) => songs.insert(0, song),
       None => {}
     }
 
@@ -491,7 +498,8 @@ impl PlayerState {
   fn describing(&mut self, song: &Path, waiting: &mut Waiting) -> Result<(), Never> {
     self.turn = self.turn.saturating_add(1);
 
-    let Ok(Described { said, art }) = described(song, self.turn);
+    let Ok(Described { said, art }) =
+      described(song, self.turn).run(&mut (LocalPlaces, LocalFiles));
     let Ok(()) = LocalTiming::run(waiting.mark("described"));
     let Ok(title) = title_or_filename(song, &said.title);
 
@@ -573,11 +581,17 @@ pub struct Described {
   pub art: Option<PathBuf>,
 }
 
-pub fn described(song: &Path, turn: u64) -> Result<Described, Never> {
-  let Ok(said) = tags::playing(song);
-  let Ok(art) = art::of(song, turn);
+#[must_use]
+pub fn described<Places: Locations, Files: FileSystem + Writer>(
+  song: &Path,
+  turn: u64,
+) -> impl Effect<Described, Never, (Places, Files)> {
+  move |services: &mut (Places, Files)| {
+    let Ok(said) = tags::playing(song).run(&mut services.1);
+    let Ok(art) = art::of(song, turn).run(services);
 
-  Ok(Described { said, art })
+    Ok(Described { said, art })
+  }
 }
 
 fn reply_value(said: &Reply) -> Result<Value, Never> {
@@ -760,10 +774,7 @@ fn shuffling(value: &Value) -> Result<Order, Never> {
   let Ok(wrapped) = Value::variant("b", Value::Truth(Truth::Yes));
   let asked = *value == wrapped || *value == Value::Truth(Truth::Yes);
 
-  Ok(match ::core::primitive::bool::then_some(asked, ()) {
-    ::core::option::Option::Some(()) => Order::Any,
-    ::core::option::Option::None => Order::AsListed,
-  })
+  Ok(Order::from(asked))
 }
 
 fn seed() -> Result<u64, Never> {
@@ -927,7 +938,9 @@ fn queue_request(
       };
 
       path
-        .filter(|location| library::queueable(location) == Ok(library::Playable::Yes))
+        .filter(|location| {
+          LocalFiles::run(library::queueable(location)) == Ok(library::Playable::Yes)
+        })
         .map(|location| queue::Request::Insert {
           path: location,
           placement,
@@ -1194,5 +1207,33 @@ mod tests {
       title_or_filename(song, "A title"),
       Ok("A title".to_string())
     );
+  }
+}
+
+enum RestorableSong {
+  RegularFile,
+  Other,
+}
+
+impl From<bool> for RestorableSong {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::RegularFile,
+      false => Self::Other,
+    }
+  }
+}
+
+enum RequestedTrack {
+  InQueue,
+  Missing,
+}
+
+impl From<bool> for RequestedTrack {
+  fn from(listed: bool) -> Self {
+    match listed {
+      true => Self::InQueue,
+      false => Self::Missing,
+    }
   }
 }

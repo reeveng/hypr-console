@@ -118,10 +118,7 @@ fn says_anywhere(every: &[Description], said: &str) -> Result<Found, Never> {
     .flat_map(|card| card.lines.iter())
     .any(|line| line.says.contains(said));
 
-  Ok(match ::core::primitive::bool::then_some(anywhere, ()) {
-    ::core::option::Option::Some(()) => Found::Yes,
-    ::core::option::Option::None => Found::No,
-  })
+  Ok(Found::from(anywhere))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -322,4 +319,13 @@ fn a_folder_holding_nothing_itself_opens_on_what_the_shelf_found() -> Result<(),
   );
 
   Ok(())
+}
+
+impl From<bool> for Found {
+  fn from(anywhere: bool) -> Self {
+    match anywhere {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }

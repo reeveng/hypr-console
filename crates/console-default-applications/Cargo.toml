@@ -22,6 +22,7 @@ name = "console-open"
 path = "src/bin/console-open.rs"
 
 [dependencies]
+console-content-types.workspace = true
 console-applications.workspace = true
 console-operating-system-linux.workspace = true
 console-bus.workspace = true

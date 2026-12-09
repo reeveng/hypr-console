@@ -1,5 +1,6 @@
 //! Wayland offers, history, and pending pipe transfers belong to one event queue.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
@@ -362,8 +363,8 @@ impl Clipboard {
     };
     let Ok(offered) = published.format.offered();
 
-    match offered.contains(&mime).then_some(()) {
-      Some(()) => {}
+    match offered.iter().find(|wire| **wire == mime) {
+      Some(_advertised) => {}
       None => return Ok(()),
     }
 
@@ -414,12 +415,7 @@ impl Clipboard {
   }
 
   fn cancel(&mut self, id: ObjectId) -> Result<(), Never> {
-    match { ::core::primitive::bool::then_some(self.local_source.as_ref() == Some(&id), ()) } {
-      ::core::option::Option::Some(()) => {
-        self.local_source = None;
-      }
-      ::core::option::Option::None => {}
-    }
+    self.local_source = self.local_source.take().filter(|source| source != &id);
 
     match self.published.get_mut(&id) {
       Some(published) => published.status = SourceStatus::Cancelled,
@@ -500,9 +496,9 @@ impl Clipboard {
         Received::Pending(next) => {
           let Ok(length) = fitted::<_, u32>(next.bytes.len());
 
-          match (length <= ipc::MAX_PASTE).then_some(()) {
-            Some(()) => transfer = next,
-            None => break,
+          match length.cmp(&ipc::MAX_PASTE) {
+            Ordering::Less | Ordering::Equal => transfer = next,
+            Ordering::Greater => break,
           }
         }
         Received::Discarded => break,
@@ -552,7 +548,7 @@ impl Clipboard {
       ),
       Request::CopyPng(bytes) => self.copy(
         Contents {
-          format: Format::Image(PNG),
+          format: Format::Image(&PNG),
           bytes,
         },
         service,
@@ -874,12 +870,10 @@ impl Service<'_> {
 fn flush(connection: &Connection) -> Result<PollFlags, WaylandError> {
   match connection.flush() {
     Ok(()) => Ok(PollFlags::IN),
-    Err(WaylandError::Io(fault)) => {
-      match (fault.kind() == io::ErrorKind::WouldBlock).then_some(()) {
-        Some(()) => Ok(PollFlags::IN | PollFlags::OUT),
-        None => Err(WaylandError::Io(fault)),
-      }
-    }
+    Err(WaylandError::Io(fault)) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+      Ordering::Equal => Ok(PollFlags::IN | PollFlags::OUT),
+      Ordering::Less | Ordering::Greater => Err(WaylandError::Io(fault)),
+    },
     Err(fault @ WaylandError::Protocol(_)) => Err(fault),
   }
 }
@@ -887,12 +881,10 @@ fn flush(connection: &Connection) -> Result<PollFlags, WaylandError> {
 fn read_events(read: Result<(), WaylandError>) -> Result<(), WaylandError> {
   match read {
     Ok(()) => Ok(()),
-    Err(WaylandError::Io(fault)) => {
-      match (fault.kind() == io::ErrorKind::WouldBlock).then_some(()) {
-        Some(()) => Ok(()),
-        None => Err(WaylandError::Io(fault)),
-      }
-    }
+    Err(WaylandError::Io(fault)) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+      Ordering::Equal => Ok(()),
+      Ordering::Less | Ordering::Greater => Err(WaylandError::Io(fault)),
+    },
     Err(fault @ WaylandError::Protocol(_)) => Err(fault),
   }
 }
@@ -905,9 +897,9 @@ fn readiness(
   flags: PollFlags,
 ) -> io::Result<ReadyFds> {
   let Ok(count) = fixed_index(peers.len());
-  let listener_flags = match (count < ipc::PEERS).then_some(()) {
-    Some(()) => PollFlags::IN,
-    None => PollFlags::empty(),
+  let listener_flags = match count.cmp(&ipc::PEERS) {
+    Ordering::Less => PollFlags::IN,
+    Ordering::Greater | Ordering::Equal => PollFlags::empty(),
   };
   let mut fds = vec![
     PollFd::new(connection, flags),

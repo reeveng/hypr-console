@@ -23,12 +23,9 @@ impl Search {
     let relative = configured
       .into_iter()
       .flatten()
-      .any(|directory| directory.is_relative());
+      .find(|directory| directory.is_relative());
 
-    Ok(match relative.then_some(()) {
-      Some(()) => Self::Relative,
-      None => Self::Absolute,
-    })
+    Ok(relative.map_or(Self::Absolute, |_directory| Self::Relative))
   }
 }
 
@@ -76,13 +73,14 @@ impl Cache {
   }
 
   fn launch_failed(&mut self, path: &Path, error: &io::Error) -> Result<(), Never> {
-    match matches!(
+    let stale = matches!(
       error.kind(),
       io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied | io::ErrorKind::NotADirectory
     )
-    .then_some(())
-    {
-      Some(()) => self.forget(path),
+    .then_some(path);
+
+    match stale {
+      Some(executable) => self.forget(executable),
       None => Ok(()),
     }
   }

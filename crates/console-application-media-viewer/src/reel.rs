@@ -18,6 +18,7 @@
 //! `console_application_files::looking::under` is handed its reading, so a reel can be
 //! asked about without a folder to ask of.
 
+use console_content_types::MimeType;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -48,7 +49,7 @@ pub struct Reel {
 }
 
 impl Reel {
-  pub fn of(listing: &[(String, String)], opened: &str) -> Result<Option<Reel>, Never> {
+  pub fn of(listing: &[(String, MimeType)], opened: &str) -> Result<Option<Reel>, Never> {
     let shots: Vec<Shot> = listing
       .iter()
       .filter_map(|(name, mime)| {
@@ -143,16 +144,20 @@ pub enum Stood {
 mod tests {
   use super::*;
 
-  fn listed(named: &[(&str, &str)]) -> Result<Vec<(String, String)>, Never> {
+  fn listed(named: &[(&str, &str)]) -> Result<Vec<(String, MimeType)>, Never> {
     Ok(
       named
         .iter()
-        .map(|(name, mime)| (String::from(*name), String::from(*mime)))
+        .filter_map(|(name, written)| {
+          let Ok(detected) = MimeType::parse(written);
+
+          detected.map(|mime| (String::from(*name), mime))
+        })
         .collect(),
     )
   }
 
-  fn folder() -> Result<Vec<(String, String)>, Never> {
+  fn folder() -> Result<Vec<(String, MimeType)>, Never> {
     listed(&[
       ("beach.jpg", "image/jpeg"),
       ("beach.jpg.xmp", "application/rdf+xml"),
@@ -165,7 +170,7 @@ mod tests {
   #[derive(Debug)]
   struct NoReel;
 
-  fn of(listing: &[(String, String)], opened: &str) -> Result<Reel, NoReel> {
+  fn of(listing: &[(String, MimeType)], opened: &str) -> Result<Reel, NoReel> {
     let Ok(reel) = Reel::of(listing, opened);
 
     reel.ok_or(NoReel)

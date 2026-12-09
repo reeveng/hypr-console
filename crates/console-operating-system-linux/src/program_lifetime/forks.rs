@@ -41,6 +41,7 @@
 //! shares one inode, the comparison always agrees, and an interrupt is as good
 //! as the pid it carries -- which is what every `kill` before pidfds was.
 
+use std::cmp::Ordering;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::process::CommandExt;
@@ -221,9 +222,9 @@ impl ProcessIdentity {
       Err(_already_gone) => return Ok(Reached::Gone),
     };
     let same = match signals.inode(descriptor.as_fd()) {
-      Ok(inode) => match ::core::primitive::bool::then_some(inode == self.inode, ()) {
-        ::core::option::Option::Some(()) => Same::Process,
-        ::core::option::Option::None => Same::Other,
+      Ok(inode) => match inode.cmp(&self.inode) {
+        Ordering::Equal => Same::Process,
+        Ordering::Less | Ordering::Greater => Same::Other,
       },
       Err(_unasked) => Same::Other,
     };

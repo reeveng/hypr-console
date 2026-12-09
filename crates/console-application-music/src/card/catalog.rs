@@ -1,5 +1,6 @@
 //! Rows and the effect driver for the Music Library management tabs.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -9,6 +10,7 @@ use console_panel_user_interface::page::{ButtonStyle, Subject};
 use console_program_contract::{Command, ExitStatus, Notification};
 
 use super::*;
+use crate::albums::Key;
 use crate::looking::FileRevision;
 use crate::management::AlbumStart;
 use crate::scan::{self, Activity};
@@ -190,9 +192,9 @@ fn task(
       }),
     );
 
-    match effects.is_empty().then_some(()) {
-      Some(()) => return Ok(None),
-      None => {}
+    match effects.as_slice() {
+      [] => return Ok(None),
+      [_first, ..] => {}
     }
 
     let said = match (job, &answer.status) {
@@ -201,9 +203,9 @@ fn task(
       (Job::Cover, ExitStatus::Failure(_) | ExitStatus::Interrupt) => "Album cover lookup ended",
       (Job::Scan, ExitStatus::Success) => "Music Library scan finished",
       (Job::Scan, ExitStatus::Failure(code)) => {
-        match (*code == Some(i32::from(scan::BUSY_EXIT_CODE))).then_some(()) {
-          Some(()) => return Ok(None),
-          None => "Music Library scan ended early",
+        match code.cmp(&Some(i32::from(scan::BUSY_EXIT_CODE))) {
+          Ordering::Equal => return Ok(None),
+          Ordering::Less | Ordering::Greater => "Music Library scan ended early",
         }
       }
       (Job::Scan, ExitStatus::Interrupt) => "Music Library scan ended early",
@@ -276,7 +278,7 @@ pub(super) fn albums_page(held: &Panel) -> Result<Page, Never> {
     let Ok(state) = panel_state(&leaving);
 
     match state.management.album {
-      Some(_) => {
+      Some(Key::Release(_) | Key::Named { .. }) => {
         let Ok(()) = manage(&leaving, Request::Browse(None), showing);
 
         ActionOutcome::Stay
@@ -329,15 +331,15 @@ fn album_list(held: &Panel, albums: &[albums::Album<'_>]) -> Result<Vec<Row>, Ne
   let mut artist = None;
 
   for album in albums {
-    match (artist != Some(album.artist)).then_some(()) {
-      Some(()) => {
-        let label = match album.artist {
+    match (artist != Some(album.artist)).then_some(album.artist) {
+      Some(heading) => {
+        let label = match heading {
           "" => "Unknown artist",
           name => name,
         };
         let Ok(row) = Row::naming(label, Aside(""));
         rows.push(row);
-        artist = Some(album.artist);
+        artist = Some(heading);
       }
       None => {}
     }
@@ -482,9 +484,9 @@ fn review_rows(held: &Panel) -> Result<Vec<Row>, Never> {
       [first, _, ..] => {
         let Ok(title) = first.says();
         let Ok(evidence) = finding.evidence.label();
-        let label = match reviewed.then_some(()) {
-          Some(()) => format!("{evidence} · Reviewed"),
-          None => evidence.to_owned(),
+        let label = match ReviewProgress::from(reviewed) {
+          ReviewProgress::Reviewed => format!("{evidence} · Reviewed"),
+          ReviewProgress::Pending => evidence.to_owned(),
         };
         let Ok(head) = Row::naming(title, Aside(&label));
         rows.push(head);
@@ -501,9 +503,9 @@ fn review_rows(held: &Panel) -> Result<Vec<Row>, Never> {
       .iter()
       .any(|track| selected.visibility(&track.path) == Ok(Visibility::Hidden));
 
-    match (hidden || !reviewed).then_some(()) {
-      Some(()) => {
-        let changes = tracks
+    match (hidden || !reviewed).then_some(tracks) {
+      Some(versions) => {
+        let changes = versions
           .iter()
           .map(|song| (song.path.clone(), Visibility::Included))
           .collect();
@@ -514,12 +516,12 @@ fn review_rows(held: &Panel) -> Result<Vec<Row>, Never> {
     }
   }
 
-  match (rows.len() == 1 && active == Activity::Idle).then_some(()) {
-    Some(()) => {
+  match (rows.as_slice(), active) {
+    ([_top], Activity::Idle) => {
       let Ok(row) = Row::placeholder("No possible duplicates to review");
       rows.push(row);
     }
-    None => {}
+    ([], _) | ([_, _, ..], _) | ([_], Activity::Running) => {}
   }
 
   Ok(rows)
@@ -561,9 +563,9 @@ fn review_track(
   let only: Vec<_> = group
     .iter()
     .map(|track| {
-      let keeping = match (track.path == path).then_some(()) {
-        Some(()) => Visibility::Included,
-        None => Visibility::Hidden,
+      let keeping = match track.path.cmp(&path) {
+        Ordering::Equal => Visibility::Included,
+        Ordering::Less | Ordering::Greater => Visibility::Hidden,
       };
 
       (track.path.clone(), keeping)
@@ -644,7 +646,7 @@ fn trash_track(
   let application = console_notifications::Application("Music Library");
 
   match current.filter(|revision| Some(*revision) == expected) {
-    Some(_) => {}
+    Some(FileRevision { .. }) => {}
     None => {
       let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
         application,
@@ -689,4 +691,18 @@ fn trash_track(
   showing.run(trashing);
 
   Ok(())
+}
+
+enum ReviewProgress {
+  Reviewed,
+  Pending,
+}
+
+impl From<bool> for ReviewProgress {
+  fn from(reviewed: bool) -> Self {
+    match reviewed {
+      true => Self::Reviewed,
+      false => Self::Pending,
+    }
+  }
 }

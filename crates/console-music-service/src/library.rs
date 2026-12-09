@@ -18,9 +18,13 @@
 //! or of what a person was looking at. What the panel walks for browsing is a
 //! different question with a different answer and it stays where it is.
 
-use console_core_atomic_writes::{Effect, LocalFiles, filesystem};
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, Reader, read_prefix};
+use console_core_directory_listing::Directories;
 use console_core_never::Never;
 use console_core_places::LocalPlaces;
+use console_core_state_machine::portable::run_shared;
+use std::cmp::Ordering;
 use std::ffi::OsString;
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::MetadataExt;
@@ -40,39 +44,49 @@ pub enum Playable {
   No,
 }
 
+impl From<bool> for Playable {
+  fn from(supported: bool) -> Self {
+    match supported {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 pub fn playable(at: &Path) -> Result<Playable, Never> {
   let kind = match at.extension().and_then(|kind| kind.to_str()) {
     Some(kind) => kind.to_lowercase(),
     None => return Ok(Playable::No),
   };
 
-  Ok(
-    match ::core::primitive::bool::then_some(KINDS.contains(&kind.as_str()), ()) {
-      ::core::option::Option::Some(()) => Playable::Yes,
-      ::core::option::Option::None => Playable::No,
-    },
-  )
+  Ok(Playable::from(KINDS.contains(&kind.as_str())))
 }
 
-pub(crate) fn queueable(at: &Path) -> Result<Playable, Never> {
-  let Ok(kind) = playable(at);
+#[must_use]
+pub(crate) fn queueable<Files: FileSystem + Reader>(
+  at: &Path,
+) -> impl Effect<Playable, Never, Files> {
+  move |files: &mut Files| {
+    let Ok(kind) = playable(at);
 
-  match kind {
-    Playable::Yes => {}
-    Playable::No => return Ok(Playable::No),
-  }
-
-  let opened = at
-    .canonicalize()
-    .and_then(|path| LocalFiles::run(console_core_atomic_writes::read_prefix(&path, 0)));
-
-  Ok(match opened {
-    Ok(_checked_file) => Playable::Yes,
-    Err(fault) => {
-      console_core_logging::debug!("could not open song {}: {fault}", at.display());
-      Playable::No
+    match kind {
+      Playable::Yes => {}
+      Playable::No => return Ok(Playable::No),
     }
-  })
+
+    let opened = match filesystem::canonicalize(at).run(files) {
+      Ok(path) => read_prefix(&path, 0).run(files),
+      Err(fault) => Err(fault),
+    };
+
+    Ok(match opened {
+      Ok(_checked_file) => Playable::Yes,
+      Err(fault) => {
+        console_core_logging::debug!("could not open song {}: {fault}", at.display());
+        Playable::No
+      }
+    })
+  }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,17 +95,26 @@ pub enum DiskPresence {
   Retain,
 }
 
+impl From<bool> for DiskPresence {
+  fn from(removed: bool) -> Self {
+    match removed {
+      true => Self::Removed,
+      false => Self::Retain,
+    }
+  }
+}
+
 #[must_use]
-pub fn disk_presence<Files: filesystem::FileSystem>(
+pub fn disk_presence<Files: FileSystem>(
   path: &Path,
   device: u64,
 ) -> impl Effect<DiskPresence, io::Error, Files> {
   move |files: &mut Files| {
     match filesystem::link_metadata(path).run(files) {
       Ok(_entry) => return Ok(DiskPresence::Retain),
-      Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
-        Some(()) => {}
-        None => return Err(fault),
+      Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+        Ordering::Equal => {}
+        Ordering::Less | Ordering::Greater => return Err(fault),
       },
     }
 
@@ -99,15 +122,12 @@ pub fn disk_presence<Files: filesystem::FileSystem>(
       match filesystem::metadata(parent).run(files) {
         Ok(directory) => {
           return Ok(
-            match (directory.is_dir() && directory.dev() == device).then_some(()) {
-              Some(()) => DiskPresence::Removed,
-              None => DiskPresence::Retain,
-            },
+            DiskPresence::from(directory.is_dir() && directory.dev() == device),
           );
         }
-        Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
-          Some(()) => {}
-          None => return Err(fault),
+        Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+          Ordering::Equal => {}
+          Ordering::Less | Ordering::Greater => return Err(fault),
         },
       }
     }
@@ -116,33 +136,31 @@ pub fn disk_presence<Files: filesystem::FileSystem>(
   }
 }
 
-pub fn songs_under(folder: &Path) -> Result<Vec<PathBuf>, Never> {
-  let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
-    console_core_directory_listing::files(folder),
-  );
+#[must_use]
+pub fn songs_under<Walk: Directories, Files: FileSystem>(
+  folder: &Path,
+) -> impl Effect<Vec<PathBuf>, Never, (Walk, Files)> {
+  move |(directories, files): &mut (Walk, Files)| {
+    let Ok(listing) = run_shared(console_core_directory_listing::files(folder), directories);
 
-  Ok(
-    listing
-      .into_iter()
-      .filter_map(|at| {
-        let Ok(playable) = playable(&at);
+    let mut songs = Vec::new();
 
-        match playable {
-          Playable::No => None,
-          Playable::Yes => match console_core_atomic_writes::LocalFiles::run(
-            console_core_atomic_writes::filesystem::metadata(&at),
-          ) {
-            Ok(metadata) => metadata.is_file().then_some(at),
-            Err(fault) => {
-              console_core_logging::debug!("could not read song {}: {fault}", at.display());
+    for at in listing {
+      match playable(&at) {
+        Ok(Playable::No) => continue,
+        Ok(Playable::Yes) => {}
+      }
 
-              None
-            }
-          },
+      match filesystem::metadata(&at).run(files) {
+        Ok(metadata) => songs.extend(metadata.is_file().then_some(at)),
+        Err(fault) => {
+          console_core_logging::debug!("could not read song {}: {fault}", at.display());
         }
-      })
-      .collect(),
-  )
+      }
+    }
+
+    Ok(songs)
+  }
 }
 
 #[derive(Debug)]
@@ -266,6 +284,7 @@ pub fn said_in(file: &str) -> Result<Option<String>, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_atomic_writes::LocalFiles;
 
   #[test]
   fn queue_validation_follows_links_and_requires_a_readable_regular_file() -> std::io::Result<()>
@@ -284,10 +303,13 @@ mod tests {
       console_core_atomic_writes::filesystem::create_directory(&directory),
     )?;
 
-    assert_eq!(queueable(&song), Ok(Playable::Yes));
-    assert_eq!(queueable(&link), Ok(Playable::Yes));
-    assert_eq!(queueable(&directory), Ok(Playable::No));
-    assert_eq!(queueable(&folder.join("missing.opus")), Ok(Playable::No));
+    assert_eq!(LocalFiles::run(queueable(&song)), Ok(Playable::Yes));
+    assert_eq!(LocalFiles::run(queueable(&link)), Ok(Playable::Yes));
+    assert_eq!(LocalFiles::run(queueable(&directory)), Ok(Playable::No));
+    assert_eq!(
+      LocalFiles::run(queueable(&folder.join("missing.opus"))),
+      Ok(Playable::No)
+    );
     LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
       folder,
     ))?;

@@ -12,6 +12,7 @@ path = "src/lib.rs"
 [features]
 default = ["desktop"]
 desktop = [
+    "dep:console-content-types",
     "dep:console-core-atomic-writes",
     "dep:console-core-directory-listing",
     "dep:console-core-external-programs",
@@ -23,6 +24,7 @@ desktop = [
 ]
 
 [dependencies]
+console-content-types = { workspace = true, optional = true }
 console-core-atomic-writes = { workspace = true, optional = true }
 console-core-directory-listing = { workspace = true, optional = true }
 console-core-effect.workspace = true

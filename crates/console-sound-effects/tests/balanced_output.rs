@@ -3,6 +3,7 @@
 #![cfg(target_os = "linux")]
 
 use console_core_atomic_writes::LocalFiles;
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io;
@@ -211,9 +212,9 @@ impl Session {
 
     match std::str::from_utf8(&output.stdout) {
       Ok(list) => Ok(
-        match (output.status.success() && list.contains(name)).then_some(()) {
-          Some(()) => Ready::Yes,
-          None => Ready::NotYet,
+        match (output.status.code(), list.find(name)) {
+          (Some(0), Some(0..)) => Ready::Yes,
+          (Some(_), None) | (None, _) | (Some(1.. | ..0), Some(_)) => Ready::NotYet,
         },
       ),
       Err(_not_pipewire_text) => Ok(Ready::NotYet),
@@ -291,9 +292,9 @@ fn wait_for_during(
 }
 
 fn command_succeeded(output: Output) -> io::Result<()> {
-  match output.status.success().then_some(()) {
-    Some(()) => Ok(()),
-    None => {
+  match output.status.code() {
+    Some(0) => Ok(()),
+    Some(_) | None => {
       let detail = match String::from_utf8(output.stderr) {
         Ok(text) => text,
         Err(invalid) => format!("non-UTF-8 process output: {:?}", invalid.into_bytes()),
@@ -339,10 +340,10 @@ fn fixture(levels: &[f64], variant: Playback<'_>) -> Result<Vec<u8>, Never> {
 
   for &level in levels {
     for sample in &samples {
-      let value = match impulses.contains(&frame).then_some(()) {
-        Some(()) => match variant.transient {
+      let value = match impulses.get(&frame) {
+        Some(frame_number) => match variant.transient {
           Transient::Noise => sample.signum(),
-          Transient::InterSample => match frame.wrapping_rem(4) {
+          Transient::InterSample => match frame_number.wrapping_rem(4) {
             0 | 1 => 1.0,
             _ => -1.0,
           },
@@ -474,9 +475,9 @@ fn record(session: &mut Session, levels: &[f64], playback: Playback<'_>) -> io::
     .saturating_add(Duration::from_secs(15));
   wait_for_during("complete monitor recording", duration, || {
     Ok(match fs::metadata(&captured) {
-      Ok(data) => match (data.len() >= bytes).then_some(()) {
-        Some(()) => Ready::Yes,
-        None => Ready::NotYet,
+      Ok(data) => match data.len().cmp(&bytes) {
+        Ordering::Greater | Ordering::Equal => Ready::Yes,
+        Ordering::Less => Ready::NotYet,
       },
       Err(_recording_not_ready) => Ready::NotYet,
     })
@@ -1210,9 +1211,23 @@ fn exercise_gain_meter(session: &mut Session, client: Player) -> io::Result<()> 
       }
     }
 
-    Ok(match (observed && nodes.len() == 2).then_some(()) {
-      Some(()) => Ready::Yes,
-      None => Ready::NotYet,
+    Ok(match (GainObservation::from(observed), nodes.len()) {
+      (GainObservation::Received, 2) => Ready::Yes,
+      (GainObservation::Pending, _) | (_, 0 | 1 | 3..) => Ready::NotYet,
     })
   })
+}
+
+enum GainObservation {
+  Received,
+  Pending,
+}
+
+impl From<bool> for GainObservation {
+  fn from(observed: bool) -> Self {
+    match observed {
+      true => Self::Received,
+      false => Self::Pending,
+    }
+  }
 }

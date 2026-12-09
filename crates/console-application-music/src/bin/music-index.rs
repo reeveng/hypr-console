@@ -2,6 +2,7 @@
 
 use console_core_atomic_writes::LocalFiles;
 use console_core_places::LocalPlaces;
+use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::path::Path;
 use std::process::ExitCode;
@@ -131,13 +132,13 @@ fn step(mut pending: Pending, effects: &mut Queue<Effect>) -> Result<State, Neve
     .drain(..count.min(pending.remaining.len()))
     .collect();
 
-  Ok(match batch.first() {
-    Some(_) => {
+  Ok(match batch.as_slice() {
+    [_first, ..] => {
       let Ok(()) = effects.offer(Effect::Read(batch, pending.mode));
 
       State::Pending(pending)
     }
-    None => {
+    [] => {
       let Ok(()) = effects.offer(Effect::Publish(pending));
 
       State::Finished
@@ -151,7 +152,7 @@ fn measured(mut song: Song, cache: &Path, mode: Mode) -> Result<Measurement, Nev
   match state {
     TagState::Cached(_) | TagState::LegacyCache => {}
     TagState::Unobserved | TagState::Unread(_) => {
-      let Ok(metadata) = tags::of(&song.path);
+      let Ok(metadata) = LocalFiles::run(tags::of(&song.path));
       let Ok(after) = LocalFiles::run(FileRevision::of(&song.path));
       let Ok(()) = song.record_tags(metadata, after);
     }
@@ -221,7 +222,7 @@ fn index(mode: Mode) -> std::io::Result<()> {
   let _gate = LocalFiles::run(looking::lock_catalog(cache))?;
   let Ok(known) = LocalFiles::run(looking::load(&at));
   let Ok(music) = library::folder();
-  let Ok(songs) = LocalFiles::run(looking::songs(&music, &library::things, &known));
+  let Ok(songs) = LocalFiles::run(looking::songs(&music, &known));
   let Ok(cleanup) = Reconciliation::observe(&known, &songs);
   let initial = (songs, mode);
   let Ok(start) = Index::initial_transition(&initial, None);
@@ -293,9 +294,9 @@ fn decode_argument<T: serde::de::DeserializeOwned>(argument: &str) -> std::io::R
   const MAX_ARGUMENT_BYTES: u32 = 128 * 1024;
   let Ok(bytes) = console_core_number_conversion::fixed_index(argument.len());
 
-  match (bytes <= u64::from(MAX_ARGUMENT_BYTES)).then_some(()) {
-    Some(()) => serde_json::from_str(argument).map_err(std::io::Error::other),
-    None => Err(std::io::Error::new(
+  match bytes.cmp(&u64::from(MAX_ARGUMENT_BYTES)) {
+    Ordering::Less | Ordering::Equal => serde_json::from_str(argument).map_err(std::io::Error::other),
+    Ordering::Greater => Err(std::io::Error::new(
       std::io::ErrorKind::InvalidInput,
       "Music Library lookup argument is too long",
     )),

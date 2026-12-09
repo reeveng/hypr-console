@@ -10,6 +10,7 @@ name = "console-application-clipboard"
 path = "src/main.rs"
 
 [dependencies]
+console-content-types.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
 console-notifications.workspace = true
 console-wayland = { path = "../console-wayland" }

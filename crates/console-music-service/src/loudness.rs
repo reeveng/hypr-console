@@ -1,5 +1,6 @@
 //! Read a file's loudness before starting its audio stream.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, Metadata, TryLockError};
 use std::io::{self, ErrorKind};
@@ -64,9 +65,9 @@ struct TruePeakDb(f64);
 
 impl Measurement {
   fn gain(&self) -> Result<f64, Never> {
-    let correction = match (self.lufs.0 <= -70.0).then_some(()) {
-      Some(()) => 0.0,
-      None => TARGET_LUFS - self.lufs.0,
+    let correction = match self.lufs.0.partial_cmp(&-70.0) {
+      Some(Ordering::Less) | Some(Ordering::Equal) => 0.0,
+      Some(Ordering::Greater) | None => TARGET_LUFS - self.lufs.0,
     };
     let decibels = correction
       .min(CEILING_DBTP - self.peak_dbtp.0)
@@ -124,9 +125,9 @@ fn scan_running(
 ) -> Result<ScanActivity, Never> {
   let file = match filesystem::open_read_only(cache.join("scan.lock")).run(services.files()) {
     Ok(file) => file,
-    Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
-      Some(()) => return Ok(ScanActivity::Idle),
-      None => {
+    Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+      Ordering::Equal => return Ok(ScanActivity::Idle),
+      Ordering::Less | Ordering::Greater => {
         console_core_logging::debug!("could not check background audio analysis: {fault}");
 
         return Ok(ScanActivity::Idle);
@@ -218,9 +219,9 @@ pub(crate) fn before_playback<Services: LoudnessServices>(
         Analysis::Indexed(gain)
       }
       Ok(None) => Analysis::Unavailable,
-      Err(fault) => match (fault.kind() == ErrorKind::Interrupted).then_some(()) {
-        Some(()) => Analysis::Interrupted,
-        None => {
+      Err(fault) => match fault.kind().cmp(&ErrorKind::Interrupted) {
+        Ordering::Equal => Analysis::Interrupted,
+        Ordering::Less | Ordering::Greater => {
           console_core_logging::warn!("could not index loudness for {}: {fault}", song.display());
           Analysis::Unavailable
         }
@@ -419,14 +420,14 @@ fn scan(
   let report = read_report(&pipe, wanted, services.pipes())?;
   let status = services.wait_for_child(&mut measuring)?;
 
-  match status.success().then_some(()) {
-    Some(()) => {
+  match status.code() {
+    Some(0) => {
       let mut measurement = parse_report(&report.summary)?;
       measurement.moments = report.moments;
 
       Ok(measurement)
     }
-    None => Err(io::Error::other("audio analysis did not finish")),
+    Some(_) | None => Err(io::Error::other("audio analysis did not finish")),
   }
 }
 
@@ -443,14 +444,14 @@ impl Report {
       let Ok(ongoing) = console_core_number_conversion::fixed_index(self.line.len());
       let Ok(more) = console_core_number_conversion::fixed_index(piece.len());
 
-      match (ongoing.saturating_add(more) <= MAX_REPORT).then_some(()) {
-        Some(()) => self.line.extend_from_slice(piece),
-        None => return Err(io::Error::other("audio analysis line exceeded 64 KiB")),
+      match ongoing.saturating_add(more).cmp(&MAX_REPORT) {
+        Ordering::Less | Ordering::Equal => self.line.extend_from_slice(piece),
+        Ordering::Greater => return Err(io::Error::other("audio analysis line exceeded 64 KiB")),
       }
 
-      match (piece.last() == Some(&b'\n')).then_some(()) {
-        Some(()) => self.complete()?,
-        None => {}
+      match piece.last() {
+        Some(b'\n') => self.complete()?,
+        Some(_) | None => {}
       }
     }
 
@@ -486,9 +487,9 @@ impl Report {
         let Ok(existing) = console_core_number_conversion::fixed_index(self.summary.len());
         let Ok(extra) = console_core_number_conversion::fixed_index(self.line.len());
 
-        match (existing.saturating_add(extra) <= MAX_REPORT).then_some(()) {
-          Some(()) => self.summary.extend_from_slice(&self.line),
-          None => return Err(io::Error::other("audio analysis summary exceeded 64 KiB")),
+        match existing.saturating_add(extra).cmp(&MAX_REPORT) {
+          Ordering::Less | Ordering::Equal => self.summary.extend_from_slice(&self.line),
+          Ordering::Greater => return Err(io::Error::other("audio analysis summary exceeded 64 KiB")),
         }
       }
     }
@@ -543,14 +544,14 @@ fn read_pipe<State>(
             Err(fault) => Step::Halt(Err(fault)),
           }
         }
-        Err(fault) => match matches!(
+        Err(fault) => match (!matches!(
           fault.kind(),
           ErrorKind::Interrupted | ErrorKind::WouldBlock | ErrorKind::TimedOut
-        )
-        .then_some(())
+        ))
+        .then_some(fault)
         {
-          Some(()) => Step::Again((state, buffer, pipe_service)),
-          None => Step::Halt(Err(fault)),
+          Some(failure) => Step::Halt(Err(failure)),
+          None => Step::Again((state, buffer, pipe_service)),
         },
       })
     },

@@ -88,13 +88,18 @@ pub enum Asks {
 pub fn ways(entry: &Entry) -> Result<Vec<FileAction>, Never> {
   let still = entry.a_picture()?;
   let packed = entry.an_archive()?;
-  let editor = console_default_applications::editors::Kind::of(&entry.kind)?;
+  let Ok(detected) = entry.mime();
+  let Ok(editor) = match detected {
+    Some(mime) => console_default_applications::editors::Kind::of(mime),
+    None => Ok(None),
+  };
+  let Ok(location) = entry.kind();
   let editable = editor.is_some();
   let mut ways: Vec<FileAction> = Vec::new();
 
   for deed in EVERY {
     let wants = deed.wants()?;
-    let allowed = (!entry.folder || wants == Wants::Anything)
+    let allowed = (location == crate::places::Is::AFile || wants == Wants::Anything)
       && (wants != Wants::APicture || still == Still::APicture)
       && (wants != Wants::AnArchive || packed == Packed::AnArchive)
       && (wants != Wants::AnEditor || editable);
@@ -213,9 +218,10 @@ mod tests {
   }
 
   fn of_kind(entry: Entry, kind: &str) -> Result<Entry, Never> {
-    let Ok(entry_2) = entry.of_kind(kind);
-
-    Ok(entry_2)
+    match console_content_types::MimeType::parse(kind) {
+      Ok(Some(mime)) => entry.of_mime(mime),
+      Ok(None) => Ok(entry),
+    }
   }
 
   fn held(name: &str, moving: Carrying) -> Result<Holding, paths::InvalidName> {
@@ -287,7 +293,7 @@ mod tests {
   fn editable_files_offer_open_and_edit_independently() {
     for (name, mime) in [("beach.jpg", "image/jpeg"), ("index.html", "text/html")] {
       let Ok(entry) = file(name);
-      let Ok(entry_2) = entry.of_kind(mime);
+      let Ok(entry_2) = of_kind(entry, mime);
       let Ok(ways) = ways(&entry_2);
 
       assert!(ways.contains(&FileAction::Open));
@@ -296,7 +302,7 @@ mod tests {
     }
 
     let Ok(entry) = file("archive.zip");
-    let Ok(entry_3) = entry.of_kind("application/zip");
+    let Ok(entry_3) = of_kind(entry, "application/zip");
     let Ok(ways) = ways(&entry_3);
 
     assert!(!ways.contains(&FileAction::Edit));

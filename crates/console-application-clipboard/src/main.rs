@@ -11,14 +11,21 @@ use console_core_state_machine::portable::Effect;
 use console_panel_user_interface::card::{Panel, opened};
 use console_waiting::clock::SystemMonotonicClock;
 
+const READ: &str = READ_TEXT.spelling;
+const WATCH_SESSION: &str = WATCH.spelling;
 const COPY_TEXT: &str = CLIPBOARD_COPY_TEXT.spelling;
 const COPY_PNG: &str = CLIPBOARD_COPY_PNG.spelling;
 
 fn main() -> ExitCode {
   let asked: Vec<String> = std::env::args().skip(1).collect();
 
-  match { ::core::primitive::bool::then_some(asked == [READ_TEXT.spelling], ()) } {
-    ::core::option::Option::Some(()) => {
+  let flag = match asked.as_slice() {
+    [single] => Some(single.as_str()),
+    [] | [_, _, ..] => None,
+  };
+
+  match flag {
+    Some(READ) => {
       use std::io::Write;
       return match console_wayland::LocalWayland::run(read_system_text(&SystemMonotonicClock)) {
         Ok(Some(text)) => match std::io::stdout().write_all(text.as_bytes()) {
@@ -35,11 +42,11 @@ fn main() -> ExitCode {
         }
       };
     }
-    ::core::option::Option::None => {}
+    Some(_) | None => {}
   }
 
   let copying = match asked.as_slice() {
-    [flag] => match flag.as_str() {
+    [copy_flag] => match copy_flag.as_str() {
       COPY_TEXT => Some(LocalClipboard::run(copy_text(std::io::stdin().lock()))),
       COPY_PNG => Some(LocalClipboard::run(copy_png(std::io::stdin().lock()))),
       _ => None,
@@ -60,8 +67,8 @@ fn main() -> ExitCode {
     None => {}
   }
 
-  match (asked == [WATCH.spelling]).then_some(()) {
-    ::core::option::Option::Some(()) => {
+  match flag {
+    Some(WATCH_SESSION) => {
       return match watch_session() {
         Ok(()) => ExitCode::SUCCESS,
         Err(fault) => {
@@ -70,7 +77,7 @@ fn main() -> ExitCode {
         }
       };
     }
-    ::core::option::Option::None => {}
+    Some(_) | None => {}
   }
 
   let Ok(code) = opened(

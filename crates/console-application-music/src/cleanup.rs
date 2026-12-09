@@ -68,9 +68,9 @@ impl<'a> Reconciliation<'a> {
       .map(|song| song.path.as_path())
       .collect();
 
-    match paths.is_empty().then_some(()) {
-      Some(()) => return Ok(()),
-      None => {}
+    match paths.len() {
+      0 => return Ok(()),
+      1.. => {}
     }
 
     let keys = paths
@@ -104,9 +104,9 @@ impl<'a> Reconciliation<'a> {
       .map(|song| song.path.as_path())
       .collect();
 
-    match removed.is_empty().then_some(()) {
-      Some(()) => return Ok(()),
-      None => {}
+    match removed.len() {
+      0 => return Ok(()),
+      1.. => {}
     }
 
     let Ok(current) = albums::groups(songs);
@@ -120,8 +120,8 @@ impl<'a> Reconciliation<'a> {
           .iter()
           .all(|song| removed.contains(song.path.as_path()));
 
-      match gone.then_some(()) {
-        Some(()) => album_art::forget(&album.key)?,
+      match gone.then_some(album.key) {
+        Some(key) => album_art::forget(&key)?,
         None => {}
       }
     }

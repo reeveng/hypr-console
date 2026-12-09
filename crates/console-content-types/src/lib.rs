@@ -28,6 +28,7 @@
 //!
 //! `Table::parse` accepts the text of a `globs2` table. It skips records
 //! without a numeric weight, a media type, or a pattern.
+//! `MimeType` holds a type and subtype as recorded by the database.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -37,6 +38,7 @@ extern crate alloc;
 extern crate std;
 
 use alloc::{
+  borrow::Cow,
   collections::{BTreeMap, btree_map::Entry},
   format,
   string::{String, ToString},
@@ -54,7 +56,83 @@ use console_core_never::Never;
 #[cfg(feature = "std")]
 pub const GLOBS: &str = "/usr/share/mime/globs2";
 
-pub const NOTHING_SAYS_WHAT_IT_IS: &str = "";
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MimeType(Cow<'static, str>);
+
+impl MimeType {
+  pub const PNG: Self = Self(Cow::Borrowed("image/png"));
+  pub const JPEG: Self = Self(Cow::Borrowed("image/jpeg"));
+  pub const WEBP: Self = Self(Cow::Borrowed("image/webp"));
+  pub const GIF: Self = Self(Cow::Borrowed("image/gif"));
+  pub const TIFF: Self = Self(Cow::Borrowed("image/tiff"));
+  pub const BMP: Self = Self(Cow::Borrowed("image/bmp"));
+  pub const AVIF: Self = Self(Cow::Borrowed("image/avif"));
+  pub const HEIF: Self = Self(Cow::Borrowed("image/heif"));
+  pub const HTML: Self = Self(Cow::Borrowed("text/html"));
+  pub const XHTML: Self = Self(Cow::Borrowed("application/xhtml+xml"));
+  pub const PLAIN_TEXT: Self = Self(Cow::Borrowed("text/plain"));
+  pub const TEXT_WILDCARD: Self = Self(Cow::Borrowed("text/*"));
+  pub const HTTPS_HANDLER: Self = Self(Cow::Borrowed("x-scheme-handler/https"));
+  pub const HTTP_HANDLER: Self = Self(Cow::Borrowed("x-scheme-handler/http"));
+  pub const VIDEO_MP4: Self = Self(Cow::Borrowed("video/mp4"));
+  pub const MATROSKA: Self = Self(Cow::Borrowed("video/matroska"));
+  pub const X_MATROSKA: Self = Self(Cow::Borrowed("video/x-matroska"));
+  pub const WEBM: Self = Self(Cow::Borrowed("video/webm"));
+  pub const QUICKTIME: Self = Self(Cow::Borrowed("video/quicktime"));
+  pub const AVI: Self = Self(Cow::Borrowed("video/vnd.avi"));
+  pub const VIDEO_OGG: Self = Self(Cow::Borrowed("video/ogg"));
+  pub const MPEG_AUDIO: Self = Self(Cow::Borrowed("audio/mpeg"));
+  pub const FLAC: Self = Self(Cow::Borrowed("audio/flac"));
+  pub const OGG_AUDIO: Self = Self(Cow::Borrowed("audio/ogg"));
+  pub const OPUS_OGG: Self = Self(Cow::Borrowed("audio/x-opus+ogg"));
+  pub const VORBIS_OGG: Self = Self(Cow::Borrowed("audio/x-vorbis+ogg"));
+  pub const FLAC_OGG: Self = Self(Cow::Borrowed("audio/x-flac+ogg"));
+  pub const MPEG_4_AUDIO: Self = Self(Cow::Borrowed("audio/mp4"));
+  pub const AAC: Self = Self(Cow::Borrowed("audio/aac"));
+  pub const WAVE: Self = Self(Cow::Borrowed("audio/vnd.wave"));
+  pub const DIRECTORY: Self = Self(Cow::Borrowed("inode/directory"));
+
+  pub fn parse(written: &str) -> Result<Option<Self>, Never> {
+    let parts = written.split_once('/').filter(|(family, subtype)| {
+      !family.is_empty()
+        && !subtype.is_empty()
+        && family.bytes().chain(subtype.bytes()).all(|byte| {
+          matches!(
+            byte,
+            b'!' | b'#'..=b'\'' | b'*' | b'+' | b'-' | b'.' | b'0'..=b'9' |
+            b'A'..=b'Z' | b'^'..=b'z' | b'|' | b'~'
+          )
+        })
+    });
+
+    Ok(parts.map(|_| Self(Cow::Owned(written.to_string()))))
+  }
+
+  pub fn parts(&self) -> Result<(&str, &str), Never> {
+    Ok(match self.0.split_once('/') {
+      Some(parts) => parts,
+      None => ("", ""),
+    })
+  }
+
+  pub fn family(&self) -> Result<&str, Never> {
+    let Ok((family, _subtype)) = self.parts();
+
+    Ok(family)
+  }
+}
+
+impl AsRef<str> for MimeType {
+  fn as_ref(&self) -> &str {
+    &self.0
+  }
+}
+
+impl core::fmt::Display for MimeType {
+  fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    formatter.write_str(self.as_ref())
+  }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Letters {
@@ -65,7 +143,7 @@ enum Letters {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Pattern {
   weight: u32,
-  kind: String,
+  kind: MimeType,
   letters: Letters,
 }
 
@@ -127,6 +205,12 @@ impl Table {
   }
 
   pub fn of(&self, name: &str) -> Result<Option<&str>, Never> {
+    let Ok(found) = self.mime(name);
+
+    Ok(found.map(AsRef::as_ref))
+  }
+
+  pub fn mime(&self, name: &str) -> Result<Option<&MimeType>, Never> {
     let folded = name.to_lowercase();
     let spelled = Name {
       written: name,
@@ -159,7 +243,7 @@ impl Table {
     self.by_pattern(spelled)
   }
 
-  fn by_ending(&self, name: Name<'_>) -> Result<Option<&str>, Never> {
+  fn by_ending(&self, name: Name<'_>) -> Result<Option<&MimeType>, Never> {
     let mut best: Option<(&str, &Pattern)> = None;
 
     for (ending, found) in &self.ending {
@@ -179,11 +263,11 @@ impl Table {
       };
     }
 
-    Ok(best.map(|(_, found)| found.kind.as_str()))
+    Ok(best.map(|(_, found)| &found.kind))
   }
 
-  fn by_pattern(&self, name: Name<'_>) -> Result<Option<&str>, Never> {
-    let mut best: Option<(u32, &str)> = None;
+  fn by_pattern(&self, name: Name<'_>) -> Result<Option<&MimeType>, Never> {
+    let mut best: Option<(u32, &MimeType)> = None;
 
     for (glob, found) in &self.other {
       let Ok(said) = name.as_matched(found.letters);
@@ -191,7 +275,7 @@ impl Table {
 
       match matched {
         Matched::Yes => {
-          let mine = (found.weight, found.kind.as_str());
+          let mine = (found.weight, &found.kind);
 
           best = match best {
             Some(had) => match mine.0.cmp(&had.0) {
@@ -225,18 +309,14 @@ impl<'a> Name<'a> {
 }
 
 #[cfg(feature = "std")]
-pub fn of(table: &Table, path: &Path) -> Result<String, Never> {
-  let name = match path.file_name().and_then(|name| name.to_str()) {
-    Some(name) => name,
-    None => return Ok(NOTHING_SAYS_WHAT_IT_IS.to_string()),
-  };
-
-  let Ok(found) = table.of(name);
-
-  Ok(match found {
-    Some(kind) => kind.to_string(),
-    None => NOTHING_SAYS_WHAT_IT_IS.to_string(),
-  })
+pub fn mime_at<'table>(
+  table: &'table Table,
+  path: &Path,
+) -> Result<Option<&'table MimeType>, Never> {
+  match path.file_name().and_then(|name| name.to_str()) {
+    Some(name) => table.mime(name),
+    None => Ok(None),
+  }
 }
 
 const AN_ENDING: &str = "*.";
@@ -274,9 +354,13 @@ impl Table {
         (None, _) | (_, None) => continue,
       };
 
+      let mime = match MimeType::parse(kind_3) {
+        Ok(Some(mime)) => mime,
+        Ok(None) => continue,
+      };
       let found = Pattern {
         weight,
-        kind: kind_3.to_string(),
+        kind: mime,
         letters,
       };
       let wild = glob_3.contains(['*', '?', '[']);
@@ -564,6 +648,19 @@ mod tests {
   }
 
   #[test]
+  fn an_unfamiliar_subtype_keeps_its_family_and_spelling() {
+    let Ok(table) = Table::parse("50:image/vnd.example-format:*.example\n");
+    let Ok(detected) = table.mime("picture.example");
+
+    assert_eq!(
+      detected.map(|mime| (mime.family(), mime.as_ref())),
+      Some((Ok("image"), "image/vnd.example-format"))
+    );
+    assert_eq!(MimeType::parse("image"), Ok(None));
+    assert_eq!(MimeType::parse("image/"), Ok(None));
+  }
+
+  #[test]
   fn a_pattern_that_is_neither_a_name_nor_an_ending_is_still_matched()
   -> Result<(), Box<dyn Error>> {
     let table = table()?;
@@ -600,10 +697,7 @@ mod tests {
     assert_eq!(table.of("notes"), Ok(None));
     assert_eq!(table.of("beach.jpgx"), Ok(None));
     #[cfg(feature = "std")]
-    assert_eq!(
-      of(&table, Path::new("/home/someone/notes")),
-      Ok(String::new())
-    );
+    assert_eq!(mime_at(&table, Path::new("/home/someone/notes")), Ok(None));
 
     Ok(())
   }

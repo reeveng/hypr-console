@@ -766,10 +766,7 @@ mod tests {
   }
 
   fn thing(name: &str) -> Result<Entry, Never> {
-    Ok(Entry {
-      name: name.to_string(),
-      ..Entry::default()
-    })
+    Entry::file(name, 0)
   }
 
   #[test]

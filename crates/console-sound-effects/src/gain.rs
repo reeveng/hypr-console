@@ -6,6 +6,7 @@ use console_core_atomic_writes::Effect;
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{LocalFiles, Reader, Writer};
 use console_core_places::LocalPlaces;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{self, ErrorKind, Write};
@@ -116,9 +117,12 @@ impl Sample {
     let sequence = u32::from_le_bytes([e, f, g, h]);
     let multiplier = f32::from_le_bytes([a, b, c, d]);
 
-    match (sequence != 0 && multiplier.is_finite() && multiplier > 0.0).then_some(()) {
-      Some(()) => {
-        let decibels = 200.0 * f64::from(multiplier).log10();
+    match (
+      sequence,
+      (multiplier.is_finite() && multiplier > 0.0).then_some(multiplier),
+    ) {
+      (1.., Some(gain)) => {
+        let decibels = 200.0 * f64::from(gain).log10();
         let Ok(tenths_db) = console_core_number_conversion::toward_zero_i32(decibels.round());
 
         Ok(Some(Self {
@@ -126,7 +130,7 @@ impl Sample {
           tenths_db,
         }))
       }
-      None => Ok(None),
+      (0, _) | (_, None) => Ok(None),
     }
   }
 }
@@ -148,12 +152,12 @@ impl Meter {
       Self::WaitingForChange(before) | Self::Live { sample: before, .. } => before,
     };
 
-    Ok(match (before.sequence != sample.sequence).then_some(()) {
-      Some(()) => Self::Live {
+    Ok(match before.sequence.cmp(&sample.sequence) {
+      Ordering::Less | Ordering::Greater => Self::Live {
         sample,
         changed: now,
       },
-      None => self,
+      Ordering::Equal => self,
     })
   }
 
@@ -199,9 +203,9 @@ impl Display {
         Ok(Some(reading)) => {
           let newest = fresh.entry(node).or_insert(reading);
 
-          match (newest.0 < reading.0).then_some(()) {
-            Some(()) => *newest = reading,
-            None => {}
+          match newest.0.cmp(&reading.0) {
+            Ordering::Less => *newest = reading,
+            Ordering::Greater | Ordering::Equal => {}
           }
         }
         Ok(None) => {}
@@ -216,13 +220,15 @@ impl Display {
       .map(|(node, (_, gain))| (node, gain))
       .collect();
 
-    Ok(match (self.shown.as_ref() == Some(&gains)).then_some(()) {
-      Some(()) => None,
-      None => {
-        self.shown = Some(gains.clone());
-        Some(MeterEffect::Redraw(gains))
-      }
-    })
+    Ok(
+      match (self.shown.as_ref() != Some(&gains)).then_some(gains) {
+        Some(updated) => {
+          self.shown = Some(updated.clone());
+          Some(MeterEffect::Redraw(updated))
+        }
+        None => None,
+      },
+    )
   }
 }
 
@@ -247,9 +253,9 @@ fn observed(
     };
     let bytes = match console_core_atomic_writes::read_prefix(&entry.path(), 8).run(files) {
       Ok(bytes) => bytes,
-      Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
-        Some(()) => continue,
-        None => return Err(fault),
+      Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+        Ordering::Equal => continue,
+        Ordering::Less | Ordering::Greater => return Err(fault),
       },
     };
     let Ok(reading) = Sample::read(&bytes);
@@ -266,9 +272,9 @@ fn observed(
 fn render(effect: MeterEffect, output: &mut impl Write) -> io::Result<()> {
   let MeterEffect::Redraw(gains) = effect;
 
-  match gains.is_empty().then_some(()) {
-    Some(()) => writeln!(output, "Waiting for active gain meters")?,
-    None => {
+  match gains.len() {
+    0 => writeln!(output, "Waiting for active gain meters")?,
+    1.. => {
       for (node, gain) in gains {
         writeln!(output, "Node {node:<5} {:+5.1} dB", f64::from(gain) / 10.0)?;
       }

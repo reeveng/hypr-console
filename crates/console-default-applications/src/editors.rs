@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use console_applications::DesktopFiles;
 use console_applications::entry::{DesktopEntry, Worth};
+use console_content_types::MimeType;
 use console_core_atomic_writes::{Effect, filesystem};
 pub use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::{Installed, Programs};
@@ -53,8 +54,10 @@ impl From<bool> for Support {
 }
 
 impl Kind {
-  pub fn of(mime: &str) -> Result<Option<Self>, Never> {
-    Ok(match mime {
+  pub fn of(mime: &MimeType) -> Result<Option<Self>, Never> {
+    let Ok((family, subtype)) = mime.parts();
+
+    Ok(match mime.as_ref() {
       "text/html" | "application/xhtml+xml" => Some(Self::WebPages),
       "application/x-krita" | "application/x-photoshop" | "application/x-gimp-image" => {
         Some(Self::Pictures)
@@ -68,8 +71,8 @@ impl Kind {
       | "application/yaml"
       | "application/x-shellscript" => Some(Self::Text),
       _ => match (
-        mime.starts_with("image/"),
-        mime.starts_with("text/") || mime.ends_with("+json") || mime.ends_with("+xml"),
+        family == "image",
+        family == "text" || subtype.ends_with("+json") || subtype.ends_with("+xml"),
       ) {
         (true, _) => Some(Self::Pictures),
         (false, true) => Some(Self::Text),
@@ -96,7 +99,7 @@ impl Kind {
   #[must_use]
   pub fn preferred<'applications, SettingsStore: Store>(
     self,
-    mime: &str,
+    mime: &MimeType,
     applications: &'applications [Application],
   ) -> impl Effect<Option<&'applications Application>, Never, SettingsStore> {
     move |settings: &mut SettingsStore| {
@@ -109,7 +112,7 @@ impl Kind {
 
   fn preferred_from<'a>(
     self,
-    mime: &str,
+    mime: &MimeType,
     applications: &'a [Application],
     saved: Option<&str>,
   ) -> Result<Option<&'a Application>, Never> {
@@ -143,7 +146,7 @@ pub struct Application {
   pub id: String,
   pub says: String,
   pub path: PathBuf,
-  opens: Vec<String>,
+  opens: Vec<MimeType>,
   categories: String,
   launchable: Installed,
   window_classes: Vec<String>,
@@ -254,11 +257,11 @@ impl Application {
     Ok(&self.window_classes)
   }
 
-  pub fn opens(&self, mime: &str) -> Result<Support, Never> {
-    Ok(Support::from(self.opens.iter().any(|claim| claim == mime)))
+  pub fn opens(&self, mime: &MimeType) -> Result<Support, Never> {
+    Ok(Support::from(self.opens.contains(mime)))
   }
 
-  pub fn edits(&self, kind: Kind, mime: &str) -> Result<Support, Never> {
+  pub fn edits(&self, kind: Kind, mime: &MimeType) -> Result<Support, Never> {
     match self.launchable {
       Installed::Yes => {}
       Installed::No => return Ok(Support::No),
@@ -269,7 +272,7 @@ impl Application {
 
     let suitable = match kind {
       Kind::Pictures => {
-        (self.id == KRITA && KRITA_PICTURES.contains(&mime))
+        (self.id == KRITA && KRITA_PICTURES.contains(&mime.as_ref()))
           || (opens == Support::Yes
             && categories().any(|category| {
               matches!(
@@ -285,7 +288,7 @@ impl Application {
             || self
               .opens
               .iter()
-              .any(|claim| matches!(claim.as_str(), "text/plain" | "text/*")))
+              .any(|claim| *claim == MimeType::PLAIN_TEXT || *claim == MimeType::TEXT_WILDCARD))
       }
     };
 
@@ -322,13 +325,13 @@ fn installed_with(services: &mut impl DesktopPreferences) -> Result<Vec<Applicat
 
 #[must_use]
 pub fn choices<Services: DesktopPreferences>(
-  mime: &str,
+  mime: &MimeType,
 ) -> impl Effect<Vec<Application>, Never, Services> {
   move |services: &mut Services| choices_with(mime, services)
 }
 
 fn choices_with(
-  mime: &str,
+  mime: &MimeType,
   services: &mut impl DesktopPreferences,
 ) -> Result<Vec<Application>, Never> {
   let editor_kind = Kind::of(mime)?;
@@ -388,14 +391,14 @@ mod tests {
       preferred.map(|app| app.id.as_str())
     };
 
-    assert_eq!(chosen("image/png", None), Some(KRITA));
+    assert_eq!(chosen(&MimeType::PNG, None), Some(KRITA));
     assert_eq!(
-      chosen("image/png", Some("png.desktop")),
+      chosen(&MimeType::PNG, Some("png.desktop")),
       Some("png.desktop")
     );
-    assert_eq!(chosen("image/jpeg", Some("png.desktop")), Some(KRITA));
-    assert_eq!(chosen("image/png", Some("removed.desktop")), Some(KRITA));
-    assert_eq!(chosen("image/png", Some("viewer.desktop")), Some(KRITA));
+    assert_eq!(chosen(&MimeType::JPEG, Some("png.desktop")), Some(KRITA));
+    assert_eq!(chosen(&MimeType::PNG, Some("removed.desktop")), Some(KRITA));
+    assert_eq!(chosen(&MimeType::PNG, Some("viewer.desktop")), Some(KRITA));
 
     Ok(())
   }
@@ -417,9 +420,12 @@ mod tests {
       ("application/xhtml+xml", Kind::WebPages),
       ("text/rust", Kind::Text),
     ] {
-      assert_eq!(Kind::of(mime), Ok(Some(kind)));
+      let Ok(detected) = MimeType::parse(mime);
+      let typed = detected.ok_or(FixtureError::NotAnApplication)?;
 
-      let Ok(preferred) = kind.preferred_from(mime, &applications, None);
+      assert_eq!(Kind::of(&typed), Ok(Some(kind)));
+
+      let Ok(preferred) = kind.preferred_from(&typed, &applications, None);
 
       assert_eq!(preferred.map(|app| app.id.as_str()), Some(KATE));
     }

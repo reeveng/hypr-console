@@ -182,9 +182,9 @@ fn playing_rows(held: &Panel) -> Result<Vec<Row>, Never> {
 
   match asked.as_ref() {
     Some(playing) => {
-      match ::core::primitive::bool::then_some(playing.sound != Sound::Stopped, ()) {
-        ::core::option::Option::Some(()) => playing_card(held, playing),
-        ::core::option::Option::None => {
+      match playing.sound {
+        Sound::Playing | Sound::Paused => playing_card(held, playing),
+        Sound::Stopped => {
           let Ok(row) = Row::placeholder("Not Playing");
 
           Ok(vec![row])
@@ -279,9 +279,9 @@ fn scrub_row() -> Result<Row, Never> {
   let total = player::LocalPlayer::run(player::length())?;
   let done = clock(position)?;
 
-  let whole = match ::core::primitive::bool::then_some(total > 0, ()) {
-    ::core::option::Option::Some(()) => clock(total)?,
-    ::core::option::Option::None => String::new(),
+  let whole = match total {
+    1.. => clock(total)?,
+    ..=0 => String::new(),
   };
 
   let scrub = Scrub {
@@ -408,13 +408,13 @@ fn music_rows(held: &Panel, folder: &Path, songs: Vec<Song>) -> Result<Vec<Row>,
 }
 
 fn in_the_folder(held: &Panel, folder: &Path, mut listed: Vec<Song>) -> Result<Vec<Row>, Never> {
-  match listed.is_empty().then_some(()) {
-    Some(()) => {
+  match listed.as_slice() {
+    [] => {
       let Ok(row) = Row::placeholder(&format!("No Music in {}", folder.display()));
 
       return Ok(vec![row]);
     }
-    None => {}
+    [_first, ..] => {}
   }
 
   listed.sort_by_cached_key(|song| {
@@ -488,13 +488,13 @@ fn songs(folder: &Path) -> Result<Vec<Song>, Never> {
 
   let cache_3 = match cache {
     Some(cache_2) => cache_2,
-    None => return LocalFiles::run(looking::songs(folder, &library::things, &[])),
+    None => return LocalFiles::run(looking::songs(folder, &[])),
   };
 
   let at = looking::at(&cache_3)?;
   let Ok(known) = console_core_atomic_writes::LocalFiles::run(looking::load(&at));
 
-  LocalFiles::run(looking::songs(folder, &library::things, &known))
+  LocalFiles::run(looking::songs(folder, &known))
 }
 
 fn played(held: &Panel, song: &Song, folder: &Path) -> Result<Row, Never> {
@@ -626,12 +626,12 @@ fn library_rows(held: &Panel, purpose: Holds) -> Result<LoadedRows, Never> {
     Holds::Management => {
       let Ok(typed) = typed_in(held);
 
-      match typed.is_empty().then_some(()) {
-        Some(()) => {
+      match typed.as_str() {
+        "" => {
           let Ok(convert) = conversion::row();
           rows.insert(0, convert);
         }
-        None => {}
+        _search => {}
       }
 
       let shortcut = now_playing_shortcut()?;

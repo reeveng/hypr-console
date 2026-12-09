@@ -1,6 +1,7 @@
 //! Linux directory notifications shared by the relay and the desktop.
 
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::mem::MaybeUninit;
@@ -56,6 +57,20 @@ enum Notice {
     name: Option<OsString>,
     flags: ReadFlags,
   },
+}
+
+enum NoticeBuffer {
+  Empty,
+  Buffered,
+}
+
+impl From<bool> for NoticeBuffer {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Buffered,
+    }
+  }
 }
 
 fn next(reader: &mut inotify::Reader<'_, &OwnedFd>) -> io::Result<Notice> {
@@ -222,9 +237,9 @@ impl Directories {
         Err(fault) => return Err(fault),
       }
 
-      match reader.is_buffer_empty().then_some(()) {
-        Some(()) => break,
-        None => {}
+      match NoticeBuffer::from(reader.is_buffer_empty()) {
+        NoticeBuffer::Empty => break,
+        NoticeBuffer::Buffered => {}
       }
     }
 
@@ -251,10 +266,9 @@ impl WatchScope<'_> {
           .parent()
           .is_some_and(|parent| self.requested.contains(parent));
 
-      match relevant.then_some(()) {
-        Some(()) => {
-          let Ok(turn) =
-            InvalidationBatch::handle(change, FileInvalidation::Changed(FilePath::from(at)));
+      match relevant.then(|| FileInvalidation::Changed(FilePath::from(at))) {
+        Some(notice) => {
+          let Ok(turn) = InvalidationBatch::handle(change, notice);
           change = turn.state;
         }
         None => {}
@@ -298,9 +312,9 @@ impl SingleEffectMachine for InvalidationBatch {
       }
       (None, changed @ FileInvalidation::Changed(_)) => changed,
       (Some(FileInvalidation::Changed(earlier)), FileInvalidation::Changed(at)) => {
-        match (earlier == at).then_some(()) {
-          Some(()) => FileInvalidation::Changed(at),
-          None => FileInvalidation::Rescan,
+        match earlier.cmp(&at) {
+          Ordering::Equal => FileInvalidation::Changed(at),
+          Ordering::Less | Ordering::Greater => FileInvalidation::Rescan,
         }
       }
     };

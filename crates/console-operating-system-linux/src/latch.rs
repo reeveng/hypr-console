@@ -131,9 +131,9 @@ fn wait_local(
           }
         };
 
-        match stop_signal.revents().is_empty().then_some(()) {
-          Some(()) => Step::Halt(Ok(Ready::Readable)),
-          None => Step::Halt(Ok(Ready::Stopped)),
+        match stop_signal.revents().bits() {
+          0 => Step::Halt(Ok(Ready::Readable)),
+          _ => Step::Halt(Ok(Ready::Stopped)),
         }
       }
       Err(Errno::INTR) => Step::Again(polled),

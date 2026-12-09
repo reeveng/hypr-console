@@ -16,6 +16,7 @@
 //! count as one per tag where the standard says so, without their contents
 //! being taken apart.
 
+use console_content_types::MimeType;
 use console_core_audio_decoding_interfaces::id3v2::frame_flags::{
   COMPRESSED, DATA_LENGTH_INDICATOR, ENCRYPTED, GROUPED, UNSYNCHRONISED, normalised,
 };
@@ -31,7 +32,7 @@ use crate::fault::{Malformed, ParseError};
 use crate::id3v2::Identity;
 use crate::id3v2::header::{Unsynchronisation, Version};
 use crate::id3v2::timestamp::Timestamp;
-use crate::picture::{MimeType, Picture, PictureType};
+use crate::picture::{Picture, PictureMime, PictureType};
 use crate::text::{Decoded, Encoding, Ending, decoded, order_of, terminated_maybe_marked};
 
 const INFLATED_LIMIT: u32 = 16 * 1024 * 1024;
@@ -520,10 +521,9 @@ fn inflated(compressed: &[u8]) -> Result<Vec<u8>, ParseError> {
 fn encrypted(reader: &mut Cursor<'_>, announced: Announced) -> Result<Frame, ParseError> {
   let Announced { id, size, flags } = announced;
 
-  match flags.data_length {
-    Some(_) => {}
-    None => return Err(ParseError::Parse(Malformed::Frame)),
-  }
+  let _announced_length = flags
+    .data_length
+    .ok_or(ParseError::Parse(Malformed::Frame))?;
 
   let data = reader.take(u64::from(size))?;
 
@@ -742,8 +742,8 @@ fn picture(reader: &mut Cursor<'_>, version: Version) -> Result<Body, Malformed>
       let value_3 = reader.array::<3>()?;
 
       match value_3 {
-        [b'P', b'N', b'G'] => Some(MimeType::Png),
-        [b'J', b'P', b'G'] => Some(MimeType::Jpeg),
+        [b'P', b'N', b'G'] => Some(PictureMime::Media(MimeType::PNG)),
+        [b'J', b'P', b'G'] => Some(PictureMime::Media(MimeType::JPEG)),
         _other => return Err(Malformed::Picture),
       }
     }
@@ -753,7 +753,7 @@ fn picture(reader: &mut Cursor<'_>, version: Version) -> Result<Body, Malformed>
       match mime.as_str() {
         "" => None,
         media_type => {
-          let Ok(mime_type) = MimeType::from_text(media_type);
+          let Ok(mime_type) = PictureMime::from_text(media_type);
 
           Some(mime_type)
         }

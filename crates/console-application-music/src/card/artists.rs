@@ -59,8 +59,8 @@ pub(super) fn page(held: &Panel) -> Result<Page, Never> {
   watched.on_back(move |showing| {
     let Ok(state) = panel_state(&backing);
 
-    match state.management.artist {
-      Some(_) => {
+    match state.management.artist.as_deref() {
+      Some(_artist) => {
         let Ok(()) = manage(&backing, Request::BrowseArtist(None), showing);
 
         ActionOutcome::Stay
@@ -100,9 +100,9 @@ fn rows(held: &Panel) -> Result<Vec<Row>, Never> {
     rows.push(opening);
   }
 
-  match rows.first() {
-    Some(_) => console_panel_user_interface::page::lettered(rows),
-    None => {
+  match rows.as_slice() {
+    [_first, ..] => console_panel_user_interface::page::lettered(rows),
+    [] => {
       let Ok(empty) = Row::placeholder("No tagged artists");
 
       Ok(vec![empty])

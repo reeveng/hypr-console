@@ -36,7 +36,7 @@ fn attachment(tag: &mut Tag, (key, value): (&str, &str)) -> Result<(), Malformed
       let decoded =
         base64::decode_padded(value.as_bytes()).map_err(|_invalid| Malformed::Picture)?;
       let Ok(data) = decoded.into_vec();
-      let Ok(mime_type) = picture::MimeType::sniffed(&data);
+      let Ok(mime_type) = picture::PictureMime::sniffed(&data);
 
       picture::Picture {
         kind: picture::PictureType::Other,

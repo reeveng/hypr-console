@@ -13,6 +13,7 @@
 //! is two conditions that used to be one `||` inside a callback.
 //!
 use console_core_internal_programs::InternalProgram;
+use std::cmp::Ordering;
 use std::path::PathBuf;
 
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
@@ -175,10 +176,9 @@ fn decide(
   };
 
   let Ok(turn) = match heard {
-    MusicEvent::Typed(word) => match ::core::primitive::bool::then_some(state.typed == *word, ())
-    {
-      ::core::option::Option::Some(()) => Transition::without_effects(state.clone()),
-      ::core::option::Option::None => Transition::new(
+    MusicEvent::Typed(word) => match state.typed.cmp(&*word) {
+      Ordering::Equal => Transition::without_effects(state.clone()),
+      Ordering::Less | Ordering::Greater => Transition::new(
         Standing {
           typed: word.clone(),
           ..state.clone()
@@ -313,9 +313,9 @@ fn along(presses: ButtonPress, by: i32) -> Result<u32, Never> {
   let last = presses.many.saturating_sub(1);
   let step = by.unsigned_abs();
 
-  Ok(match ::core::primitive::bool::then_some(by < 0, ()) {
-    ::core::option::Option::Some(()) => presses.at.saturating_sub(step),
-    ::core::option::Option::None => presses.at.saturating_add(step).min(last),
+  Ok(match by {
+    ..0 => presses.at.saturating_sub(step),
+    0.. => presses.at.saturating_add(step).min(last),
   })
 }
 

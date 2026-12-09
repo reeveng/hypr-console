@@ -103,14 +103,14 @@ impl<'a> Plan<'a> {
     let program = self.programs.get(shader_index).ok_or(InvalidSize)?;
     let Ok(workgroup) = program.kernel.workgroup();
 
-    match bool::then_some(workgroup.contains(&0), ()) {
-      Some(()) => {
+    match workgroup {
+      [0, _, _] | [_, 0, _] | [_, _, 0] => {
         return Err(io::Error::new(
           io::ErrorKind::InvalidInput,
           "invalid map workgroup",
         ));
       }
-      None => {}
+      _ => {}
     }
 
     let output_words = count(partition.dimensions)?;

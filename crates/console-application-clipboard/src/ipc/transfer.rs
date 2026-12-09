@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::io::{self, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::time::Instant;
@@ -110,9 +111,9 @@ impl<'a> SingleEffectMachine for Transfer<'a> {
         let Ok(length) = fixed_index(bytes.len());
         let advanced = offset.saturating_add(written);
 
-        match (advanced >= length).then_some(()) {
-          Some(()) => State::Finished,
-          None => State::Writing {
+        match advanced.cmp(&length) {
+          Ordering::Greater | Ordering::Equal => State::Finished,
+          Ordering::Less => State::Writing {
             deadline,
             bytes,
             offset: advanced,
@@ -147,10 +148,11 @@ fn received(
   let Ok(incoming) = fixed_index(part.len());
 
   Ok(
-    match (incoming <= room && used.saturating_add(incoming) <= u64::from(maximum)).then_some(())
+    match (incoming <= room && used.saturating_add(incoming) <= u64::from(maximum))
+      .then_some(part)
     {
-      Some(()) => {
-        bytes.extend_from_slice(part);
+      Some(accepted_part) => {
+        bytes.extend_from_slice(accepted_part);
 
         State::Reading {
           accepted,
@@ -294,11 +296,14 @@ fn write(
 }
 
 fn pending<'a>(fault: io::Error) -> io::Result<Option<Update<'a>>> {
-  match (fault.kind() == io::ErrorKind::WouldBlock || fault.kind() == io::ErrorKind::Interrupted)
-    .then_some(())
+  match (!matches!(
+    fault.kind(),
+    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+  ))
+  .then_some(fault)
   {
-    Some(()) => Ok(None),
-    None => Err(fault),
+    Some(failure) => Err(failure),
+    None => Ok(None),
   }
 }
 

@@ -48,7 +48,7 @@ use console_core_never::Never;
 
 pub use fault::{FileEncodingError, FileParseError, Malformed};
 pub use keys::ItemKey;
-pub use picture::{MimeType, Picture, PictureType};
+pub use picture::{Picture, PictureMime, PictureType};
 pub use tag::{Tag, TagItem, TagType};
 pub use wave::tagged_wave;
 

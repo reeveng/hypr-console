@@ -4,6 +4,7 @@ use std::cmp::Ordering;
 use std::io::{Read, Seek};
 use std::time::Duration;
 
+use console_content_types::MimeType;
 use console_core_base_media_boxes::{BoxHeader, Children};
 use console_core_computer_concepts::ByteOrder;
 use console_core_never::Never;
@@ -12,7 +13,7 @@ use console_core_number_conversion::fitted;
 use crate::Contents;
 use crate::bytes::{Cursor, Source};
 use crate::fault::{Malformed, ParseError};
-use crate::picture::{MimeType, Picture, PictureType};
+use crate::picture::{Picture, PictureMime, PictureType};
 use crate::tag::{Tag, TagType};
 
 const TRACK: [u8; 4] = *b"trak";
@@ -224,11 +225,11 @@ fn freeform_name(content: &[u8]) -> Result<String, Malformed> {
   ))
 }
 
-fn cover_type(kind: u32, content: &[u8]) -> Result<MimeType, Never> {
+fn cover_type(kind: u32, content: &[u8]) -> Result<PictureMime, Never> {
   match kind {
-    13 => Ok(MimeType::Jpeg),
-    14 => Ok(MimeType::Png),
-    _other => MimeType::sniffed(content),
+    13 => Ok(PictureMime::Media(MimeType::JPEG)),
+    14 => Ok(PictureMime::Media(MimeType::PNG)),
+    _other => PictureMime::sniffed(content),
   }
 }
 

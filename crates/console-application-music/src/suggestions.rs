@@ -78,8 +78,16 @@ pub struct Search {
   artist: String,
 }
 
-pub fn missing(song: &Song) -> Result<Option<()>, Never> {
-  Ok((song.tags.title.trim().is_empty() || song.tags.artist.trim().is_empty()).then_some(()))
+pub enum Metadata {
+  Incomplete,
+  Complete,
+}
+
+pub fn missing(song: &Song) -> Result<Metadata, Never> {
+  Ok(match (song.tags.title.trim(), song.tags.artist.trim()) {
+    ("", _) | (_, "") => Metadata::Incomplete,
+    (_title, _artist) => Metadata::Complete,
+  })
 }
 
 fn words(text: &str) -> Result<String, Never> {
@@ -149,8 +157,8 @@ fn local_suggestions(songs: &[Song], audio: &[Option<Audio>]) -> Result<Vec<Prop
 
   for (song, audio_2) in songs.iter().zip(audio) {
     match missing(song) {
-      Ok(Some(())) => continue,
-      Ok(None) => {}
+      Ok(Metadata::Incomplete) => continue,
+      Ok(Metadata::Complete) => {}
     }
 
     let Ok(tags) = tagged(song);
@@ -174,8 +182,8 @@ fn local_suggestions(songs: &[Song], audio: &[Option<Audio>]) -> Result<Vec<Prop
 
   for (song, audio_4) in songs.iter().zip(audio) {
     match missing(song) {
-      Ok(Some(())) => {}
-      Ok(None) => continue,
+      Ok(Metadata::Incomplete) => {}
+      Ok(Metadata::Complete) => continue,
     }
 
     let Ok(query) = query(song);
@@ -305,12 +313,8 @@ fn forget_removed(
 
     match online {
       Some(at) => match crate::review::read_json::<Vec<Proposal>, _>(&at).run(files) {
-        Ok(Some(saved)) => match saved
-          .iter()
-          .all(|proposal| proposal.file.path == *path)
-          .then_some(())
-        {
-          Some(()) => crate::review::remove(&at).run(files)?,
+        Ok(Some(saved)) => match (saved.iter().all(|proposal| proposal.file.path == *path)).then_some(at) {
+          Some(obsolete) => crate::review::remove(&obsolete).run(files)?,
           None => {}
         },
         Ok(None) => {}
@@ -320,8 +324,8 @@ fn forget_removed(
 
     match accepted {
       Some(at) => match crate::review::read_json::<Proposal, _>(&at).run(files) {
-        Ok(Some(saved)) => match (saved.file.path == *path).then_some(()) {
-          Some(()) => crate::review::remove(&at).run(files)?,
+        Ok(Some(saved)) => match (saved.file.path == *path).then_some(at) {
+          Some(obsolete) => crate::review::remove(&obsolete).run(files)?,
           None => {}
         },
         Ok(None) => {}
@@ -393,8 +397,8 @@ fn validate(file: &FoundTrack, files: &mut impl FileSystem) -> io::Result<()> {
   let path = decoded.ok_or_else(|| io::Error::other("invalid recording path"))?;
   let Ok(now) = FileRevision::of(&path).run(files);
 
-  match (now.is_some() && now == file.revision).then_some(()) {
-    Some(()) => Ok(()),
+  match now.filter(|current| Some(*current) == file.revision) {
+    Some(FileRevision { .. }) => Ok(()),
     None => Err(io::Error::other("recording changed before review")),
   }
 }
@@ -413,8 +417,8 @@ fn apply_overlays(
 ) -> Result<(), Never> {
   for song in songs {
     match missing(song) {
-      Ok(Some(())) => {}
-      Ok(None) => continue,
+      Ok(Metadata::Incomplete) => {}
+      Ok(Metadata::Complete) => continue,
     }
 
     let Ok(query) = query(song);
@@ -423,27 +427,24 @@ fn apply_overlays(
       Some(at) => crate::review::read_json::<Proposal, _>(&at).run(files)?,
       None => None,
     };
-    let tags = match stored {
-      Some(proposal) => match (proposal.file == query.file).then_some(()) {
-        Some(()) => proposal.tags,
-        None => continue,
-      },
+    let tags = match stored.filter(|proposal| proposal.file == query.file) {
+      Some(proposal) => proposal.tags,
       None => continue,
     };
     song.tags.title = tags.title;
     song.tags.artist = tags.artist;
 
-    match (song.tags.album.title.is_empty() && !tags.album.is_empty()).then_some(()) {
-      Some(()) => {
+    match (song.tags.album.title.as_str(), (!tags.album.is_empty()).then_some(tags.album)) {
+      ("", Some(title)) => {
         song.tags.album = Album {
-          title: tags.album,
+          title,
           artist: tags.album_artist,
           release_id: tags.release,
           disc: tags.disc,
           track: tags.track,
         };
       }
-      None => {}
+      (_existing, _) => {}
     }
   }
 
@@ -524,13 +525,12 @@ fn candidate(recording: Recording, search: &Search) -> Result<Option<Tags>, Neve
     && !artist.is_empty()
     && (search.artist.is_empty() || known_artist == search_artist);
 
-  match possible.then_some(()) {
-    Some(()) => {}
+  let possible_recording = match possible.then_some(recording.releases) {
+    Some(releases) => releases,
     None => return Ok(None),
-  }
+  };
 
-  let releases: BTreeSet<_> = recording
-    .releases
+  let releases: BTreeSet<_> = possible_recording
     .into_iter()
     .map(|release| release.title)
     .collect();
@@ -564,14 +564,15 @@ fn proposals(response: Response, search: &Search) -> Result<Vec<Proposal>, Never
       None => continue,
     };
 
-    match seen.insert(tags.clone()).then_some(()) {
-      Some(()) => proposals.push(Proposal {
-        file: search.file.clone(),
-        tags,
-        source: Source::MusicBrainz,
-      }),
+    let proposed = match seen.insert(tags.clone()).then_some(tags) {
+      Some(proposed) => proposed,
       None => continue,
-    }
+    };
+    proposals.push(Proposal {
+      file: search.file.clone(),
+      tags: proposed,
+      source: Source::MusicBrainz,
+    });
 
     match proposals.len() {
       5 => break,
@@ -631,9 +632,9 @@ fn lookup(
   let quote = |value: &str| value.replace('\\', "\\\\").replace('"', "\\\"");
   let title = quote(&search.title);
   let artist = quote(&search.artist);
-  let query = match artist.is_empty().then_some(()) {
-    Some(()) => format!("query=recording:\"{title}\""),
-    None => format!("query=recording:\"{title}\" AND artist:\"{artist}\""),
+  let query = match artist.as_str() {
+    "" => format!("query=recording:\"{title}\""),
+    _artist => format!("query=recording:\"{title}\" AND artist:\"{artist}\""),
   };
   let response = crate::album_art::curl(&[
     "--get",

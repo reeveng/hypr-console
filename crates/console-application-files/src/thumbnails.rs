@@ -21,12 +21,15 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use console_concurrency::Cores;
+use console_content_types::MimeType;
+use console_core_atomic_writes::Effect;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_bytes::Bytes;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_portable_network_graphics_files::{Picture, PngError, Text, encoded_with_text};
-use console_film_decoding::{FilmError, LocalFilmFiles, open};
-use console_pictures::{LocalPictureSources, PictureError, decoded, fit_within};
+use console_film_decoding::{FilmError, FilmFiles, open};
+use console_pictures::{PictureError, PictureSources, decoded, fit_within};
 
 use console_core_checksums::md5;
 
@@ -59,20 +62,23 @@ pub fn store(cache: &Path) -> Result<PathBuf, Never> {
   Ok(cache.join("thumbnails").join("normal"))
 }
 
-pub fn address(path: &Path) -> Result<Option<String>, Never> {
-  let real = match path.canonicalize() {
-    Ok(real) => real,
-    Err(_not_resolved) => path.to_path_buf(),
-  };
+#[must_use]
+pub fn address<Files: FileSystem>(path: &Path) -> impl Effect<Option<String>, Never, Files> {
+  move |files: &mut Files| {
+    let real = match filesystem::canonicalize(path).run(files) {
+      Ok(real) => real,
+      Err(_not_resolved) => path.to_path_buf(),
+    };
 
-  let absolute = match real.is_absolute().then_some(real) {
-    Some(absolute) => absolute,
-    None => return Ok(None),
-  };
+    let absolute = match real.is_absolute().then_some(real) {
+      Some(absolute) => absolute,
+      None => return Ok(None),
+    };
 
-  let Ok(url) = console_core_file_uniform_resource_locators::url(&absolute);
+    let Ok(url) = console_core_file_uniform_resource_locators::url(&absolute);
 
-  Ok(Some(url))
+    Ok(Some(url))
+  }
 }
 
 pub fn of(store: &Path, address: &str) -> Result<Option<PathBuf>, Never> {
@@ -87,29 +93,42 @@ pub fn of(store: &Path, address: &str) -> Result<Option<PathBuf>, Never> {
   Ok(Some(store.join(child)))
 }
 
-pub fn drawn(
+#[must_use]
+pub fn drawn<'request, Films: FilmFiles, Pictures: PictureSources>(
+  cores: Cores,
+  thing: &'request Path,
+  kind: &'request MimeType,
+  stamp: Option<Stamp<'request>>,
+) -> impl Effect<Option<Bytes>, ThumbnailError, (Films, Pictures)> {
+  move |(films, pictures): &mut (Films, Pictures)| {
+    draw_with(cores, thing, kind, stamp, films, pictures)
+  }
+}
+
+fn draw_with(
   cores: Cores,
   thing: &Path,
-  kind: &str,
+  kind: &MimeType,
   stamp: Option<Stamp<'_>>,
+  films: &mut impl FilmFiles,
+  pictures: &mut impl PictureSources,
 ) -> Result<Option<Bytes>, ThumbnailError> {
   let within = Size {
     width: SIDE,
     height: SIDE,
   };
 
-  let into_it = match kind.split_once('/') {
-    Some(("video", _)) => into_a_film(cores, thing, within),
-    Some(_) | None => Ok(None),
+  let film = match kind.family() {
+    Ok("video") => into_a_film(cores, thing, within, films),
+    Ok(_family) => Ok(None),
   };
 
-  let into_it_2 = into_it.map_err(ThumbnailError::Unplayed)?;
+  let frame = film.map_err(ThumbnailError::Unplayed)?;
 
-  let picture = match into_it_2 {
+  let drawn = match frame {
     Some(picture) => Some(picture),
     None => {
-      let read = LocalPictureSources::run(decoded(cores, thing, within))
-        .map_err(ThumbnailError::Unread)?;
+      let read = decoded(cores, thing, within).run(pictures).map_err(ThumbnailError::Unread)?;
 
       read.map(|pixels| {
         let Ok(size) = pixels.size();
@@ -136,8 +155,8 @@ pub fn drawn(
     None => Vec::new(),
   };
 
-  match picture {
-    Some(picture_2) => encoded_with_text(&picture_2, &text)
+  match drawn {
+    Some(picture) => encoded_with_text(&picture, &text)
       .map(|bytes| Some(Bytes::from(bytes)))
       .map_err(ThumbnailError::Unwritten),
     None => Ok(None),
@@ -148,8 +167,9 @@ fn into_a_film(
   cores: Cores,
   thing: &Path,
   within: Size<u32>,
+  files: &mut impl FilmFiles,
 ) -> Result<Option<Picture>, FilmError> {
-  let opened = LocalFilmFiles::run(open(thing))?;
+  let opened = open(thing).run(files)?;
 
   let film = match opened {
     Some(film) => film,
@@ -203,35 +223,46 @@ pub enum Fresh {
   Stale,
 }
 
-pub fn find_thumbnail(store: &Path, path: &Path) -> Result<Option<PathBuf>, Never> {
-  let address = address(path)?;
+#[must_use]
+pub fn find_thumbnail<'request, Files: FileSystem>(
+  store: &'request Path,
+  path: &'request Path,
+) -> impl Effect<Option<PathBuf>, Never, Files> {
+  move |files: &mut Files| find_with(store, path, files)
+}
 
-  let address_3 = match address {
-    Some(address_2) => address_2,
+fn find_with(
+  store: &Path,
+  path: &Path,
+  files: &mut impl FileSystem,
+) -> Result<Option<PathBuf>, Never> {
+  let Ok(url) = address(path).run(files);
+
+  let source = match url {
+    Some(address) => address,
     None => return Ok(None),
   };
 
-  let picture = of(store, &address_3)?;
-
-  let picture_3 = match picture {
-    Some(picture_2) => picture_2,
+  let Ok(cached) = of(store, &source);
+  let picture = match cached {
+    Some(picture) => picture,
     None => return Ok(None),
   };
 
-  let made = match picture_3.metadata().and_then(|held| held.modified()) {
+  let made = match filesystem::metadata(&picture).run(files).and_then(|held| held.modified()) {
     Ok(made) => made,
     Err(_unstamped) => return Ok(None),
   };
 
-  let changed = match path.metadata().and_then(|held| held.modified()) {
+  let changed = match filesystem::metadata(path).run(files).and_then(|held| held.modified()) {
     Ok(changed) => changed,
     Err(_unstamped) => return Ok(None),
   };
 
-  let fresh = fresh(made, changed)?;
+  let Ok(freshness) = fresh(made, changed);
 
-  Ok(match fresh {
-    Fresh::Yes => Some(picture_3),
+  Ok(match freshness {
+    Fresh::Yes => Some(picture),
     Fresh::Stale => None,
   })
 }
@@ -240,7 +271,10 @@ pub fn find_thumbnail(store: &Path, path: &Path) -> Result<Option<PathBuf>, Neve
 mod tests {
   use super::*;
   use crate::paths::RelativePath;
+  use console_core_atomic_writes::LocalFiles;
   use console_core_geometry::Point;
+  use console_film_decoding::LocalFilmFiles;
+  use console_pictures::LocalPictureSources;
   use std::error::Error;
   use std::time::Duration;
 
@@ -261,9 +295,11 @@ mod tests {
       changed: "1700000000",
     };
     let Ok(cores) = Cores::one();
-    let stamped = drawn(cores, &at, "image/png", Some(stamp))?;
+    let stamped = drawn(cores, &at, &MimeType::PNG, Some(stamp))
+      .run(&mut (LocalFilmFiles, LocalPictureSources))?;
     let png = stamped.ok_or("no thumbnail")?;
-    let unstamped = drawn(cores, &at, "image/png", None)?;
+    let unstamped = drawn(cores, &at, &MimeType::PNG, None)
+      .run(&mut (LocalFilmFiles, LocalPictureSources))?;
     let plain = unstamped.ok_or("no thumbnail")?;
     let picture = console_core_portable_network_graphics_files::decoded(&png)?;
     let original = console_core_portable_network_graphics_files::decoded(&plain)?;
@@ -293,12 +329,12 @@ mod tests {
   }
 
   fn drawn_from(
-    file: (&str, &str),
+    file: (&str, &MimeType),
   ) -> Result<console_core_portable_network_graphics_files::Picture, Box<dyn Error>> {
     let (named, kind) = file;
     let at = fixture(named)?;
     let Ok(cores) = Cores::one();
-    let made = drawn(cores, &at, kind, None)?;
+    let made = drawn(cores, &at, kind, None).run(&mut (LocalFilmFiles, LocalPictureSources))?;
     let png = made.ok_or(format!("nothing was drawn of {named}"))?;
     let picture = console_core_portable_network_graphics_files::decoded(&png)?;
 
@@ -335,7 +371,8 @@ mod tests {
     let answers = console_concurrency::for_each(cores, &[long_file, short_file], |path| {
       let Ok(single_core) = Cores::one();
 
-      drawn(single_core, path, "video/mp4", None)
+      drawn(single_core, path, &MimeType::VIDEO_MP4, None)
+        .run(&mut (LocalFilmFiles, LocalPictureSources))
     })?;
     let mut images = answers.into_iter();
     let long_answer = images.next().ok_or("the long film did not finish")?;
@@ -364,7 +401,7 @@ mod tests {
   -> Result<(), Box<dyn Error>> {
     let photograph = drawn_from((
       "console-core-joint-photographic-experts-group-files/tests/pictures/full.jpg",
-      "image/jpeg",
+      &MimeType::JPEG,
     ))?;
     let at =
       fixture("console-core-joint-photographic-experts-group-files/tests/pictures/full.jpg")?;
@@ -417,7 +454,7 @@ mod tests {
 
   #[test]
   fn an_address_is_written_the_way_the_store_expects_it() -> Result<(), Box<dyn Error>> {
-    let Ok(said) = address(Path::new("/home/ada/Pictures/a day out.jpg"));
+    let Ok(said) = LocalFiles::run(address(Path::new("/home/ada/Pictures/a day out.jpg")));
     let url = said.ok_or("an address")?;
 
     assert!(url.starts_with("file:///"));
@@ -432,7 +469,10 @@ mod tests {
     let real = root.join("src/thumbnails.rs");
     let roundabout = root.join("src/./thumbnails.rs");
 
-    assert_eq!(address(&roundabout), address(&real));
+    assert_eq!(
+      LocalFiles::run(address(&roundabout)),
+      LocalFiles::run(address(&real))
+    );
 
     Ok(())
   }
@@ -477,6 +517,46 @@ mod tests {
     assert_eq!(fresh(now, then), Ok(Fresh::Yes));
     assert_eq!(fresh(then, then), Ok(Fresh::Yes));
     assert_eq!(fresh(then, now), Ok(Fresh::Stale));
+
+    Ok(())
+  }
+
+  #[test]
+  fn lookup_finds_a_current_thumbnail_and_skips_a_stale_one() -> Result<(), Box<dyn Error>> {
+    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("thumbnail-lookup"),
+    )?;
+    let source = root.join("image.jpg");
+    let cache = root.join("cache");
+    let Ok(cache_store) = store(&cache);
+    LocalFiles::run(console_core_atomic_writes::whole(&source, b"source"))?;
+    let Ok(location) = LocalFiles::run(address(&source));
+    let url = location.ok_or("source URL")?;
+    let thumbnail = thumbnail_path(&cache_store, &url)?;
+
+    assert_eq!(LocalFiles::run(find_thumbnail(&cache_store, &source)), Ok(None));
+
+    LocalFiles::run(console_core_atomic_writes::whole_with_folders(&thumbnail, b"thumbnail"))?;
+    let file = LocalFiles::run(filesystem::open_read_only(&thumbnail))?;
+    let original = LocalFiles::run(filesystem::open_read_only(&source))?;
+    let epoch = SystemTime::UNIX_EPOCH;
+    let later = epoch
+      .checked_add(Duration::from_secs(60))
+      .ok_or("later time")?;
+    original.set_modified(epoch)?;
+    file.set_modified(later)?;
+
+    assert_eq!(
+      LocalFiles::run(find_thumbnail(&cache_store, &source)),
+      Ok(Some(thumbnail))
+    );
+
+    original.set_modified(later)?;
+    file.set_modified(epoch)?;
+
+    assert_eq!(LocalFiles::run(find_thumbnail(&cache_store, &source)), Ok(None));
+
+    LocalFiles::run(filesystem::remove_folder_tree(root))?;
 
     Ok(())
   }

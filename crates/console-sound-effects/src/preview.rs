@@ -3,6 +3,7 @@
 //! The worker releases its player lock under the mailbox lock so a sender
 //! cannot leave a request between the last read and the worker's exit.
 
+use std::cmp::Ordering;
 use std::fs::{File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -174,9 +175,9 @@ impl<'a> Mailbox<'a> {
 
         Ok(Some(sink))
       }
-      Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => Ok(None),
-        None => Err(fault),
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        Ordering::Equal => Ok(None),
+        Ordering::Less | Ordering::Greater => Err(fault),
       },
     }
   }

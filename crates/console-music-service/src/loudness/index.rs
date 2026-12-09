@@ -3,6 +3,7 @@
 mod identity;
 mod owners;
 
+use std::cmp::Ordering;
 use std::fmt::Write;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -170,12 +171,7 @@ impl Source {
     let Ok(stamp) = revision(&after);
     let file = FileId::from(&after);
 
-    Ok(
-      match (self.file == file && self.stamp == stamp).then_some(()) {
-        Some(()) => Stability::Current,
-        None => Stability::Changed,
-      },
-    )
+    Ok(Stability::from(self.file == file && self.stamp == stamp))
   }
 }
 
@@ -217,9 +213,10 @@ impl<'a> Cache<'a> {
     let Ok(retained) = cached_file(&audio, &self.analyser, files);
 
     match retained {
-      Some(_) => Ok(()),
+      Some(Measurement { .. }) => Ok(()),
       None => {
         let Ok(text) = encode(&self.analyser, measured);
+
         save(&audio, &text, files)
       }
     }
@@ -254,12 +251,12 @@ impl<'a> Cache<'a> {
       Some(saved) => Some(saved),
       None => match filesystem::metadata(&inode_record).run(files) {
         Ok(_) => None,
-        Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
-          Some(()) => {
+        Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+          Ordering::Equal => {
             let Ok(saved) = cached_file(&self.root.join(name), &song.stamp, files);
             saved
           }
-          None => None,
+          Ordering::Less | Ordering::Greater => None,
         },
       },
     })
@@ -314,9 +311,9 @@ impl<Wanted: Fn() -> Request, Services: LoudnessServices> Driver<'_, Wanted, Ser
   fn identify(&mut self) -> io::Result<Option<AudioKey>> {
     match identity::of(&self.song.path, &self.wanted, self.services) {
       Ok(key) => Ok(key),
-      Err(fault) => match (fault.kind() == ErrorKind::Interrupted).then_some(()) {
-        Some(()) => Err(fault),
-        None => {
+      Err(fault) => match fault.kind().cmp(&ErrorKind::Interrupted) {
+        Ordering::Equal => Err(fault),
+        Ordering::Less | Ordering::Greater => {
           console_core_logging::debug!(
             "could not identify audio in {}: {fault}",
             self.song.path.display()
@@ -352,9 +349,9 @@ impl<Wanted: Fn() -> Request, Services: LoudnessServices> Driver<'_, Wanted, Ser
         let metadata = filesystem::metadata(Path::new(self.analyser.get_program())).run(files)?;
         let Ok(current) = revision(&metadata);
 
-        match (current == cache.analyser).then_some(()) {
-          Some(()) => {}
-          None => return Ok(None),
+        match Stability::from(current == cache.analyser) {
+          Stability::Current => {}
+          Stability::Changed => return Ok(None),
         }
 
         match &key {
@@ -440,6 +437,15 @@ pub(super) fn read<Services: LoudnessServices>(
     }) {
       Ok(State::Done(result)) => result,
       Ok(_) | Err(_) => Err(io::Error::other("audio index did not settle")),
+    }
+  }
+}
+
+impl From<bool> for Stability {
+  fn from(matches: bool) -> Self {
+    match matches {
+      true => Self::Current,
+      false => Self::Changed,
     }
   }
 }

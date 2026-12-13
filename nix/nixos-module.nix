@@ -1,6 +1,7 @@
-{ config, lib, pkgs, consoleSource ? ../., ... }:
+{ config, lib, pkgs, specialArgs ? {}, ... }:
 let
   cfg = config.services.consoleDesktop;
+  consoleSource = specialArgs.consoleSource or ../.;
   source = cfg.source;
   manifest = import ./manifest.nix (source + "/desktop.conf");
   runtime = import ./runtime.nix { inherit pkgs manifest; };

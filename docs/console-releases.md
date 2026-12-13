@@ -48,8 +48,9 @@ After updating, sign out and select **Console** at the login screen. With a DRM
 card available, **Settings → General → About Console → Desktop compositor
 (advanced)** shows the active compositor. Save your work before confirming
 **Restart Desktop**. The switch closes open windows and starts the other
-compositor in the same login. If the Console compositor fails, the login
-returns to Hyprland. The standard Console login starts with Hyprland each time.
+compositor in the same login. Switching requires an unlocked desktop. If the
+Console compositor fails before it starts the desktop, the login returns to
+Hyprland. The standard Console login starts with Hyprland each time.
 On NixOS, enable `services.consoleDesktop.rustCompositor.enable` to use the switch.
 
 ## Set up update checks

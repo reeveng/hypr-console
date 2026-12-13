@@ -11,6 +11,7 @@ use crate::Effect;
 
 pub const SOCKET: &str = "CONSOLE_COMPOSITOR_SWITCH";
 pub const REQUEST: &str = "--switch-compositor";
+pub const CONTROL_RECORD: &str = "control";
 
 #[must_use]
 pub fn socket<Places: Locations>() -> impl Effect<Option<PathBuf>, Never, Places> {

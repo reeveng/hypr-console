@@ -67,6 +67,7 @@ enum Action {
   Workspaces,
   Layers,
   SessionProtection,
+  StopWhenUnlocked,
   SetDisplayPower {
     power: RequestedPower,
   },
@@ -626,6 +627,17 @@ fn answer<'desktop, Backend>(
       (reply, Command::Continue)
     }
     Action::Stop => (Reply::Applied, Command::Stop),
+    Action::StopWhenUnlocked => {
+      let Ok(state) = desktop.session_protection();
+
+      match state {
+        Protection::Unlocked => (Reply::Applied, Command::Stop),
+        Protection::Securing | Protection::Locked => (
+          Reply::SessionProtection { state: ProtectionSnapshot::from(state) },
+          Command::Continue,
+        ),
+      }
+    }
   })
 }
 

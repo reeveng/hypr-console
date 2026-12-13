@@ -267,6 +267,11 @@ fn supervise(
     Err(fault) => return Exit::Failure(Cause::Fail(fault)),
   }
 
+  match record_control(runtime) {
+    Ok(()) => {}
+    Err(fault) => return Exit::Failure(Cause::Fail(fault)),
+  }
+
   let Ok(target) = acquire_release(
     |_: &mut &mut BoundToParent| Ok(()),
     |(), _: &Exit<(), Failure>| stop_target(),
@@ -283,6 +288,19 @@ fn supervise(
       Err(fault) => Exit::Failure(Cause::Fail(fault)),
     }
   })
+}
+
+fn record_control(runtime: &Runtime) -> Result<(), Failure> {
+  let Ok(switch_path) = switching_compositor::socket().run(&mut LocalPlaces);
+  let socket = match switch_path {
+    Some(socket) => socket,
+    None => return Ok(()),
+  };
+  let at = socket.with_extension(switching_compositor::CONTROL_RECORD);
+  let control = runtime.control.to_str().ok_or("the compositor control path must be UTF-8")?;
+  LocalFiles::run(console_core_atomic_writes::whole(&at, control.as_bytes()))?;
+
+  Ok(())
 }
 
 enum Startup {

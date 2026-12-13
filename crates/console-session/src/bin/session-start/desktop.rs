@@ -1,12 +1,15 @@
 //! Own the active graphical login and replace its compositor on request.
 
+use std::cmp::Ordering;
 use std::ffi::OsString;
 use std::fs::TryLockError;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
+use console_compositor::native::{self, Protection};
 use console_core_atomic_writes::{LocalFiles, filesystem, run_shared};
 use console_core_external_programs::Program;
 use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
@@ -15,10 +18,9 @@ use console_core_temporary_directories::{LocalTemporaryDirectories, private_unde
 use console_core_time::Duration;
 use console_operating_system_linux::descriptor_wait::{LocalPolling, PollFd, PollFlags, Wake};
 use console_operating_system_linux::files::open_nonblocking_lock_file;
-use console_operating_system_process_supervision_local::{
-  BoundToParent, LocalSignals, LocalStopControls, StopSocket, alongside,
-};
-use console_program_lifetime::{Effect, LocalChildren, wait_for_exit};
+use console_operating_system_linux::unix_stream::{self, LocalSocket};
+use console_operating_system_process_supervision_local::{BoundToParent, LocalSignals, alongside};
+use console_program_lifetime::{Effect, LocalChildren, capture_output, wait_for_exit};
 use console_session::switching_compositor;
 use console_signals::Signal;
 use console_waiting::clock::LiveClock;
@@ -111,7 +113,7 @@ impl Drop for Runtime {
 }
 
 struct Switch {
-  listener: StopSocket,
+  listener: UnixListener,
   path: PathBuf,
   _directory: Runtime,
 }
@@ -121,13 +123,34 @@ impl Switch {
     let location = LocalTemporaryDirectories::run(private_under(root, "s"))?;
     let directory = Runtime(location);
     let path = directory.0.join("s");
-    let listener = LocalStopControls::run(StopSocket::bind(&path))?;
+    let listener = LocalSocket::run(unix_stream::bind(&path))?;
+    LocalSocket::run(unix_stream::listener_mode(&listener, unix_stream::Mode::Nonblocking))?;
 
     Ok(Self {
       listener,
       path,
       _directory: directory,
     })
+  }
+
+  fn control(&self) -> io::Result<Option<PathBuf>> {
+    let at = self.path.with_extension(switching_compositor::CONTROL_RECORD);
+
+    match LocalFiles::run(console_core_atomic_writes::read_bounded_text(&at, 512)) {
+      Ok(control) => {
+        let control_path = PathBuf::from(control);
+        let absolute = control_path
+          .is_absolute()
+          .then_some(control_path)
+          .ok_or_else(|| io::Error::other("the Console compositor control path is relative"))?;
+
+        Ok(Some(absolute))
+      }
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        Ordering::Equal => Ok(None),
+        Ordering::Less | Ordering::Greater => Err(fault),
+      },
+    }
   }
 }
 
@@ -157,8 +180,13 @@ pub(super) fn start(options: &[OsString]) -> Result<(), Failure> {
 enum SessionEnd {
   Switch,
   Logout,
-  Exited(ExitStatus),
+  Exited { status: ExitStatus, activation: Activation },
   Unavailable(io::Error),
+}
+
+enum Activation {
+  Starting,
+  ReadyOrUnknown,
 }
 
 enum Next {
@@ -174,13 +202,16 @@ impl Backend {
       (Self::Hyprland, SessionEnd::Switch) => Next::Start(Self::Console),
       (Self::Console, SessionEnd::Switch) => Next::Start(Self::Hyprland),
       (_, SessionEnd::Logout) => Next::Finish(Ok(())),
-      (current, SessionEnd::Exited(status)) => match status.code() {
+      (current, SessionEnd::Exited { status, activation }) => match status.code() {
         Some(0) => Next::Finish(Ok(())),
-        Some(_) | None => match current {
-          Self::Hyprland => {
+        Some(_) | None => match (current, activation) {
+          (Self::Hyprland, _) => {
             Next::Finish(Err(Failure::from(format!("Hyprland exited ({status})"))))
           }
-          Self::Console => Next::RecoverAfterExit(status),
+          (Self::Console, Activation::Starting) => Next::RecoverAfterExit(status),
+          (Self::Console, Activation::ReadyOrUnknown) => {
+            Next::Finish(Err(Failure::from(format!("the Console compositor exited ({status})"))))
+          }
         },
       },
       (Self::Hyprland, SessionEnd::Unavailable(fault)) => Next::Finish(Err(Failure::from(fault))),
@@ -254,11 +285,7 @@ fn run_backend(
     Ok(child) => child,
     Err(fault) => return Ok(SessionEnd::Unavailable(fault)),
   };
-  let outcome = observe(
-    &mut child,
-    stop,
-    request.as_ref().map(|switch| &switch.listener),
-  );
+  let outcome = observe(&mut child, stop, backend, request.as_ref());
   drop(request);
 
   match backend {
@@ -277,27 +304,123 @@ fn run_backend(
   outcome
 }
 
+#[cfg_attr(
+  dylint_lib = "explicit054_no_loop",
+  expect(
+    explicit054_no_loop,
+    reason = "a refused switch leaves the supervisor listening for the next login event"
+  )
+)]
 fn observe(
   child: &mut BoundToParent,
   stop: BorrowedFd<'_>,
-  switch: Option<&StopSocket>,
+  backend: Backend,
+  switch: Option<&Switch>,
 ) -> Result<SessionEnd, Failure> {
   let exited = LocalSignals::run(child.exit_descriptor())?;
   let signal = PollFd::from_borrowed_fd(stop, PollFlags::IN);
   let exit = PollFd::new(&exited, PollFlags::IN);
   let mut watching = vec![signal, exit];
-  watching.extend(switch.map(|socket| PollFd::new(socket, PollFlags::IN)));
-  let reason = wait(&mut watching)?;
+  watching.extend(switch.map(|request| PollFd::new(&request.listener, PollFlags::IN)));
 
-  match reason {
-    Ready::Logout => Ok(SessionEnd::Logout),
-    Ready::Switch => Ok(SessionEnd::Switch),
-    Ready::Exited => {
-      let observed = LocalChildren::run(child.try_wait())?;
-      let status = observed.ok_or("the compositor exit descriptor woke before exit")?;
+  loop {
+    let reason = wait(&mut watching)?;
 
-      Ok(SessionEnd::Exited(status))
+    match (reason, switch) {
+      (Ready::Logout, _) => return Ok(SessionEnd::Logout),
+      (Ready::Switch, Some(request)) => match approve_switch(backend, request) {
+        Ok(Permission::Granted) => return Ok(SessionEnd::Switch),
+        Ok(Permission::Declined) => {}
+        Err(fault) => console_core_logging::warn!("compositor switch declined: {fault}"),
+      },
+      (Ready::Switch, None) => {
+        return Err(Failure::from("an absent switch listener became readable"));
+      }
+      (Ready::Exited, request) => {
+        let observed = LocalChildren::run(child.try_wait())?;
+        let status = observed.ok_or("the compositor exit descriptor woke before exit")?;
+        let activation = match (backend, request.map(Switch::control)) {
+          (Backend::Console, Some(Ok(None))) => Activation::Starting,
+          _ => Activation::ReadyOrUnknown,
+        };
+
+        return Ok(SessionEnd::Exited { status, activation });
+      }
     }
+  }
+}
+
+enum Permission {
+  Granted,
+  Declined,
+}
+
+fn approve_switch(backend: Backend, request: &Switch) -> Result<Permission, Failure> {
+  let (connection, _peer) = LocalSocket::run(unix_stream::accept(&request.listener))?;
+  drop(connection);
+
+  let Ok(mut command) = manager_command(&[
+    "show",
+    "--property=ActiveState",
+    "--value",
+    "console-lock.service",
+  ]);
+  let lock = checked_stdout(&mut command)?;
+
+  match lock.trim() {
+    "inactive" => {}
+    _ => return Ok(Permission::Declined),
+  }
+
+  match backend {
+    Backend::Hyprland => hyprland_unlocked(),
+    Backend::Console => {
+      let control = request.control()?;
+      let at = match control {
+        Some(at) => at,
+        None => return Ok(Permission::Declined),
+      };
+      let state = native::stop_when_unlocked(&at)?;
+
+      Ok(match state {
+        Protection::Unlocked => Permission::Granted,
+        Protection::Securing | Protection::Locked => Permission::Declined,
+      })
+    }
+  }
+}
+
+fn hyprland_unlocked() -> Result<Permission, Failure> {
+  let Ok(mut command) = manager_command(&["show-environment"]);
+  let environment = checked_stdout(&mut command)?;
+  let instance = environment.lines().find_map(|line| {
+    let (name, value) = line.split_once('=')?;
+
+    (name == console_compositor::session::SIGNATURE && !value.is_empty()).then_some(value)
+  });
+  let signature = instance.ok_or("the user manager has no Hyprland instance")?;
+  let Ok(mut control) = console_compositor::session::control();
+  let state = checked_stdout(control.args(["-i", signature, "locked"]))?;
+
+  Ok(match state.trim() {
+    "false" => Permission::Granted,
+    _ => Permission::Declined,
+  })
+}
+
+fn checked_stdout(command: &mut Command) -> Result<String, Failure> {
+  let response = capture_output().run(command)?;
+
+  match response.status.code() {
+    Some(0) => {
+      let output = String::from_utf8(response.stdout)?;
+
+      Ok(output)
+    }
+    Some(_) | None => Err(Failure::from(format!(
+      "checking session protection returned {}",
+      response.status
+    ))),
   }
 }
 
@@ -347,8 +470,7 @@ fn stop_child(child: &mut BoundToParent) -> Result<(), Failure> {
 }
 
 fn manager(arguments: &[&str]) -> Result<(), Failure> {
-  let Ok(mut command) = Program::Systemctl.command();
-  command.arg("--user").args(arguments);
+  let Ok(mut command) = manager_command(arguments);
   let status = wait_for_exit().run(&mut command)?;
 
   match status.code() {
@@ -360,9 +482,38 @@ fn manager(arguments: &[&str]) -> Result<(), Failure> {
   }
 }
 
+fn manager_command(arguments: &[&str]) -> Result<Command, console_core_never::Never> {
+  let Ok(mut command) = Program::Systemctl.command();
+  command.arg("--user").args(arguments);
+
+  Ok(command)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn an_active_console_failure_ends_the_login() -> Result<(), Failure> {
+    let Ok(mut command) = Program::Sh.command();
+    let status = wait_for_exit().run(command.args(["-c", "exit 1"]))?;
+    let Ok(starting) = Backend::Console.after(SessionEnd::Exited {
+      status,
+      activation: Activation::Starting,
+    });
+    let Ok(active) = Backend::Console.after(SessionEnd::Exited {
+      status,
+      activation: Activation::ReadyOrUnknown,
+    });
+
+    assert!(matches!(starting, Next::RecoverAfterExit(exited) if exited == status));
+    assert!(matches!(
+      active,
+      Next::Finish(Err(fault)) if fault.to_string().contains("the Console compositor exited")
+    ));
+
+    Ok(())
+  }
 
   #[test]
   fn an_unavailable_console_falls_back_but_an_unavailable_hyprland_ends_the_login()

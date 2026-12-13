@@ -138,6 +138,7 @@ enum Request {
   },
   Layers,
   SessionProtection,
+  StopWhenUnlocked,
   SetDisplayPower {
     power: &'static str,
   },
@@ -240,6 +241,16 @@ pub fn session_protection(at: &Path) -> Result<Protection, Error> {
     Answer::Workspaces(_) | Answer::Outputs(_) | Answer::Layers(_) | Answer::Applied => {
       Err(Error::InvalidReply)
     }
+  }
+}
+
+pub fn stop_when_unlocked(at: &Path) -> Result<Protection, Error> {
+  let (answer, _text) = exchange(at, Request::StopWhenUnlocked)?;
+
+  match answer {
+    Answer::Applied => Ok(Protection::Unlocked),
+    Answer::SessionProtection(state) => Ok(state),
+    Answer::Workspaces(_) | Answer::Outputs(_) | Answer::Layers(_) => Err(Error::InvalidReply),
   }
 }
 
@@ -363,6 +374,7 @@ fn exchange(at: &Path, request: Request) -> Result<(Answer, String), Error> {
     | Request::ConfigureOutput { .. }
     | Request::Layers
     | Request::SessionProtection
+    | Request::StopWhenUnlocked
     | Request::SwitchWorkspace { .. }
     | Request::MoveWindowToWorkspace { .. }
     | Request::FocusDirection { .. }

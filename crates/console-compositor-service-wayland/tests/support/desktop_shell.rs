@@ -854,7 +854,13 @@ fn lock_ownership_gates_capture_and_survives_disconnect() -> Result<()> {
     lock,
     surface,
     lock_surface,
-  } = acquire_nested_lock(&mut locker, &host, &expect_protection)?;
+  } = acquire_nested_lock(&mut locker, &host, |expected| {
+    expect_protection(expected)?;
+    let observed = native::stop_when_unlocked(&control)?;
+    assert_eq!(observed, expected);
+
+    Ok(())
+  })?;
   exercise_lock_surface(&mut locker, &host, &surface)?;
   observer.roundtrip()?;
   assert!(observer.events.keys.is_empty());
